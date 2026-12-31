@@ -635,6 +635,8 @@ internal sealed class SettingsDialogue
         List<SettingRow> here = rows.Where(row => row.Is.Page == page).ToList();
         if (here.Count != shown.Count || here.Zip(shown).Any(both => !both.First.Like(both.Second.Row)))
         {
+            // What somebody typed is kept before its line goes. Each line is taken once, so this ends.
+            TakeAll();
             MakeRows();
             return;
         }

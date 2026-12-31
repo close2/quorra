@@ -489,9 +489,13 @@ offered and what a line does is `viewer_host::context_menu`'s, off the one table
 
 **Words are marked, noted and answered where one reads**, in `quorra-qt`, `quorra-gtk` and `quorra`. Beside marked words stands a small bar with the four markings, a note and *Copy*, and it goes with the
 pointer (ADR 11355). A note is read, written, answered and decided in one box beside it, whole in the window, and each thing kept there is one step to undo (ADR 11354). The states have a reader's names
-(ADR 11356). What the bar and the box say and do is `viewer_host::marked_bar`'s and `viewer_host::noting`'s. The confined windows and the Windows window say that they have no box yet.
+(ADR 11356). What the bar and the box say and do is `viewer_host::marked_bar`'s and `viewer_host::noting`'s. The Windows window has both over the C interface (ADR 11421); the confined windows say that they have no box yet.
 The panel *Comments* lists every comment by page and reads along with it; it is searched in one line, and one or several are answered, ticked off, coloured or deleted from it (ADRs 11378 to 11380,
 `viewer_host::comment_list`). A document of thousands of pages fills it page by page, beside the reading.
+
+**A find is one of a number, and all of them stand in a list**, in `quorra-qt`, `quorra-gtk`, `quorra` and the Windows window (ADR 11513). The bar has *Whole words* and *Same capitals* (ADR 11479), says *3 of 41*, and *at least* until every
+page is read by a thread beside the drawing (ADR 11480). The panel *Finds* lists them by page with the words around them, and a press goes there (ADR 11481). Pages that are only pictures, and letters
+the file does not name, are said and never counted as *not found* (ADR 11482). The confined windows dim all of it with the reason. *Black Out Every Place…* marks what the list shows (ADR 11511).
 
 ### A save into the file, and what was not saved
 
@@ -1422,8 +1426,9 @@ part 4 only where 2b refuses and says which part it wrote (ADRs 2498, 2499).
 at, in black, white or grey, with a red frame that turns to its fill under the pointer. While marks stand a
 line says that nothing is removed yet, and a save and a close ask. *Take Them Out…* on that line writes a new
 file without what is marked, in the locked worker, after a dialogue that says what goes and what stays; the
-new file is opened and searched for the words that went before the line says so. Every window has it, the
-Windows window through the C interface's lists (ADRs 11410 to 11413, 11449 to 11452, 11495).
+new file is opened and searched for the words that went before the line says so. The same
+letters drawn twice on one spot, for a bold look or a shadow, are one word to the mark. Every window has it,
+the Windows window through the C interface's lists (ADRs 11410 to 11413, 11449 to 11452, 11495, 11496).
 
 **And it applies a redaction.** §12.5.6.23's `/Redact` annotation names a region — `/QuadPoints`
 else `/Rect`, and *within* is bounding-box intersection, a documented choice — and `redact` writes a
@@ -1634,7 +1639,8 @@ edit and save on it refused (§12.8.1 NOTE 1, ADRs 3992, 11339).
 **A window says of the signatures what was found, one sentence for each finding** (`viewer_core::Finding`):
 confirmed, cannot be confirmed, or do not rely on this, and why; of several it names the one that is the
 trouble (ADRs 11337, 11338). The first change to a signed document is told once, and a file cut inside its
-last save says so (ADRs 11339, 11340).
+last save says so (ADRs 11339, 11340). A check that lasts longer than a second is said while it lasts, and *Show Hidden Notices* brings back a line
+that was hidden (ADR 11528).
 **And it says it at the place.** A strip beside the page holds a plate for each signature, with the name its certificate
 gives, tied to the box on the page; what only looks like a signature has a dashed one. A box or a plate pressed opens a
 card and darkens the rest of the page, and *Is This Signed?* always answers. In the GTK, the Qt and the own window

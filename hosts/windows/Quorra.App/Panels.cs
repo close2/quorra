@@ -26,6 +26,7 @@ internal sealed class WindowPanels
     private readonly ListView list;
     private readonly TextBlock empty;
     private readonly CommentsPanel comments;
+    private readonly FindsPanel finds;
     private readonly Func<QuorraWindow?> window;
     private readonly Action<string, Action> guard;
     private readonly Action<string, Action<QuorraWindow>> commit;
@@ -42,15 +43,16 @@ internal sealed class WindowPanels
     // The list the rows are of, and whether the library knows the one of the changes to be in sight.
     private int listed = -1;
     private bool changesInSight;
-    // The same of the list of comments.
+    // The same of the list of comments and the list of finds.
     private bool commentsInSight;
     // Until the small pictures beside the lines of What I Changed are looked at again (ADR 11535).
     private readonly DispatcherQueueTimer steps;
     // How large the library draws one, and how soon one is looked for after the lines moved.
     private const int StepWide = 72, StepHigh = 48, StepsSoon = 100;
+    private bool findsInSight;
 
     internal WindowPanels(NavigationView navigation, ComboBox choice, ListView list, TextBlock empty,
-        CommentsPanel comments,
+        CommentsPanel comments, FindsPanel finds,
         Func<QuorraWindow?> window, Action<string, Action> guard,
         Action<string, Action<QuorraWindow>> commit, Action toThePage)
     {
@@ -59,6 +61,7 @@ internal sealed class WindowPanels
         this.list = list;
         this.empty = empty;
         this.comments = comments;
+        this.finds = finds;
         this.window = window;
         this.guard = guard;
         this.commit = commit;
@@ -215,7 +218,7 @@ internal sealed class WindowPanels
 
     // The rows have what the pane's button and the choice over them leave, which is taller with large text.
     private void Fit() =>
-        list.Height = comments.Height = Math.Max(0, navigation.ActualHeight - 64 - Math.Max(32, choice.ActualHeight));
+        list.Height = comments.Height = finds.Height = Math.Max(0, navigation.ActualHeight - 64 - Math.Max(32, choice.ActualHeight));
 
     // A closed pane is a strip as wide as its button, in which a list and its choice are cut to nothing
     // a person can read.
@@ -224,15 +227,17 @@ internal sealed class WindowPanels
         Visibility open = navigation.IsPaneOpen ? Visibility.Visible : Visibility.Collapsed;
         choice.Visibility = open;
         Visibility rows = empty.Text.Length == 0 ? open : Visibility.Collapsed;
-        list.Visibility = Lists(Native.QUORRA_TAB_COMMENTS) ? Visibility.Collapsed : rows;
+        list.Visibility = Lists(Native.QUORRA_TAB_COMMENTS) || Lists(Native.QUORRA_TAB_FINDS)
+            ? Visibility.Collapsed : rows;
         comments.Visibility = Lists(Native.QUORRA_TAB_COMMENTS) ? rows : Visibility.Collapsed;
+        finds.Visibility = Lists(Native.QUORRA_TAB_FINDS) ? rows : Visibility.Collapsed;
         empty.Visibility = empty.Text.Length == 0 ? Visibility.Collapsed : open;
         guard("what is in sight", Sight);
     }
 
     private bool Lists(uint tab) => choice.SelectedIndex == (int)tab;
 
-    // Whether anybody sees What I Changed and the comments, which the library keeps up while somebody does.
+    // Whether anybody sees What I Changed, the comments and the finds, which the library keeps up while somebody does.
     private void Sight()
     {
         if (commentsInSight != (navigation.IsPaneOpen && Lists(Native.QUORRA_TAB_COMMENTS)) && window() is not null)
@@ -243,6 +248,16 @@ internal sealed class WindowPanels
             list.DispatcherQueue.TryEnqueue(() => commit("the comments in sight", open =>
             {
                 if (seen == commentsInSight) open.CommentsInSight(seen);
+            }));
+        }
+        if (findsInSight != (navigation.IsPaneOpen && Lists(Native.QUORRA_TAB_FINDS)) && window() is not null)
+        {
+            findsInSight = !findsInSight;
+            bool seen = findsInSight;
+            if (!seen) finds.Leave();
+            list.DispatcherQueue.TryEnqueue(() => commit("the finds in sight", open =>
+            {
+                if (seen == findsInSight) open.FindsInSight(seen);
             }));
         }
         bool now = navigation.IsPaneOpen && Lists(Native.QUORRA_TAB_DOCUMENT);
@@ -285,6 +300,7 @@ internal sealed class WindowPanels
         if (!available) return;
         SetAvailable(true, true, tab);
         if (Lists(Native.QUORRA_TAB_COMMENTS)) comments.TakeTheKeyboard();
+        if (Lists(Native.QUORRA_TAB_FINDS)) finds.TakeTheKeyboard();
     }
 
     /// <summary>The list of comments has something else to say.</summary>
@@ -293,6 +309,13 @@ internal sealed class WindowPanels
         if (!commentsInSight) return;
         comments.Show(open);
         Dim(open, (int)Native.QUORRA_TAB_COMMENTS);
+    }
+
+    /// <summary>The finds are others than they were. The tab says why it is empty, seen or not.</summary>
+    internal void FindsMoved(QuorraWindow open)
+    {
+        if (navigation.IsPaneOpen && labels) Dim(open, (int)Native.QUORRA_TAB_FINDS);
+        if (findsInSight) finds.Show(open);
     }
 
     /// <summary>The panel of What I Changed, with the keyboard on the newest line.</summary>
@@ -333,9 +356,9 @@ internal sealed class WindowPanels
         List<PanelRow> before = listed == choice.SelectedIndex ? new(rows) : new();
         listed = choice.SelectedIndex;
         rows.Clear();
-        if (tab == Native.QUORRA_TAB_COMMENTS)
+        if (tab == Native.QUORRA_TAB_COMMENTS || tab == Native.QUORRA_TAB_FINDS)
         {
-            // It has rows of its own.
+            // They have rows of their own.
             list.ItemsSource = null;
         }
         else if (tab == Native.QUORRA_TAB_PAGES)

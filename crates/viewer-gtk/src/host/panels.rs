@@ -52,6 +52,7 @@ impl Host {
                 _ => 0,
             }),
             Tab::Comments => Panel::Comments,
+            Tab::Finds => Panel::Finds,
             Tab::Files => Panel::Rows(self.file_rows()),
             // The one moment this window reads Table 349, so the tab's name is taken from the same
             // answer rather than from a second decode of §14.3.2's stream (ADR 1275).
@@ -124,6 +125,7 @@ impl Host {
     /// (`WindowState::take_the_panels_owed`).
     pub(super) fn build_the_panels_owed(&mut self) {
         self.look_at_the_comments_soon();
+        self.look_at_the_finds_soon();
         if self.state.follow_the_title() {
             self.show_the_tab_s_name();
         }
@@ -243,7 +245,7 @@ impl Host {
                 Panel::Rows(rows) => panel::why_empty(tab, rows),
                 Panel::Pages(0) => tab.nothing(),
                 // Not known before it is seen, since it is read then.
-                Panel::Pages(_) | Panel::Comments => None,
+                Panel::Pages(_) | Panel::Comments | Panel::Finds => None,
             },
         );
         let leave = self.leave_sink();
@@ -283,6 +285,7 @@ impl Host {
                 }
             }
             Panel::Comments => self.put_up_the_comments(),
+            Panel::Finds => self.put_up_the_finds(),
             Panel::Pages(count) => {
                 self.state.trace.say(
                     Topic::Panel,
@@ -547,10 +550,11 @@ pub(crate) const fn notebook_page(tab: Tab) -> u32 {
         Tab::Contents => 0,
         Tab::Pages => 1,
         Tab::Comments => 2,
-        Tab::Layers => 3,
-        Tab::Files => 4,
-        Tab::Articles => 5,
-        Tab::Document => 6,
+        Tab::Finds => 3,
+        Tab::Layers => 4,
+        Tab::Files => 5,
+        Tab::Articles => 6,
+        Tab::Document => 7,
     }
 }
 

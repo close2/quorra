@@ -134,11 +134,14 @@ pub enum OwedKind {
     /// The strip beside the page that says who signed, or what is drawn over the page for it, is another:
     /// `quorra_window_signature_strip_read` (ADR 11471).
     Signatures = 31,
+    /// The finds have something else to say, the number beside the words among them:
+    /// `quorra_window_find_standing` and `quorra_window_finds_read` (ADR 11513).
+    Finds = 32,
 }
 
 impl OwedKind {
     /// How many kinds this build defines: `QUORRA_OWED_KIND_COUNT`.
-    pub const COUNT: u32 = 32;
+    pub const COUNT: u32 = 33;
 
     /// The number the header declares, as C sees it.
     #[must_use]
@@ -182,6 +185,7 @@ impl OwedKind {
             29 => Self::FileOpened,
             30 => Self::FileForgotten,
             31 => Self::Signatures,
+            32 => Self::Finds,
             _ => return None,
         })
     }
@@ -220,6 +224,7 @@ impl OwedKind {
             Self::Signatures => "signatures\0",
             Self::MarkedBar => "marked bar\0",
             Self::Comments => "comments\0",
+            Self::Finds => "finds\0",
             Self::FileOpened => "file opened\0",
             Self::FileForgotten => "file forgotten\0",
         }
@@ -248,6 +253,8 @@ pub(crate) enum Owed {
         number: u64,
         /// What the dialogue is called (ADR 9793).
         title: &'static str,
+        /// What its two buttons say.
+        answers: viewer_host::restriction::Answers,
         /// What it says.
         text: String,
     },
@@ -331,6 +338,8 @@ pub(crate) enum Owed {
     MarkedBar(super::noting::BarKind),
     /// The list of comments read again.
     Comments,
+    /// The finds read again.
+    Finds,
     /// A file for the list the caller's system keeps.
     FileOpened(String),
     /// A file to be gone from it.
@@ -372,6 +381,7 @@ impl Owed {
             Self::Signatures => OwedKind::Signatures,
             Self::MarkedBar(_) => OwedKind::MarkedBar,
             Self::Comments => OwedKind::Comments,
+            Self::Finds => OwedKind::Finds,
             Self::FileOpened(_) => OwedKind::FileOpened,
             Self::FileForgotten(_) => OwedKind::FileForgotten,
         }
@@ -412,7 +422,8 @@ impl Owed {
             | Self::NoteBox
             | Self::Signatures
             | Self::MarkedBar(_)
-            | Self::Comments => None,
+            | Self::Comments
+            | Self::Finds => None,
         }
     }
 }
@@ -479,6 +490,7 @@ impl Owing {
             | Owed::NoteBox
             | Owed::Signatures
             | Owed::Comments
+            | Owed::Finds
                 if self.records.contains(&owed) => {}
             Owed::Title(title) => {
                 match self
@@ -620,8 +632,8 @@ impl Owing {
     }
 
     /// One of the labels of the question at `index`: its title, and the two buttons' words, which
-    /// are every window's (`viewer_host::restriction::GO_AHEAD`, `DO_NOT`), because the question's
-    /// own text explains the buttons by them (ADR 9793).
+    /// are every window's ([`viewer_host::Subject::answers`]), because the question's own text goes with
+    /// them (ADR 9793).
     ///
     /// # Errors
     ///
@@ -634,10 +646,10 @@ impl Owing {
         use crate::kinds::QuestionLabelKind;
         match self.records.get(index) {
             None => Err(crate::Status::OutOfRange),
-            Some(Owed::Question { title, .. }) => Ok(match part {
+            Some(Owed::Question { title, answers, .. }) => Ok(match part {
                 QuestionLabelKind::Title => title,
-                QuestionLabelKind::GoAhead => viewer_host::restriction::GO_AHEAD,
-                QuestionLabelKind::DoNot => viewer_host::restriction::DO_NOT,
+                QuestionLabelKind::GoAhead => answers.yes,
+                QuestionLabelKind::DoNot => answers.no,
             }),
             Some(_) => Err(crate::Status::WrongKind),
         }
@@ -786,6 +798,7 @@ mod tests {
             OwedKind::Question => Owed::Question {
                 number: 1,
                 title: "title",
+                answers: viewer_host::restriction::Answers::GO_AHEAD_OR_NOT,
                 text: words(),
             },
             OwedKind::Clipboard => Owed::Clipboard(words()),
@@ -831,6 +844,7 @@ mod tests {
             OwedKind::Signatures => Owed::Signatures,
             OwedKind::MarkedBar => Owed::MarkedBar(super::super::noting::BarKind::Comes),
             OwedKind::Comments => Owed::Comments,
+            OwedKind::Finds => Owed::Finds,
             OwedKind::FileOpened => Owed::FileOpened(words()),
             OwedKind::FileForgotten => Owed::FileForgotten(words()),
         }

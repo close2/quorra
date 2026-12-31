@@ -8,7 +8,7 @@
 use std::collections::VecDeque;
 use std::path::Path;
 
-use viewer_core::{Answer, Command, Event, Purpose, Query};
+use viewer_core::{Answer, Command, Event, Printing, Purpose, Query};
 use viewer_host::in_order::Behind;
 use viewer_host::message_line::room;
 
@@ -21,7 +21,12 @@ impl App {
     /// A queue rather than recursion, because reacting to an event may produce a command — a
     /// password supplied, a file read — and a chain of those is a loop rather than a stack.
     pub(crate) fn dispatch(&mut self, command: Command) {
-        if matches!(command, Command::Save) && (self.asks_about_the_marks() || self.asks_where()) {
+        let waits = match command {
+            Command::Save => self.asks_about_the_marks() || self.asks_where(),
+            Command::Print(Printing::Start(sheet)) => self.is_not_what_was_signed(sheet),
+            _ => false,
+        };
+        if waits {
             return;
         }
         self.pump(VecDeque::from([command]));
@@ -846,6 +851,10 @@ impl App {
             viewer_host::tell!("note: {left_out}");
         }
         let locations = locations.urls;
+        if matches!(sending, viewer_host::Sending::Refuse(_)) {
+            let nowhere = locations.is_empty();
+            self.raise(viewer_host::message_line::about::issuers_not_asked(nowhere));
+        }
         match sending {
             viewer_host::Sending::Send => self.start_revocation_fetch(document, locations, None),
             viewer_host::Sending::Warn(note) => {
@@ -881,6 +890,7 @@ impl App {
             locations.len(),
             locations.join(", ")
         );
+        let mut started = 0_usize;
         for (index, url) in locations.into_iter().enumerate() {
             let wake = self.waker.clone().map(|waker| -> Box<dyn Fn() + Send> {
                 Box::new(move || {
@@ -889,9 +899,15 @@ impl App {
                 })
             });
             let warned = if index == 0 { warned.cloned() } else { None };
-            if let Err(sentence) = self.submitter.fetch_revocation(document, url, warned, wake) {
-                viewer_host::tell!("note: {sentence}");
+            match self.submitter.fetch_revocation(document, url, warned, wake) {
+                Ok(()) => started = started.saturating_add(1),
+                Err(sentence) => viewer_host::tell!("note: {sentence}"),
             }
+        }
+        if started > 0 {
+            self.issuers.begun(document, started);
+            let asking = viewer_host::message_line::about::issuers_asked();
+            self.raise_about(document, asking);
         }
     }
 
@@ -1045,6 +1061,7 @@ impl App {
             // saying what was fetched (ADR 2624), and a submission that brought no form data ends
             // with the `postSubmit` events after the sentence saying how (ADR 2764).
             let follow_up = returned.follow_up();
+            let reached = self.issuers.heard(&returned);
             match returned.reply() {
                 viewer_host::submit::Reply::Import {
                     answers,
@@ -1073,6 +1090,18 @@ impl App {
             }
             if let Some(command) = follow_up {
                 self.dispatch(command);
+            }
+            if let Some(reached) = reached {
+                let name = self.documents.label_of(document);
+                viewer_host::issuers::say(
+                    &mut self.messages,
+                    &self.signatures.changes,
+                    &self.viewer,
+                    document,
+                    &name,
+                    reached,
+                );
+                self.redraw();
             }
         }
         // The trusted lists' refresh: what became of them said, then the policy read again handed
@@ -1900,7 +1929,7 @@ impl App {
                 } else {
                     viewer_host::tell!(
                         "note: revocation: not fetched — you answered \"{}\"",
-                        viewer_host::restriction::DO_NOT
+                        viewer_host::Subject::Revocation.answers().no
                     );
                 }
             }
@@ -1931,7 +1960,9 @@ impl App {
             }
             // The conversion is this window's own act, so the answer decides whether it runs here
             // at all (ADR 4443).
-            crate::app::Pending::Close { closing, document } => {
+            crate::app::Pending::Close {
+                closing, document, ..
+            } => {
                 self.close_answered(closing, document, proceed);
             }
             crate::app::Pending::Unconfined => {
@@ -2634,9 +2665,9 @@ impl App {
         about: crate::app::Pending,
         words: &viewer_host::Question,
     ) {
+        self.question.ask_with(words, about.answers());
         self.asked = Some(about);
         self.cards.put_up();
-        self.question.ask(words);
         self.redraw();
     }
 

@@ -1,14 +1,13 @@
 //! Marking what is to be taken out of a document: ISO 32000-2 §12.5.6.23's first step (ADR 11410).
 //!
 //! A mark is an annotation in the log beside the document, as a highlight is, and takes nothing out of
-//! the page. What is here is what a host says of the places ([`Marking`]), what it is told of the marks
-//! there are ([`Marks`]), and the reader it finds a word on every page with ([`WordsReader`]).
+//! the page. What is here is what a host says of the places ([`Marking`]) and what it is told of the marks
+//! there are ([`Marks`]). [`crate::WordsReader`] finds a word on every page.
 
 mod places;
 
 use std::sync::Arc;
 
-use pdf_model::progress::Speculation;
 use pdf_syntax::ObjectId;
 
 use crate::open::Open;
@@ -75,78 +74,6 @@ pub struct MarkedPage {
     pub mine: usize,
     /// How many the file brought.
     pub in_file: usize,
-}
-
-/// Finds a word on a document's pages, one page at a time, on a thread of the host's
-/// ([`crate::Viewer::words`]). The core spawns nothing.
-#[derive(Debug)]
-pub struct WordsReader {
-    document: Arc<pdf_syntax::Document>,
-    view: pdf_model::view::ViewState,
-    fonts: Arc<pdf_model::FontCache>,
-    count: usize,
-    tagged: bool,
-    stop: Speculation,
-}
-
-impl WordsReader {
-    pub(crate) fn of(open: &Open) -> Self {
-        Self {
-            document: Arc::clone(&open.document),
-            view: open.view.clone(),
-            fonts: Arc::clone(&open.fonts),
-            count: open.page_count,
-            tagged: pdf_model::structure::MarkInfo::read(&open.document).marked,
-            stop: Speculation::new(),
-        }
-    }
-
-    /// How many pages there are to read.
-    #[must_use]
-    pub const fn page_count(&self) -> usize {
-        self.count
-    }
-
-    /// What stops a reading that nobody waits for any more.
-    #[must_use]
-    pub fn stop(&self) -> Speculation {
-        self.stop.clone()
-    }
-
-    /// Where `needle` stands on page `page`, found as [`crate::Query::Find`] finds it, or nothing where
-    /// there is no such page or the reading was stopped.
-    ///
-    /// A page without an object of its own has no places: no save could write a mark on it.
-    #[must_use]
-    pub fn read(&self, page: usize, needle: &str) -> Option<Vec<Place>> {
-        if self.stop.is_cancelled() {
-            return None;
-        }
-        let object = self.view.pages_of(&self.document).get(page)?;
-        if object.id.is_none() {
-            return Some(Vec::new());
-        }
-        let content = self.stop.during(|| {
-            pdf_model::content::interpret_with_fonts(
-                &self.document,
-                &object,
-                &self.view,
-                &self.fonts,
-            )
-        });
-        if self.stop.is_cancelled() {
-            return None;
-        }
-        let order = crate::select::Order::of(&content.text, &content.text_layer, self.tagged);
-        Some(
-            crate::select::find(&content.text, needle, &order)
-                .into_iter()
-                .filter_map(|range| over_the_words(&object, &content.text_layer, range))
-                .filter(|quads| !quads.is_empty())
-                .map(|quads| Place { page, quads })
-                .collect(),
-        )
-    }
 }
 
 /// Shapes of the display list's space in the default user space of `page`, which is where a mark's

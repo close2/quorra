@@ -282,6 +282,8 @@ pub(crate) fn arguments(began: std::time::Instant) -> Arguments {
                 eprintln!("--page wants a page number, counting from 1");
                 std::process::exit(2);
             }
+        } else if argument == viewer_host::start::CHOSEN {
+            // What follows was chosen in the window without a document (ADR 11488).
         } else if argument.to_string_lossy().starts_with("--") {
             viewer_host::say!(
                 "{} is not an option this program has",

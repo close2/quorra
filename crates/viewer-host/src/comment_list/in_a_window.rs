@@ -1,6 +1,6 @@
 //! The list in a window that holds its viewer: once for the GTK and the Qt window.
 
-use super::Act;
+use super::{Act, Stepped};
 use crate::native_window::{NativeWindow, WindowState};
 use crate::noting;
 
@@ -14,7 +14,12 @@ pub fn attend<W: NativeWindow + ?Sized>(window: &mut W) -> bool {
     let document = state.documents.focused();
     let changed = state.showing.comments.attend(&state.viewer, document);
     pale(window);
-    changed
+    match window.state_mut().showing.comments.take_step() {
+        None => return changed,
+        Some(Stepped::To(command)) => window.dispatch_to_the_shown(command),
+        Some(Stepped::Nowhere(said)) => window.say(said),
+    }
+    true
 }
 
 /// What the page draws pale, brought up to the search.

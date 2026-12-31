@@ -32,7 +32,7 @@
 //! children, each named by what it is (ADR 1906). The launch is `opening`, the loop `react`, the
 //! drawing thread's side `drawing`, and the pictures a frame puts up `stand_in`; §12.4.4's clock
 //! is `presentation`; the window's widgets, title and chrome are `window`, and what a person does
-//! to it is `input`. The strip of documents is `tabs`, the seven panels `panels`, the find bar
+//! to it is `input`. The strip of documents is `tabs`, the eight panels `panels`, the find bar
 //! `find`; the controls over the page are `forms`, the popups `notes`, and a note's rich text
 //! `rich_text`. What the window asks a person is `questions`, the dialogue of settings `settings`, the
 //! timer a document's request is looked for on `requests`, and what is printed `printing`.
@@ -95,6 +95,7 @@ mod undo_words_tests;
 use crate::worker_programs;
 pub use drawing::device_lane;
 mod find;
+mod finds;
 mod forms;
 mod fresh_copy;
 pub(crate) use fresh_copy::fresh_copy_chooser;
@@ -161,7 +162,7 @@ pub(crate) fn require_the_view_worker() {
 }
 /// The scale a page is drawn at and the extent it is shown at, which the confined window reads as
 /// this one does (ADR 2250).
-pub(crate) use find::find_bar;
+pub(crate) use find::find_bar_without_a_list;
 pub(crate) use questions::{
     beep, closes_on_escape, password_window, question_window, script_window,
 };
@@ -400,6 +401,8 @@ enum Panel {
     Pages(usize),
     /// Every comment, which fills itself while it is seen ([`comments`]).
     Comments,
+    /// Every find of the words in the bar ([`finds`]).
+    Finds,
 }
 
 /// The widgets, held so that the loop can put things in them.
@@ -487,6 +490,8 @@ struct Ui {
     find: gtk4::SearchBar,
     /// The string in it.
     find_entry: gtk4::SearchEntry,
+    /// What stands beside the string.
+    find_beside: find::Beside,
     /// The dialogues of settings that are up.
     settings: Vec<crate::settings::Dialogue>,
 }
@@ -592,6 +597,10 @@ pub struct Host {
     comments: Option<comments::CommentsPanel>,
     /// A look at it is on its way.
     comments_armed: bool,
+    /// The list of all finds, of the document in front.
+    finds: Option<finds::FindsPanel>,
+    /// A look at them is on its way.
+    finds_armed: bool,
     /// The bar at the marked words (ADR 11355).
     bar: Option<noting::Bar>,
     /// A press on the page marks words, and its release brings the bar.
@@ -752,6 +761,8 @@ impl Host {
                 note_box: None,
                 comments: None,
                 comments_armed: false,
+                finds: None,
+                finds_armed: false,
                 bar: None,
                 marks_words: false,
                 text_box_editor: None,

@@ -7,11 +7,15 @@
 //! does, by the one launch path there is and at its cost, and nothing of this stands on that path. Only
 //! behind the C interface a caller opens [`Start::chosen`] in the window it already has (ADR 11443).
 //!
+//! **It comes back when the last document chosen from it is closed** ([`CHOSEN`], [`goes_back`], ADR
+//! 11488): whoever began here had no document to begin with, and is there again without one.
+//!
 //! What is here is what every toolkit's window of the kind shares: what it shows, and what each press
 //! means. How it looks is the toolkit's.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::kept_settings::{Keeper, Name, Value};
 use crate::remembered::{self, Files, Listed, Place, Remember};
@@ -38,14 +42,81 @@ pub const FORGET_ONE: &str = "Forget This File";
 /// What takes the list away.
 pub const FORGET_ALL: &str = "Forget All Files";
 
+/// What ends the remembering, beneath the list (ADR 10760).
+pub const DO_NOT_REMEMBER: &str = "Do Not Remember Files";
+
+/// What finds a document that is not where it was.
+pub const LOOK_FOR_IT: &str = "Look for It…";
+
+/// What stands in the line that searches the list.
+pub const SEARCH: &str = "Search by name or folder";
+
+/// What stands where the list was while no document in it is what is searched.
+pub const NONE_FOUND: &str = "None of the files you opened is called that.";
+
+/// How many documents a list has before a line to search in stands over it: with fewer, all of it is seen
+/// at a glance.
+const LONG: usize = 8;
+
+/// The word between those this program was started with and the documents that were chosen in this window.
+/// It is written here and read here, and by a window's own reading of its words only to pass over it.
+pub const CHOSEN: &str = "--chosen";
+
+/// Whether a window of this process ended because its last document was closed.
+static LAST_ONE_CLOSED: AtomicBool = AtomicBool::new(false);
+
+/// The last document of the window was closed, and the window ends with it.
+pub fn the_last_one_closed() {
+    LAST_ONE_CLOSED.store(true, Ordering::Relaxed);
+}
+
+/// Shows this window again, in this process's place, where the document's window has ended because its
+/// last document was closed and that was chosen here. Comes back where it was not, and with a sentence
+/// where this program could not be started again.
+///
+/// Nothing of the document's window may be left when it is called.
+#[must_use]
+pub fn goes_back() -> Option<String> {
+    if !LAST_ONE_CLOSED.load(Ordering::Relaxed) {
+        return None;
+    }
+    let words = before_the_choice(std::env::args_os().skip(1))?;
+    let again = std::env::current_exe().and_then(|program| started_again(&program, &words));
+    again
+        .err()
+        .map(|error| format!("this program did not start again: {error}"))
+}
+
+/// The words of `all` before [`CHOSEN`]; `None` where it is not among them.
+fn before_the_choice(all: impl Iterator<Item = OsString>) -> Option<Vec<OsString>> {
+    let all: Vec<OsString> = all.collect();
+    let end = all.iter().position(|word| word == CHOSEN)?;
+    all.get(..end).map(<[OsString]>::to_vec)
+}
+
+/// Where a document that is gone is looked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sought {
+    /// What the dialogue that looks for it is called.
+    pub title: String,
+    /// The folder it lay in, or the nearest above that is still there.
+    pub folder: PathBuf,
+}
+
 /// What stands beneath the button in a private window.
 const PRIVATE: &str = "This is a private window: it remembers none of the files you open in it.";
 
 /// The window's own state.
 #[derive(Debug)]
 pub struct Start {
+    keeper: Keeper,
     files: Files,
     remember: Remember,
+    /// The whole list.
+    all: Vec<Listed>,
+    /// What is searched in it, in small letters.
+    search: String,
+    /// The part of it that is shown.
     listed: Vec<Listed>,
     last_time: Vec<Place>,
     /// What was chosen, once something was.
@@ -67,15 +138,23 @@ impl Start {
             Value::RememberFiles(remember) => remember,
             _ => Remember::Ask, // not a repair: a name's value is always one of its own kind.
         };
-        Self::of(keeper.files(), remember)
+        let files = keeper.files();
+        Self::with(keeper, files, remember)
     }
 
     /// [`Self::new`] of a list that is already found, for a caller with a place of its own for it.
     #[must_use]
     pub fn of(files: Files, remember: Remember) -> Self {
+        Self::with(Keeper::default(), files, remember)
+    }
+
+    fn with(keeper: Keeper, files: Files, remember: Remember) -> Self {
         let mut start = Self {
+            keeper,
             files,
             remember,
+            all: Vec::new(),
+            search: String::new(),
             listed: Vec::new(),
             last_time: Vec::new(),
             chosen: Vec::new(),
@@ -85,11 +164,92 @@ impl Start {
     }
 
     fn read(&mut self) {
-        self.listed = self.files.listed(self.remember);
+        self.all = self.files.listed(self.remember);
+        self.found();
         self.last_time = self.files.last_time(self.remember);
         if let Some(wrong) = self.files.trouble() {
             crate::say!("note: {wrong}");
         }
+    }
+
+    fn found(&mut self) {
+        let is_one = |row: &&Listed| {
+            let place = row.path.to_string_lossy().to_lowercase();
+            self.search
+                .split_whitespace()
+                .all(|word| place.contains(word))
+        };
+        self.listed = self.all.iter().filter(is_one).cloned().collect();
+    }
+
+    /// Whether a line to search in stands over the list.
+    #[must_use]
+    pub fn is_long(&self) -> bool {
+        self.all.len() > LONG || !self.search.is_empty()
+    }
+
+    /// Only the documents are listed whose name and folder have every word of `typed` in them; all of them
+    /// where that is empty.
+    pub fn search(&mut self, typed: &str) {
+        self.search = typed.to_lowercase();
+        self.found();
+    }
+
+    /// What is searched, as it is compared: empty where nothing is.
+    #[must_use]
+    pub fn searched(&self) -> &str {
+        &self.search
+    }
+
+    /// Whether the list has anything in it that may be shown, found by a search or not.
+    #[must_use]
+    pub fn shows_a_list(&self) -> bool {
+        !self.all.is_empty()
+    }
+
+    /// Whether there is a list, shown or not: [`FORGET_ALL`] stands where there is.
+    pub fn has_a_list(&mut self) -> bool {
+        !self.all.is_empty() || !self.files.every_place().is_empty()
+    }
+
+    /// Whether [`DO_NOT_REMEMBER`] is there to be pressed: files are remembered, and nobody but the person
+    /// has settled that.
+    #[must_use]
+    pub fn may_stop_remembering(&self) -> bool {
+        self.remember == Remember::On
+            && !self.files.is_private()
+            && self.keeper.fixed(Name::RememberFiles).is_none()
+    }
+
+    /// *Do Not Remember Files*: the sentence that says what became of it.
+    pub fn do_not_remember(&mut self) -> String {
+        self.remember = Remember::Off;
+        self.search.clear();
+        self.files.ends();
+        let trouble = self.keeper.keep_or_say(Value::RememberFiles(Remember::Off));
+        self.read();
+        if let Some(trouble) = trouble {
+            return trouble;
+        }
+        if self.has_a_list() {
+            format!(
+                "No more files are remembered. Those of before are kept until you press {FORGET_ALL}."
+            )
+        } else {
+            "No more files are remembered.".to_owned()
+        }
+    }
+
+    /// *Look for It…*, for the document in `row`; `None` where that is not gone.
+    #[must_use]
+    pub fn sought(&self, row: usize) -> Option<Sought> {
+        let row = self.listed.get(row).filter(|row| row.gone)?;
+        let [name, _] = lines(row);
+        let folder = row.path.ancestors().skip(1).find(|above| above.is_dir());
+        Some(Sought {
+            title: format!("Where is {name} now?"),
+            folder: folder.map_or_default(Path::to_owned),
+        })
     }
 
     /// The sentence beneath *Open…*, where there is something to say; empty otherwise.
@@ -202,7 +362,7 @@ impl Start {
         if self.chosen.is_empty() {
             return None;
         }
-        let words = typed.iter().cloned();
+        let words = typed.iter().cloned().chain([OsString::from(CHOSEN)]);
         Some(words.chain(self.chosen.iter().map(word)).collect())
     }
 
@@ -254,13 +414,9 @@ mod tests {
     use super::*;
 
     fn start(chosen: Vec<Place>) -> Start {
-        Start {
-            files: Files::default(),
-            remember: Remember::Ask,
-            listed: Vec::new(),
-            last_time: Vec::new(),
-            chosen,
-        }
+        let mut start = Start::of(Files::default(), Remember::Ask);
+        start.chosen = chosen;
+        start
     }
 
     /// What was typed at the start stands before the file, and a page goes with the file except where
@@ -281,7 +437,7 @@ mod tests {
         assert_eq!(
             start(chosen).words(&typed),
             Some(
-                ["--private", "/a b.pdf", "/c.pdf#page=5", "/d#e.pdf"]
+                ["--private", CHOSEN, "/a b.pdf", "/c.pdf#page=5", "/d#e.pdf"]
                     .map(OsString::from)
                     .to_vec()
             )
@@ -297,6 +453,89 @@ mod tests {
         assert_eq!(dropped.words(&[]), None);
         let here = std::env::temp_dir().join("a.pdf").display().to_string();
         assert_eq!(dropped.dropped(&[address, here.clone()]), Ok(()));
-        assert_eq!(dropped.words(&[]), Some(vec![OsString::from(here)]));
+        assert_eq!(
+            dropped.words(&[]),
+            Some([OsString::from(CHOSEN), OsString::from(here)].into())
+        );
+    }
+
+    /// Closing what was chosen here leads back here with the words of the beginning, and closing a
+    /// document that was named on a command line leads nowhere.
+    #[test]
+    fn it_goes_back_only_to_where_it_came_from() {
+        let mut typed = start(vec![Place {
+            path: PathBuf::from("/a.pdf"),
+            page: 0,
+        }]);
+        typed.chosen.push(Place {
+            path: PathBuf::from("/b.pdf"),
+            page: 0,
+        });
+        let private = [OsString::from("--private")];
+        let again = typed.words(&private).expect("two were chosen");
+        assert_eq!(before_the_choice(again.into_iter()), Some(private.to_vec()));
+        let named = ["--private", "/a.pdf"].map(OsString::from);
+        assert_eq!(before_the_choice(named.into_iter()), None);
+    }
+
+    /// A window without a document whose list, in a folder of this test's own, names `names`; none of
+    /// them is there.
+    fn listing(folder: &Path, names: &[String]) -> Start {
+        let _ = std::fs::remove_dir_all(folder);
+        std::fs::create_dir_all(folder).expect("a folder");
+        let mut files = Files::kept_at(Some(folder.join("files.txt")), false);
+        for (document, name) in (1..).zip(names) {
+            let path = folder.join("moved away").join(name);
+            files.arrived(viewer_core::DocumentId(document), &path, Remember::On, None);
+        }
+        files.window_closed();
+        Start::of(files, Remember::On)
+    }
+
+    /// A list that is long is searched by every word of a name or a folder, in any letters.
+    #[test]
+    fn a_long_list_is_searched() {
+        let folder = std::env::temp_dir().join(format!("quorra-search-{}", std::process::id()));
+        let mut names: Vec<String> = (0..8).map(|at| format!("letter {at}.pdf")).collect();
+        assert!(!listing(&folder, &names).is_long());
+        names.push("Rent of May.pdf".to_owned());
+        let mut start = listing(&folder, &names);
+        assert!(start.is_long());
+        start.search("may RENT");
+        assert_eq!(start.listed().len(), 1);
+        assert!(
+            start.is_long(),
+            "the line stays while something is searched"
+        );
+        start.search("moved letter");
+        assert_eq!(start.listed().len(), 8);
+        start.search("nothing of it");
+        assert_eq!(start.listed().len(), 0);
+        start.search("");
+        assert_eq!(start.listed().len(), 9);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// A document that is gone is looked for from the nearest folder that is still there, and no more are
+    /// remembered once the person said so, while the list of before waits to be forgotten.
+    #[test]
+    fn what_is_gone_is_looked_for_and_remembering_ends() {
+        let folder = std::env::temp_dir().join(format!("quorra-sought-{}", std::process::id()));
+        let mut start = listing(&folder, &["letter.pdf".to_owned()]);
+        assert_eq!(
+            start.sought(0),
+            Some(Sought {
+                title: "Where is letter.pdf now?".to_owned(),
+                folder: folder.clone(),
+            })
+        );
+        assert_eq!(start.sought(1), None);
+        assert!(start.may_stop_remembering());
+        let said = start.do_not_remember();
+        assert!(!start.may_stop_remembering() && start.listed().is_empty());
+        assert!(start.has_a_list(), "{said}");
+        start.forget_all();
+        assert!(!start.has_a_list());
+        let _ = std::fs::remove_dir_all(&folder);
     }
 }

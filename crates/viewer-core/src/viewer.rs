@@ -30,6 +30,7 @@ use crate::command::{Command, Selection as CommandSelection};
 use crate::event::{Event, Extraction};
 use crate::interact;
 use crate::open::{Doing, Open};
+use crate::select::Matching;
 
 mod accessibility;
 pub(crate) mod allowance;
@@ -291,6 +292,8 @@ pub struct Viewer {
     reports_beside: bool,
     /// Whether a search waits for a page the host is reading ([`Self::searches_beside_the_read`]).
     searches_beside: bool,
+    /// How strictly a search reads its words ([`Self::match_as`]).
+    matching: Matching,
     /// §7.6.5.1's certificate and key, as [`Command::Recipient`] last supplied them, and none until
     /// a host does (ADR 2822). Read by an open only after the file has said it needs one.
     recipient: Option<crate::RecipientSecret>,
@@ -555,6 +558,7 @@ impl Viewer {
             trust: Arc::default(),
             reports_beside: false,
             searches_beside: false,
+            matching: Matching::default(),
             scripting: crate::Scripting::Off,
             memo_budget: pdf_model::content::MEMO_BUDGET,
             sequence_budget: pdf_model::view::MAX_SEQUENCE_TIME,
@@ -1432,11 +1436,44 @@ impl Viewer {
         self.focused().map(crate::CommentsReader::of)
     }
 
-    /// What finds a word on every page of the document in front, as it stands now, on a thread of the
+    /// What reads the words of every page of the document in front, as it stands now, on a thread of the
     /// host's ([`crate::WordsReader`]). Nothing is read before the first page is asked of it.
     #[must_use]
     pub fn words(&self) -> Option<crate::WordsReader> {
         self.focused().map(crate::WordsReader::of)
+    }
+
+    /// A number that is another one whenever a page of `document` may read otherwise than it did: what a
+    /// window compares before it makes a new [`crate::WordsReader`].
+    #[must_use]
+    pub fn words_count(&self, document: DocumentId) -> u64 {
+        self.documents.get(&document).map_or(0, |open| open.ink)
+    }
+
+    /// Reads the words looked for as `matching` says, from now on and in every document: on the page
+    /// shown ([`crate::Query::Find`]) and through the document ([`crate::Find::Start`]) alike, so that the
+    /// two cannot disagree. A search in progress goes on as it was begun.
+    pub const fn match_as(&mut self, matching: Matching) {
+        self.matching = matching;
+    }
+
+    /// What [`Self::match_as`] was last given.
+    #[must_use]
+    pub const fn matching(&self) -> Matching {
+        self.matching
+    }
+
+    /// The one page and the range of its readback that are selected in `document`, where something is
+    /// and it does not run over a page's end: which of the finds a person is on.
+    #[must_use]
+    pub fn selected_words(&self, document: DocumentId) -> Option<(usize, (usize, usize))> {
+        let (from, to) = self
+            .documents
+            .get(&document)?
+            .selection
+            .filter(|chosen| !chosen.empty())?
+            .ordered();
+        (from.page == to.page).then_some((from.page, (from.offset, to.offset)))
     }
 
     /// The marks for removal in `document` as they stand: what a window's line says while there are any.
@@ -1515,6 +1552,13 @@ impl Viewer {
         self.documents
             .get(&document)
             .is_some_and(crate::facts::foreseen)
+    }
+
+    /// Whether `document` holds a signature, asked before any was checked: the signature fields and
+    /// the catalog's `/Perms` are read and nothing is digested.
+    #[must_use]
+    pub fn holds_a_signature(&self, document: DocumentId) -> bool {
+        self.documents.get(&document).is_some_and(Open::is_signed)
     }
 
     /// Whether the report on `document` was made, its signatures' verdicts among it. One that found

@@ -213,6 +213,21 @@ impl SignedChanges {
     }
 }
 
+/// How the signatures of `document` stand by everything known of it: with what the comparison found, where
+/// there is one, so that whoever says the line again says no less than it said (ADR 11527).
+#[must_use]
+pub fn line(
+    changes: &SignedChanges,
+    viewer: &Viewer,
+    document: DocumentId,
+) -> Option<crate::message_line::Saying> {
+    let facts = viewer.facts(document)?;
+    match changes.report(document) {
+        Some(report) => crate::message_line::about::compared(&facts, report),
+        None => crate::message_line::about::signatures(&facts),
+    }
+}
+
 /// Has the line above the page say what is known of `document`, which is called `name`: in place of what
 /// was said when only its signatures had been checked.
 pub fn say(
@@ -222,13 +237,9 @@ pub fn say(
     document: DocumentId,
     name: &str,
 ) -> bool {
-    let Some(report) = changes.report(document) else {
-        return false;
-    };
-    viewer
-        .facts(document)
-        .and_then(|facts| crate::message_line::about::compared(&facts, report))
-        .is_some_and(|saying| messages.say_better(document, name, saying))
+    changes.report(document).is_some()
+        && line(changes, viewer, document)
+            .is_some_and(|saying| messages.say_better(document, name, saying))
 }
 
 #[cfg(test)]

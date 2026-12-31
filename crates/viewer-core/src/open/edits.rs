@@ -246,7 +246,7 @@ impl Open {
     /// [`crate::Edit::Markup`] resolved against the selection as it is now: one entry per page
     /// the selection crosses, each with its quadrilaterals in default user space.
     fn marked_up(&self, kind: pdf_model::view::Markup, colour: [f32; 3]) -> Option<Done> {
-        let pages = self.selected_places(|page, placed, range| {
+        let pages = self.selected_places(|page, _, placed, range| {
             crate::redaction::in_user_space(page, crate::select::quads_for(placed, range))
         })?;
         (!pages.is_empty()).then_some(Done::Markup {
@@ -264,11 +264,13 @@ impl Open {
     /// a time.
     ///
     /// `shaped` says what stands over a page's part: a markup covers its lines, and a mark for removal
-    /// covers what asks for those letters alone ([`crate::redaction::over_the_words`]).
+    /// covers what asks for those letters alone ([`crate::redaction::over_the_words`]). It is given the
+    /// page, what it reads as, where that stands, and the part.
     fn selected_places(
         &self,
         shaped: impl Fn(
             &pdf_model::Page,
+            &str,
             &[pdf_model::content::Placed],
             (usize, usize),
         ) -> Option<Vec<[f32; 8]>>,
@@ -279,7 +281,7 @@ impl Open {
                 continue;
             };
             let page = self.page(index)?;
-            let quads = shaped(&page, &readback.placed, range)?;
+            let quads = shaped(&page, &readback.text, &readback.placed, range)?;
             if !quads.is_empty() {
                 marked.push((page.id?, quads));
             }

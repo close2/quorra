@@ -39,6 +39,18 @@ pub enum StartTextKind {
     RowPlace = 9,
     /// What was said of the last thing forgotten.
     Said = 10,
+    /// What ends the remembering; empty where that is not the person's to do, or done.
+    DoNotRemember = 11,
+    /// The button for a file that is gone.
+    LookForIt = 12,
+    /// What a chooser that looks for the file of a row is called; empty where that is not gone.
+    LookTitle = 13,
+    /// The folder it begins in, by the same rule.
+    LookFolder = 14,
+    /// What stands in the line that searches the list; empty where the list is short.
+    Search = 15,
+    /// What stands in the list's place while a search finds none.
+    NoneFound = 16,
 }
 
 impl StartTextKind {
@@ -57,6 +69,12 @@ impl StartTextKind {
             8 => Self::RowSentence,
             9 => Self::RowPlace,
             10 => Self::Said,
+            11 => Self::DoNotRemember,
+            12 => Self::LookForIt,
+            13 => Self::LookTitle,
+            14 => Self::LookFolder,
+            15 => Self::Search,
+            16 => Self::NoneFound,
             _ => return None,
         })
     }
@@ -67,12 +85,15 @@ impl StartTextKind {
 pub struct Starting {
     start: Start,
     said: String,
+    /// Whether there is anything to forget, listed or not.
+    kept: bool,
 }
 
 impl Starting {
     /// Of `start`, for [`Stated::starting`].
-    pub(crate) const fn of(start: Start) -> Self {
+    pub(crate) fn of(mut start: Start) -> Self {
         Self {
+            kept: start.has_a_list(),
             start,
             said: String::new(),
         }
@@ -114,22 +135,39 @@ impl Starting {
         Ok(Miniature::of(picture.image()))
     }
 
+    fn sought(&self, row: usize) -> Result<Option<start::Sought>, Status> {
+        self.at(row)?;
+        Ok(self.start.sought(row))
+    }
+
+    /// Only the files are listed that have every word of `typed` in their name or folder.
+    pub fn search(&mut self, typed: &str) {
+        self.start.search(typed);
+    }
+
+    /// *Do Not Remember Files*.
+    pub fn do_not_remember(&mut self) {
+        self.said = self.start.do_not_remember();
+        self.kept = self.start.has_a_list();
+    }
+
     /// The words of `part`; `row` is read for those that are a row's.
     ///
     /// # Errors
     ///
     /// [`Status::OutOfRange`] past the rows.
     pub fn text(&self, part: StartTextKind, row: usize) -> Result<String, Status> {
-        let where_listed = |words: &str| (!self.is_empty()).then(|| words.to_owned());
+        let where_it = |is: bool, words: &str| {
+            if is { words.to_owned() } else { String::new() }
+        };
         Ok(match part {
             StartTextKind::Open => start::OPEN.to_owned(),
             StartTextKind::DropHere => start::DROP_HERE.to_owned(),
             StartTextKind::Says => self.start.says().to_owned(),
-            StartTextKind::LastFiles => where_listed(start::LAST_FILES).unwrap_or_default(),
-            StartTextKind::LastTime if self.start.has_a_last_time() => start::LAST_TIME.to_owned(),
-            StartTextKind::LastTime => String::new(),
+            StartTextKind::LastFiles => where_it(self.start.shows_a_list(), start::LAST_FILES),
+            StartTextKind::LastTime => where_it(self.start.has_a_last_time(), start::LAST_TIME),
             StartTextKind::ForgetOne => start::FORGET_ONE.to_owned(),
-            StartTextKind::ForgetAll => where_listed(start::FORGET_ALL).unwrap_or_default(),
+            StartTextKind::ForgetAll => where_it(self.kept, start::FORGET_ALL),
             StartTextKind::Row => {
                 let [name, _] = start::lines(self.at(row)?);
                 name
@@ -140,6 +178,16 @@ impl Starting {
             }
             StartTextKind::RowPlace => self.at(row)?.path.to_string_lossy().into_owned(),
             StartTextKind::Said => self.said.clone(),
+            StartTextKind::DoNotRemember => {
+                where_it(self.start.may_stop_remembering(), start::DO_NOT_REMEMBER)
+            }
+            StartTextKind::LookForIt => start::LOOK_FOR_IT.to_owned(),
+            StartTextKind::LookTitle => self.sought(row)?.map_or_default(|sought| sought.title),
+            StartTextKind::LookFolder => self
+                .sought(row)?
+                .map_or_default(|sought| sought.folder.to_string_lossy().into_owned()),
+            StartTextKind::Search => where_it(self.start.is_long(), start::SEARCH),
+            StartTextKind::NoneFound => start::NONE_FOUND.to_owned(),
         })
     }
 
@@ -151,12 +199,14 @@ impl Starting {
     pub fn forget(&mut self, row: usize) -> Result<(), Status> {
         self.at(row)?;
         self.said = self.start.forget(row);
+        self.kept = self.start.has_a_list();
         Ok(())
     }
 
     /// *Forget All Files*.
     pub fn forget_all(&mut self) {
         self.said = self.start.forget_all();
+        self.kept = self.start.has_a_list();
     }
 
     /// The file in `row` opened in the caller's window.
@@ -271,6 +321,22 @@ mod tests {
         for (row, answer) in [(1 - row, Status::NoAnswer), (2, Status::OutOfRange)] {
             assert_eq!(start.picture(row).err(), Some(answer), "none was drawn");
         }
+        let look = start.text(StartTextKind::LookTitle, row);
+        assert_eq!(
+            look.as_deref(),
+            Ok("Where is quorra-start-was-here.pdf now?")
+        );
+        assert_eq!(
+            start.text(StartTextKind::LookTitle, 1 - row),
+            Ok(String::new())
+        );
+        assert_eq!(start.text(StartTextKind::Search, 0), Ok(String::new()));
+        start.search("was elsewhere");
+        assert_eq!(start.len(), 0);
+        assert_ne!(start.text(StartTextKind::LastFiles, 0), Ok(String::new()));
+        start.search("was-here");
+        assert_eq!(start.len(), 1);
+        start.search("");
 
         assert_eq!(start.forget(row), Ok(()));
         let said = start.text(StartTextKind::Said, 0).expect("a sentence");
@@ -331,6 +397,27 @@ mod tests {
             assert_eq!(window.document_count(), 2);
             assert_eq!(window.focused_document(), front, "behind: {behind}");
         }
+    }
+
+    /// Remembering ends, nothing is listed any more, and what was kept can still be forgotten.
+    #[test]
+    fn remembering_ends_and_the_list_can_still_be_forgotten() {
+        let at = list("stop", &[(fixture("PDF20_AN001-BPC.pdf"), 0)]);
+        let mut start = starting(&at, false);
+        assert_ne!(
+            start.text(StartTextKind::DoNotRemember, 0),
+            Ok(String::new())
+        );
+        start.do_not_remember();
+        assert!(start.is_empty() && at.exists());
+        assert_eq!(
+            start.text(StartTextKind::DoNotRemember, 0),
+            Ok(String::new())
+        );
+        assert_ne!(start.text(StartTextKind::ForgetAll, 0), Ok(String::new()));
+        start.forget_all();
+        assert_eq!(start.text(StartTextKind::ForgetAll, 0), Ok(String::new()));
+        assert!(!at.exists());
     }
 
     /// A private window lists nothing and says what it is.

@@ -9,7 +9,6 @@
 //! dialogue the window presents, read from its labels and answered by its own buttons.
 
 use std::cell::RefCell;
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -19,13 +18,10 @@ use pdf_model::view::WidgetAppearances;
 use viewer_host::{ReaderWords, Scripts, Settings, trace::Trace};
 
 use super::{Host, Opening};
+use crate::scratch_dir::{ScratchDir, ScratchFile};
 
 #[path = "../../../../tools/conformance/test-support/signed_under_a_policy.rs"]
 mod signed_under_a_policy;
-
-fn temporary(name: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("pdf-viewer-gtk-{name}-{}", std::process::id()))
-}
 
 /// The window's loop, turned until `done` holds or two minutes pass.
 fn turn_until(host: &Rc<RefCell<Host>>, what: &str, done: impl Fn(&Host) -> bool) {
@@ -100,10 +96,7 @@ fn press(dialogue: &gtk4::Window, label: &str) {
 /// agreement.
 #[gtk4::test]
 fn a_bound_policy_s_reference_goes_with_shift_t_to_the_refresh() {
-    let directory = temporary("trusted-lists");
-    // A directory left by an earlier run is the one thing to clear; its absence is the usual case.
-    let _ = std::fs::remove_dir_all(&directory);
-    std::fs::create_dir_all(&directory).expect("a temporary directory");
+    let directory = ScratchDir::new("pdf-viewer-gtk-trusted-lists");
     std::fs::write(directory.join("OJEU-LOTL-Certs-Set.der"), [0x30, 0x00])
         .expect("the certificate file");
     std::fs::write(
@@ -111,8 +104,11 @@ fn a_bound_policy_s_reference_goes_with_shift_t_to_the_refresh() {
         "http://127.0.0.1:9/never-answered.xml",
     )
     .expect("the location file");
-    let document = temporary("signed.pdf");
-    std::fs::write(&document, signed_under_a_policy::document()).expect("write the document");
+    let document = ScratchFile::holding(
+        "pdf-viewer-gtk-signed",
+        "signed.pdf",
+        signed_under_a_policy::document(),
+    );
 
     let opening = Opening::start(
         &document,
@@ -135,7 +131,7 @@ fn a_bound_policy_s_reference_goes_with_shift_t_to_the_refresh() {
             print_losses: viewer_host::printing::PrintLosses::Ask,
         },
         ReaderWords {
-            trusted_lists: Some(directory.clone()),
+            trusted_lists: Some(directory.to_path_buf()),
             ..ReaderWords::default()
         },
     )
@@ -196,6 +192,4 @@ fn a_bound_policy_s_reference_goes_with_shift_t_to_the_refresh() {
         "the yes starts the refresh"
     );
     host.borrow().ui.window.destroy();
-    let _ = std::fs::remove_file(&document);
-    let _ = std::fs::remove_dir_all(&directory);
 }

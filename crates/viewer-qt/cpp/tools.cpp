@@ -928,6 +928,9 @@ void MainWindow::buildFindBar()
     needle_->setAccessibleName(QStringLiteral("Find in the Document"));
     needle_->setMaximumWidth(360);
     find_->addWidget(needle_);
+    foundLabel_ = plainLabel(QString(), find_);
+    foundLabel_->setContentsMargins(6, 0, 6, 0);
+    find_->addWidget(foundLabel_);
 
     auto step = [this](bool backward) {
         if (busy_) {
@@ -943,6 +946,43 @@ void MainWindow::buildFindBar()
     QAction* next = find_->addAction(QStringLiteral("Next"));
     next->setShortcut(QKeySequence::FindNext);
     connect(next, &QAction::triggered, this, [step] { step(false); });
+
+    // The switches change what a find is, for the marks on the page, the next one and the list alike.
+    const rust::Vec<rust::String> words = host_->finds_words();
+    const auto word = [&words](std::size_t at) {
+        return at < words.size() ? text(words[at]) : QString();
+    };
+    QAction* whole = find_->addAction(word(0));
+    whole->setToolTip(plainTip(word(1)));
+    whole->setCheckable(true);
+    QAction* same = find_->addAction(word(2));
+    same->setToolTip(plainTip(word(3)));
+    same->setCheckable(true);
+    for (QAction* one : {whole, same}) {
+        connect(one, &QAction::toggled, this, [this, whole, same] {
+            if (busy_) {
+                return;
+            }
+            Busy guard(busy_);
+            host_->finds_match(whole->isChecked(), same->isChecked());
+            applyUpdates();
+        });
+    }
+    QAction* list = find_->addAction(word(4));
+    list->setToolTip(plainTip(word(5)));
+    connect(list, &QAction::triggered, this, [this] {
+        if (busy_) {
+            return;
+        }
+        Busy guard(busy_);
+        host_->finds_show();
+        applyUpdates();
+    });
+
+    // A tool bar's buttons take no keyboard of themselves, and Tab went past them all.
+    for (QAction* one : {previous, next, whole, same, list}) {
+        find_->widgetForAction(one)->setFocusPolicy(Qt::TabFocus);
+    }
 
     // Typing highlights this page and searches nothing, which is the split `Query::Find` and
     // `Command::Find` make: one is free and one interprets pages.
@@ -1207,20 +1247,28 @@ void MainWindow::listCommands(QListWidget* list, QLabel* none, const QString& ty
 
 void MainWindow::typeAPage()
 {
+    const std::unique_ptr<EarlyKeys> early = std::move(earlyKeys_);
     if (pageEntry_ == nullptr || !pageEntry_->isVisible()) {
         sayWhenFree(text(no_page_field()));
         return;
     }
     pageEntry_->setFocus(Qt::ShortcutFocusReason);
+    if (early != nullptr) {
+        early->giveTo(pageEntry_);
+    }
 }
 
 void MainWindow::findACommand()
 {
+    const std::unique_ptr<EarlyKeys> early = std::move(earlyKeys_);
     if (busy_) {
         return;
     }
     if (ribbon_ != nullptr && ribbon_->search->isVisible()) {
         ribbon_->search->setFocus(Qt::ShortcutFocusReason);
+        if (early != nullptr) {
+            early->giveTo(ribbon_->search);
+        }
         return;
     }
     QDialog dialog(this);
@@ -1253,6 +1301,10 @@ void MainWindow::findACommand()
     connect(list, &QListWidget::itemClicked, &dialog, choose);
     field->installEventFilter(new MovesTheChoice(list, field));
     field->setFocus();
+    if (early != nullptr) {
+        // Once `exec` runs, since an Enter among them closes the dialogue.
+        QTimer::singleShot(0, &dialog, [&early, field] { early->giveTo(field); });
+    }
     if (dialog.exec() != QDialog::Accepted || !chosen.has_value()) {
         return;
     }

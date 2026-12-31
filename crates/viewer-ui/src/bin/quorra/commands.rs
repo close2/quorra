@@ -107,6 +107,17 @@ impl App {
             self.show_what_was_said(None);
             return;
         }
+        if matches!(entry.does, Does::HiddenNotices) {
+            if self.messages.bring_back(self.documents.focused()) {
+                self.redraw();
+            } else {
+                tell!("note: {}", viewer_host::menu::NOTHING_HIDDEN);
+            }
+            return;
+        }
+        if let Does::StepComment { onward } = entry.does {
+            self.comments.step(onward);
+        }
         let mode = Mode::of(&self.presenting);
         self.do_what_was_decided(viewer_host::menu::decided(
             SYSTEM,

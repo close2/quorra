@@ -55,7 +55,7 @@ fn what_is_marked_goes_into_a_new_file_without_it() {
         .viewer
         .words()
         .expect("a document")
-        .read(0, "Miller")
+        .places(0, "Miller", viewer_core::Matching::default())
         .expect("a page");
     app.dispatch(Command::Edit(Edit::Redact {
         at: Marking::Places {

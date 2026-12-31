@@ -21,7 +21,7 @@ mod taking_out;
 mod tests;
 
 use pdf_model::view::MarkFill;
-use viewer_core::{Answer, Command, DocumentId, Edit, Marking, Marks, Query, Viewer};
+use viewer_core::{Answer, Command, DocumentId, Edit, Marking, Marks, Matching, Query, Viewer};
 
 pub use crate::annotating::the_selected;
 use crate::answering::Answering;
@@ -161,18 +161,27 @@ impl BlackOut {
         yes
     }
 
-    /// Looks for every place `word` stands at. The line says what comes of it.
+    /// Looks for every place `word` stands at, read as the find bar's switches have it, which are the
+    /// viewer's (ADR 11511). The line says what comes of it.
     pub fn look_for(&mut self, here: &mut Here<'_>, word: &str) {
+        self.look_as(here, word, here.viewer.matching());
+    }
+
+    fn look_as(&mut self, here: &mut Here<'_>, word: &str, matching: Matching) {
         self.found = None;
         // Dropped before the next one begins, which ends its thread.
         self.search = None;
-        let begun = here
-            .viewer
-            .words()
-            .map(|reader| Search::begin(reader, word, here.viewer.past_count(here.document)));
+        let begun = here.viewer.words().map(|reader| {
+            Search::begin(
+                reader,
+                word,
+                matching,
+                here.viewer.past_count(here.document),
+            )
+        });
         let saying = match begun {
             Some(Ok(search)) => {
-                let saying = about::looking_everywhere(word, search.pages());
+                let saying = about::looking_everywhere(word, matching, search.pages());
                 self.search = Some(search);
                 saying
             }
@@ -219,7 +228,7 @@ impl BlackOut {
         self.search = None;
         let found = self.found.take().filter(|_| yes)?;
         if found.past != here.viewer.past_count(here.document) {
-            self.look_for(here, &found.word);
+            self.look_as(here, &found.word, found.matching);
             return None;
         }
         Some(Command::Edit(Edit::Redact {

@@ -2,6 +2,7 @@
 
 Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3459. Clauses: ISO 32000-2 §7.5.6, §7.5.8, §14.4, Annex F. Touches ADR 10158 and the notices about saving; reopens where a
 save is written.
+Built by ADRs 11172, 11288 to 11290, 11329, 11330, 11332; what each leaves open stands in it.
 
 ## Context
 

@@ -2232,7 +2232,7 @@ pub enum Find {
     /// so a second `Start` with the same string finds the occurrence after the one it is on.
     /// Whatever search was in progress is abandoned.
     Start {
-        /// What to look for. Case is folded and a space matches whatever separated the words on
+        /// What to look for, read as [`crate::Viewer::match_as`] last said. Case is folded and a space matches whatever separated the words on
         /// the page — see [`crate::Query::Find`], which uses the same rule so that the page's
         /// highlights and the document's search cannot disagree.
         needle: String,
@@ -2245,6 +2245,15 @@ pub enum Find {
     /// all when no search is in progress, which is the right answer for a host that pumped once
     /// too often.
     Continue,
+    /// Go to a place that a [`crate::WordsReader`] found, and select it, as a search does with the place
+    /// it finds. What pressing a row of a list of finds sends (ADR 11481). The answer is a
+    /// [`crate::Event::Searched`] with the place and nothing remaining.
+    Show {
+        /// The page, zero-based.
+        page: usize,
+        /// The range of its readback.
+        range: (usize, usize),
+    },
     /// Forget the search in progress.
     ///
     /// What closing a find bar sends. It does not clear the selection: what is selected is a

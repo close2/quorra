@@ -1,6 +1,7 @@
 # 11107 — A frame that only looks like a signature is told, calmly
 
 Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3464. Clauses: ISO 32000-2 §12.7.5.5, §12.8.1.
+Built by ADR 11428; what each leaves open stands in it.
 
 Corrects ADR 10925, point 6, and ADR 10900, point 1.
 

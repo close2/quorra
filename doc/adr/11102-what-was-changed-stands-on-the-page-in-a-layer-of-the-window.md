@@ -1,6 +1,7 @@
 # 11102 — What was changed after signing stands on the page by itself, in a layer of the window
 
 Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3464. Clauses: ISO 32000-2 §12.8.1, §7.5.6.
+Built by ADR 11427; what each leaves open stands in it.
 
 Takes the place of ADR 10904, points 2 and 4. Fills the line of ADR 10900.
 

@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 
 use pdf_model::view::MarkFill;
 use viewer_core::{
-    Answer, Command, Deed, DocumentId, Edit, Event, MOST_PLACES_AT_ONCE, Marking, Marks,
+    Answer, Command, Deed, DocumentId, Edit, Event, MOST_PLACES_AT_ONCE, Marking, Marks, Matching,
     PageTarget, Place, Query, Selection, Viewer,
 };
 
@@ -103,7 +103,11 @@ fn mine(viewer: &mut Viewer) -> usize {
 fn places(viewer: &Viewer, word: &str) -> Vec<Place> {
     let reader = viewer.words().expect("a document");
     (0..reader.page_count())
-        .flat_map(|page| reader.read(page, word).expect("a page"))
+        .flat_map(|page| {
+            reader
+                .places(page, word, Matching::default())
+                .expect("a page")
+        })
         .collect()
 }
 
@@ -190,6 +194,39 @@ fn every_place_of_a_word_is_one_step_and_a_turned_page_s_are_where_they_stand() 
     );
     does(&mut viewer, Command::Undo);
     assert_eq!(mine(&mut viewer), 0);
+}
+
+/// What is listed is what is marked, however the switches stand (ADR 11511).
+#[test]
+fn a_place_to_mark_is_a_find_of_the_list() {
+    let viewer = opened();
+    let reader = viewer.words().expect("a document");
+    for (word, whole_words, same_capitals, expected) in [
+        ("miller", false, false, 6),
+        ("miller", false, true, 0),
+        ("mill", false, false, 6),
+        ("mill", true, false, 0),
+        ("Miller", true, true, 6),
+    ] {
+        let matching = Matching {
+            whole_words,
+            same_capitals,
+        };
+        let count = |of: &dyn Fn(usize) -> usize| (0..reader.page_count()).map(of).sum::<usize>();
+        let listed = count(&|page| {
+            let words = reader.read(page).expect("a page");
+            words.find(word, matching).len()
+        });
+        let marked = count(&|page| {
+            let places = reader.places(page, word, matching);
+            places.expect("a page").len()
+        });
+        assert_eq!(
+            (listed, marked),
+            (expected, expected),
+            "{word} {matching:?}"
+        );
+    }
 }
 
 #[test]

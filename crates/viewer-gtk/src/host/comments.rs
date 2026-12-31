@@ -66,13 +66,13 @@ pub(super) struct CommentsPanel {
 const FRAMES_FOR_A_ROW: u8 = 10;
 
 /// Something done to the list by a person, once GTK is through with the event.
-fn later(me: &Weak<RefCell<Host>>, done: impl FnOnce(&mut Host) + 'static) {
+pub(super) fn later(me: &Weak<RefCell<Host>>, done: impl FnOnce(&mut Host) + 'static) {
     let me = me.clone();
     glib::idle_add_local_once(move || with(&me, done));
 }
 
 /// A label that wraps and begins at the start of its line.
-fn line(class: Option<&str>) -> gtk4::Label {
+pub(super) fn line(class: Option<&str>) -> gtk4::Label {
     let label = gtk4::Label::new(None);
     label.set_wrap(true);
     label.set_wrap_mode(pango::WrapMode::WordChar);
@@ -85,7 +85,7 @@ fn line(class: Option<&str>) -> gtk4::Label {
 }
 
 /// Shows `text` in `label`, which goes where there is none.
-fn say(label: &gtk4::Label, text: &str) {
+pub(super) fn say(label: &gtk4::Label, text: &str) {
     label.set_text(text);
     label.set_visible(!text.is_empty());
 }
@@ -510,27 +510,9 @@ impl CommentsPanel {
 
     /// Row `at` in sight; at the top where `top`, and with the keyboard on it where `keyboard`.
     fn bring(&self, at: usize, top: bool, keyboard: bool) {
-        let Ok(place) = u32::try_from(at) else {
-            return;
-        };
-        if let Err(error) = self
-            .list
-            .activate_action("list.scroll-to-item", Some(&place.to_variant()))
-        {
-            viewer_host::say!("note: the list of comments cannot be scrolled: {error}");
-        }
-        // GTK brings a row into sight at the nearer end, and lays it out only then.
-        let me = self.list.downgrade();
         let shared = Rc::clone(&self.shared);
-        let scroller = self.scroller.clone();
-        // A row just made is on the screen, and can have the keyboard, a frame or two later.
-        let frames = Cell::new(0_u8);
-        self.list.add_tick_callback(move |_, _| {
-            frames.set(frames.get().saturating_add(1));
-            let Some(list) = me.upgrade() else {
-                return glib::ControlFlow::Break;
-            };
-            let row = shared
+        bring(&self.list, at, top, keyboard, move |place| {
+            shared
                 .borrow()
                 .rows
                 .iter()
@@ -539,20 +521,7 @@ impl CommentsPanel {
                         .upgrade()
                         .is_some_and(|item| item.position() == place)
                 })
-                .and_then(|row| row.around.parent());
-            if row.as_ref().is_none_or(|row| !row.is_mapped()) && frames.get() < FRAMES_FOR_A_ROW {
-                return glib::ControlFlow::Continue;
-            }
-            if let Some(row) = row {
-                if top && let Some(bounds) = row.compute_bounds(&list) {
-                    let to = scroller.vadjustment();
-                    to.set_value(to.value() + f64::from(bounds.y()));
-                }
-                if keyboard {
-                    row.grab_focus();
-                }
-            }
-            glib::ControlFlow::Break
+                .and_then(|row| row.around.parent())
         });
     }
 }
@@ -819,22 +788,61 @@ impl Host {
     }
 }
 
+/// Row `at` of `list` in sight; at the top where `top`, and with the keyboard on it where `keyboard`.
+/// `row_of` has the widget of a row, where it has one.
+pub(super) fn bring(
+    list: &gtk4::ListView,
+    at: usize,
+    top: bool,
+    keyboard: bool,
+    row_of: impl Fn(u32) -> Option<gtk4::Widget> + 'static,
+) {
+    let Ok(place) = u32::try_from(at) else {
+        return;
+    };
+    if let Err(error) = list.activate_action("list.scroll-to-item", Some(&place.to_variant())) {
+        viewer_host::say!("note: a list cannot be scrolled: {error}");
+    }
+    // GTK brings a row into sight at the nearer end, and lays it out only then. A row just made is on
+    // the screen, and can have the keyboard, a frame or two later.
+    let frames = Cell::new(0_u8);
+    list.add_tick_callback(move |list, _| {
+        frames.set(frames.get().saturating_add(1));
+        let row = row_of(place);
+        if row.as_ref().is_none_or(|row| !row.is_mapped()) && frames.get() < FRAMES_FOR_A_ROW {
+            return glib::ControlFlow::Continue;
+        }
+        if let Some(row) = row {
+            if top
+                && let Some(bounds) = row.compute_bounds(list)
+                && let Some(to) = list.vadjustment()
+            {
+                to.set_value(to.value() + f64::from(bounds.y()));
+            }
+            if keyboard {
+                row.grab_focus();
+            }
+        }
+        glib::ControlFlow::Break
+    });
+}
+
 /// Whether the keyboard is on a row or on a button of one.
-fn focus_is_in_a_row(list: &gtk4::ListView) -> bool {
+pub(super) fn focus_is_in_a_row(list: &gtk4::ListView) -> bool {
     list.root()
         .and_then(|root| root.focus())
         .is_some_and(|focus| &focus != list.upcast_ref::<gtk4::Widget>() && focus.is_ancestor(list))
 }
 
 /// Whether the keyboard is on `widget` or in it.
-fn holds_the_focus(widget: &gtk4::Widget) -> bool {
+pub(super) fn holds_the_focus(widget: &gtk4::Widget) -> bool {
     widget
         .state_flags()
         .contains(gtk4::StateFlags::FOCUS_WITHIN)
 }
 
 /// Several changes as one: from the first row any of them touches to the last.
-fn merged(changes: &[comment_list::Change]) -> Option<(usize, usize, usize)> {
+pub(super) fn merged(changes: &[comment_list::Change]) -> Option<(usize, usize, usize)> {
     let mut all: Option<(usize, usize, usize)> = None;
     for change in changes {
         all = Some(match all {

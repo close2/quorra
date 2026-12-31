@@ -30,7 +30,7 @@ internal sealed unsafe class Starting : IDisposable
     {
         this.start = start;
         this.settings = settings;
-        Files = Enumerable.Range(0, checked((int)Native.quorra_start_len(start))).Select(Row).ToList();
+        Files = Listed();
     }
 
     /// <summary>The last files as the disk has them now, or null for a window that reads no settings.</summary>
@@ -46,8 +46,22 @@ internal sealed unsafe class Starting : IDisposable
         return new Starting(start, settings);
     }
 
-    /// <summary>The files, the one opened last first, as they were when this was read.</summary>
-    internal IReadOnlyList<LastFile> Files { get; }
+    /// <summary>The files, the one opened last first, as they were when this was read, or last searched.</summary>
+    internal IReadOnlyList<LastFile> Files { get; private set; }
+
+    /// <summary>Only the files with these words in their name or folder.</summary>
+    internal void Search(string typed)
+    {
+        Library.Check("quorra_start_search", Native.quorra_start_search(start, typed));
+        Files = Listed();
+    }
+
+    /// <summary>No more files are remembered: the sentence that says so.</summary>
+    internal string DoNotRemember()
+    {
+        Library.Check("quorra_start_do_not_remember", Native.quorra_start_do_not_remember(start));
+        return Words(Native.QUORRA_START_SAID);
+    }
 
     /// <summary>The small picture of the first page of the file in the row, or null where there is none.</summary>
     internal Thumbnail? Picture(int row)
@@ -113,6 +127,9 @@ internal sealed unsafe class Starting : IDisposable
         return QuorraWindow.Of(window);
     }
 
+    private List<LastFile> Listed() =>
+        Enumerable.Range(0, checked((int)Native.quorra_start_len(start))).Select(Row).ToList();
+
     private LastFile Row(int row)
     {
         byte gone = 0;
@@ -140,8 +157,8 @@ internal sealed class StartPage
     private readonly Action<string> forgotten;
     private Button? large;
     private Starting? starting;
-    // The rooms of the small pictures, by the file's row.
-    private readonly List<Border> rooms = new();
+    // The rooms of the small pictures, by the file's row; others after a search.
+    private List<Border> rooms = new();
 
     /// <param name="openOne">Open…, with the system's dialogue.</param>
     /// <param name="open">Takes the window a press here opened; null where it could not be.</param>
@@ -168,7 +185,7 @@ internal sealed class StartPage
         starting?.Dispose();
         starting = settings() is QuorraSettings read ? Starting.Read(read) : null;
         room.Children.Clear();
-        rooms.Clear();
+        rooms = new();
         large = null;
         if (starting is not Starting shown)
         {
@@ -186,13 +203,26 @@ internal sealed class StartPage
         large.Click += (_, _) => openOne();
         column.Children.Add(large);
         column.Children.Add(Sentence(shown.Words(Native.QUORRA_START_DROP_HERE), HorizontalAlignment.Center));
-        if (shown.Words(Native.QUORRA_START_SAYS) is { Length: > 0 } says)
+        if (shown.Words(Native.QUORRA_START_SAYS) is { Length: > 0 } itself)
         {
-            column.Children.Add(Sentence(says, HorizontalAlignment.Center));
+            column.Children.Add(Sentence(itself, HorizontalAlignment.Center));
         }
         if (shown.Words(Native.QUORRA_START_LAST_FILES) is { Length: > 0 } heading)
         {
             Listed(shown, column, heading);
+        }
+        foreach ((uint words, string what, Func<string> does) in new (uint, string, Func<string>)[]
+        {
+            (Native.QUORRA_START_FORGET_ALL, "every file forgotten", shown.ForgetAll),
+            (Native.QUORRA_START_DO_NOT_REMEMBER, "no more files remembered", shown.DoNotRemember),
+        })
+        {
+            if (shown.Words(words) is { Length: > 0 } says)
+            {
+                var button = new Button { Content = says, Margin = new Thickness(0, 8, 0, 0) };
+                button.Click += (_, _) => Forgets(what, does);
+                column.Children.Add(button);
+            }
         }
         // Over the page's area, which has nothing to show, and is then no stop of the Tab key.
         // The column in a room of its own: as the content itself, one with a widest is not put in the middle.
@@ -205,33 +235,32 @@ internal sealed class StartPage
         });
         room.Visibility = Visibility.Visible;
         area.IsTabStop = false;
-        Pictures(shown, 0);
     }
 
     // The small pictures, each in a turn of the loop that has nothing else to do: the page stands without them.
-    private void Pictures(Starting shown, int row)
+    private void Pictures(Starting shown, List<Border> into, int row)
     {
-        if (row >= rooms.Count)
+        if (row >= into.Count)
         {
             return;
         }
         room.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => guard("the picture of a file", () =>
         {
-            if (!ReferenceEquals(shown, starting))
+            if (!ReferenceEquals(shown, starting) || !ReferenceEquals(into, rooms))
             {
                 return;
             }
             if (shown.Picture(row) is Thumbnail picture)
             {
-                rooms[row].Child = new Image
+                into[row].Child = new Image
                 {
                     Source = WindowPanels.Bitmap(picture),
                     MaxWidth = PictureWide,
                     MaxHeight = PictureHigh,
                 };
-                AutomationProperties.SetAccessibilityView(rooms[row].Child, AccessibilityView.Raw);
+                AutomationProperties.SetAccessibilityView(into[row].Child, AccessibilityView.Raw);
             }
-            Pictures(shown, row + 1);
+            Pictures(shown, into, row + 1);
         }));
     }
 
@@ -274,14 +303,36 @@ internal sealed class StartPage
             again.Click += (_, _) => open(shown.OpenLastTime);
             column.Children.Add(again);
         }
+        var rows = new StackPanel { Spacing = 8 };
+        if (shown.Words(Native.QUORRA_START_SEARCH) is { Length: > 0 } search)
+        {
+            var typed = new TextBox { PlaceholderText = search };
+            AutomationProperties.SetName(typed, search);
+            typed.TextChanged += (_, _) => guard("a search of the last files", () =>
+            {
+                shown.Search(typed.Text);
+                Fill(shown, rows);
+            });
+            column.Children.Add(typed);
+        }
+        Fill(shown, rows);
+        column.Children.Add(rows);
+    }
+
+    private void Fill(Starting shown, StackPanel rows)
+    {
+        rows.Children.Clear();
+        rooms = new();
         string forget = shown.Words(Native.QUORRA_START_FORGET_ONE);
         for (int at = 0; at < shown.Files.Count; at++)
         {
-            column.Children.Add(Row(shown, at, forget));
+            rows.Children.Add(Row(shown, at, forget));
         }
-        var all = new Button { Content = shown.Words(Native.QUORRA_START_FORGET_ALL), Margin = new Thickness(0, 8, 0, 0) };
-        all.Click += (_, _) => Forgets("every file forgotten", shown.ForgetAll);
-        column.Children.Add(all);
+        if (shown.Files.Count == 0)
+        {
+            rows.Children.Add(Sentence(shown.Words(Native.QUORRA_START_NONE_FOUND), HorizontalAlignment.Left));
+        }
+        Pictures(shown, rooms, 0);
     }
 
     private Grid Row(Starting shown, int at, string forget)
@@ -300,16 +351,16 @@ internal sealed class StartPage
         AutomationProperties.SetAccessibilityView(page, AccessibilityView.Raw);
         var picture = new Border { Width = PictureWide, Height = PictureHigh, Child = page };
         rooms.Add(picture);
-        var both = new Grid { ColumnSpacing = 12 };
-        both.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        both.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        both.Children.Add(picture);
+        var across = new Grid { ColumnSpacing = 12 };
+        across.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        across.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        across.Children.Add(picture);
         Grid.SetColumn(words, 1);
-        both.Children.Add(words);
+        across.Children.Add(words);
         // One that is gone opens nothing, and its sentence says why.
         var name = new Button
         {
-            Content = both,
+            Content = across,
             Style = look("StartFile"),
             IsEnabled = !file.Gone,
         };
@@ -323,7 +374,22 @@ internal sealed class StartPage
         var row = new Grid { ColumnSpacing = 8 };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.Children.Add(name);
+        if (file.Gone)
+        {
+            // The system's chooser takes neither a title nor a folder, so the row says what is looked for.
+            string look = shown.Words(Native.QUORRA_START_LOOK_FOR_IT);
+            var find = new Button { Content = look, Margin = new Thickness(12, 0, 0, 0) };
+            AutomationProperties.SetName(find, $"{look} {file.Name}");
+            find.Click += (_, _) => openOne();
+            var both = new StackPanel { Spacing = 4 };
+            both.Children.Add(name);
+            both.Children.Add(find);
+            row.Children.Add(both);
+        }
+        else
+        {
+            row.Children.Add(name);
+        }
         Grid.SetColumn(away, 1);
         row.Children.Add(away);
         return row;

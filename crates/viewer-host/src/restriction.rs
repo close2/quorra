@@ -107,6 +107,8 @@ pub enum Subject {
     Unconfined,
     /// A close over work that is in no file (ADR 10054).
     Close,
+    /// A close over places marked to be blacked out in a file that is saved (ADR 11411).
+    CloseWithMarks,
 }
 
 impl Subject {
@@ -121,7 +123,7 @@ impl Subject {
             Self::Fetch => "Fetch this form data?",
             Self::Policy => "Fetch this signature policy?",
             Self::TrustedLists => "Update the trusted lists?",
-            Self::Revocation => "Fetch the revocation status?",
+            Self::Revocation => "Ask the issuer?",
             Self::Embedded => "Open this embedded document?",
             Self::Scripts => "Run this document's scripts?",
             Self::Media => "Play this media clip?",
@@ -129,6 +131,28 @@ impl Subject {
             Self::FullScreen => "Open this document full screen?",
             Self::Unconfined => "Convert in this process, unconfined?",
             Self::Close => "Close without saving?",
+            Self::CloseWithMarks => "Close with nothing removed yet?",
+        }
+    }
+
+    /// What the two buttons say, or the two keys of a card: what they do, where the question is about
+    /// more than letting something go ahead (ADR 11126, sentence 4).
+    #[must_use]
+    pub const fn answers(self) -> Answers {
+        match self {
+            Self::Close => Answers {
+                yes: "Close Without Saving",
+                no: "Keep Open",
+            },
+            Self::CloseWithMarks => Answers {
+                yes: "Close Anyway",
+                no: "Keep Open",
+            },
+            Self::Revocation => Answers {
+                yes: "Ask the Issuer",
+                no: "Do Not Ask",
+            },
+            _ => Answers::GO_AHEAD_OR_NOT,
         }
     }
 }

@@ -8,7 +8,7 @@
 
 use std::path::Path;
 
-use viewer_core::Purpose;
+use viewer_core::{Command, Printing, Purpose};
 use viewer_host::message_line::{Reply, Subject, about};
 
 use crate::app::App;
@@ -253,6 +253,20 @@ impl App {
         true
     }
 
+    /// Whether a print on `sheet` has to wait, because the document is not what was signed any more: then
+    /// the line says so, and an answer prints it or shows what was signed (ADR 11491).
+    pub(crate) fn is_not_what_was_signed(&mut self, sheet: viewer_core::Sheet) -> bool {
+        if self.presenting.full_screen() {
+            return false;
+        }
+        let front = self.documents.focused();
+        let Some(question) = self.on_paper.asks(&self.viewer, front, sheet) else {
+            return false;
+        };
+        self.raise(question);
+        true
+    }
+
     /// The person answered a line that asks something.
     pub(crate) fn replied(&mut self, reply: Reply) {
         let front = self.documents.focused();
@@ -260,7 +274,7 @@ impl App {
             Reply::SaveTo(to) => {
                 self.save_goes(to);
                 if self.save_held_for.take() == Some(front) {
-                    self.dispatch(viewer_core::Command::Save);
+                    self.dispatch(Command::Save);
                 }
             }
             Reply::EarlierTextKnown => {
@@ -269,6 +283,12 @@ impl App {
                 self.keep_setting(viewer_host::kept_settings::Value::EarlierText(false));
             }
             Reply::ShowSigned(place) => self.show_as_signed(place),
+            Reply::PrintAsItIs => {
+                self.messages.withdraw(Some(front), Subject::OnPaper);
+                if let Some(sheet) = self.on_paper.goes_as_it_is(front) {
+                    self.dispatch(Command::Print(Printing::Start(sheet)));
+                }
+            }
             Reply::StopCleanCopy => {
                 self.cleaner.stop();
             }

@@ -2,6 +2,7 @@
 
 Status: accepted. Session 3468. The owner's word in `doc/questions/A2948`: "Acrobat similarity is not the goal (i consider Acrobat very unintuitive)." Governs ADRs 10750 to
 10761, 11127 and every window of the [plan](../products/plan.md).
+Built by ADRs 11296, 11298, 11313; what each leaves open stands in it.
 
 ## Context
 

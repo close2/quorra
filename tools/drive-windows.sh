@@ -98,7 +98,7 @@
 # Coordinates are ASKED of the window where it can answer: the drive runs on a private session bus
 # with AT-SPI on it, and the outline rows, the pages tab and row, the check box and the choice are
 # found by role and name and clicked at the centre of `Component.GetExtents` — so a change of layout
-# moves the click with the widget; the popup's icon and the link are found in the two toolkits on the
+# moves the click with the widget; the popup's icon and the link are found on the
 # photograph, by the colour each is drawn in. `quorra-gtk` and `quorra-qt` answer for all of them; `quorra`
 # draws its own panels and publishes bounds (accesskit) only for the document's nodes, so its form
 # controls are asked and its panel rows are not. What is not answered falls back to the coordinates
@@ -181,6 +181,8 @@ WINDOW_STEPS+=(presentation_asked)
 WINDOW_STEPS+=(errands)
 # The list of the last files stays shut until page one is up, and is no file before a yes (ADR 11402).
 WINDOW_STEPS+=(files_after_page_one)
+# The find bar's number and *Whole words*, and the list of every find beside the page (ADRs 11479, 11481).
+WINDOW_STEPS+=(finds_counted)
 in_list() { # name item…
     local name=$1 item
     shift
@@ -1628,10 +1630,12 @@ low_on_the_page() {
     xdotool getwindowgeometry --shell "$(main_window)" 2>/dev/null \
         | awk -F= '/^WIDTH=/{w=$2} /^HEIGHT=/{h=$2} END {printf "%d %d", w * 3 / 4, h * 17 / 20}'
 }
-# yellow PNG: how many pixels are the drive popup's /C colour, [1 0.9 0.2] — its title bar and icon.
-yellow() {
-    magick "$1" -fuzz 6% -fill "#ff0000" -opaque "#ffe633" -fuzz 0 -fill black +opaque "#ff0000" \
-        -fill white -opaque "#ff0000" -colorspace gray -format "%[fx:round(mean*w*h)]" info: 2>/dev/null
+# differ ONE OTHER: how many pixels differ between two of this window's pictures, and the area of the smallest
+# rectangle round them, since what covers white paper may be nearly white itself.
+differ() {
+    magick "$OUT/shots/$WINDOW/$1.png" "$OUT/shots/$WINDOW/$2.png" -alpha off -compose difference -composite \
+        -colorspace gray -threshold 6% -format "%[fx:round(mean*w*h)] " -write info: \
+        -trim -format "%[fx:maxima>0?w*h:0]" info: 2>/dev/null
 }
 # reopened PID WINDOW: the form's fields as AT-SPI reads them — each text field's text through
 # `Text`, the check box's `checked` state and the combo box's choice — on one line, A C B D E. The
@@ -1858,6 +1862,32 @@ controls_show() {
 }
 # bus_reads SEEN: whether reopened.py reads SEEN off the bus.
 bus_reads() { [ "$(timeout 30 python3 "$OUT/reopened.py" "$APP" "$WINDOW" 2>/dev/null)" = "$1" ]; }
+# named.py PID START: fails unless something showing has a name or a text that begins so: GTK's status
+# has its words as its text alone.
+cat > "$OUT/named.py" <<'PY'
+import sys
+import gi
+gi.require_version("Atspi", "2.0")
+from gi.repository import Atspi
+pid, start = int(sys.argv[1]), sys.argv[2]
+def named(node, depth):
+    if node is None or depth > 40:
+        return False
+    try:
+        words = [node.get_name() or ""]
+        if node.get_text_iface() is not None:
+            words.append(Atspi.Text.get_text(node.get_text_iface(), 0, -1) or "")
+        if any(said.startswith(start) for said in words) and node.get_state_set().contains(Atspi.StateType.SHOWING):
+            return True
+        return any(named(node.get_child_at_index(at), depth + 1) for at in range(node.get_child_count()))
+    except gi.repository.GLib.Error:
+        return False
+desktop = Atspi.get_desktop(0)
+applications = [desktop.get_child_at_index(at) for at in range(desktop.get_child_count())]
+sys.exit(not any(named(one, 0) for one in applications if one is not None and one.get_process_id() == pid))
+PY
+# named START: whether named.py finds it.
+named() { timeout 20 python3 "$OUT/named.py" "$APP" "$1" 2>/dev/null; }
 # extents_answer: whether extents.py answers anything at all for the field N.
 extents_answer() { [ -n "$(timeout 30 python3 "$OUT/extents.py" "$APP" "$WINDOW" 2>/dev/null)" ]; }
 # activity_is STATE: whether active.py says STATE of the window.
@@ -1932,13 +1962,11 @@ drive() {
 
     # §12.3.3: an outline item is activated by a click; a Chinese and an Arabic title.
     asked ROW2 '*' "第二章 页面"; asked ROW3 '*' "الفصل 3: السلام"
-    if [ "$WINDOW" != quorra ]; then
-        # The icon's /C and the link's border, which is the one blue mark on page one, once the
-        # outline is up beside the page and the page has its place.
-        shot 01-placed
-        seen_at ICON "#ffe633" 01-placed; seen_at LINK "#0000ff" 01-placed
-        PAGE=$(low_on_the_page)
-    fi
+    # The icon's /C and the link's border, which is the one blue mark on page one, once the outline is up
+    # beside the page and the page has its place.
+    shot 01-placed
+    seen_at ICON "#ffe633" 01-placed; seen_at LINK "#0000ff" 01-placed
+    [ "$WINDOW" != quorra ] && PAGE=$(low_on_the_page)
     click $ROW2; shot 02-outline-chinese; expect_title 02-outline-chinese "page 2 of 3 — 第二章 页面"
     click $ROW3; shot 03-outline-arabic; expect_title 03-outline-arabic "page 3 of 3"
 
@@ -1989,16 +2017,19 @@ drive() {
     key Escape; click $PAGE; key Home; key 0
 
     # §12.5.6.14: the popup opens and closes on its annotation; §12.5.6.5's link.
-    # The popup's title bar is drawn in the annotation's /C colour in all three windows (ADR 1466),
-    # so the open picture has thousands of pixels of it and the closed one only the icon's.
+    # A click opens the program's own box over the page (ADR 11354), which has none of the file's colours,
+    # so the picture with it differs from the one before by the whole of a box, and the one after the
+    # second click by next to nothing.
+    shot 09-no-popup
     click $ICON; shot 10-popup-open
     click $ICON; shot 11-popup-closed
     local open closed
-    open=$(yellow "$OUT/shots/$WINDOW/10-popup-open.png"); closed=$(yellow "$OUT/shots/$WINDOW/11-popup-closed.png")
-    if [ "${open:-0}" -ge $((${closed:-0} + 1000)) ] && [ "${closed:-0}" -lt 1000 ]; then
-        verdict 10-popup works "opened ($open pixels of /C) and closed ($closed, the icon's)"
+    open=$(differ 09-no-popup 10-popup-open); open=${open#* }
+    closed=$(differ 09-no-popup 11-popup-closed); closed=${closed% *}
+    if [ "${open:-0}" -ge 10000 ] && [ "${closed:-10000}" -lt 1000 ]; then
+        verdict 10-popup works "the box covers $open pixels, and $closed are another colour once it is closed"
     else
-        verdict 10-popup wrong "pixels of /C: open ${open:-?}, closed ${closed:-?}"
+        verdict 10-popup wrong "pixels that differ: open ${open:-?}, closed ${closed:-?}"
     fi
     click $LINK; shot 12-link; expect_title 12-link "page 3 of 3"
 
@@ -6125,7 +6156,7 @@ errands() {
                     undo="551 18"; mark="629 18"; box="663 18"; line=138
                     bar_note=145; above=37; ada="800 230"; reply="860 300"
                     signed="1200 58"; state="490 441"; opens="454 535"
-                    panel="18 18"; listed="139 50"
+                    panel="18 18"; listed="112 50"
                     rows=("180 216" "75 252" "180 336" "75 346" "180 430" "75 440")
                     mark_them="1056 88"; to_the_line="F6 F6"
                     take_out="1148 88"; where="487 540"
@@ -6390,12 +6421,15 @@ errands() {
     {
     LAUNCHED=a_window launch -; sleep 1.5
     shot errand-yesterday-before
-    begin; by_click $again; [ "$WINDOW" = quorra ] && by_click 125 396
+    begin; by_click $again; [ "$WINDOW" = quorra ] && by_click 125 418
     done_in yesterday-mouse 2 "$opened"
     }
     LAUNCHED=a_window launch -; sleep 1.5
     begin; [ "$WINDOW" = quorra ] || by_chord Tab
     by_chord Return; done_in yesterday-key 2 "$opened"
+    # Closing it leads back to the window without a document (ADR 11488), which says the usage again.
+    begin; by_chord ctrl+w; done_in back-to-the-files 1 '^usage: '
+    sleep 1.5; shot errand-back-to-the-files
     export XDG_CONFIG_HOME="$OUT/errands-config"
 
     launch "$FIXTURES/drive-signed.pdf"
@@ -6487,6 +6521,35 @@ files_after_page_one() {
         fi
     done
     verdict "$step" works "nothing before a yes; with one, first named $((list - first)) calls after page one"
+}
+
+# finds_counted: part of a word that stands once on each of three pages is counted, is no whole word,
+# and is listed by page; a row of the list is then gone to, which the title says.
+finds_counted() {
+    local step=finds-counted tabs=(Tab)
+    if [ -z "$BUS" ]; then verdict "$step" manual "no accessibility bus"; return; fi
+    # Qt's bar has *Previous* and *Next* between the words and the switches.
+    [ "$WINDOW" = quorra-qt ] && tabs=(Tab Tab Tab)
+    launch "$FIXTURES/drive.pdf"
+    key Home; key f; type_in driv; key Return
+    if ! wait_for 20 named "1 of 3"; then
+        shot "$step"; verdict "$step" wrong "no \"1 of 3\" beside the words"; return
+    fi
+    key "${tabs[@]}"; key space
+    if ! wait_for 20 named "Not in this document"; then
+        shot "$step"; verdict "$step" wrong "*Whole words* still finds a part of one"; return
+    fi
+    key space; wait_for 20 named "1 of 3"
+    key Tab Tab; key space
+    if ! wait_for 20 named "Page 3: "; then
+        shot "$step"; verdict "$step" wrong "the list has no row of page 3"; return
+    fi
+    key End; key Return; shot "$step"
+    if wait_for 10 title_has "page 3 of 3"; then
+        verdict "$step" works "counted, held to whole words, listed, and gone to from the list"
+    else
+        verdict "$step" wrong "the last row does not go to page 3: $(title)"
+    fi
 }
 
 # A list can name a function that is not there; the drive stops before its first window rather

@@ -53,11 +53,8 @@ fn a_stamp_with_no_appearance() -> Vec<u8> {
 
 /// The GTK window over `bytes` at `level`, taken in, with a print operation granted.
 fn printing(label: &str, bytes: &[u8], level: PrintLosses) -> Rc<RefCell<Host>> {
-    let directory = std::env::temp_dir().join(format!(
-        "quorra-gtk-print-losses-{label}-{}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&directory).expect("a temporary directory");
+    let directory =
+        crate::scratch_dir::ScratchDir::new(&format!("quorra-gtk-print-losses-{label}"));
     let document = directory.join("printed.pdf");
     std::fs::write(&document, bytes).expect("the document is written");
     let opening = Opening::start(
@@ -88,7 +85,6 @@ fn printing(label: &str, bytes: &[u8], level: PrintLosses) -> Rc<RefCell<Host>> 
             std::thread::sleep(Duration::from_millis(2));
         }
     }
-    std::fs::remove_dir_all(&directory).expect("the temporary directory is removed");
     let granted: Vec<_> = host
         .borrow_mut()
         .state

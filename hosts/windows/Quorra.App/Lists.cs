@@ -206,16 +206,17 @@ internal static class ListDialogue
         var seen = new ScrollViewer
         {
             Content = column,
-            // The scroll bar's room, so that it stands over no line.
-            Padding = new Thickness(0, 0, 16, 0),
+            // The room of the scroll bar and of the frame the keyboard has here, so that neither stands over
+            // a letter; the words themselves stay in line with the title.
+            Margin = new Thickness(-8, -4, 0, -4),
+            Padding = new Thickness(8, 4, 16, 4),
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
         };
         if (form.First is null)
         {
-            // There is only something to read: the keyboard begins there, so that a screen reader reads it
-            // before the button and the arrows scroll it. Enter is the button's all the same.
-            seen.IsTabStop = true;
-            seen.UseSystemFocusVisuals = true;
+            // There is only something to read, which a screen reader says with the dialogue's name. The
+            // keyboard is on the button that goes on.
+            AutomationProperties.SetHelpText(card, asked.About);
             AutomationProperties.SetAutomationId(seen, "ListWords");
             AutomationProperties.SetName(seen, asked.About);
         }
@@ -225,7 +226,21 @@ internal static class ListDialogue
         card.Content = body;
         form.Judged += good => card.IsPrimaryButtonEnabled = good;
         form.Judge();
-        card.Opened += (_, _) => (form.First ?? seen).Focus(FocusState.Programmatic);
+        if (form.First is { } first)
+        {
+            card.Opened += (_, _) => first.Focus(FocusState.Programmatic);
+        }
+        else
+        {
+            // Tab comes to the words, so that the arrows scroll them where they are longer than the window.
+            // From the first key on only: a dialogue gives the keyboard to the first thing in it that takes it,
+            // and to its button where nothing does, at a moment that WinUI does not name. A key comes after it.
+            card.PreviewKeyDown += (_, _) =>
+            {
+                seen.IsTabStop = true;
+                seen.UseSystemFocusVisuals = true;
+            };
+        }
         try
         {
             ContentDialogResult result = await card.ShowAsync();

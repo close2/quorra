@@ -168,8 +168,8 @@ impl Host {
                 self.refresh_chrome();
             }
             CarriedOut::Find(words) => {
-                self.ui.find.set_search_mode(true);
                 self.ui.find_entry.set_text(&words);
+                self.show_the_find_bar();
                 self.retype(words);
             }
             CarriedOut::InTheBoxOf(comment, act) => {

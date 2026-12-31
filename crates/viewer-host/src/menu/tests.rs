@@ -24,6 +24,7 @@ fn offered(system: System, entry: &Entry) -> Option<String> {
         Does::Layout(layout) => Meaning::Window(WindowAct::Layout(layout)),
         Does::RotateView(asked) => Meaning::Send(viewer_core::Command::RotateView(asked)),
         Does::Panel(tab) => Meaning::Window(WindowAct::ShowPanel(tab)),
+        Does::StepComment { onward } => return Some(format!("a step, onward: {onward}")),
         Does::WhatIChanged => Meaning::Window(WindowAct::ShowChanges),
         Does::CleanCopy => Meaning::Window(WindowAct::CleanCopy),
         Does::LockedCopy => Meaning::Window(WindowAct::LockedCopy),
@@ -38,6 +39,7 @@ fn offered(system: System, entry: &Entry) -> Option<String> {
         Does::BlackOut(act) => Meaning::Window(WindowAct::BlackOut(act)),
         Does::FollowLink
         | Does::Notices
+        | Does::HiddenNotices
         | Does::ToolBar
         | Does::Tools(_)
         | Does::SavesTo(_)
@@ -116,6 +118,7 @@ fn every_entry_is_one_meaning_of_its_own() {
             entry.does,
             Does::FollowLink
                 | Does::Notices
+                | Does::HiddenNotices
                 | Does::ToolBar
                 | Does::Tools(_)
                 | Does::SavesTo(_)
@@ -261,6 +264,7 @@ const EXPECTED: &[(&str, &str)] = &[
     ("Contents", "Window(ShowPanel(Contents))"),
     ("Pages", "Window(ShowPanel(Pages))"),
     ("Comments", "Window(ShowPanel(Comments))"),
+    ("Finds", "Window(ShowPanel(Finds))"),
     ("Layers", "Window(ShowPanel(Layers))"),
     ("Files", "Window(ShowPanel(Files))"),
     ("Read", "Window(ShowPanel(Articles))"),
@@ -289,6 +293,8 @@ const EXPECTED: &[(&str, &str)] = &[
     ("Measure", "Window(Measure)"),
     ("Reply", "Window(InTheBox(Reply))"),
     ("Done", "Window(InTheBox(Done))"),
+    ("Next Comment", "a step, onward: true"),
+    ("Previous Comment", "a step, onward: false"),
     ("Accepted", "Window(Decide(Accepted))"),
     ("Rejected", "Window(Decide(Rejected))"),
     ("Cancelled", "Window(Decide(Cancelled))"),

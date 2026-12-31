@@ -19,7 +19,7 @@ use crate::unsaved::{self, Closing};
 /// [`NativeWindow::may_close`].
 pub(super) fn may_close<W: NativeWindow + ?Sized>(window: &mut W, closing: Closing) -> bool {
     let document = window.state().documents.focused();
-    let Some(words) = unsaved::question(
+    let Some((subject, words)) = unsaved::question(
         closing,
         &unsaved_in(window, closing),
         &marked_in(window, closing),
@@ -37,7 +37,14 @@ pub(super) fn may_close<W: NativeWindow + ?Sized>(window: &mut W, closing: Closi
         window.stop_presenting();
     }
     window.state_mut().close_asked = true;
-    window.ask(Asked::Close { closing, document }, &words);
+    window.ask(
+        Asked::Close {
+            closing,
+            document,
+            subject,
+        },
+        &words,
+    );
     false
 }
 

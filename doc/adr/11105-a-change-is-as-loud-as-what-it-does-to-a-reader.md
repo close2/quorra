@@ -1,6 +1,7 @@
 # 11105 — A change is as loud as what it does to a reader, and some words are never said
 
 Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3464. Clauses: ISO 32000-2 §12.8.1, §12.8.2.2, Table 257.
+Built by ADRs 11437, 11440; what each leaves open stands in it.
 
 Takes the place of the table in ADR 10905, point 2.
 

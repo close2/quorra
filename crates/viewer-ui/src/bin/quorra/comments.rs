@@ -6,7 +6,7 @@
 use std::time::{Duration, Instant};
 
 use viewer_core::Command;
-use viewer_host::comment_list::{Act, LOOK};
+use viewer_host::comment_list::{Act, LOOK, Stepped};
 use viewer_host::panel::Tab;
 use viewer_host::tell;
 use viewer_ui::chrome::{On, Seen};
@@ -42,6 +42,14 @@ impl App {
         }
         if let Some(command) = self.comments.paling() {
             self.dispatch(command);
+        }
+        match self.comments.take_step() {
+            None => {}
+            Some(Stepped::To(command)) => {
+                self.comments_moved = true;
+                self.dispatch(command);
+            }
+            Some(Stepped::Nowhere(said)) => tell!("{said}"),
         }
     }
 

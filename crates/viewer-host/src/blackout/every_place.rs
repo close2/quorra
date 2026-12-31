@@ -7,7 +7,7 @@ use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
 use std::time::Duration;
 
 use pdf_model::progress::Speculation;
-use viewer_core::{MOST_PLACES_AT_ONCE, Place, WordsReader};
+use viewer_core::{MOST_PLACES_AT_ONCE, Matching, Place, WordsReader};
 
 /// How long a window waits before it looks at the search again.
 pub const LOOK: Duration = Duration::from_millis(100);
@@ -20,6 +20,8 @@ const WAITING: usize = 64;
 pub struct Found {
     /// The word.
     pub word: String,
+    /// How strictly it was read, as the switches of the find bar stood when the search began.
+    pub matching: Matching,
     /// Where it stands, in the pages' order.
     pub places: Vec<Place>,
     /// On how many pages.
@@ -53,21 +55,27 @@ pub(super) struct Search {
 }
 
 impl Search {
-    /// Looks for `word` with `reader`, in the document as [`Found::past`] has it.
+    /// Looks for `word` as `matching` reads it, with `reader`, in the document as [`Found::past`] has it.
     ///
     /// # Errors
     ///
     /// Where the operating system refuses a thread.
-    pub(super) fn begin(reader: WordsReader, word: &str, past: u64) -> std::io::Result<Self> {
+    pub(super) fn begin(
+        reader: WordsReader,
+        word: &str,
+        matching: Matching,
+        past: u64,
+    ) -> std::io::Result<Self> {
         let (pages, stop) = (reader.page_count(), reader.stop());
         let (sends, arrivals) = sync_channel(WAITING);
         let needle = word.to_owned();
         std::thread::Builder::new()
             .name("every place".to_owned())
-            .spawn(move || read(&reader, &needle, &sends))?;
+            .spawn(move || read(&reader, &needle, matching, &sends))?;
         Ok(Self {
             found: Found {
                 word: word.to_owned(),
+                matching,
                 places: Vec::new(),
                 pages: 0,
                 too_many: false,
@@ -121,9 +129,9 @@ impl Drop for Search {
 
 /// Reads every page, until the reader is stopped or nobody listens any more. A page the document counts
 /// and does not have has no places.
-fn read(reader: &WordsReader, needle: &str, sends: &SyncSender<Vec<Place>>) {
+fn read(reader: &WordsReader, needle: &str, matching: Matching, sends: &SyncSender<Vec<Place>>) {
     for page in 0..reader.page_count() {
-        let places = reader.read(page, needle);
+        let places = reader.places(page, needle, matching);
         if reader.stop().is_cancelled() || sends.send(places.unwrap_or_default()).is_err() {
             return;
         }

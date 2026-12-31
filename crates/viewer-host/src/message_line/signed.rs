@@ -41,7 +41,7 @@ pub(super) fn worst(signed: &[SignedBy]) -> Option<&SignedBy> {
 }
 
 /// Whose signature it is, as a sentence names them.
-fn who(by: &SignedBy) -> String {
+pub(super) fn who(by: &SignedBy) -> String {
     by.name
         .as_ref()
         .map_or_else(|| "the signer".to_owned(), named)
@@ -483,7 +483,7 @@ pub(crate) fn places(count: usize) -> Option<String> {
 
 /// What opens the document as `by` signed it, under a button that says `label`; nothing where the
 /// signature does not fit, since nobody can say then what was signed.
-fn show(label: &'static str, by: &SignedBy) -> Option<Act> {
+pub(super) fn show(label: &'static str, by: &SignedBy) -> Option<Act> {
     by.fits()
         .then(|| Act::reply(label, Reply::ShowSigned(by.place)))
 }
@@ -549,10 +549,13 @@ pub(crate) fn line(facts: &Facts) -> Option<Saying> {
     } else {
         "Details"
     }));
-    let acts = if baseline.is_some() {
-        [baseline, details]
-    } else {
-        [details, None]
+    let ask = worst
+        .gravest()
+        .filter(|finding| super::issuers::settles(*finding))
+        .and_then(|_| super::issuers::ask_now());
+    let acts = match baseline.or(ask) {
+        Some(first) => [Some(first), details],
+        None => [details, None],
     };
     let kind = if outcome == Outcome::Confirmed {
         Kind::CanBeDone
@@ -756,17 +759,19 @@ fn as_signed(shown: &ShownAsSigned) -> Saying {
     if shown.holds {
         let on = shown.at.and_then(on_the_day);
         let on = on.map_or_else(String::new, |on| format!(", dated {on}"));
-        return saying(
+        let mut shown = saying(
             Subject::Signatures,
             Kind::CanBeDone,
             format!("This is what {who} signed{on}. It can be read and not changed."),
             "What was added to the file later is not shown here. The document as it is now stands in the \
              tab it was opened in. The name and the date are what the signature says.",
             [
+                Act::command("Print…", "Print…"),
                 Act::command("Save This Version…", "Save a Copy…"),
-                Some(Act::notices("Details")),
             ],
         );
+        shown.acts[2] = Some(Act::notices("Details"));
+        return shown;
     }
     saying(
         Subject::Signatures,

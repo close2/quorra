@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use pdf_syntax::ObjectId;
 use viewer_core::{Command, DocumentId, Edit, PageTarget, Viewer};
 
-use super::{Act, Change, CommentList, FLASH, Row, RowId, State, walk};
+use super::{Act, Change, CommentList, FLASH, Row, RowId, State, Stepped, walk};
 
 const DOCUMENT: DocumentId = DocumentId(1);
 
@@ -453,6 +453,54 @@ fn a_step_goes_from_comment_to_comment_over_the_headings() {
     assert_eq!(window.list.stepped(-9), Some(1));
 }
 
+/// *Next Comment* goes from the page in view to the next comment and on from there, over pages without one,
+/// waits for what is not read, and says where there is none (ADR 11489).
+#[test]
+fn the_next_comment_is_gone_to_from_where_the_person_is() {
+    let page = |notes: &[String]| notes.to_vec();
+    let mut window = Window::on(&[
+        page(&[note(0, "/Contents (one)")]),
+        page(&[]),
+        page(&[note(0, "/Contents (two)")]),
+    ]);
+    window.list.step(true);
+    assert!(
+        window.list.take_step().is_none(),
+        "nothing is read, so it waits"
+    );
+    let went = |window: &mut Window, onward: bool| {
+        window.list.step(onward);
+        window.read();
+        match window.list.take_step() {
+            Some(Stepped::To(command)) => {
+                let Command::ShowComment { page, .. } = command else {
+                    panic!("{command:?}");
+                };
+                let row = window.list.current();
+                assert!(row.is_some() && window.list.take_top() == row);
+                window.does(command);
+                window.look();
+                Ok(page)
+            }
+            Some(Stepped::Nowhere(said)) => Err(said),
+            None => panic!("everything is read"),
+        }
+    };
+    assert_eq!(went(&mut window, true), Ok(0));
+    assert_eq!(went(&mut window, true), Ok(2));
+    assert_eq!(
+        went(&mut window, true),
+        Err("There is no comment after this one.")
+    );
+    assert_eq!(went(&mut window, false), Ok(0));
+    window.does(Command::GoTo(PageTarget::Index(1)));
+    window.look();
+    assert_eq!(went(&mut window, true), Ok(2), "from the page in view");
+
+    let mut none = Window::on(&[page(&[])]);
+    assert_eq!(went(&mut none, true), Err(crate::panel::NO_COMMENTS));
+}
+
 /// ISO 32000-2 §12.5.6.23's annotation marks content "intended to be removed", which is nothing anybody
 /// answers (ADR 11413).
 #[test]
@@ -487,6 +535,23 @@ fn a_place_to_be_blacked_out_is_named_as_one_and_is_no_comment() {
         "{heads:?}"
     );
     assert!(marks.iter().all(|(_, entry)| entry.colour.is_none()));
+
+    // Nor does *Next Comment* stop at one.
+    window.list.step(true);
+    window.read();
+    let Some(Stepped::To(command)) = window.list.take_step() else {
+        panic!("the note is gone to");
+    };
+    let gone_to = window.list.current().and_then(|at| window.list.entry(at));
+    assert!(gone_to.is_some_and(|entry| !entry.to_black_out));
+    window.does(command);
+    window.look();
+    window.list.step(true);
+    window.read();
+    assert!(matches!(
+        window.list.take_step(),
+        Some(Stepped::Nowhere("There is no comment after this one."))
+    ));
 
     let found = |window: &Window| {
         (0..window.list.rows().len())

@@ -3,7 +3,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.Collections.ObjectModel;
 using System.Linq;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -21,20 +20,12 @@ using DispatcherQueueTimer = Microsoft.UI.Dispatching.DispatcherQueueTimer;
 
 namespace Quorra.App;
 
-/// <summary>A place in the list and nothing else: what stands there is read as it is drawn.</summary>
-internal sealed class CommentRow
-{
-}
-
 /// <summary>The panel of the comments: a search, two switches, what is done to the chosen rows, and the rows.</summary>
 internal sealed class CommentsPanel
 {
     // How far a page of the list is, in comments, and how many of the ways to go on are seen at once.
     private const int Leap = 8;
     private const double OffersTall = 160;
-
-    // How many rows may come and go one by one; more are given to the list together.
-    private const int OneByOne = 400;
 
     // How strongly the marked words, the states and the answers are drawn, and how wide the strip in the
     // comment's colour and the side of a colour that is offered are.
@@ -68,7 +59,7 @@ internal sealed class CommentsPanel
     private readonly ListView list = new() { SelectionMode = ListViewSelectionMode.Extended };
     private readonly DispatcherQueueTimer rests;
 
-    private ObservableCollection<CommentRow> rows = new();
+    private readonly MovingRows rows;
     private IReadOnlyList<RowsRun> chosen = Array.Empty<RowsRun>();
     private IReadOnlyList<CommentAct> actsShown = Array.Empty<CommentAct>();
     private IReadOnlyList<CommentOffer> offersShown = Array.Empty<CommentOffer>();
@@ -91,6 +82,7 @@ internal sealed class CommentsPanel
         this.say = say;
         this.toThePage = toThePage;
         status = new TextBlock { Style = look("SettingSentence") };
+        rows = new MovingRows(list, "the list of comments");
         rests = room.DispatcherQueue.CreateTimer();
         rests.IsRepeating = false;
         rests.Interval = Rested;
@@ -148,7 +140,7 @@ internal sealed class CommentsPanel
             sought = now.Sought;
             search.Text = now.Sought;
         }
-        bool lost = Move(open, now);
+        bool lost = rows.Take(now.Rows, now.Anew, now.Changes, (item, at) => Paint(open, item, at));
         Choose(now.Chosen);
         ShowOffers(now.Offers);
         ShowActs(now.Acts);
@@ -239,7 +231,6 @@ internal sealed class CommentsPanel
     {
         list.ItemTemplate = (DataTemplate)XamlReader.Load(
             "<DataTemplate xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\"><Grid Padding=\"0,4\" ColumnSpacing=\"8\" /></DataTemplate>");
-        list.ItemsSource = rows;
         list.ContainerContentChanging += (_, args) => guard("a comment shown", () =>
         {
             args.Handled = true;
@@ -395,84 +386,6 @@ internal sealed class CommentsPanel
         {
             list.SelectRange(new ItemIndexRange(run.First, (uint)run.Many));
         }
-    }
-
-    // The window's rows brought to the library's, and those on the screen that say something else drawn again.
-    // Whether the row with the keyboard may have gone.
-    private bool Move(QuorraWindow open, CommentsRead now)
-    {
-        if (now.Anew)
-        {
-            Take(Enumerable.Range(0, now.Rows).Select(_ => new CommentRow()));
-            return true;
-        }
-        int many = now.Changes.Sum(move => Math.Abs(move.Added - move.Removed));
-        bool lost = many > OneByOne ? MoveTogether(now.Changes) : MoveOneByOne(open, now.Changes);
-        if (rows.Count != now.Rows)
-        {
-            throw new QuorraException($"the list of comments has {now.Rows} rows and the window {rows.Count}");
-        }
-        return lost;
-    }
-
-    private void Take(IEnumerable<CommentRow> all)
-    {
-        rows = new ObservableCollection<CommentRow>(all);
-        list.ItemsSource = rows;
-    }
-
-    // Every row the list is told of one by one costs it a little, and a search that finds one of fifty thousand
-    // would hold the window up: the list is given its rows anew, at the row that was at its top.
-    private bool MoveTogether(IReadOnlyList<RowsMoved> changes)
-    {
-        int top = (list.ItemsPanelRoot as ItemsStackPanel)?.FirstVisibleIndex ?? -1;
-        CommentRow? held = top >= 0 && top < rows.Count ? rows[top] : null;
-        var all = new List<CommentRow>(rows);
-        foreach (RowsMoved move in changes)
-        {
-            all.RemoveRange(move.At, move.Removed);
-            all.InsertRange(move.At, Enumerable.Range(0, move.Added).Select(_ => new CommentRow()));
-        }
-        Take(all);
-        if (held is not null && rows.Contains(held))
-        {
-            list.ScrollIntoView(held, ScrollIntoViewAlignment.Leading);
-        }
-        return true;
-    }
-
-    private bool MoveOneByOne(QuorraWindow open, IReadOnlyList<RowsMoved> changes)
-    {
-        bool fewer = false;
-        var other = new HashSet<CommentRow>(ReferenceEqualityComparer.Instance);
-        foreach (RowsMoved move in changes)
-        {
-            int stay = Math.Min(move.Removed, move.Added);
-            for (int row = move.At; row < move.At + stay; row++)
-            {
-                other.Add(rows[row]);
-            }
-            for (int gone = stay; gone < move.Removed; gone++)
-            {
-                rows.RemoveAt(move.At + stay);
-                fewer = true;
-            }
-            for (int come = stay; come < move.Added; come++)
-            {
-                rows.Insert(move.At + come, new CommentRow());
-            }
-        }
-        if (other.Count > 0 && list.ItemsPanelRoot is Panel panel)
-        {
-            foreach (ListViewItem item in panel.Children.OfType<ListViewItem>())
-            {
-                if (list.ItemFromContainer(item) is CommentRow row && other.Contains(row))
-                {
-                    Paint(open, item, rows.IndexOf(row));
-                }
-            }
-        }
-        return fewer;
     }
 
     private void Paint(QuorraWindow open, SelectorItem item, int at)

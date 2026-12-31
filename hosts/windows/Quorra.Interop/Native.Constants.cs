@@ -655,7 +655,8 @@ internal static partial class Native
     internal const uint QUORRA_OWED_FILE_OPENED = 29;
     internal const uint QUORRA_OWED_FILE_FORGOTTEN = 30;
     internal const uint QUORRA_OWED_SIGNATURE_STRIP = 31;
-    internal const uint QUORRA_OWED_KIND_COUNT = 32;
+    internal const uint QUORRA_OWED_FINDS = 32;
+    internal const uint QUORRA_OWED_KIND_COUNT = 33;
 
     internal const uint QUORRA_BOX_NAME = 0;
     internal const uint QUORRA_BOX_WHO = 1;
@@ -717,6 +718,18 @@ internal static partial class Native
     internal const uint QUORRA_COMMENT_MARKED = 2;
     internal const uint QUORRA_COMMENT_SAID = 3;
     internal const uint QUORRA_COMMENT_SPOKEN = 4;
+    internal const uint QUORRA_FIND_BAR_WHOLE_WORDS = 0;
+    internal const uint QUORRA_FIND_BAR_WHOLE_WORDS_TIP = 1;
+    internal const uint QUORRA_FIND_BAR_SAME_CAPITALS = 2;
+    internal const uint QUORRA_FIND_BAR_SAME_CAPITALS_TIP = 3;
+    internal const uint QUORRA_FIND_BAR_LIST = 4;
+    internal const uint QUORRA_FIND_BAR_LIST_TIP = 5;
+    internal const uint QUORRA_FINDS_STATUS = 0;
+    internal const uint QUORRA_FINDS_LAST_LINE = 1;
+    internal const uint QUORRA_FIND_BEFORE = 0;
+    internal const uint QUORRA_FIND_FOUND = 1;
+    internal const uint QUORRA_FIND_AFTER = 2;
+    internal const uint QUORRA_FIND_SPOKEN = 3;
     internal const uint QUORRA_REPAINT_FRAMES = 1;
     internal const uint QUORRA_REPAINT_PLACES = 2;
     internal const uint QUORRA_REPAINT_MARKS = 4;
@@ -767,7 +780,8 @@ internal static partial class Native
     internal const uint QUORRA_TAB_ARTICLES = 4;
     internal const uint QUORRA_TAB_DOCUMENT = 5;
     internal const uint QUORRA_TAB_COMMENTS = 6;
-    internal const uint QUORRA_TAB_COUNT = 7;
+    internal const uint QUORRA_TAB_FINDS = 7;
+    internal const uint QUORRA_TAB_COUNT = 8;
     internal const uint QUORRA_MESSAGE_SENTENCE = 0;
     internal const uint QUORRA_MESSAGE_ALOUD = 1;
     internal const uint QUORRA_MESSAGE_PICTURE = 2;
@@ -821,6 +835,12 @@ internal static partial class Native
     internal const uint QUORRA_START_ROW_SENTENCE = 8;
     internal const uint QUORRA_START_ROW_PLACE = 9;
     internal const uint QUORRA_START_SAID = 10;
+    internal const uint QUORRA_START_DO_NOT_REMEMBER = 11;
+    internal const uint QUORRA_START_LOOK_FOR_IT = 12;
+    internal const uint QUORRA_START_LOOK_TITLE = 13;
+    internal const uint QUORRA_START_LOOK_FOLDER = 14;
+    internal const uint QUORRA_START_SEARCH = 15;
+    internal const uint QUORRA_START_NONE_FOUND = 16;
     internal const uint QUORRA_NOTICE_DOCUMENT = 0;
     internal const uint QUORRA_NOTICE_SENTENCE = 1;
     internal const uint QUORRA_NOTICE_WORDS = 2;

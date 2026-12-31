@@ -3,8 +3,11 @@
 # Seed every fuzz target's corpus from what this disk holds, into `<root>/<target>` (default
 # `fuzz/corpus`, which is gitignored, so a clone starts with none).
 #
-#   fuzz/seeds.sh [<root> [<target>...]]      every target, or the ones named
+#   fuzz/seeds.sh [<root>] [<target>...]      every target, or the ones named
 #   fuzz/seeds.sh check [<target>...]          is the corpus on disk stale? (below)
+#
+# A first word that is a target's name is that target, for the default root: a root of that name is
+# written `./<name>` (ADR 11458).
 #
 # A target fuzzed from nothing does not reach what it exists for — libFuzzer will not invent a
 # JPEG 2000 box, a JBIG2 segment header or a cross-reference table that agrees with its objects
@@ -48,21 +51,30 @@ set -eu -o pipefail
 
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 tree=$(cd -- "$here/.." && pwd)
-if [ "${1:-}" = check ]; then
-    mode=check
-    shift
-else
-    mode=seed
-    root=${1:-$here/corpus}
-    [ $# -gt 0 ] && shift
-    mkdir -p "$root"
-fi
-export PYTHONDONTWRITEBYTECODE=1
 
 targets() {
     awk '/^\[\[bin\]\]/ { want = 1; next }
          want && /^name *= *"/ { gsub(/^name *= *"|"$/, ""); print; want = 0 }' "$here/Cargo.toml"
 }
+
+# Whether `$1` is a target's name.
+is_target() {
+    case " $(targets | tr '\n' ' ') " in *" $1 "*) return 0 ;; *) return 1 ;; esac
+}
+
+if [ "${1:-}" = check ]; then
+    mode=check
+    shift
+else
+    mode=seed
+    root=$here/corpus
+    if [ $# -gt 0 ] && ! is_target "$1"; then
+        root=$1
+        shift
+    fi
+    mkdir -p "$root"
+fi
+export PYTHONDONTWRITEBYTECODE=1
 
 # Every document on this disk, NUL-separated, for the seeders that read the list on standard input.
 documents() {

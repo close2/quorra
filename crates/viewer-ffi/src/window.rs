@@ -70,6 +70,9 @@ mod context_menu;
 mod context_menu_tests;
 #[cfg(test)]
 mod document_acts_tests;
+mod finding;
+#[cfg(test)]
+mod finding_tests;
 #[cfg(test)]
 mod held_tests;
 #[cfg(test)]
@@ -156,6 +159,7 @@ pub use commenting::{
     Comment, CommentAct, CommentActKind, CommentTextKind, Comments, CommentsTextKind, Run,
 };
 pub use context_menu::AskedKind;
+pub use finding::{FindBarTextKind, FindTextKind, Finds, FindsTextKind, FoundRow};
 pub(crate) use lists::HoldsSettings;
 pub use lists::{AskedList, ListTextKind, Listed, ListedKind};
 pub use message_line::{MessageKind, MessageTextKind, NoticeTextKind, Notices, Said};
@@ -276,6 +280,8 @@ pub struct Window {
     marking: noting::Marking,
     /// What the caller has of the list of comments.
     commenting: commenting::Commenting,
+    /// What the caller has of the list of finds.
+    listing: finding::Listing,
     /// Why what was typed last into the page's or the size's field meant nothing; empty where it
     /// did.
     typed_wrong: String,
@@ -369,6 +375,7 @@ impl Window {
             context_menu: None,
             marking: noting::Marking::default(),
             commenting: commenting::Commenting::default(),
+            listing: finding::Listing::default(),
             #[cfg(test)]
             holding: false,
         })
@@ -560,6 +567,10 @@ impl Window {
         }
         if self.comments_want_a_look() {
             let look = viewer_host::comment_list::LOOK;
+            interval = Some(interval.map_or(look, |interval| interval.min(look)));
+        }
+        if self.finds_want_a_look() {
+            let look = viewer_host::find_list::LOOK;
             interval = Some(interval.map_or(look, |interval| interval.min(look)));
         }
         // A search with pages left takes its next page as soon as the caller's loop is idle.
@@ -873,6 +884,7 @@ impl Window {
     /// The find bar closed: the search ends and its highlights go.
     pub fn find_stop(&mut self) {
         self.state.forget_the_searches();
+        self.owing.owe(Owed::Finds);
         self.dispatch(Command::Find(viewer_core::Find::Stop));
         self.settle();
     }
@@ -1079,14 +1091,19 @@ impl Window {
         self.answer_question(number, proceed)
     }
 
-    /// Owes `text` as the next question, in a dialogue called `title`, answering the number it is
-    /// owed under.
-    fn owe_a_question(&mut self, title: &'static str, text: String) -> u64 {
+    /// Owes `text` as the next question, in a dialogue called `title` whose buttons are `answers`,
+    /// answering the number it is owed under.
+    fn owe_a_question(
+        &mut self,
+        (title, answers): (&'static str, viewer_host::restriction::Answers),
+        text: String,
+    ) -> u64 {
         self.questions_owed = self.questions_owed.saturating_add(1);
         let number = self.questions_owed;
         self.owing.owe(Owed::Question {
             number,
             title,
+            answers,
             text,
         });
         number
@@ -1360,6 +1377,7 @@ impl Window {
             self.read_ahead_at_rest();
         }
         self.look_at_the_comments();
+        self.look_at_the_finds();
         self.ask_what_the_front_owes();
         let now = std::time::Instant::now();
         self.look_at_the_line(now);
@@ -1650,7 +1668,10 @@ impl Window {
                 declined,
             } => {
                 let number = self.owe_a_question(
-                    viewer_host::printing::PRINT_LOSSES_TITLE,
+                    (
+                        viewer_host::printing::PRINT_LOSSES_TITLE,
+                        viewer_host::restriction::Answers::GO_AHEAD_OR_NOT,
+                    ),
                     format!("{}\n\n{}", question.reasons, question.choice),
                 );
                 self.print_question = Some(HeldPrint {
@@ -2063,7 +2084,8 @@ impl NativeWindow for Window {
     /// joins them for its one label; answered with `quorra_window_answer_question`.
     fn put_the_question(&mut self, about: Asked, words: &viewer_host::Question) {
         let text = format!("{}\n\n{}", words.reasons, words.choice);
-        let number = self.owe_a_question(about.subject().title(), text);
+        let number =
+            self.owe_a_question((about.subject().title(), about.subject().answers()), text);
         self.question = Some((number, about));
     }
 

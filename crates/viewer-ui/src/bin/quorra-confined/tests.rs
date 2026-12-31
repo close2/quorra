@@ -973,17 +973,13 @@ fn every_carried_act_word_is_taken_and_the_rest_refused() {
 #[test]
 fn the_kept_settings_are_under_the_command_line() {
     use viewer_host::kept_settings::AtLaunch;
-    let file = std::env::temp_dir().join(format!(
-        "quorra-confined-settings-{}.txt",
-        std::process::id()
-    ));
-    std::fs::write(
-        &file,
+    let file = crate::scratch_dir::ScratchFile::holding(
+        "quorra-confined-settings",
+        "it.txt",
         "window-size = 900x700\npage-layout = continuous\nlinks = open\nscripts = on\n\
          restrictions.copy = ask\n",
-    )
-    .expect("the file of settings");
-    let start = AtLaunch::of(file.clone(), viewer_ui::window_size::DELIVERED);
+    );
+    let start = AtLaunch::of(file.to_path_buf(), viewer_ui::window_size::DELIVERED);
     let words = ["--page-layout=two-pages", "document.pdf"].map(str::to_owned);
     let read = crate::arguments::read(start.words(), words.into_iter()).expect("read");
     assert_eq!(read.reader.look.window_size, Some((900, 700)));
@@ -998,7 +994,6 @@ fn the_kept_settings_are_under_the_command_line() {
             .level(pdf_model::restriction::Operation::Extract),
         viewer_core::RestrictionLevel::Ask
     );
-    drop(std::fs::remove_file(file));
 }
 
 /// A restriction at `ask` is put on the window's card, and Enter answers it (ADR 3042).
