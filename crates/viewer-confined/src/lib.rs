@@ -170,7 +170,8 @@ pub mod wire {
         protocol::decode_read_on(bytes)
     }
 
-    /// A question read from the wire, holding whatever its answer needs to outlive the message.
+    /// A question that owns what it asks about: one read from the wire, or one a host keeps to ask
+    /// again or on another thread ([`Self::of`]).
     ///
     /// [`Query::Find`] borrows the string a host already has, and there is no such string on the
     /// receiving side — it arrived in the message. So this owns it, and [`Self::as_query`] lends
@@ -179,6 +180,12 @@ pub mod wire {
     pub struct Question(protocol::OwnedQuery);
 
     impl Question {
+        /// `query`, owned.
+        #[must_use]
+        pub fn of(query: Query<'_>) -> Self {
+            Self(protocol::OwnedQuery::of(query))
+        }
+
         /// The question, borrowed for as long as this value lives.
         #[must_use]
         pub fn as_query(&self) -> Query<'_> {

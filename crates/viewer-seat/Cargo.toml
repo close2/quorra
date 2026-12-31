@@ -10,6 +10,9 @@ repository.workspace = true
 [dependencies]
 # The viewer in this process, and the vocabulary every window speaks to a viewer in.
 viewer-core.workspace = true
+# The viewer in a confined worker: its commands, its questions and its answers, each awaited on a thread
+# of the seat's own. No host crate links it but through here (ADR 11568).
+viewer-confined.workspace = true
 # §7.6.4.2's operations, a field's name and what it shows, and the progress of a read.
 pdf-model.workspace = true
 # The object an annotation is, and the file a document was opened from.
@@ -17,9 +20,17 @@ pdf-syntax.workspace = true
 # Where a certificate says its status is to be asked for.
 pdf-signature.workspace = true
 
-[dev-dependencies]
-# A page's pixels handed back, whose lending is what `asking_copies_nothing` counts.
+# The rectangle that is to be drawn again once a page's picture is there, and the marks it is drawn from.
 pdf-render.workspace = true
+# What the worker's system enforces on it, which a window may be asked to say.
+pdf-sandbox.workspace = true
+
+[dev-dependencies]
+# The switch that keeps a process from the machine's fonts, as the worker is kept from them: the two
+# sides are held to each other without them (ADR 11570).
+pdf-font.workspace = true
+# The pages that cross as marks, drawn here as a window without a device draws them.
+render-cpu.workspace = true
 
 [features]
 # `unheard`: a seat that answers "not yet", for the tests of the windows' waiting. No program turns it

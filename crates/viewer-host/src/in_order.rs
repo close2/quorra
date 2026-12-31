@@ -550,6 +550,17 @@ impl Behind {
             What::Press(press) => Some(press),
         }
     }
+
+    /// Whether nobody had said what this was meant for and nobody can any longer: something else was
+    /// done since.
+    fn is_never_known(&self) -> bool {
+        self.after
+            && self
+                .given
+                .as_ref()
+                .and_then(|given| given.on.as_ref())
+                .is_some_and(On::is_unknown)
+    }
 }
 
 /// Keeps `press`, made at `now` and meant for `given` as the viewer stands, at the end of what waits.
@@ -608,13 +619,19 @@ pub fn the_button_waits(behind: &VecDeque<Behind>) -> Option<(f32, f32)> {
 
 /// After a press was carried out: what the next one of `due` is meant for, where that hung on the one
 /// before it.
+///
+/// A viewer behind a pipe has not answered by then, and says it when the next one's turn comes: that is
+/// still the answer after the one before it, where nothing stands between the two.
 pub fn learn(due: &mut VecDeque<Behind>, viewer: &dyn Answering) {
-    let next = due.iter_mut().find(|waiting| waiting.press().is_some());
-    if let Some(on) = next
-        .and_then(|next| next.given.as_mut())
-        .and_then(|given| given.on.as_mut())
+    let next = due
+        .iter_mut()
+        .enumerate()
+        .find(|(_, waiting)| waiting.press().is_some());
+    if let Some((at, next)) = next
+        && let Some(on) = next.given.as_mut().and_then(|given| given.on.as_mut())
     {
         on.learn(viewer);
+        next.after &= at > 0;
     }
 }
 
@@ -683,6 +700,9 @@ pub struct Due {
     /// Whether one passed over was a press whose button is still down: what the pointer does until the
     /// release is the rest of a gesture that never began.
     pub button_down: bool,
+    /// Whether the viewer has not said yet whether what the next one was given for is there: it stays
+    /// where it was, at the front of what waits, and is asked about again when an answer has come.
+    pub not_yet: bool,
 }
 
 /// The next of the commands that waited, `due`, whose turn it is.
@@ -714,7 +734,6 @@ pub fn next_due(
         }
         if !next.after
             && let Some(on) = next.given.as_mut().and_then(|given| given.on.as_mut())
-            && on.is_unknown()
         {
             on.learn(viewer);
         }
@@ -736,6 +755,18 @@ pub fn next_due(
                 passed_over,
                 gone,
                 button_down,
+                not_yet: false,
+            };
+        }
+        if standing == Standing::NotKnown && !next.is_never_known() {
+            due.push_front(next);
+            return Due {
+                command: None,
+                press: None,
+                passed_over,
+                gone,
+                button_down,
+                not_yet: true,
             };
         }
         match next.what {
@@ -760,6 +791,7 @@ pub fn next_due(
         passed_over,
         gone,
         button_down,
+        not_yet: false,
     }
 }
 
@@ -857,6 +889,9 @@ pub struct Turn {
     pub passed_over: Vec<Press>,
     /// Why something was passed over ([`Due::gone`]).
     pub gone: Option<Standing>,
+    /// Whether what waits goes on waiting for an answer ([`Due::not_yet`]): the window takes all of it
+    /// back and asks again.
+    pub not_yet: bool,
     /// The document whose tab the window brings to its front before it carries the command out.
     pub front: Option<DocumentId>,
 }
@@ -911,8 +946,7 @@ impl Order {
             first.append(due);
             *due = first;
         }
-        let mut front = None;
-        let mut command = None;
+        let (mut front, mut command, mut not_yet) = (None, None, false);
         while let Some(next) = queue.pop_front() {
             if !self.goes_nowhere(&next) {
                 command = Some(next);
@@ -922,7 +956,7 @@ impl Order {
         if command.is_none() {
             let next = next_due(due, viewer, behind.as_deref_mut());
             self.button_down |= next.button_down;
-            (command, press) = (next.command, next.press);
+            (command, press, not_yet) = (next.command, next.press, next.not_yet);
             gone = gone.or(next.gone);
             passed_over.extend(next.passed_over);
             if let Some(Command::Focus(chosen)) = &command {
@@ -952,6 +986,7 @@ impl Order {
             press,
             passed_over,
             gone,
+            not_yet,
             front,
         }
     }

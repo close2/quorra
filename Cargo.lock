@@ -6691,10 +6691,14 @@ dependencies = [
 name = "viewer-seat"
 version = "0.1.0"
 dependencies = [
+ "pdf-font",
  "pdf-model",
  "pdf-render",
+ "pdf-sandbox",
  "pdf-signature",
  "pdf-syntax",
+ "render-cpu",
+ "viewer-confined",
  "viewer-core",
 ]
 

@@ -659,7 +659,8 @@ ADRs 11535, 11536).
 1. A person scrolls, zooms or turns the view; the host sends `Command::…` to
    `crates/viewer-core/src/viewer.rs::handle` (a method of `Viewer`). A window does not hold that `Viewer`: it
    holds a `Seat` (`crates/viewer-seat/src/lib.rs`, ADR 11565), which has a method for each of the viewer's a window
-   uses, those named below among them, and which alone knows that the document is read in this process. Layout (Table 29's `/PageLayout`, or the
+   uses, those named below among them, and which alone knows where the document is read: in this process, as in
+   every window there is, or by a confined worker (item 5). Layout (Table 29's `/PageLayout`, or the
    reader's own where the document states none, ADR 11241) decides which pages are on screen (`crates/viewer-core/src/layout.rs`), and
    `crates/viewer-core/src/viewer/layout.rs` (`interpret_arranged`, `schedule`) reads those pages
    and asks for their renders. A page is built in one place, `crates/viewer-core/src/open/pages.rs`,
@@ -730,7 +731,10 @@ ADRs 11535, 11536).
    pipe: the confined process holds the rasteriser and answers the render round trip itself
    (`crates/viewer-confined/src/protocol.rs`; `Uncarried`, in
    `crates/viewer-confined/src/protocol/error.rs`), so item 3's duty is the worker's there
-   and not the window's.
+   and not the window's. A `Seat` over such a worker keeps the window's thread from ever waiting on that pipe: a thread of its own
+   carries commands and questions over and brings back what was said, an answer that has not come is `NotYet`, and of a page that
+   crossed as marks the seat makes an `Event::NeedsRender` of its own, which the window answers as in item 3
+   (`crates/viewer-seat/src/confined.rs`, `crates/viewer-seat/src/confined/courier.rs`, ADRs 11568, 11569).
    What crosses is one codec per concern under `crates/viewer-confined/src/protocol/` (ADR 2256).
    A host sends a command or a question; the worker answers with events or an answer, and a frame
    answer carries the page as pixels, as marks or as a window, or names it as the one last sent. What an
@@ -781,6 +785,7 @@ sequenceDiagram
 ```
 
 **Maintenance note.** Depends on: `crates/viewer-core/src/viewer.rs`, `crates/viewer-seat/src/lib.rs`,
+`crates/viewer-seat/src/confined.rs`, `crates/viewer-seat/src/confined/courier.rs`, ADR 11568, ADR 11569,
 `crates/viewer-core/src/command.rs`, `crates/viewer-core/src/event.rs`,
 `crates/viewer-core/src/layout.rs`, `crates/viewer-core/src/open.rs`, `crates/viewer-core/src/open/pages.rs`,
 `crates/viewer-core/src/viewer/layout.rs`, `crates/viewer-core/src/viewer/opening.rs`,

@@ -4263,6 +4263,11 @@ pub trait NativeWindow {
             if let Some(chosen) = turn.front {
                 self.bring_to_front(chosen, queue);
             }
+            if turn.not_yet {
+                let state = self.state_mut();
+                state.order.let_go(due.len());
+                state.behind_the_turn.append(due);
+            }
             let Some((press, made)) = turn.press else {
                 return turn.command;
             };

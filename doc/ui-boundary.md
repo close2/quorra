@@ -297,7 +297,9 @@ host toolkit  ──Command──▶  viewer-core (no threads, no I/O, no clock)
   trip**, which is why the second channel is not a command.
 - **A window holds a `viewer_seat::Seat` and not the `Viewer`** (ADR 11565): the same two channels and the
   questions below, with an answer that may be `NotYet` where a window would do something on it (ADR 11566).
-  The seat's one side reads the document in this process.
+  One side of the seat reads the document in this process; the other has it read by a confined worker, and
+  there `handle` returns before anything was done: the window is woken and takes the events with
+  `Seat::hear` (ADR 11568).
 - **And one method that is neither**: `Viewer::readback_cache(DocumentId) -> Option<ReadbackCache>`,
   how much of a document's readback the search cache holds, against what budget, with hits, misses
   and evictions; `quorra --trace=search` prints it. It is an *instrument*: **if a host would draw
