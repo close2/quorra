@@ -15,13 +15,13 @@ pub struct BeforeTheDocument {
 }
 
 impl BeforeTheDocument {
-    /// Keeps `command` where it is a move of the view, and hands back any other.
+    /// Keeps `command` where a document is still `opening` and it is a move of the view, and hands back any other.
     ///
     /// Only what a person does to a document they have not seen yet is kept: a page, a magnification, a
     /// turn of the view, an arrangement of the pages and the walk through the controls. An edit, a save or a
     /// click is made out of what the page shows, and there is none.
     #[must_use]
-    pub fn keep(&mut self, command: Command) -> Option<Command> {
+    pub fn keep(&mut self, command: Command, opening: bool) -> Option<Command> {
         let moves = matches!(
             command,
             Command::GoTo(_)
@@ -31,7 +31,7 @@ impl BeforeTheDocument {
                 | Command::Layout(_)
                 | Command::Focused(_)
         );
-        if moves {
+        if opening && moves {
             self.kept.push(command);
             None
         } else {
@@ -55,9 +55,16 @@ mod tests {
     #[test]
     fn a_move_waits_in_its_order_and_anything_else_goes_on() {
         let mut before = BeforeTheDocument::default();
-        assert!(before.keep(Command::GoTo(PageTarget::Next)).is_none());
-        assert!(matches!(before.keep(Command::Save), Some(Command::Save)));
-        assert!(before.keep(Command::RotateView(RotateView::Left)).is_none());
+        assert!(before.keep(Command::GoTo(PageTarget::Next), true).is_none());
+        assert!(matches!(
+            before.keep(Command::Save, true),
+            Some(Command::Save)
+        ));
+        assert!(
+            before
+                .keep(Command::RotateView(RotateView::Left), true)
+                .is_none()
+        );
         assert!(matches!(
             before.take().as_slice(),
             [
@@ -66,5 +73,7 @@ mod tests {
             ]
         ));
         assert!(before.take().is_empty(), "each is carried out once");
+        let there = before.keep(Command::GoTo(PageTarget::Next), false);
+        assert!(there.is_some(), "the document is there");
     }
 }

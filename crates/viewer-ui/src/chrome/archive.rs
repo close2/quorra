@@ -184,7 +184,7 @@ struct Layout {
     about_top: f32,
     targets_top: f32,
     /// How many targets stand beside each other, and how wide each one's place is.
-    across: (usize, f32),
+    across: (std::num::NonZeroUsize, f32),
     /// Each profile's name and its sentence.
     profiles: Vec<(Vec<Label>, Vec<Label>)>,
     /// How tall each profile is.
@@ -230,8 +230,10 @@ impl Layout {
             clippy::cast_sign_loss,
             reason = "a positive width over a positive width: a small count"
         )]
-        let beside = ((inner / widest) as usize).clamp(1, many.max(1));
-        let across = (beside, inner / beside as f32);
+        let fitting = ((inner / widest) as usize).min(many);
+        // One stands there whatever the room.
+        let beside = std::num::NonZeroUsize::new(fitting).unwrap_or(std::num::NonZeroUsize::MIN);
+        let across = (beside, inner / beside.get() as f32);
         let profiles: Vec<_> = choosing
             .profiles()
             .iter()
@@ -245,7 +247,7 @@ impl Layout {
             .map(|(name, sentence)| line * name.len().saturating_add(sentence.len()) as f32)
             .collect();
         let gap = line * 0.5;
-        let targets = line * many.div_ceil(beside) as f32;
+        let targets = line * many.div_ceil(beside.get()) as f32;
         let at = choosing.profile_index();
         let least = heights.get(at).copied().unwrap_or(0.0);
         let room = |about: &[Label], keys: &[Label]| {

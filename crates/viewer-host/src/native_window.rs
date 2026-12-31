@@ -3771,11 +3771,11 @@ pub trait NativeWindow {
     /// for it (ADR 10139). **A tick waits as a turn does**, because §12.4.4.1's `/Dur` turns the page
     /// inside one and its read is handed out as a turn's is (ADR 2360).
     fn through_the_viewer(&mut self, command: Command) -> Option<Vec<Event>> {
-        let command = if self.state().anticipated.is_some() {
-            self.state_mut().before_the_document.keep(command)?
-        } else {
-            command
-        };
+        let opening = self.state().anticipated.is_some();
+        let command = self
+            .state_mut()
+            .before_the_document
+            .keep(command, opening)?;
         crate::Preparing::forget_if_superseded(&mut self.state_mut().preparing, &command);
         let out = self.state().turning.is_some();
         if out

@@ -420,13 +420,9 @@ impl App {
     ) {
         let mut due = VecDeque::new();
         while let Some(command) = self.next_command(&mut queue, &mut due, &mut arrived) {
-            let command = if self.opening.is_some() {
-                let Some(command) = self.before_the_document.keep(command) else {
-                    continue;
-                };
-                command
-            } else {
-                command
+            let opening = self.opening.is_some();
+            let Some(command) = self.before_the_document.keep(command, opening) else {
+                continue;
             };
             // **A second turn waits for the first turn's read, and every command after it**, in
             // order (ADR 2344), and a scroll, zoom or resize does not (ADR 10139), nor an edit behind
