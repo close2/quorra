@@ -260,6 +260,10 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
     internal void OpenBeside(string path) =>
         Library.Check("quorra_window_open_beside", Native.quorra_window_open_beside(handle, path));
 
+    /// <summary>Another document in the strip, behind the one in front.</summary>
+    internal void OpenBehind(string path) =>
+        Library.Check("quorra_window_open_behind", Native.quorra_window_open_behind(handle, path));
+
     /// <summary>The viewport in device pixels, at <paramref name="scale"/> device pixels per logical one.</summary>
     internal void Resize(uint width, uint height, float scale) =>
         Library.Check("quorra_window_resize", Native.quorra_window_resize(handle, width, height, scale));

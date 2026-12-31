@@ -175,9 +175,12 @@ internal sealed class StartPage
             Listed(shown, column, heading);
         }
         // Over the page's area, which has nothing to show, and is then no stop of the Tab key.
+        // The column in a room of its own: as the content itself, one with a widest is not put in the middle.
+        var middle = new Grid();
+        middle.Children.Add(column);
         room.Children.Add(new ScrollViewer
         {
-            Content = column,
+            Content = middle,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
         });
         room.Visibility = Visibility.Visible;
@@ -196,7 +199,15 @@ internal sealed class StartPage
     }
 
     /// <summary>The keyboard on Open….</summary>
-    internal bool TakeKeyboard(FocusState how) => large?.Focus(how) == true;
+    internal bool TakeKeyboard(FocusState how)
+    {
+        if (large is not Button open)
+        {
+            return false;
+        }
+        Keyboard.Give(open, how, guard);
+        return true;
+    }
 
     private void Listed(Starting shown, StackPanel column, string heading)
     {

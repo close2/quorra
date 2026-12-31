@@ -819,6 +819,30 @@ pub unsafe extern "C" fn quorra_window_open_beside(
     }
 }
 
+/// [`quorra_window_open_beside`], in a tab behind the one in front, which stays there: the later of
+/// several files a person named at once.
+///
+/// # Safety
+///
+/// See the module documentation. `path` is NUL-terminated UTF-8.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_window_open_behind(
+    window: *mut Window,
+    path: *const c_char,
+) -> c_int {
+    let Some(window) = window.as_mut() else {
+        return Status::NullArgument.code();
+    };
+    match owned_text(path) {
+        Ok(Some(path)) => {
+            window.open_behind(std::path::Path::new(&path));
+            Status::Ok.code()
+        }
+        Ok(None) => Status::NullArgument.code(),
+        Err(()) => Status::NotUtf8.code(),
+    }
+}
+
 /// Closes the document in front and brings its neighbour forward. `*last` is true where it was
 /// the only one, which is closing the window: the window is left as it was, and freeing it is the
 /// caller's. Where it holds work that is in no file, `*last` is false, nothing is closed and a

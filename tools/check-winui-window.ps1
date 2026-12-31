@@ -286,8 +286,9 @@ public static int Rest(int x, int y, int rests) {
 
 # Two pages of 700 by 300 points. On the first a line of words, a link to the second, a square somebody
 # drew, a field for text and a box to tick; the rest of it is empty. The things without words of their own
-# have none, so that marking every word marks the line alone.
-function New-Document([string]$path, [string]$catalog = '', [string[]]$more = @()) {
+# have none, so that marking every word marks the line alone. A `$Plain` one has no form, of which the line
+# above the page would speak first.
+function New-Document([string]$path, [string]$catalog = '', [string[]]$more = @(), [switch]$Plain) {
   $words = 'BT /F0 24 Tf 60 240 Td (harbour lights over the water) Tj ET'
   $tick = '<< /Type /XObject /Subtype /Form /BBox [0 0 25 25] /Length 0 >>' + "`nstream`n`nendstream"
   $objects = @(
@@ -302,6 +303,10 @@ function New-Document([string]$path, [string]$catalog = '', [string[]]$more = @(
     '<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /F 4 /Rect [60 80 260 110] /P 3 0 R >>'
     '<< /Type /Annot /Subtype /Widget /FT /Btn /T (agree) /F 4 /Rect [320 80 345 105] /P 3 0 R /AS /Off /AP << /N << /Yes 11 0 R /Off 11 0 R >> >> >>'
     $tick) + $more
+  if ($Plain) {
+    $objects[0] = '<< /Type /Catalog /Pages 2 0 R'
+    $objects[2] = $objects[2].Replace(' 9 0 R 10 0 R]', ']')
+  }
   $objects[0] += " $catalog >>"
   Write-Objects $path $objects
 }
@@ -1917,11 +1922,12 @@ try {
     Type-Keys '{ENTER}'
     for ($try = 0; $try -lt 40 -and -not ((Test-Path $copy) -and (Get-Item $copy).Length); $try++) { Start-Sleep -Milliseconds 500 }
     $bytes = if (Test-Path $copy) { [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($copy)) } else { '' }
-    Verdict ($bytes -match '/Encrypt' -and -not $bytes.Contains('harbour lights')) 'the copy is there and locked' "$($bytes.Length) bytes"
+    $says = (Read-Elements $id | Where-Object { $_.Kind -eq 'Text' -and $_.Name -like '*copy*password*' } | ForEach-Object Name) -join ' | '
+    Verdict ($bytes -match '/Encrypt' -and -not $bytes.Contains('harbour lights')) 'the copy is there and locked' "$($bytes.Length) bytes, a file: $(Test-Path $copy); the window says '$says'"
     Verdict (-not [IO.File]::ReadAllText($open).Contains('/Encrypt')) 'and the file it was made from is as it was' "$((Get-Item $open).Length) bytes"
     Shoot 'locked-copy-saved'
   }
-  Step 'a copy with a password is opened' {
+  if (Test-Path $copy) { Step 'a copy with a password is opened' {
     $script:again = Start-Window "`"$copy`""
     $id = $script:again.Id
     $line = Wait-For $id { $_.Name -eq 'Password' -and $_.Kind -eq 'Edit' } 60
@@ -1932,7 +1938,7 @@ try {
     $still = Wait-For $id { $_.Name -eq 'Password' -and $_.Kind -eq 'Edit' } 1
     Verdict ($null -ne $next -and $null -eq $still) 'and opens with it' "asked again: $($null -ne $still)"
     Shoot 'locked-copy-opened'
-  }
+  } }
 } finally {
   foreach ($one in $from, $again) { if ($null -ne $one -and -not $one.HasExited) { Stop-Process -Id $one.Id -Force } }
   Remove-Item $open, $copy -ErrorAction SilentlyContinue
@@ -1947,8 +1953,8 @@ function Show-LastFiles([string]$look, [switch]$Whole) {
   $null = New-Item -ItemType Directory $at
   $first = Join-Path $at 'harbour.pdf'
   $second = Join-Path $at 'lighthouse.pdf'
-  New-Document $first
-  New-Document $second
+  New-Document $first -Plain
+  New-Document $second -Plain
   $list = Join-Path $at 'quorra\files.txt'
   $script:began = @()
   # The list as the disk has it, once it says what is wanted, or after twelve seconds.
@@ -2002,6 +2008,11 @@ function Show-LastFiles([string]$look, [switch]$Whole) {
       Run-Command $one.Id 'next page'
       Close-Window $one
       Wait-Until-Closed $one
+    }
+    # Everything after the question hangs on its yes.
+    if (-not (Test-Path $list)) {
+      Verdict $false "the last files in $look" 'nothing was remembered, so nothing after the question was tried'
+      return
     }
     Step "the place one stopped at in $look" {
       $one = Start-Window "`"$first`"" -At $at

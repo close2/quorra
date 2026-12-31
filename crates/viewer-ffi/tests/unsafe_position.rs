@@ -200,10 +200,10 @@ fn every_unsafe_token_in_this_crate_is_in_one_file_and_is_one_of_three_forms() {
     // note and the bar at marked words, and ADR 11422 twenty-one for the list of comments. ADR 11442 adds
     // four for the second button of a list and for the settings without a document, and ADR 11443 nine for
     // what a window without one shows.
-    assert_eq!(no_mangle, 631, "one `#[unsafe(no_mangle)]` per entry point");
+    assert_eq!(no_mangle, 632, "one `#[unsafe(no_mangle)]` per entry point");
     assert_eq!(
-        signatures, 616,
-        "608 `unsafe` entry points and eight helpers"
+        signatures, 617,
+        "609 `unsafe` entry points and eight helpers"
     );
 }
 

@@ -52,7 +52,7 @@ public sealed partial class MainWindow : Window
     private readonly WindowDialogs dialogs;
     private readonly WindowPanels panels;
     private readonly ChromeState chrome = new();
-    private readonly List<string> beside = new();
+    private readonly List<string> behind = new();
     private readonly HashSet<uint> named = new();
     private readonly WindowMenus menus;
     private readonly WindowTools tools;
@@ -291,7 +291,7 @@ public sealed partial class MainWindow : Window
             return;
         }
         window = QuorraWindow.Open(paths[0], settings);
-        beside.AddRange(paths.Skip(1));
+        behind.AddRange(paths.Skip(1));
         // Before the first layout, so that a document with something to say has its first page drawn once.
         messages.Foresee(at);
         Settle();
@@ -338,11 +338,11 @@ public sealed partial class MainWindow : Window
         if (!sized)
         {
             sized = true;
-            foreach (string path in beside)
+            foreach (string path in behind)
             {
-                window.OpenBeside(path);
+                window.OpenBehind(path);
             }
-            beside.Clear();
+            behind.Clear();
         }
         Settle();
         if (window is QuorraWindow still)
@@ -735,7 +735,7 @@ public sealed partial class MainWindow : Window
             Guard("the open", () =>
             {
                 QuorraWindow opened = QuorraWindow.Open(paths[0], words);
-                beside.AddRange(paths.Skip(1));
+                behind.AddRange(paths.Skip(1));
                 Stand(opened);
             });
             return;
@@ -900,7 +900,7 @@ public sealed partial class MainWindow : Window
                 break;
             }
             settingsUp = new SettingsDialogue(Area.XamlRoot, asked, page, name => (Style)Root.Resources[name],
-                () => system.TextScaleFactor, over is null ? ChangeWithoutADocument : (what, change) => Commit(what, change),
+                () => system.TextScaleFactor, Guard, over is null ? ChangeWithoutADocument : (what, change) => Commit(what, change),
                 ChosenFolder);
             try
             {

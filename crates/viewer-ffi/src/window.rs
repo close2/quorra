@@ -935,6 +935,16 @@ impl Window {
         self.settle();
     }
 
+    /// Opens the file at `path` in a tab behind the one in front, which stays there: the later of
+    /// several files a person named at once, as every window opens its command line's.
+    pub fn open_behind(&mut self, path: &Path) {
+        self.state
+            .arrivals
+            .wait(viewer_host::Named::file(path.to_owned()), true);
+        self.open_the_next();
+        self.settle();
+    }
+
     /// `named` open in tabs behind the one in front, from the next call on that settles the window: the
     /// first size it is told.
     pub(crate) fn waits_behind(&mut self, named: impl Iterator<Item = viewer_host::Named>) {

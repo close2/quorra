@@ -298,6 +298,25 @@ mod tests {
         );
     }
 
+    /// Of several files named at once the first stays in front, where a file chosen later comes there.
+    #[test]
+    fn the_later_of_several_files_open_behind() {
+        let first = fixture("PDF20_AN001-BPC.pdf");
+        let second = fixture("PDF20_AN002-AF.pdf");
+        for (behind, front) in [(true, 0), (false, 1)] {
+            let settings = Stated::default();
+            let mut window = Window::open_under(&first, None, &settings).expect("it opens");
+            window.resize(600, 800, 1.0).expect("a size");
+            if behind {
+                window.open_behind(&second);
+            } else {
+                window.open_beside(&second);
+            }
+            assert_eq!(window.document_count(), 2);
+            assert_eq!(window.focused_document(), front, "behind: {behind}");
+        }
+    }
+
     /// A private window lists nothing and says what it is.
     #[test]
     fn a_private_window_says_so() {

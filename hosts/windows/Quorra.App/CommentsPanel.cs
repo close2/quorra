@@ -72,9 +72,6 @@ internal sealed class CommentsPanel
     private IReadOnlyList<RowsRun> chosen = Array.Empty<RowsRun>();
     private IReadOnlyList<CommentAct> actsShown = Array.Empty<CommentAct>();
     private IReadOnlyList<CommentOffer> offersShown = Array.Empty<CommentOffer>();
-
-    // What had the keyboard when the search was asked to take it and could not yet.
-    private object? keyboardWas;
     private bool pinned;
     private bool asked;
 
@@ -130,27 +127,7 @@ internal sealed class CommentsPanel
 
     /// <summary>The keyboard into the search, once the panel is laid out.</summary>
     internal void TakeTheKeyboard() => room.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low,
-        () => guard("the keyboard in the comments", () =>
-        {
-            // The first time the panel is opened its search may not be on the screen yet, and refuses. It is
-            // asked again as the window is laid out, until a person has put the keyboard elsewhere.
-            if (!search.Focus(FocusState.Keyboard) && room.XamlRoot is XamlRoot root)
-            {
-                room.LayoutUpdated -= AskAgain;
-                keyboardWas = FocusManager.GetFocusedElement(root);
-                room.LayoutUpdated += AskAgain;
-            }
-        }));
-
-    private void AskAgain(object? sender, object e)
-    {
-        if (room.XamlRoot is not XamlRoot root || !ReferenceEquals(FocusManager.GetFocusedElement(root), keyboardWas)
-            || search.Focus(FocusState.Keyboard))
-        {
-            room.LayoutUpdated -= AskAgain;
-            keyboardWas = null;
-        }
-    }
+        () => guard("the keyboard in the comments", () => Keyboard.Give(search, FocusState.Keyboard, guard)));
 
     /// <summary>The list as the library has it now.</summary>
     internal void Show(QuorraWindow open)

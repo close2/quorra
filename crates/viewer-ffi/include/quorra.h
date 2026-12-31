@@ -2880,6 +2880,8 @@ size_t quorra_window_focused_document(const quorra_window *window);
 int32_t quorra_window_choose_document(quorra_window *window, size_t index);
 /* A file chooser's answer: the file at `path` opens in a tab of its own beside the others. */
 int32_t quorra_window_open_beside(quorra_window *window, const char *path);
+/* The same, behind the document in front, which stays there: the later of several files named at once. */
+int32_t quorra_window_open_behind(quorra_window *window, const char *path);
 /* Closes the document in front. `*last` is true where it was the only one, which is closing the
  * window: nothing is closed, and freeing the window is the caller's. Where it holds work that is in
  * no file, `*last` is false, nothing is closed, and a QUORRA_OWED_QUESTION is owed: its yes closes

@@ -135,6 +135,7 @@ internal sealed class SettingsDialogue
     private readonly AskedList asked;
     private readonly Func<string, Style> look;
     private readonly Func<double> textScale;
+    private readonly Action<string, Action> guard;
     private readonly Action<string, Action<IHoldsSettings>> commit;
     private readonly Func<string, Task<string?>> chooseFolder;
     private readonly IReadOnlyList<string> pages;
@@ -159,12 +160,13 @@ internal sealed class SettingsDialogue
     private bool leaving;
 
     internal SettingsDialogue(XamlRoot root, AskedList asked, int page, Func<string, Style> look, Func<double> textScale,
-        Action<string, Action<IHoldsSettings>> commit, Func<string, Task<string?>> chooseFolder)
+        Action<string, Action> guard, Action<string, Action<IHoldsSettings>> commit, Func<string, Task<string?>> chooseFolder)
     {
         this.root = root;
         this.asked = asked;
         this.look = look;
         this.textScale = textScale;
+        this.guard = guard;
         this.commit = commit;
         this.chooseFolder = chooseFolder;
         pages = asked.Pages();
@@ -376,6 +378,8 @@ internal sealed class SettingsDialogue
     // The rows of the page, made anew.
     private void MakeRows()
     {
+        // The names say late which one was chosen: a quick Tab may be in the rows that go now.
+        bool within = Faces.IsWithin(FocusManager.GetFocusedElement(root) as DependencyObject, scroller);
         filling = true;
         try
         {
@@ -401,6 +405,10 @@ internal sealed class SettingsDialogue
         foreach (Shown one in shown)
         {
             Fill(one, one.Row);
+        }
+        if (within && shown.Count > 0)
+        {
+            Keyboard.Give(shown[0].Control, FocusState.Keyboard, guard);
         }
     }
 
