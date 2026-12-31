@@ -937,21 +937,21 @@ try {
 }
 
 # What a person's window keeps: its size and the form of its tools, in one file, which is put aside first.
-function Close-Window($window) {
-  (Get-Pattern (Get-Window $window.Id) ([System.Windows.Automation.WindowPattern])).Close()
+function Close-Window($one) {
+  (Get-Pattern (Get-Window $one.Id) ([System.Windows.Automation.WindowPattern])).Close()
 }
-function Wait-Until-Closed($window) {
-  if (-not $window.WaitForExit(20000)) { Stop-Process -Id $window.Id -Force; throw 'the window did not close' }
+function Wait-Until-Closed($one) {
+  if (-not $one.WaitForExit(20000)) { Stop-Process -Id $one.Id -Force; throw 'the window did not close' }
 }
-function Get-Size($window) {
-  $at = (Get-Window $window.Id).Element.Current.BoundingRectangle
+function Get-Size($one) {
+  $at = (Get-Window $one.Id).Element.Current.BoundingRectangle
   "$($at.Width) by $($at.Height)"
 }
 $settings = Join-Path $env:LOCALAPPDATA 'quorra\settings.txt'
 $aside = "$settings.aside-by-the-check"
 if (Test-Path $settings) { Move-Item $settings $aside }
-# Where a save goes is kept in a file of its own.
-$saving = Join-Path $env:LOCALAPPDATA 'quorra\settings-saving.txt'
+# What page one does not need, where a save goes among it, is kept in a file of its own.
+$saving = Join-Path $env:LOCALAPPDATA 'quorra\settings-more.txt'
 $savingAside = "$saving.aside-by-the-check"
 if (Test-Path $saving) { Move-Item $saving $savingAside }
 $unsaved = Join-Path $env:LOCALAPPDATA 'quorra\unsaved'

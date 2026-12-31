@@ -8,6 +8,7 @@
 #include <QGuiApplication>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QPlainTextEdit>
 #include <QString>
 #include <Qt>
 #include <QTextDocument>
@@ -61,6 +62,29 @@ inline std::pair<unsigned char, quint32> placeOf(const QKeyEvent* event)
         return {2, event->nativeVirtualKey()};
     }
     return {0, 0};
+}
+
+/// `held` with every break between its lines a line feed, which is how `typedIn` spells them.
+///
+/// A value keeps the breaks its file states, so the two are compared in the editor's spelling: a
+/// value written back because it differs takes the caret, the selection and the scrolling with it.
+inline QString asPlainText(QString held)
+{
+    held.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+    for (const QChar ends : {QChar(u'\r'), QChar(QChar::LineSeparator), QChar(QChar::ParagraphSeparator),
+                             QChar(u'\uFDD0'), QChar(u'\uFDD1')}) {
+        held.replace(ends, QChar(u'\n'));
+    }
+    return held;
+}
+
+/// What a text editor holds, its lines ended by line feeds.
+///
+/// Not `toPlainText`, which answers a no-break space as a space: a key pressed anywhere in a value
+/// would then write every one of the file's over (ADR 10547).
+inline QString typedIn(const QPlainTextEdit* editor)
+{
+    return asPlainText(editor->document()->toRawText());
 }
 
 /// Refuses a call into the host that arrives while another one is running.

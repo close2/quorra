@@ -31,9 +31,9 @@
 //! [`opening`] the launch, [`react`] the loop, [`drawing`] the drawing thread, [`stand_in`] what
 //! the page area paints, [`presentation`] §12.4.4's clock and transitions, [`window`] the title,
 //! the status line and the window's placement, [`input`] the keys and the pointer, [`tabs`] the
-//! strip of open documents, [`faces`] the machine's faces, [`panels`] the six panels, [`find`] the
+//! strip of open documents, [`faces`] the machine's faces, [`panels`] the seven panels, [`find`] the
 //! find bar, [`forms`] §12.7's placed controls, [`notes`] §12.5.6.14's popups, [`questions`] the
-//! dialogues a person answers, [`restrictions`] the levels menu, and [`printing`] RFC 0004's print
+//! dialogues a person answers, [`settings`] the dialogue of settings, and [`printing`] RFC 0004's print
 //! path. What a document asks of this machine is carried out by `viewer_host::native_window` for
 //! every window, and this one holds the dialogue (ADR 2105).
 
@@ -42,6 +42,7 @@ mod archiving;
 mod context_menu;
 mod drawing;
 pub use drawing::device_lane;
+mod comments;
 mod faces;
 mod find;
 mod forms;
@@ -49,6 +50,7 @@ mod input;
 mod lists;
 mod message_line;
 mod notes;
+mod noting;
 mod opening;
 mod panels;
 mod pictures;
@@ -56,8 +58,8 @@ mod presentation;
 mod printing;
 mod questions;
 mod react;
-mod restrictions;
 mod ribbon;
+mod settings;
 mod stand_in;
 mod tabs;
 #[cfg(test)]
@@ -112,12 +114,12 @@ pub enum HostError {
 /// How many panels this window has, which is `viewer_host::Tab`'s own count.
 ///
 /// §12.3.3's outline, §12.3.4's miniatures, §8.11.4.3's `/Order`, §7.11.4's embedded files,
-/// §12.4.3's threads and §14.3.3's information. Five of the six are answers of five different
+/// §12.4.3's threads, §14.3.3's information and §12.5.6's comments. Five are answers of five different
 /// types that `viewer_host::panel` turns into one row shape, so the only thing left to distinguish
 /// is which panel a row is in and it crosses the bridge as an index into
-/// [`viewer_host::Tab::ALL`]. The sixth is §12.3.4's and holds no rows at all — its pictures are
-/// asked for a page at a time by [`Host::page_row`] — so its slot here stays empty and the C++
-/// side puts a `QListView` where the other five have a `QTreeView`.
+/// [`viewer_host::Tab::ALL`]. §12.3.4's holds no rows at all — its pictures are asked for a page at
+/// a time by [`Host::page_row`] — and the comments' rows are `viewer_host::comment_list`'s, so the
+/// slots of those two stay empty here and the C++ side gives each a view of its own.
 const PANELS: usize = Tab::ALL.len();
 
 /// One document, one viewer, and the loop between them.
@@ -232,10 +234,12 @@ pub struct Host {
     popups_shown: Vec<viewer_core::PopupWindow>,
     /// The file those are of: a copy's are equal to them, and are other notes (ADR 10348).
     popups_in: Option<viewer_host::native_window::Sitting>,
-    /// The note something was typed into since its window was last handed over: the next answer
-    /// that holds the typing is handed over even where it is what was shown before, since the
-    /// editor shows the typing, which may have been undone or refused (ADR 10546).
-    note_typed: Option<pdf_syntax::ObjectId>,
+    /// The box of a note as Qt has it (ADR 11354).
+    note_box: Option<viewer_host::noting::Shown>,
+    /// How the words were marked whose bar's place is still to be asked for (ADR 11355).
+    marked_by: Option<viewer_host::marked_bar::By>,
+    /// A press on the page marks words, and its release brings the bar.
+    marks_words: bool,
     /// What the row of buttons, the bar beneath it and the two fields last showed, or nothing
     /// before the window has asked.
     look: Option<viewer_host::tools::Look>,
@@ -322,18 +326,16 @@ pub struct Host {
     /// With the names a removal is chosen from, and none for a file to attach.
     files_of: Option<viewer_host::OpenedOver<Vec<String>>>,
     /// The file the dialogue of *Save a Copy…* asks about.
-    copy_of: Option<viewer_host::OpenedOver<Option<viewer_host::clean::Without>>>,
-    /// The list that is up, and the file it was put up over.
+    copy_of: Option<viewer_host::OpenedOver<Option<viewer_host::clean::Copying>>>,
+    /// The list that is up with the file it was put up over, what it shows, and what stands in it.
     list: Option<(
         viewer_host::OpenedOver<viewer_host::list_dialogue::ListOf>,
         viewer_host::list_dialogue::ListAsked,
+        viewer_host::list_dialogue::ListAnswer,
     )>,
     /// §12.5.6.6's annotation being typed into, and what it said when that began, with the file it is an
     /// object of: the letters go to no other file's annotation of the same number (ADRs 9603, 11313).
     free_text: Option<(viewer_host::OpenedOver<pdf_syntax::ObjectId>, String)>,
-    /// §12.5.6.4's note whose window is being typed into, held over the file it is an object of: a
-    /// letter typed after another file took the front goes into no note there (ADR 10348).
-    note_open: Option<viewer_host::OpenedOver<pdf_syntax::ObjectId>>,
 }
 
 impl std::fmt::Debug for Host {
@@ -370,6 +372,8 @@ fn nothing_changed() -> QtUpdate {
         controls: false,
         chrome: false,
         popups: false,
+        note_box: false,
+        marked: noting::NOTHING,
         cursor: false,
         tools: false,
         title: false,
@@ -393,7 +397,9 @@ fn nothing_changed() -> QtUpdate {
         copy: false,
         list: false,
         free_text: false,
-        preferences: false,
+        settings: false,
+        settings_moved: false,
+        hears_settings: false,
         fresh_copy: false,
         typing_language: false,
         placement: false,
@@ -537,7 +543,8 @@ impl Host {
             placed_in: None,
             popups_shown: Vec::new(),
             popups_in: None,
-            note_typed: None,
+            note_box: None,
+            marked_by: None,
             look: None,
             under: viewer_host::Under::Nothing,
             pointer_at: None,
@@ -566,7 +573,7 @@ impl Host {
             copy_of: None,
             list: None,
             free_text: None,
-            note_open: None,
+            marks_words: false,
         })
     }
 }
@@ -645,7 +652,17 @@ impl NativeWindow for Host {
     }
 
     fn offer_preferences(&mut self) {
-        self.update.preferences = true;
+        self.update.settings = true;
+    }
+
+    /// Qt watches the folder itself, on its own loop, so no thread of this program's waits.
+    fn hears_the_settings(&mut self) -> Option<Box<dyn FnMut() -> bool + Send>> {
+        self.update.hears_settings = true;
+        None
+    }
+
+    fn settings_moved(&mut self) {
+        self.update.settings_moved = true;
     }
 
     fn offer_fresh_copy(&mut self, question: &viewer_host::saving::FreshCopyQuestion) {

@@ -99,7 +99,7 @@ impl Window {
         Reads::of(&self.state.viewer)
     }
 
-    /// Why the list of the panel at `tab`, a place in [`viewer_host::Tab::ALL`], is empty.
+    /// Why the list of the panel at `tab`, a place in [`crate::TABS`], is empty.
     ///
     /// # Errors
     ///
@@ -107,11 +107,13 @@ impl Window {
     /// the document's outline is still being read.
     pub fn why_empty(&self, tab: usize) -> Result<&'static str, Status> {
         use viewer_host::Tab;
-        let tab = *Tab::ALL.get(tab).ok_or(Status::OutOfRange)?;
+        let tab = *crate::TABS.get(tab).ok_or(Status::OutOfRange)?;
         let nothing = |empty: bool| tab.nothing().filter(|_| empty);
         let why = match tab {
             Tab::Pages => nothing(self.reads().page_count() == Ok(0)),
             Tab::Files => nothing(self.reads().attachments().map_or(0, |files| files.len()) == 0),
+            // Not among `crate::TABS`.
+            Tab::Comments => None,
             Tab::Contents if self.state.preparing.is_some() => None,
             // The four a person says of a document stand there whether it says them or not.
             Tab::Document => nothing(self.reads().properties().is_err()),
@@ -414,7 +416,7 @@ impl Window {
             self.state.panels_built();
         }
         self.owing.owe(Owed::Panels(std::array::from_fn(|at| {
-            owed.iter().any(|tab| tab.index() == at)
+            owed.contains(&crate::TABS[at])
         })));
     }
 

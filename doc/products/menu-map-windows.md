@@ -10,7 +10,7 @@ The reasons are in ADRs [10750](../adr/10750-one-list-of-commands-and-each-syste
 | the commands used most in a bar, the rest behind its dots; near the top on a large screen | <https://learn.microsoft.com/en-us/windows/apps/develop/ui/controls/command-bar> | one `CommandBar`: the row below |
 | tabs may stand in the title bar, and a search box in its middle | <https://learn.microsoft.com/en-us/windows/apps/design/basics/titlebar-design> | documents as tabs there; *Find a Command…* at the right of the row, so that the two do not fight for one place |
 | commands for what is marked as a small row, more of them beneath | <https://learn.microsoft.com/en-us/windows/apps/develop/ui/controls/menus-and-context-menus> | `CommandBarFlyout` at marked words |
-| settings last behind the dots or at the foot of the navigation, four or five in all, *About* at their foot | <https://learn.microsoft.com/en-us/windows/apps/design/app-settings/guidelines-for-app-settings> | *Preferences…* at the foot of File **and** behind the dots; we have more than five, grouped into six pages |
+| settings last behind the dots or at the foot of the navigation, four or five in all, *About* at their foot | <https://learn.microsoft.com/en-us/windows/apps/design/app-settings/guidelines-for-app-settings> | *Settings…* at the foot of File **and** behind the dots; we have more than five, grouped into six pages |
 
 Two forms (ADR 11127). First the ribbon: title bar with tabs · line of tabs · body. In the plain form: title bar with tabs · menu bar · row · task bar if one is chosen · message line if there is something to say · panel at the left, page.
 
@@ -51,7 +51,8 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Save a Copy… |  | Ctrl+Shift+S | there | Ctrl+Shift+S | ADR 10842, 11290 |
 | Save Goes ▸ | Into This File; Beside It |  | there |  | ADR 11288, 11320 |
 | Save a Clean Copy… |  |  | there, with its three ticks |  | ADR 10842, 11329, 11330, 11389 |
-| Save a Copy with a Password… |  |  | missing in every window; beneath it is there |  | ADR 10974 |
+| Save a Copy with a Password… |  |  | dimmed with its reason; it needs calls of the C interface for the typed password and for the sentence under it |  | ADR 10974, 11370, 11373, 11375 |
+| Save a Copy without a Password… |  |  | there; dimmed with its reason for a document that opened without one |  | ADR 10974, 11370, 11373, 11375 |
 | Export ▸ | Pages as Pictures…; Text as…; Tables…; Comments as a List… |  | missing in every window; beneath it is there (pictures: beneath; text, tables, list: nothing) |  | ADR 10963, 10964, 10958 |
 | · | | | | | |
 | Print… |  | Ctrl+P | there elsewhere: the key shows a preview; choosing a printer is missing in this window only | Ctrl+P | ADR 11061, 11067 |
@@ -61,7 +62,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Show in File Explorer |  |  | missing beneath |  |  |
 | Next Document |  | Ctrl+Tab | there elsewhere: by its key only | Ctrl+Tab |  |
 | Close Tab |  | Ctrl+W | there elsewhere: by its key only | Ctrl+W |  |
-| Preferences… |  | Ctrl+, | there elsewhere: by its key only | Ctrl+Shift+P | ADR 10754 |
+| Settings… |  | Ctrl+, | there elsewhere: by its key only | Ctrl+Shift+P | ADR 10754 |
 | Quit |  | Alt+F4 | missing; beneath only partly: closing the last tab ends the program |  |  |
 
 ### Edit
@@ -116,7 +117,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Read Aloud |  |  | missing beneath |  | ADR 10973 |
 | · | | | | | |
 | Side Panel |  | F4 | there | O |  |
-| Panel ▸ | Contents, Pages, Comments, Signatures, Layers, Files, Read, Things, About |  | there elsewhere: by its key only | tabs of the panel | ADR 10758 |
+| Panel ▸ | Contents, Pages, Comments, Signatures, Layers, Files, Read, Things, About |  | there elsewhere: by its key only; *Comments* stands dimmed, with its reason (ADR 11378) | tabs of the panel | ADR 10758 |
 | All Pages |  |  | missing beneath |  | ADR 10822 |
 | Tool Bar |  |  | missing beneath |  | ADR 10752 |
 | Tools ▸ | Large with Words; Small in One Row; Fold the Tools Away | Ctrl+F1 folds | there |  | ADR 11188 |
@@ -152,19 +153,20 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 |---|---|---|---|---|---|
 | Highlight |  | H | there elsewhere: by its key only | H; in Edit |  |
 | Underline |  | U | missing in every window; beneath it is there |  | ADR 10829 |
-| Wavy Underline |  |  | missing in every window; beneath it is there |  | ADR 10829 |
+| Wavy Underline |  | J | there | J; in Comment | ADR 10829, 11355 |
 | Strike Out |  | K | there elsewhere: by its key only | K; in Edit |  |
 | Suggest Changes |  |  | missing beneath |  | ADR 10829 |
 | · | | | | | |
-| Note |  | N | missing in every window; beneath it is there |  | ADR 10829 |
+| Note |  | N | dimmed, with its reason: a Windows window does not write notes; beneath it is there | N; in Comment | ADR 10829, 11354 |
 | Text Box |  | T | there elsewhere: by its key only | T; in Edit | ADR 10831 |
 | Draw ▸ | Pen; Line; Arrow; Box; Ellipse; Polygon; Cloud; Callout; Eraser |  | missing beneath |  | ADR 10828 |
 | Stamp ▸ | own stamps; Keep as Stamp… |  | missing beneath |  | ADR 10830 |
 | Attach a File to a Page… |  |  | there elsewhere: a button in the window | Ctrl+Shift+D; in Edit |  |
 | Measure ▸ | Distance; Path; Area; Count; Set the Scale… | M | there elsewhere: by its key only | M; in View | ADR 10976 |
 | · | | | | | |
-| Reply |  |  | missing in every window; beneath it is there |  | ADR 10832, 10957 |
-| Done |  |  | missing in every window; beneath it is there |  | ADR 10832 |
+| Reply |  |  | dimmed, with its reason: a Windows window does not write notes; beneath it is there | in Comment | ADR 10832, 11354 |
+| Done |  |  | dimmed, with its reason: a Windows window does not write notes; beneath it is there | in Comment | ADR 10832, 11356 |
+| Mark As ▸ | Accepted; Rejected; Cancelled; Undecided; Ticked; Not Ticked |  | dimmed, with its reason: a Windows window does not write notes; beneath it is there | in Comment | ADR 11356 |
 | My Tools |  |  | missing beneath |  | ADR 10831 |
 | Save My Comments… |  |  | missing beneath |  | ADR 10959 |
 | Add Comments from Files… |  |  | missing beneath |  | ADR 10959 |
@@ -235,7 +237,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Earlier States… |  |  | there |  | ADR 10842, 11071, 11332, 11389 |
 | Open as a Folder |  |  | missing in every window; beneath it is there |  | ADR 11070 |
 | · | | | | | |
-| What This Document May Do ▸ | the ten questions, each Off, On, Ask, Warn | R | there elsewhere: button *Permissions* | R, and a menu for each question | ADR 10754 |
+| What This Document May Do… | a row for each thing a document forbids: Allow Anyway, Obey the Document, Ask Me, Allow with a Warning | R | there elsewhere: button *Permissions* | R, and a menu for each question | ADR 10754 |
 | My Tasks ▸ | tasks kept from a dialogue |  | missing beneath |  | ADR 11050 |
 
 ### Help
@@ -280,7 +282,7 @@ All bars are missing today; the tools that exist are reached as the tables above
 
 ## Context menus
 
-Right click, or the menu key opens the menu of what lies under the pointer. **Five of the cases are there** (ADR 11232): the page (*Select All · Text Box · Fit Page · Fit Width · Rotate View Left · Rotate View Right*), marked words (*Copy · Highlight · Underline · Strike Out* as small pictures, then *Find…*), a comment (*Move or Resize · Delete*), a link (*Follow the Link · Delete*) and a field (Windows' own lines, then *Fit Fields*). A tab's *Close Tab* waits for the strip of tabs. The other entries and cases come with their commands and panels. Every entry also stands in a menu above or in its panel, so each has its state from there; entries that make no sense at that place are left out. ADR 10755.
+Right click, or the menu key opens the menu of what lies under the pointer. **Five of the cases are there** (ADR 11232): the page (*Select All · Text Box · Fit Page · Fit Width · Rotate View Left · Rotate View Right*), marked words (*Copy · Highlight · Underline · Wavy Underline · Strike Out* as small pictures, then *Find…*), a comment (*Move or Resize · Delete*), a link (*Follow the Link · Delete*) and a field (Windows' own lines, then *Fit Fields*). A tab's *Close Tab* waits for the strip of tabs. The other entries and cases come with their commands and panels. Every entry also stands in a menu above or in its panel, so each has its state from there; entries that make no sense at that place are left out. ADR 10755.
 
 | under the pointer | entries |
 |---|---|
@@ -313,15 +315,15 @@ A page inside the window, as Windows does it, with the six headings at its left.
 |  | Remember documents: yes, no; *Forget All* | missing beneath | 10978 |
 |  | Page colours: as written, dark, sepia, as the system | missing beneath | 10979 |
 |  | Draw text without a font in a substitute | missing in this window only | 4141 |
-| Comments and Forms | Name on comments | there; forgotten when the window closes | 4191 |
-|  | Language typed in forms | there; forgotten when the window closes | 4991 |
+| Comments and Forms | Name on comments | there; kept | 4191, 11347 |
+|  | Language typed in forms | there; kept | 4991, 11347 |
 |  | Check spelling while typing | missing beneath | 10807 |
-| What a Document May Do | the ten questions, each Off, On, Ask, Warn, for documents that say nothing else | there elsewhere: button *Permissions*; kept | 1145, 11240 |
+| What a Document May Do | a row for each thing a document forbids: Allow Anyway, Obey the Document, Ask Me, Allow with a Warning, for documents that say nothing else | there elsewhere: button *Permissions*; kept | 1145, 11240 |
 | Signatures | whom to believe; ask issuers; time server | there elsewhere: command line | 10910, 10912, 10922 |
 | Keys and Row | letters alone choose tools: yes, no | missing beneath: they always do | 10756 |
 |  | a key for each command; what the row holds | missing beneath | 10751, 10756 |
 | Language and Memory | language of the window | there elsewhere: `--interface-language` | 10988 |
-|  | memory for decoded pictures | there; forgotten when the window closes | 4191 |
+|  | memory for decoded pictures | there; kept | 4191, 11347 |
 |  | save into the file, or beside it | there: asked once, then *Save Goes*; kept | 10842, 11320 |
 
 ## Outside the window

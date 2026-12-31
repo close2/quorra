@@ -58,6 +58,17 @@ pub enum Thing {
     Other,
 }
 
+/// What was done to several comments at once ([`Deed::Comments`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ManyDone {
+    /// Given another colour.
+    Coloured,
+    /// Given a state.
+    State(CommentState),
+    /// Taken off the page.
+    Deleted,
+}
+
 /// One thing done.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Deed {
@@ -135,6 +146,13 @@ pub enum Deed {
     State(CommentState),
     /// A thing taken off the page.
     Deleted(Thing),
+    /// One thing done to several comments at once.
+    Comments {
+        /// To how many.
+        count: usize,
+        /// What.
+        done: ManyDone,
+    },
     /// A thing moved.
     Moved(Thing),
     /// A thing given another size.

@@ -72,6 +72,7 @@ pub const fn moves_the_page(command: &Command) -> bool {
         command,
         Command::GoTo(_)
             | Command::ShowChange(_)
+            | Command::ShowComment { .. }
             | Command::Scroll { .. }
             | Command::Zoom { .. }
             | Command::RotateView(_)

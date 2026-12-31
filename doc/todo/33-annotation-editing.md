@@ -188,9 +188,10 @@ keeping here:
 
 ## 4. The five verbs a commenting reader has, and a resize — **built** (ADRs 8069, 8125, 8126, 8166)
 
-A reader can mark up a selection, draw a free text box, attach a file and retype a note. It cannot
-yet do the five things every commenting tool does with a thread another tool wrote: place a note,
-answer it, accept or reject it, remove it, or move it. Each is one §7.5.6 incremental update of the
+A reader can mark up a selection, draw a free text box, attach a file and retype a note, and do the five
+things every commenting tool does with a thread another tool wrote: place a note, answer it, accept or
+reject it, remove it, or move it. The `quorra-qt`, `quorra-gtk` and `quorra` windows have all five (ADRs
+11354 to 11356); the confined windows and the Windows window have the last two. Each is one §7.5.6 incremental update of the
 kind `write_additions` and `write_retypings` already write — new objects appended, and a changed
 object written again under its own number — so none of them touches `pdf_syntax::Document` and
 none invents a mark beyond what Table 166 asks of an annotation a person made.

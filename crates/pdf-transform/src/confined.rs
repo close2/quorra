@@ -97,7 +97,7 @@ pub trait World {
         self.document(path).ok()?.metadata().ok()??.modified().ok()
     }
 
-    /// One line from an open descriptor, the line ending kept, as `--password-fd` reads it.
+    /// The password on an open descriptor, its one line without the ending, as `--password-fd` reads it.
     ///
     /// # Errors
     ///
@@ -112,6 +112,17 @@ pub trait World {
     /// The reading's own, and [`std::io::ErrorKind::FileTooLarge`] past
     /// [`crate::passwords::MOST_LIST_BYTES`], of which no more is read.
     fn password_list(&mut self, named: &Path) -> std::io::Result<Vec<u8>>;
+
+    /// Asks a person for a password without showing what they type, where one is at a terminal;
+    /// `None` where nobody is, or where they would not say (ADR 11374).
+    ///
+    /// The broker words the question, so that a worker a document has taken over cannot ask for
+    /// anything else.
+    ///
+    /// # Errors
+    ///
+    /// The terminal's own.
+    fn ask_for_password(&mut self, which: &AskedFor) -> std::io::Result<Option<String>>;
 
     /// Whether standard input is a terminal, which is whether there is anybody to ask.
     fn is_terminal(&mut self) -> bool;
@@ -147,6 +158,40 @@ pub trait World {
     fn read_beside(&mut self, path: &Path) -> std::io::Result<Vec<u8>>;
 }
 
+/// Which password a person is asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AskedFor {
+    /// The one that opens this document, which the command line names.
+    ToOpen(PathBuf),
+    /// The one a copy is to have.
+    New,
+    /// The same, typed again.
+    NewAgain,
+    /// The second one a copy is to have, which gives whoever has it everything.
+    Second,
+    /// The same, typed again.
+    SecondAgain,
+}
+
+impl AskedFor {
+    /// The question, as it stands before what is typed.
+    #[must_use]
+    pub fn question(&self) -> String {
+        match self {
+            Self::ToOpen(path) => format!(
+                "Password for {}: ",
+                confined_transport::untrusted::said(
+                    &path.display().to_string(),
+                    confined_transport::untrusted::SENTENCE_BYTES
+                )
+            ),
+            Self::New => "New password: ".to_owned(),
+            Self::Second => "Second password: ".to_owned(),
+            Self::NewAgain | Self::SecondAgain => "The same again: ".to_owned(),
+        }
+    }
+}
+
 /// The frame kinds, worker to broker.
 mod ask {
     /// Bytes for standard output; no answer.
@@ -171,6 +216,8 @@ mod ask {
     pub(super) const MODIFIED: u8 = 0x19;
     /// A list of passwords, by the name the command line gives it.
     pub(super) const PASSWORD_LIST: u8 = 0x1A;
+    /// A password a person types, by which one it is.
+    pub(super) const TYPED: u8 = 0x1B;
     /// A pass's outputs begin; no answer.
     pub(super) const PASS: u8 = 0x20;
     /// A pass's outputs end; no answer.
@@ -309,7 +356,7 @@ fn whole<'a, T>(payload: &'a [u8], read: impl FnOnce(&mut Decoder<'a>) -> Option
 /// The broker's reading of each request the worker writes with [`Encoder`] outside
 /// [`encode_request`]: what [`Forwarded`] and [`ForwardedWriter`] put in, and nothing after it.
 mod request {
-    use super::{Decoder, Reading, ask, whole};
+    use super::{AskedFor, Decoder, Reading, ask, whole};
     use std::path::PathBuf;
 
     /// A request that carries nothing: `TERMINAL`, `ANSWER`, `SINKS_COMMIT`, `PASS_END`.
@@ -338,6 +385,20 @@ mod request {
                 _ => return None,
             };
             Some((may, decoder.path()?))
+        })
+    }
+
+    /// `TYPED`: which password is asked for.
+    pub(super) fn typed(payload: &[u8]) -> Option<AskedFor> {
+        whole(payload, |decoder| {
+            Some(match decoder.byte()? {
+                0 => AskedFor::ToOpen(decoder.path()?),
+                1 => AskedFor::New,
+                2 => AskedFor::NewAgain,
+                3 => AskedFor::Second,
+                4 => AskedFor::SecondAgain,
+                _ => return None,
+            })
         })
     }
 
@@ -723,6 +784,28 @@ impl World for Forwarded {
         self.bytes(ask::PASSWORD_LIST, &Encoder::default().path(named).0)
     }
 
+    fn ask_for_password(&mut self, which: &AskedFor) -> std::io::Result<Option<String>> {
+        let payload = Encoder::default();
+        let payload = match which {
+            AskedFor::ToOpen(path) => payload.byte(0).path(path),
+            AskedFor::New => payload.byte(1),
+            AskedFor::NewAgain => payload.byte(2),
+            AskedFor::Second => payload.byte(3),
+            AskedFor::SecondAgain => payload.byte(4),
+        };
+        let mut answered = self.bytes(ask::TYPED, &payload.0)?;
+        match answered.first() {
+            Some(0) if answered.len() == 1 => Ok(None),
+            Some(1) => {
+                answered.remove(0);
+                String::from_utf8(answered)
+                    .map(Some)
+                    .map_err(|_| unexpected())
+            }
+            _ => Err(unexpected()),
+        }
+    }
+
     fn is_terminal(&mut self) -> bool {
         // A broker that cannot be asked has nobody to ask either.
         self.bytes(ask::TERMINAL, &[])
@@ -913,6 +996,8 @@ pub struct Fences {
     pub descriptors: Vec<u32>,
     /// What `--password-list` names: a file, or `-` for standard input.
     pub password_list: Option<PathBuf>,
+    /// Whether the run chooses a password for a copy, so that a person may be asked for a new one.
+    pub chooses_a_password: bool,
     /// What `-o` admits as an output name.
     pub outputs: Vec<Pattern>,
     /// Whether `-o -` sends the one output to standard output.
@@ -1087,6 +1172,7 @@ pub fn serve(
         world,
         fences,
         said: Said::default(),
+        typed: Vec::new(),
     };
     loop {
         let (kind, payload) = broker.host.receive()?;
@@ -1223,9 +1309,34 @@ struct Broker<'a> {
     fences: &'a Fences,
     /// What the worker has printed so far.
     said: Said,
+    /// The passwords a person was asked for so far.
+    typed: Vec<AskedFor>,
 }
 
 impl Broker<'_> {
+    /// The most times one password is asked for in a run: three tries and no more (ADR 11374).
+    const MOST_TRIES: usize = 3;
+
+    /// Whether the command line gives a reason to ask for this password, and not too often.
+    fn may_ask(&mut self, which: &AskedFor) -> std::io::Result<()> {
+        let named = match which {
+            AskedFor::ToOpen(path) => self.fences.names(path),
+            AskedFor::New | AskedFor::NewAgain | AskedFor::Second | AskedFor::SecondAgain => {
+                self.fences.chooses_a_password
+            }
+        };
+        let before = self.typed.iter().filter(|asked| *asked == which).count();
+        if !named || before >= Self::MOST_TRIES {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "the confined worker asked for a password the command line gives no reason to ask \
+                 for, or too often",
+            ));
+        }
+        self.typed.push(which.clone());
+        Ok(())
+    }
+
     /// One pass: the outputs it opens, until it ends.
     fn pass(&mut self) -> Result<(), Stopped> {
         // The broker's own reading of `-o -`, not the worker's word for it.
@@ -1401,6 +1512,16 @@ impl Broker<'_> {
                     &path,
                     "the list of passwords the command line names",
                 )),
+                None => Err(unexpected()),
+            },
+            ask::TYPED => match request::typed(payload) {
+                Some(which) => self
+                    .may_ask(&which)
+                    .and_then(|()| self.world.ask_for_password(&which))
+                    .map(|typed| match typed {
+                        None => vec![0],
+                        Some(typed) => [&[1], typed.as_bytes()].concat(),
+                    }),
                 None => Err(unexpected()),
             },
             ask::TERMINAL => Ok(vec![u8::from(self.world.is_terminal())]),

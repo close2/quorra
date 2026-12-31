@@ -45,12 +45,11 @@
 //! the process's life. A window that never saves never reads it, and the launch path sends nothing
 //! (`CLAUDE.md` principle 2).
 //!
-//! # Remembered for the window's life, and no longer
+//! # Remembered
 //!
-//! The answer is held where the window's other preferences are ([`crate::Preferences`]) and is not
-//! written to a file: a stored answer would be read at some later launch, which `CLAUDE.md` section
-//! 2 forbids on the launch path, and would state a language on a day the person said none — the
-//! reason ADR 4191 gives for the author's name (ADR 5125).
+//! The answer is held where the window's other preferences are ([`crate::Preferences`]) and kept
+//! with the person's settings ([`crate::kept_settings::Name::Typing`]), which are read once page one
+//! is up and shown and changed in the dialogue of settings (ADR 11347).
 
 use std::sync::OnceLock;
 
@@ -68,8 +67,8 @@ pub const QUESTION_TITLE: &str = "The language you type in";
 /// What every window asks before the first save that would state the language (ADR 5125).
 pub const QUESTION: &str = "This document claims PDF/UA (ISO 14289), which asks that the language \
                             of the text you typed into it be stated (section 7.2). Which language \
-                            do you type in? A language tag such as en-GB or de-AT; this window \
-                            uses your answer for every save until it closes. State none, and the \
+                            do you type in? A language tag such as en-GB or de-AT; your answer \
+                            is kept, and the settings show it. State none, and the \
                             save takes the document's PDF/UA claim and says why.";
 
 /// What a window that cannot put the question says where it would have put it: it states none,

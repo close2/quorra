@@ -1,4 +1,4 @@
-// The window's menus and bars: the commands, the reader's levels, the row of buttons, the find bar.
+// The window's menus and bars: the commands, the row of buttons, the find bar.
 //
 // What stands in each is `viewer-host`'s and arrives over the bridge; what is here is the Qt objects
 // that show it.
@@ -99,6 +99,25 @@ private:
 
 } // namespace
 
+QString chordOf(const QtCommandEntry& entry)
+{
+    if (entry.key == 0) {
+        return {};
+    }
+    Qt::KeyboardModifiers held;
+    if (entry.shift) {
+        held |= Qt::ShiftModifier;
+    }
+    if (entry.ctrl) {
+        held |= Qt::ControlModifier;
+    }
+    if (entry.alt) {
+        held |= Qt::AltModifier;
+    }
+    return QKeySequence(QKeyCombination(held, static_cast<Qt::Key>(entry.key)))
+        .toString(QKeySequence::NativeText);
+}
+
 QIcon pictureOf(const rust::Vec<float>& steps, int side)
 {
     if (steps.empty()) {
@@ -188,26 +207,6 @@ private:
     std::function<void()> left_;
 };
 
-/// The chord of `entry` in the platform's own words, or nothing for one no key states.
-QString chordOf(const QtCommandEntry& entry)
-{
-    if (entry.key == 0) {
-        return {};
-    }
-    Qt::KeyboardModifiers held;
-    if (entry.shift) {
-        held |= Qt::ShiftModifier;
-    }
-    if (entry.ctrl) {
-        held |= Qt::ControlModifier;
-    }
-    if (entry.alt) {
-        held |= Qt::AltModifier;
-    }
-    return QKeySequence(QKeyCombination(held, static_cast<Qt::Key>(entry.key)))
-        .toString(QKeySequence::NativeText);
-}
-
 /// What a button's tooltip says: its name and its key, and beneath them what it does, or why it
 /// can do nothing now.
 QString tipOf(const QtCommandEntry& entry)
@@ -243,15 +242,11 @@ constexpr int kLineRoom = 9;
 
 void MainWindow::buildMenus()
 {
-    // CLAUDE.md's four restriction levels, in a bar of their own. Only the headings are asked
-    // for here: what is under them is a function of a policy that changes while the window is up,
-    // so `buildRestrictionsMenu` fills them in when one is opened (CLAUDE.md section 2's rule, and
-    // ADR 1145's).
     menus_ = menuBar();
-    // The key table's commands, ahead of the levels: a command a person can only reach by a key
-    // they must already know is a command most people never find, and a keyboard whose layout
-    // writes another script reaches none (review 2392-Q10, ADR 4140). Titles only here, for the
-    // reason the levels below give.
+    // The key table's commands: a command a person can only reach by a key they must already know is a
+    // command most people never find, and a keyboard whose layout writes another script reaches none
+    // (review 2392-Q10, ADR 4140). Titles only here: what is under them shows what stands when one is
+    // opened (CLAUDE.md section 2's rule).
     {
         const rust::Vec<rust::String> headings = host_->command_headings();
         for (std::size_t index = 0; index < headings.size(); ++index) {
@@ -260,11 +255,10 @@ void MainWindow::buildMenus()
             commands_.push_back(menu);
         }
     }
-    for (const rust::String& heading : host_->restriction_scopes()) {
-        QMenu* menu = menus_->addMenu(text(heading));
-        connect(menu, &QMenu::aboutToShow, this, [this] { buildRestrictionsMenu(); });
-        scopes_.push_back(menu);
-    }
+    // Shown in their place where a document hides them (`applyChrome`).
+    levels_ = menus_->addAction(QStringLiteral("What This Document May Do"));
+    levels_->setVisible(false);
+    connect(levels_, &QAction::triggered, this, [this] { openSettings(true, 0); });
 }
 
 ToolButton::ToolButton(QWidget* parent) : QToolButton(parent)
@@ -1048,68 +1042,6 @@ void MainWindow::buildCommandMenu(std::size_t heading)
             (inner != nullptr ? inner : menu)->addSeparator();
         }
         addCommand(inner != nullptr ? inner : menu, entry);
-    }
-}
-
-void MainWindow::buildRestrictionsMenu()
-{
-    if (busy_ || scopes_.empty()) {
-        return;
-    }
-    for (QMenu* menu : scopes_) {
-        menu->clear();
-    }
-    // The list is flat and its depth says where each entry belongs: 0 opens a scope's menu, 1
-    // opens an operation's submenu inside it, 2 is a level. The nesting is this toolkit's question
-    // and the entries are the policy's, which is why the Rust side hands over one list and each
-    // window nests it its own way (ADR 1145).
-    QMenu* scope = nullptr;
-    QMenu* operation = nullptr;
-    QActionGroup* group = nullptr;
-    std::size_t opened = 0;
-    const rust::Vec<QtMenuEntry> entries = host_->restriction_menu();
-    for (std::size_t index = 0; index < entries.size(); ++index) {
-        const QtMenuEntry& entry = entries[index];
-        const QString label = entry.note.empty()
-            ? text(entry.label)
-            : QStringLiteral("%1 (%2)").arg(text(entry.label), text(entry.note));
-        switch (entry.depth) {
-        case 0:
-            scope = opened < scopes_.size() ? scopes_[opened] : nullptr;
-            ++opened;
-            operation = nullptr;
-            // The bar carries the group's label alone, so its note — what the scope means — is
-            // the first line inside the menu rather than a sentence-long title
-            // (`viewer_host::Restrictions::headings`).
-            if (scope != nullptr && !entry.note.empty()) {
-                scope->addAction(text(entry.note))->setEnabled(false);
-                scope->addSeparator();
-            }
-            break;
-        case 1:
-            operation = scope == nullptr ? nullptr : scope->addMenu(label);
-            group = operation == nullptr ? nullptr : new QActionGroup(operation);
-            break;
-        default:
-            if (operation == nullptr) {
-                break;
-            }
-            QAction* action = operation->addAction(label);
-            action->setCheckable(true);
-            action->setChecked(entry.chosen);
-            if (group != nullptr) {
-                group->addAction(action);
-            }
-            connect(action, &QAction::triggered, this, [this, index] {
-                if (busy_) {
-                    return;
-                }
-                Busy guard(busy_);
-                host_->chose_restriction(index);
-                applyUpdates();
-            });
-            break;
-        }
     }
 }
 

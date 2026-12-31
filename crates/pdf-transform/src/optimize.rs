@@ -459,12 +459,7 @@ fn write_linearized<W: std::io::Write>(
         version,
         options,
         plan,
-        &pdf_syntax::Protection {
-            user_password: protect.user_password.reveal(),
-            owner_password: protect.owner_password.reveal(),
-            access: protect.access,
-            encrypt_metadata: protect.encrypt_metadata,
-        },
+        &protect.stated(),
         &mut pdf_syntax::SystemEntropy,
         out,
     )

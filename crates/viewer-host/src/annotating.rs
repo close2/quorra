@@ -64,6 +64,8 @@ enum State {
     FreeTextArmed,
     /// The rectangle's first corner is down, and the release is its second.
     FreeTextFrom((f32, f32)),
+    /// `n` was pressed with nothing marked, and the next press is where the note goes.
+    NoteArmed,
     /// A file is chosen, and the next press is where its icon goes.
     Carrying(Box<Chosen>),
     /// A press was taken; the rest of its gesture goes nowhere until the release.
@@ -116,6 +118,8 @@ pub enum Placed {
         /// A point inside the rectangle.
         middle: (f32, f32),
     },
+    /// The place of a new note: put its box up there ([`crate::noting::Noting::begin`]).
+    NoteAt((f32, f32)),
     /// The file's icon is placed: send `command`, `Edit::Attach` at the press.
     Attached(Command),
     /// What is held, or where it is, changed: send `command` if there is one — `Edit::Move` or
@@ -138,7 +142,11 @@ impl Annotating {
     pub fn toggle_free_text(&mut self) -> &'static str {
         self.kept = false;
         match self.state {
-            State::Idle | State::Swallowing | State::Arranging(_) | State::Dragging(_) => {
+            State::Idle
+            | State::NoteArmed
+            | State::Swallowing
+            | State::Arranging(_)
+            | State::Dragging(_) => {
                 self.state = State::FreeTextArmed;
                 TOOL_IN_THE_HAND
             }
@@ -151,6 +159,25 @@ impl Annotating {
                 "The tool is put down."
             }
         }
+    }
+
+    /// `n` with nothing marked: the next press places a note; or whatever is armed is put down.
+    ///
+    /// Answers the sentence the window says.
+    pub fn toggle_note(&mut self) -> &'static str {
+        self.kept = false;
+        if matches!(self.state, State::NoteArmed) {
+            self.state = State::Idle;
+            return "The tool is put down.";
+        }
+        self.state = State::NoteArmed;
+        crate::noting::TOOL_IN_THE_HAND
+    }
+
+    /// Whether the *Note* tool is in the hand.
+    #[must_use]
+    pub const fn places_a_note(&self) -> bool {
+        matches!(self.state, State::NoteArmed)
     }
 
     /// `e`: start taking hold of annotations on the page, or stop.
@@ -273,10 +300,10 @@ impl Annotating {
         matches!(self.state, State::Carrying(_))
     }
 
-    /// The text box stays in the hand after each one drawn, until it is put down; nothing where it is
-    /// not what is armed.
+    /// The text box, or the note, stays in the hand after each one made, until it is put down; nothing
+    /// where neither is what is armed.
     pub fn keep(&mut self) {
-        self.kept = matches!(self.state, State::FreeTextArmed);
+        self.kept = matches!(self.state, State::FreeTextArmed | State::NoteArmed);
     }
 
     /// Escape's step back: a rectangle begun is given up and the tool stays, anything else is put
@@ -303,6 +330,7 @@ impl Annotating {
             self.state,
             State::FreeTextArmed
                 | State::FreeTextFrom(_)
+                | State::NoteArmed
                 | State::Carrying(_)
                 | State::Arranging(_)
                 | State::Dragging(_)
@@ -392,6 +420,14 @@ impl Annotating {
             State::FreeTextArmed if pressed => {
                 self.state = State::FreeTextFrom(at);
                 Placed::Taken
+            }
+            State::NoteArmed if pressed => {
+                self.state = if self.kept {
+                    State::NoteArmed
+                } else {
+                    State::Swallowing
+                };
+                Placed::NoteAt(at)
             }
             // The mode ends with the release whether or not the rectangle has an area: the core
             // makes nothing of one that does not, and a mode left armed would seem stuck — unless

@@ -51,7 +51,7 @@
 mod beyond;
 mod table;
 
-use pdf_model::view::Markup;
+use pdf_model::view::CommentState;
 use pdf_model::viewer_preferences::PageLayout;
 use viewer_core::{Answer, Command, Edit, Holding, Query, RotateView};
 
@@ -318,10 +318,17 @@ pub enum Does {
     WhatIChanged,
     /// The dialogue of *Save a Clean Copy…*, which no key states (ADR 11330).
     CleanCopy,
+    /// The dialogue of *Save a Copy with a Password…*, which no key states (ADR 11375).
+    LockedCopy,
+    /// The one of *Save a Copy without a Password…*, which no key states (ADR 11375).
+    UnlockedCopy,
     /// The list of the states the file was saved in, which no key states (ADR 11332).
     EarlierStates,
-    /// §12.5.6.10's `Squiggly` over the words marked, which no key states.
-    WavyUnderline,
+    /// A button of the open note's box ([`crate::noting::Button`]), which no key states: in the box it
+    /// is a press on it.
+    InTheBox(crate::noting::Button),
+    /// §12.5.6.3's state set on the comment whose box is open, which no key states.
+    State(CommentState),
     /// §12.5.6.5's link the keyboard is on followed, which no key states.
     FollowLink,
     /// Everything the program has said, with its time ([`crate::message_line::kept`]), which no key
@@ -348,6 +355,8 @@ pub enum Needs {
     Nothing,
     /// Words marked on the page.
     MarkedWords,
+    /// The box of a comment, open and not written in.
+    OpenBox,
     /// A comment held on the page.
     HeldThing,
     /// A second document open.
@@ -366,6 +375,8 @@ pub enum Needs {
     Changes,
     /// A file that was saved more than once, and still holds what it was before.
     EarlierStates,
+    /// A document that opened with a password.
+    Password,
 }
 
 impl Needs {
@@ -375,6 +386,7 @@ impl Needs {
         match self {
             Self::Nothing => None,
             Self::MarkedWords => Some(crate::keys::SELECT_FIRST),
+            Self::OpenBox => Some(crate::noting::NO_BOX),
             Self::HeldThing => Some("Click a comment on the page first, with Move or Resize."),
             Self::AnotherDocument => Some("Only one document is open."),
             Self::LongDraw => Some("No page is taking long to draw."),
@@ -384,6 +396,7 @@ impl Needs {
             Self::ToRedo => Some("There is nothing taken back that could be done again."),
             Self::Changes => Some("You have changed nothing in this document."),
             Self::EarlierStates => Some(crate::earlier_states::ONLY_ONE),
+            Self::Password => Some(crate::locked::NO_PASSWORD),
         }
     }
 
@@ -395,12 +408,14 @@ impl Needs {
                 window.viewer.query(Query::Selection),
                 Answer::Selected(selected) if !selected.quads.is_empty()
             ),
+            Self::OpenBox => window.showing.noting.is_on_a_comment(),
             Self::HeldThing => window.showing.annotating.held().is_some(),
             Self::AnotherDocument => window.documents.len() > 1,
             Self::LongDraw => window.warned.is_some(),
             Self::Conversion => window.converter.is_running(),
             Self::LargeTools => window.tools.form == Form::Large && !window.tools.hidden,
             Self::Changes => window.viewer.past_count(window.documents.focused()) > 0,
+            Self::Password => window.kept.holds(window.documents.focused()),
             Self::EarlierStates => window.viewer.states_of(window.documents.focused()) > 1,
             Self::ToUndo | Self::ToRedo => {
                 let document = window.documents.focused();
@@ -494,8 +509,11 @@ impl Entry {
             | Does::Panel(_)
             | Does::WhatIChanged
             | Does::CleanCopy
+            | Does::LockedCopy
+            | Does::UnlockedCopy
             | Does::EarlierStates
-            | Does::WavyUnderline
+            | Does::InTheBox(_)
+            | Does::State(_)
             | Does::FollowLink
             | Does::Notices => false,
             Does::Chord { .. } => matches!(
@@ -525,8 +543,11 @@ impl Entry {
             | Does::Panel(_)
             | Does::WhatIChanged
             | Does::CleanCopy
+            | Does::LockedCopy
+            | Does::UnlockedCopy
             | Does::EarlierStates
-            | Does::WavyUnderline
+            | Does::InTheBox(_)
+            | Does::State(_)
             | Does::FollowLink
             | Does::Notices => None,
             Does::Chord { .. } => match self.means(system)? {
@@ -631,8 +652,11 @@ pub fn chosen(system: System, window: &mut WindowState, entry: &Entry) -> Chosen
         | Does::Panel(_)
         | Does::WhatIChanged
         | Does::CleanCopy
+        | Does::LockedCopy
+        | Does::UnlockedCopy
         | Does::EarlierStates
-        | Does::WavyUnderline
+        | Does::InTheBox(_)
+        | Does::State(_)
         | Does::FollowLink => decided(system, &window.viewer, mode, entry).into(),
         Does::ToolBar => Chosen {
             said: crate::tools::show_or_hide(&mut window.tools).map(str::to_owned),
@@ -661,9 +685,14 @@ pub fn chosen(system: System, window: &mut WindowState, entry: &Entry) -> Chosen
             Decided::Nothing.into()
         }
         Does::NullFontSubstitute => {
-            window.null_font_substitute = !window.null_font_substitute;
+            let on = !window.null_font_substitute;
+            window.null_font_substitute = on;
+            let kept = crate::kept_settings::Value::FontSubstitute(on);
             Chosen {
-                said: Some(null_font_note(window.null_font_substitute)),
+                said: window
+                    .keeper
+                    .keep_or_say(kept)
+                    .or_else(|| Some(null_font_note(on))),
                 ..Decided::Send(Command::NullFontSubstitute(window.null_font_substitute)).into()
             }
         }
@@ -715,10 +744,11 @@ pub fn decided(
         Does::Panel(tab) => Decided::Window(WindowAct::ShowPanel(tab)),
         Does::WhatIChanged => Decided::Window(WindowAct::ShowChanges),
         Does::CleanCopy => Decided::Window(WindowAct::CleanCopy),
+        Does::LockedCopy => Decided::Window(WindowAct::LockedCopy),
+        Does::UnlockedCopy => Decided::Window(WindowAct::UnlockedCopy),
         Does::EarlierStates => Decided::Window(WindowAct::EarlierStates),
-        Does::WavyUnderline => {
-            crate::answering::mark_up(viewer, crate::keys::markup(Markup::Squiggly))
-        }
+        Does::InTheBox(button) => Decided::Window(WindowAct::InTheBox(button)),
+        Does::State(state) => Decided::Window(WindowAct::Decide(state)),
         Does::FollowLink => follow_the_link(viewer),
         Does::Notices => Decided::Say(NO_LIST_HERE.to_owned()),
         Does::ToolBar

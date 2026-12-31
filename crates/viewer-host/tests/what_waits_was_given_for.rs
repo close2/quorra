@@ -152,13 +152,15 @@ const fn needs(edit: &Edit) -> (usize, Needs) {
         Edit::Resize { .. } => (14, Needs::Page),
         Edit::SetInformation { .. } => (15, Needs::Document),
         Edit::TakeOutMetadata { .. } => (16, Needs::Document),
+        Edit::Comments { .. } => (17, Needs::Document),
     }
 }
 
 /// The kinds [`needs`] tells apart.
-const KINDS: usize = 17;
+const KINDS: usize = 18;
 
 /// One edit of every kind, and one for every kind of field.
+#[expect(clippy::too_many_lines, reason = "one entry for each kind of edit")]
 fn every_edit() -> Vec<Edit> {
     let text = || String::from("typed");
     let bytes = || pdf_model::attachment::filing::Payload::from(vec![1_u8]);
@@ -245,6 +247,10 @@ fn every_edit() -> Vec<Edit> {
             state: CommentState::Accepted,
         },
         Edit::Delete { annotation },
+        Edit::Comments {
+            annotations: vec![annotation],
+            deed: viewer_core::CommentDeed::Delete,
+        },
         Edit::Move {
             annotation,
             from,

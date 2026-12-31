@@ -39,6 +39,8 @@ pub struct Work {
     removed: BTreeMap<ObjectId, ObjectId>,
     /// The file's own annotations moved or resized.
     moved: BTreeMap<ObjectId, Placement>,
+    /// The file's own annotations given another colour.
+    recoloured: BTreeMap<ObjectId, [f32; 3]>,
     /// The file's own subordinates whose group's primary an import replaced.
     regrouped: BTreeMap<ObjectId, ObjectId>,
     /// The files attached.
@@ -73,6 +75,7 @@ static NONE: Work = Work {
     retyped: BTreeMap::new(),
     removed: BTreeMap::new(),
     moved: BTreeMap::new(),
+    recoloured: BTreeMap::new(),
     regrouped: BTreeMap::new(),
     filed: Vec::new(),
     unfiled: Vec::new(),
@@ -100,6 +103,7 @@ impl ViewState {
             retyped,
             removed,
             moved,
+            recoloured,
             regrouped,
             filed,
             unfiled,
@@ -145,6 +149,7 @@ impl ViewState {
             runner: _,
             in_file: _,
             first_look: _,
+            pale: _,
         } = self;
         Work {
             edited: (**edited).clone(),
@@ -155,6 +160,7 @@ impl ViewState {
             retyped: retyped.clone(),
             removed: removed.clone(),
             moved: moved.clone(),
+            recoloured: recoloured.clone(),
             regrouped: regrouped.clone(),
             filed: filed.clone(),
             unfiled: unfiled.clone(),
@@ -197,6 +203,7 @@ impl ViewState {
             retyped,
             removed,
             moved,
+            recoloured,
             regrouped,
             filed,
             unfiled,
@@ -214,6 +221,7 @@ impl ViewState {
             || *retyped != self.retyped
             || *removed != self.removed
             || *moved != self.moved
+            || *recoloured != self.recoloured
             || *regrouped != self.regrouped
             || *filed != self.filed
             || *unfiled != self.unfiled

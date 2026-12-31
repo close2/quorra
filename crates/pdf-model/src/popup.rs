@@ -44,8 +44,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use pdf_syntax::{Dictionary, Document, ObjectId};
 
+mod listed;
 mod rich;
 
+pub use listed::{ListedComment, MOST_ON_A_PAGE, listed};
 pub use rich::{
     Measure, RichAlign, RichLeader, RichLeaderPattern, RichNote, RichParagraph, RichRuleStyle,
     RichRun, RichSpacing, RichTabAlign, RichTabStop,
@@ -189,6 +191,14 @@ pub struct Comment {
     pub created: Option<String>,
     /// Table 172's `/RC` with its formatting, for this reply — [`Popup::rich`]'s entry.
     pub rich: Option<RichNote>,
+    /// Table 172's `/IRT`: the annotation this one answers, so that a host can put it under that
+    /// one. `None` where the entry is no reference.
+    pub answers: Option<ObjectId>,
+    /// Table 175's `/State` as the file spells it, where this reply sets §12.5.6.3's state rather
+    /// than says something: the state is "in a separate text annotation that refers to the original
+    /// annotation by means of its IRT ("in reply to") entry", and a thread that drew that annotation
+    /// as an empty reply would hide the one thing it says.
+    pub state: Option<String>,
 }
 
 impl Popup {
@@ -268,12 +278,14 @@ pub fn popups(document: &Document, page: &Page, view: &crate::view::ViewState) -
     // states on a group's subordinate, each with that group's primary.
     let mut own: BTreeSet<ObjectId> = BTreeSet::new();
     let mut of_a_group: BTreeMap<ObjectId, ObjectId> = BTreeMap::new();
+    let mut answers: BTreeMap<ObjectId, Answered> = BTreeMap::new();
     for (id, dict) in &annotations {
         let (id, dict) = (*id, dict);
         let subtype = document.get_key(dict, "Subtype");
         let subtype = subtype.as_name().map(pdf_syntax::Name::as_bytes);
         if subtype != Some(b"Popup") && is_reply(document, dict) {
             folded_only.extend(popupless_reply(seen, view, id, dict));
+            answers.insert(id, Answered::by(document, dict));
             continue;
         }
         if subtype.is_some_and(opens_a_window) {
@@ -305,6 +317,9 @@ pub fn popups(document: &Document, page: &Page, view: &crate::view::ViewState) -
         let primary = primary_with_its_own_window(seen, owner);
         of_a_group.extend(primary.map(|primary| (id, primary)));
         let (host, depth) = thread_window(seen, owner);
+        if is_reply(document, owner) {
+            answers.insert(id, Answered::by(document, owner));
+        }
         read_windows.push((popup, host, depth));
     }
     // `/Popup` is one of §12.5.6.2's group attributes, whose entries in a subordinate "shall be
@@ -335,11 +350,50 @@ pub fn popups(document: &Document, page: &Page, view: &crate::view::ViewState) -
         })
         .collect();
     let windows = candidates.into_iter().map(|(popup, _, _, _)| popup);
-    folded(windows.collect(), thread(&identities), view)
+    folded(windows.collect(), thread(&identities), &mut answers, view)
+}
+
+/// What a reply answers, and the state it sets.
+#[derive(Debug, Default)]
+struct Answered {
+    /// Table 172's `/IRT`.
+    to: Option<ObjectId>,
+    /// Table 175's `/State`, or its default for the `/StateModel` stated.
+    state: Option<String>,
+}
+
+impl Answered {
+    /// Read from the reply itself.
+    fn by(document: &Document, reply: &Dictionary) -> Self {
+        let is_a_note = document
+            .get_key(reply, "Subtype")
+            .as_name()
+            .is_some_and(|subtype| subtype.as_bytes() == b"Text");
+        Self {
+            to: reply.get("IRT").and_then(pdf_syntax::Object::as_reference),
+            state: is_a_note
+                .then(|| {
+                    text(document, reply, "State").or_else(|| {
+                        // Table 175 gives `/State` a default under each of Table 174's models.
+                        match text(document, reply, "StateModel")?.as_str() {
+                            "Marked" => Some("Unmarked".to_owned()),
+                            "Review" => Some("None".to_owned()),
+                            _ => None,
+                        }
+                    })
+                })
+                .flatten(),
+        }
+    }
 }
 
 /// The windows `threads` shows of `candidates`, each with the replies folded into it.
-fn folded(candidates: Vec<Popup>, threads: Threads, view: &crate::view::ViewState) -> Vec<Popup> {
+fn folded(
+    candidates: Vec<Popup>,
+    threads: Threads,
+    answers: &mut BTreeMap<ObjectId, Answered>,
+    view: &crate::view::ViewState,
+) -> Vec<Popup> {
     // Each candidate is placed once at most, so each is taken from its slot once.
     let mut slots: Vec<Option<Popup>> = candidates.into_iter().map(Some).collect();
     let mut out: Vec<Popup> = threads
@@ -362,6 +416,9 @@ fn folded(candidates: Vec<Popup>, threads: Threads, view: &crate::view::ViewStat
         if view.popup_opened(window.annotation).is_none() {
             window.open = window.open || popup.open;
         }
+        // not a repair: every reply was read into the map on the way here, and one that was not
+        // answers nothing and sets no state.
+        let answered = answers.remove(&popup.annotation).unwrap_or_default();
         window.replies.push(Comment {
             annotation: popup.annotation,
             parent: popup.parent,
@@ -372,6 +429,8 @@ fn folded(candidates: Vec<Popup>, threads: Threads, view: &crate::view::ViewStat
             subject: popup.subject,
             created: popup.created,
             rich: popup.rich,
+            answers: answered.to,
+            state: answered.state,
         });
     }
     out
@@ -464,6 +523,11 @@ fn thread<K: Ord + Copy>(candidates: &[Threaded<K>]) -> Threads {
 /// person's retyping in its place. Only a text annotation's `/Open` counts, for
 /// [`opens_with_the_page`]'s reason. `None` for an annotation Table 171 makes no markup
 /// annotation, one that states a popup, and one §12.5.3's flags do not display.
+///
+/// **One that sets a state is read though it is hidden** (ADR 11378). §12.5.6.3 has its `/State`
+/// "update the state of the original annotation for the specified user", so what it says is said of
+/// that one, and it is no mark of its own that a flag could take off the page: the writers that hide
+/// these mean that nobody should meet an icon for each.
 fn popupless_reply(
     seen: Seen<'_>,
     view: &crate::view::ViewState,
@@ -473,7 +537,8 @@ fn popupless_reply(
     if reply.get("Popup").is_some()
         || !crate::submission::is_markup(seen.document, reply)
         || crate::annotation::is_watermark(seen.document, reply)
-        || !crate::annotation::displayed(seen.document, reply, view.annotation(id))
+        || !(crate::annotation::displayed(seen.document, reply, view.annotation(id))
+            || Answered::by(seen.document, reply).state.is_some())
     {
         return None;
     }
@@ -831,7 +896,11 @@ fn read(seen: Seen<'_>, id: ObjectId, dict: &Dictionary, retyped: Option<&str>) 
         parent,
         rect,
         open: opened_with_the_page(seen, dict, resolved.as_dict()),
-        title: text(document, &source, "T"),
+        title: text(document, &source, "T").or_else(|| {
+            // not a repair: an annotation the reader made has its `/T` written by the save, and
+            // until then the window names who the save will.
+            seen.reader_of(parent.unwrap_or(id)).map(str::to_owned)
+        }),
         // Table 166's `/Contents` first, and Table 172's `/RC` only where there is none: NOTE 1
         // makes the two "textually equivalent" where both are present, and the plain string is
         // the one this crate can hand over without reading a specification it does not have.
@@ -1034,6 +1103,16 @@ struct Seen<'a> {
 }
 
 impl<'a> Seen<'a> {
+    /// The name the save writes as the `/T` of an annotation the reader made this session
+    /// (`ViewState::set_annotation_author`): nothing for the file's own, for one an import brought,
+    /// and where the reader gave no name.
+    fn reader_of(self, annotation: ObjectId) -> Option<&'a str> {
+        self.added
+            .iter()
+            .find(|added| added.id == annotation && !added.imported)
+            .and(self.view?.annotation_author())
+    }
+
     /// The file alone, for a caller that holds no view.
     fn file(document: &'a Document) -> Self {
         Self {

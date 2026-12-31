@@ -36,7 +36,7 @@ const PICTURES: &str = "pictures";
 const STRAY: f64 = 12.0;
 
 /// Whether this window has `entry`. *Find a Command…* has a button and a menu of its own here.
-fn has(entry: &Entry) -> bool {
+pub(super) fn has(entry: &Entry) -> bool {
     entry.acts(SYSTEM) != Some(viewer_host::WindowAct::FindCommand)
 }
 
@@ -171,6 +171,11 @@ impl Host {
                 self.ui.find.set_search_mode(true);
                 self.ui.find_entry.set_text(&words);
                 self.retype(words);
+            }
+            CarriedOut::InTheBoxOf(comment, act) => {
+                viewer_host::noting::for_a_note(self, comment, act);
+                self.mind_the_popups();
+                self.refresh_chrome();
             }
             CarriedOut::Close(tab) => self.close_the_tab(tab),
             CarriedOut::ShowSigned(place) => self.show_as_signed(place),

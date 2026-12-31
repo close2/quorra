@@ -58,6 +58,7 @@ mod controls;
 mod host;
 mod page;
 mod pages;
+mod settings;
 mod tree;
 
 /// The recording audio device and the sounding documents both windows' tests play to (ADR 5334).

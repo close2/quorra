@@ -8,7 +8,7 @@ use std::io::{BufRead as _, IsTerminal as _};
 use std::path::Path;
 
 use pdf_transform::Sinks;
-use pdf_transform::confined::{Reading, World};
+use pdf_transform::confined::{AskedFor, Reading, World};
 use pdf_transform::passwords::MOST_LIST_BYTES;
 use pdf_transform::tool::{ToolRequest, ToolResult};
 
@@ -42,10 +42,15 @@ impl World for Here {
     }
 
     fn password(&mut self, descriptor: u32) -> std::io::Result<String> {
-        let file = std::fs::File::open(format!("/dev/fd/{descriptor}"))?;
-        let mut line = String::new();
-        std::io::BufReader::new(file).read_line(&mut line)?;
-        Ok(line)
+        terminal_password::from_descriptor(descriptor).map(|line| line.reveal().to_owned())
+    }
+
+    fn ask_for_password(&mut self, which: &AskedFor) -> std::io::Result<Option<String>> {
+        if !terminal_password::somebody_is_there() {
+            return Ok(None);
+        }
+        terminal_password::ask(&which.question())
+            .map(|typed| typed.map(|typed| typed.reveal().to_owned()))
     }
 
     fn password_list(&mut self, named: &Path) -> std::io::Result<Vec<u8>> {

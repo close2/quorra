@@ -393,7 +393,7 @@ mod tests {
         }
         for (typed, wanted) in [
             ("bookmarks", "Contents"),
-            ("options", "Preferences…"),
+            ("options", "Settings…"),
             ("properties", "Details…"),
             ("quit", "Close Tab"),
             ("licences", "Third-Party Notices"),
@@ -407,7 +407,7 @@ mod tests {
             );
         }
         let line = &found(System::Plain, "options", &Recent::default(), &|_| None)[0];
-        assert_eq!((line.name, line.also), ("Preferences…", Some("options")));
+        assert_eq!((line.name, line.also), ("Settings…", Some("options")));
         assert_eq!(names("xyzzy"), [] as [&str; 0]);
     }
 

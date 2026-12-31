@@ -2789,12 +2789,12 @@ pub unsafe extern "C" fn quorra_window_extract(window: *mut Window, name: *const
     }
 }
 
-/// How many panels a window offers, against the header's `QUORRA_TAB_COUNT`: `viewer_host::Tab`'s
-/// list, in the order every window offers it, so that a panel added fails a C host's startup check
+/// How many panels a window offers, against the header's `QUORRA_TAB_COUNT`: [`crate::TABS`],
+/// so that a panel added there fails a C host's startup check
 /// as it fails to compile in the toolkit windows (RFC 0010 section 5, ADR 2104).
 #[unsafe(no_mangle)]
 pub extern "C" fn quorra_tab_count() -> u32 {
-    u32::try_from(viewer_host::Tab::ALL.len()).unwrap_or(u32::MAX)
+    u32::try_from(crate::TABS.len()).unwrap_or(u32::MAX)
 }
 
 /// What a panel's tab says — the one wording every window shows — in the two-call idiom;
@@ -2812,7 +2812,7 @@ pub unsafe extern "C" fn quorra_tab_label(
 ) -> c_int {
     let label = usize::try_from(tab)
         .ok()
-        .and_then(|index| viewer_host::Tab::ALL.get(index))
+        .and_then(|index| crate::TABS.get(index))
         .map(|tab| tab.label());
     match label {
         Some(label) => copy_out(label, out, cap, needed),

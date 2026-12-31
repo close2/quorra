@@ -8,6 +8,7 @@ use pdf_model::restriction::Operation;
 use viewer_core::{Damage, Facts, SignedName};
 
 use super::{Act, Kind, Reply, Saying, Subject};
+use crate::clean::Copying;
 use crate::saving::{Landed, SaveTo, Whither};
 use crate::untrusted::said;
 
@@ -15,7 +16,7 @@ use crate::untrusted::said;
 const NAME_BYTES: usize = 80;
 
 /// The command that shows what a document asks not to be done, and lets the person decide.
-const LEVELS: &str = "What This Document May Do";
+const LEVELS: &str = "What This Document May Do…";
 
 /// What is to be said of a document, worst first: nothing for most.
 #[must_use]
@@ -349,35 +350,70 @@ pub fn earlier_text() -> Saying {
     )
 }
 
-/// A clean copy is being made (ADR 11330).
+/// What a copy is called in the lines about it.
+const fn called(copying: &Copying) -> &'static str {
+    match copying {
+        Copying::Clean(_) => "clean copy",
+        Copying::Locked(_) => "copy with a password",
+        Copying::Unlocked => "copy without a password",
+    }
+}
+
+/// A copy is being made in the worker (ADRs 11330, 11375).
 #[must_use]
-pub fn cleaning() -> Saying {
+pub fn copy_begun(copying: &Copying) -> Saying {
     saying(
         Subject::CleanCopy,
         Kind::CanBeDone,
-        "A clean copy is being made.",
+        format!("A {} is being made.", called(copying)),
         "It is written whole and then read again, which takes a while for a large file. You can go on \
          working. Nothing is on the disk until it is finished.",
         [Some(Act::reply("Stop", Reply::StopCleanCopy)), None],
     )
 }
 
-/// The clean copy was stopped (ADR 11330).
+/// The copy was stopped (ADR 11330).
 #[must_use]
-pub fn cleaning_stopped() -> Saying {
+pub fn copy_stopped(copying: &Copying) -> Saying {
     saying(
         Subject::CleanCopy,
         Kind::Done,
-        "No clean copy was made: you stopped it.",
+        format!("No {} was made: you stopped it.", called(copying)),
         "Nothing was written, and this document is as it was.",
         [None, None],
     )
 }
 
+/// The copy is on the disk as `name` (ADRs 11330, 11375).
+#[must_use]
+pub fn copy_made(copying: &Copying, name: &str, made: &crate::clean::Made) -> Saying {
+    let done = |sentence: &str, longer: &str| {
+        let longer = format!("It is called {}. {longer}", said(name, NAME_BYTES));
+        saying(
+            Subject::CleanCopy,
+            Kind::Done,
+            sentence,
+            longer,
+            [None, None],
+        )
+    };
+    match copying {
+        Copying::Clean(_) => clean_copy(name, made),
+        Copying::Locked(_) => done(
+            "The copy with a password is written, and opens only with it.",
+            "It was opened again with the password, and refused without it. Nobody can open it without \
+             the password. We cannot either. This document is as it was.",
+        ),
+        Copying::Unlocked => done(
+            "The copy without a password is written. Anybody can open it.",
+            "It was opened again without one. This document keeps its password.",
+        ),
+    }
+}
+
 /// The clean copy is on the disk as `name`: how large it is and how large the document, and what it
 /// still says of its past, where it does (ADR 11330).
-#[must_use]
-pub fn clean_copy(name: &str, made: &crate::clean::Made) -> Saying {
+fn clean_copy(name: &str, made: &crate::clean::Made) -> Saying {
     let size = pdf_transform::smaller::size;
     let sizes = format!(
         "{}, the document is {}",
@@ -416,13 +452,16 @@ pub fn clean_copy(name: &str, made: &crate::clean::Made) -> Saying {
     )
 }
 
-/// No clean copy was made, and `why` (ADR 11330).
+/// No copy was made, and `why` (ADR 11330).
 #[must_use]
-pub fn no_clean_copy(why: &str) -> Saying {
+pub fn no_copy(copying: &Copying, why: &str) -> Saying {
     saying(
         Subject::CleanCopy,
         Kind::MayBeWrong,
-        "No clean copy was made. This document is as it was.",
+        format!(
+            "No {} was made. This document is as it was.",
+            called(copying)
+        ),
         why,
         [Some(Act::notices("Why?")), None],
     )

@@ -567,7 +567,11 @@ pub struct Protection<'a> {
     /// asserts [`Protection::access`] alone.
     pub user_password: &'a str,
     /// §7.6.4.1's owner password, whose holder "should allow full (owner) access to the
-    /// document".
+    /// document". **Empty beside a user password, it is written as the user password**: an empty
+    /// one would be stored as a password like any other, and the first thing a reader tries, so
+    /// the file would open for everybody. §7.6.4.4.2 step (a) says the same of the earlier
+    /// revisions — "If there is no owner password, use the user password instead" — and
+    /// §7.6.4.4.8 says nothing (ADR 11370).
     pub owner_password: &'a str,
     /// Table 22's flags, as `/P`.
     pub access: Access,
@@ -1188,7 +1192,11 @@ impl<'e> Protected<'e> {
         }
         let computed = crypt::revision6(
             protection.user_password,
-            protection.owner_password,
+            if protection.owner_password.is_empty() {
+                protection.user_password
+            } else {
+                protection.owner_password
+            },
             flags,
             protection.encrypt_metadata,
             &random,

@@ -271,7 +271,10 @@ impl Popups {
                             depth: reply.depth,
                             text: [
                                 reply.title.clone(),
-                                reply.text.clone(),
+                                // A state another reader set has no words of its own (Table 174).
+                                reply.text.clone().or_else(|| {
+                                    viewer_host::noting::state_said("", reply.state.as_deref()?)
+                                }),
                                 reply.modified.clone(),
                             ],
                             rich: reply.rich.clone(),

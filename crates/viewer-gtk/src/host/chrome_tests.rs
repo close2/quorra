@@ -165,7 +165,7 @@ fn every_command_entry_is_an_action_with_its_chord() {
     let document = labels(document_menu().upcast_ref());
     let program = labels(program_menu().upcast_ref());
     assert_eq!(document[..3], ["Save", "Print…", "Details…"]);
-    assert_eq!(program, ["Preferences…", "Notices", "Third-Party Notices"]);
+    assert_eq!(program, ["Settings…", "Notices", "Third-Party Notices"]);
     assert_eq!(document.last().map(String::as_str), Some("Find a Command…"));
     for entry in viewer_host::menu::ENTRIES {
         let label = entry.label.to_owned();
@@ -814,50 +814,84 @@ fn highlight_comes_with_the_marking() {
     assert!(!shown());
 }
 
-/// **Control, Shift and P put the preferences dialogue up, and Set sets all three** (ADRs 4191,
-/// 4991): the author's, the budget's and the typing language's entries start on what the window
-/// holds, and what is typed there reaches the window's preferences and is said without the name;
-/// the language is the one a save hears. Before, the window had no dialogue and the key printed.
+/// The menu's entry puts the dialogue of settings up, what is done in a control of it holds in the
+/// window at once, and what is no value stays in its entry with the reason under it and changes nothing
+/// (ADR 11346).
 #[gtk4::test]
-fn the_preferences_dialogue_sets_the_author_and_the_memo_budget() {
+fn a_row_of_the_settings_is_done_at_once() {
+    use viewer_host::kept_settings::{Name, Value};
+    use viewer_host::native_window::NativeWindow as _;
     let host = a_window();
     let entry = viewer_host::menu::ENTRIES
         .iter()
-        .position(|entry| entry.label == "Preferences…")
-        .expect("a preferences entry");
+        .position(|entry| entry.label == "Settings…")
+        .expect("an entry for them");
     host.borrow_mut().choose_command(entry);
-    let dialog = dialogue(&host, "Preferences");
-    let author = descendant::<gtk4::Entry>(dialog.upcast_ref(), &|entry| entry.text().is_empty())
-        .expect("the author's entry, empty by default");
-    let memo = descendant::<gtk4::Entry>(dialog.upcast_ref(), &|entry| entry.text() == "64")
-        .expect("the budget's entry, at the default");
-    let typing = descendant::<gtk4::Entry>(dialog.upcast_ref(), &|entry| {
-        *entry != author && *entry != memo
+    let dialog = dialogue(&host, "Settings");
+    let entries = |text: &str| {
+        let text = text.to_owned();
+        descendant::<gtk4::Entry>(dialog.upcast_ref(), &move |entry| entry.text() == text)
+    };
+    let memory = entries("64").expect("the memory's entry, at the default");
+    memory.set_text("lots");
+    memory.emit_activate();
+    assert!(memory.has_css_class("error"));
+    assert_eq!(host.borrow().state.preferences.memo_text(), "64");
+    memory.set_text("8");
+    memory.emit_activate();
+    assert!(!memory.has_css_class("error"));
+    assert_eq!(host.borrow().state.preferences.memo_text(), "8");
+    let save = descendant::<gtk4::DropDown>(dialog.upcast_ref(), &|list| {
+        list.model().is_some_and(|words| words.n_items() == 3)
     })
-    .expect("the typing language's entry");
+    .expect("where a save goes");
+    save.set_selected(2);
     assert_eq!(
-        typing.text().as_str(),
-        host.borrow().state.preferences.typing_text(),
-        "the language's entry starts on what a save would state"
+        host.borrow().state.look.save,
+        viewer_host::saving::SaveTo::Beside
     );
-    author.set_text("Ada Reader");
-    memo.set_text("8");
-    typing.set_text("de-AT");
-    click(&dialog, "Set");
-    let shown = host.borrow();
-    assert_eq!(shown.state.preferences.author_text(), "Ada Reader");
-    assert_eq!(shown.state.preferences.memo_text(), "8");
-    assert_eq!(shown.state.preferences.typing_text(), "de-AT");
+    let switch = descendant::<gtk4::Switch>(dialog.upcast_ref(), &|switch| !switch.is_active())
+        .expect("a switch that is off");
+    switch.set_active(true);
+    assert!(host.borrow().state.null_font_substitute);
+
+    // What another window changes is shown in the dialogue that is up, and read as nobody's doing here.
+    let mut keeper = host.borrow().state.keeper.clone();
+    let _ = keeper.keep_or_say(Value::Memory(32));
+    host.borrow_mut().state_mut().keeper = keeper;
+    host.borrow_mut().settings_moved();
+    assert_eq!(memory.text(), "32");
     assert_eq!(
-        shown.state.preferences.typing_text(),
-        "de-AT",
-        "the language a save states"
+        host.borrow().state.keeper.value(Name::Memory),
+        Value::Memory(32)
     );
-    let said = shown.ui.status.text();
-    assert!(
-        said.contains("8 MiB") && said.contains("de-AT") && !said.contains("Ada"),
-        "{said}"
+}
+
+/// The key for the document's own levels puts their dialogue up over the window, and its way on leads
+/// to the settings (ADRs 1145, 11346).
+#[gtk4::test]
+fn what_this_document_may_do_is_a_dialogue_of_its_own() {
+    use pdf_model::restriction::Operation;
+    let host = a_window();
+    host.borrow_mut()
+        .key(gtk4::gdk::Key::r, viewer_host::Modifiers::NONE);
+    let dialog = dialogue(&host, "What This Document May Do");
+    let first = descendant::<gtk4::DropDown>(dialog.upcast_ref(), &|_| true).expect("a level");
+    first.set_selected(2);
+    let restrictions = host.borrow().state.restrictions;
+    assert_ne!(
+        restrictions.window(),
+        restrictions
+            .window()
+            .with(Operation::FillInForm, viewer_core::RestrictionLevel::On),
+        "the setting stands as it was"
     );
+    assert_ne!(
+        restrictions.document(),
+        viewer_core::RestrictionOverride::NONE
+    );
+    click(&dialog, "For Every Document…");
+    let _ = dialogue(&host, "Settings");
 }
 
 /// ADRs 4219 and 4331: a save the update refused puts the chooser up with the refusal and both
@@ -1037,8 +1071,8 @@ fn a_said_sentence_shows_no_escape_or_bidirectional_control() {
 
 /// Table 147's `/HideMenubar` hides the key table's command menus and leaves the reader's levels:
 /// "\[a] flag specifying whether to hide the interactive PDF processor's menu bar when the
-/// document is active" is obeyed over the commands, every one still on its key, and the menu
-/// holding the restriction levels stays, which `CLAUDE.md` principle 3 decides (A2234, ADR 6189).
+/// document is active" is obeyed over the commands, every one still on its key, and a
+/// button for the restriction levels takes their place, which `CLAUDE.md` principle 3 decides (A2234, ADR 6189).
 #[gtk4::test]
 fn hide_menubar_takes_the_command_menus_and_leaves_the_levels() {
     let directory =
@@ -1061,13 +1095,13 @@ fn hide_menubar_takes_the_command_menus_and_leaves_the_levels() {
         !host.ui.commands.document.is_visible() && !host.ui.commands.program.is_visible(),
         "the command menus are hidden"
     );
-    assert!(host.ui.menu.is_visible(), "the levels' menu stays");
+    assert!(host.ui.levels.is_visible(), "the way to the levels stays");
 
     let plain = a_window();
     let plain = plain.borrow();
     assert!(
-        plain.ui.commands.document.is_visible() && plain.ui.menu.is_visible(),
-        "a document that does not ask hides neither"
+        plain.ui.commands.document.is_visible() && !plain.ui.levels.is_visible(),
+        "a document that does not ask has them in the menu"
     );
 }
 

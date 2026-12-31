@@ -9,7 +9,7 @@
 //! **The `impl App` is continued in seven modules by what a key press does**, the way `surface` is
 //! (ADR 2424): `clipboard` (a copy off the page, and the field's own copy, cut and paste),
 //! `aiming` (which control a press or a focus addresses), `choices` (§12.7.5.4's open list),
-//! `annotations` (the free text being drawn and the note being typed into), `keys` (one press
+//! `annotations` (the free text being drawn, and what a key types into a note's box), `keys` (one press
 //! while a field has the keyboard), `in_order` (what a press and a key wait for) and `obscured` (what is typed into a password field). The types, the caret arithmetic they share and its tests stay here.
 
 use pdf_syntax::ObjectId;
@@ -19,6 +19,7 @@ use viewer_host::form::ControlKind;
 mod aiming;
 #[path = "typing/annotations.rs"]
 mod annotations;
+pub(crate) use annotations::note_typed;
 #[path = "typing/choices.rs"]
 mod choices;
 #[path = "typing/clipboard.rs"]
@@ -43,7 +44,7 @@ use viewer_host::annotating::FREE_TEXT_INK;
 /// that truncated what was typed (§12.7.5.3) is shorter than what was sent, and a value read back
 /// from the document may be shorter still. Every use of the offset goes through this, so a
 /// multi-byte character can never be cut in half by an index.
-fn caret_boundary(value: &str, offset: usize) -> usize {
+pub(crate) fn caret_boundary(value: &str, offset: usize) -> usize {
     // The clamp comes first, and the test below is why: `is_char_boundary` answers *false* for an
     // offset past the end, so a search for the boundary before it would land on the last
     // character's rather than on the end of the value — one character short after every
@@ -74,7 +75,7 @@ fn caret_boundary(value: &str, offset: usize) -> usize {
 /// line feed together counting as one, since the pair is one paragraph break wherever this host
 /// draws text (ADR 1798) and an arrow or a Backspace that took half of it would change nothing
 /// on the screen.
-fn before(value: &str, caret: usize) -> usize {
+pub(crate) fn before(value: &str, caret: usize) -> usize {
     let Some(prefix) = value.get(..caret) else {
         return 0;
     };
@@ -86,7 +87,7 @@ fn before(value: &str, caret: usize) -> usize {
 
 /// The offset one character after `caret`, or the end of the value — [`before`]'s pair counted
 /// as one from the other side.
-fn after(value: &str, caret: usize) -> usize {
+pub(crate) fn after(value: &str, caret: usize) -> usize {
     let Some(rest) = value.get(caret..) else {
         return value.len();
     };
@@ -288,9 +289,6 @@ pub(crate) enum Target {
     Field(ObjectId),
     /// §12.5.6.6's annotation, named by its object because it has no other name.
     FreeText(ObjectId),
-    /// §12.5.6.4's text note, typed into in its popup window rather than on the page — named by
-    /// its object for the free text annotation's reason (ADR 1726).
-    Note(ObjectId),
 }
 
 impl Typing {
@@ -314,14 +312,6 @@ impl Typing {
     /// annotation does.
     pub(crate) fn is_a_field_unfocused(self) -> bool {
         matches!(self.target, Target::Field(_)) && !self.focused
-    }
-
-    /// The note whose window has the keyboard, where one has.
-    pub(crate) fn note(self) -> Option<ObjectId> {
-        match self.target {
-            Target::Note(note) => Some(note),
-            Target::Field(_) | Target::FreeText(_) => None,
-        }
     }
 }
 

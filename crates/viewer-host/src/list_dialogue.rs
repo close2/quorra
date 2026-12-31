@@ -1,16 +1,38 @@
-//! What a dialogue that is a list shows: the ticks of *Save a Clean Copy…* ([`crate::clean`]) and the
-//! states of *Earlier States…* ([`crate::earlier_states`]). One shape, so that a window has one
-//! dialogue for both and no words of its own.
+//! What a dialogue that is a list shows: the ticks of *Save a Clean Copy…* ([`crate::clean`]), the
+//! states of *Earlier States…* ([`crate::earlier_states`]) and the lines of *Save a Copy with a
+//! Password…* ([`crate::locked`]). One shape, so that a window has one dialogue for all of them and no
+//! words of its own.
+
+use viewer_core::Secret;
+
+use crate::clean::Copying;
+
+/// What a row is to the person.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    /// One of a list that one is chosen from.
+    Choice,
+    /// A tick, set or not.
+    Tick(bool),
+    /// A line a password is typed in, which shows none of it.
+    Password,
+    /// A tick that makes the passwords readable while it is set.
+    Shows,
+    /// What brings the rows that are [`ListRow::further`] into sight, and puts them away.
+    More,
+}
 
 /// One row of the list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListRow {
     /// Its name.
     pub title: String,
-    /// The sentence under it.
+    /// The sentence under it; empty for a row whose name says it all.
     pub sentence: String,
-    /// Whether it is ticked, for a list of ticks; `None` for a list one row is chosen from.
-    pub ticked: Option<bool>,
+    /// What it is.
+    pub role: Role,
+    /// Whether it is out of sight until the person asks for more.
+    pub further: bool,
 }
 
 /// The dialogue.
@@ -27,27 +49,114 @@ pub struct ListAsked {
 }
 
 impl ListAsked {
-    /// Whether its rows are ticks.
+    /// Whether one of its rows is chosen, rather than any number of them ticked or filled.
     #[must_use]
-    pub fn is_ticks(&self) -> bool {
-        self.rows.iter().any(|row| row.ticked.is_some())
+    pub fn is_a_choice(&self) -> bool {
+        self.rows.iter().any(|row| row.role == Role::Choice)
+    }
+
+    /// Whether passwords are typed in it, so that [`Self::judged`] has something to say.
+    #[must_use]
+    pub fn has_passwords(&self) -> bool {
+        self.rows.iter().any(|row| row.role == Role::Password)
+    }
+
+    /// What is said of `answer` as it stands, under the lines, and whether the button can take it. A
+    /// window asks after every key.
+    #[must_use]
+    pub fn judged(&self, answer: &ListAnswer) -> Judged {
+        if self.has_passwords() {
+            crate::locked::judged(answer)
+        } else {
+            Judged {
+                says: String::new(),
+                good: true,
+            }
+        }
     }
 }
 
-/// What was answered: which rows are ticked, and the row chosen in a list of no ticks.
+/// What is said of an answer that is not given yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Judged {
+    /// The sentence.
+    pub says: String,
+    /// Whether the button takes the answer as it is.
+    pub good: bool,
+}
+
+/// The passwords typed, one for each [`Role::Password`] row from the top. They are wiped as this goes,
+/// and it prints none of them.
+#[derive(Default)]
+pub struct Typed(pub Vec<Secret>);
+
+impl Typed {
+    /// The password in line `index`, empty where nothing is typed.
+    #[must_use]
+    pub fn line(&self, index: usize) -> &str {
+        self.0.get(index).map_or("", Secret::reveal)
+    }
+}
+
+impl Clone for Typed {
+    fn clone(&self) -> Self {
+        Self(self.0.iter().map(crate::password::copy).collect())
+    }
+}
+
+impl PartialEq for Typed {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.len() == other.0.len()
+            && self
+                .0
+                .iter()
+                .zip(&other.0)
+                .all(|(one, other)| one.reveal() == other.reveal())
+    }
+}
+
+impl Eq for Typed {}
+
+impl std::fmt::Debug for Typed {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Typed")
+    }
+}
+
+/// What was answered.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ListAnswer {
-    /// For each row whether it is ticked.
+    /// For each [`Role::Tick`] row, from the top, whether it is ticked.
     pub ticked: Vec<bool>,
-    /// The row chosen.
+    /// The row chosen in a list of [`Role::Choice`].
     pub row: usize,
+    /// What was typed.
+    pub typed: Typed,
 }
 
 /// What a list asks, for the window to know what its answer means.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ListOf {
     /// What a clean copy leaves out ([`crate::clean::Choosing::answered`]).
     CleanCopy(crate::clean::Choosing),
+    /// The password of a copy ([`crate::locked::chosen`]).
+    LockedCopy(crate::locked::Told),
+    /// That a copy is to have none.
+    UnlockedCopy(crate::locked::Told),
     /// Which state is to be opened ([`crate::earlier_states::answered`]).
     EarlierStates,
+}
+
+impl ListOf {
+    /// The copy that `answer` asks for, whose place is asked for next; `None` for a list that asks for
+    /// none, and for an answer its button would not have taken.
+    #[must_use]
+    pub fn copying(&self, answer: &ListAnswer) -> Option<Copying> {
+        match self {
+            Self::CleanCopy(choosing) => Some(Copying::Clean(choosing.answered(answer))),
+            Self::LockedCopy(_) => crate::locked::chosen(answer).map(Copying::Locked),
+            Self::UnlockedCopy(_) => Some(Copying::Unlocked),
+            Self::EarlierStates => None,
+        }
+    }
 }

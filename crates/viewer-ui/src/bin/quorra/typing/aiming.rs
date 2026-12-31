@@ -113,8 +113,6 @@ impl App {
                 }
             },
             Target::FreeText(annotation) => self.free_text_quad(annotation)?,
-            // A note's window is this host's own layout (`Self::note_offset`).
-            Target::Note(_) => return None,
         };
         Some(placed(quad, typing.within))
     }
@@ -554,8 +552,6 @@ impl App {
                 Answer::FreeText { text, .. } => Some((text, Aim::FreeText(annotation))),
                 _ => None,
             },
-            // A note's window is typed into by `typed_into_note`, which reads the window's text.
-            Target::Note(_) => None,
         }
     }
 }

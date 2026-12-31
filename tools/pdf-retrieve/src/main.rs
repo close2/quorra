@@ -17,6 +17,11 @@
 //! 7629). `--in-process` answers here instead, unconfined, and says so on stderr; where the worker
 //! is missing, the program says that and answers nothing.
 //!
+//! **A password** a document needs comes from a file (`--password-file`), from an open descriptor
+//! (`--password-fd`), or from a person at a terminal, who is asked without what they type being shown.
+//! It is never one of the words of the command. A script is not asked: the exit status is 8 (ADR
+//! 11374).
+//!
 //! **The answer is JSON on stdout and nothing else**, so a caller may pipe it; a diagnostic goes
 //! to stderr as an object of its own and the exit status is non-zero. That is the shape
 //! `tools/conformance` and `tools/spec-errata` already have, and it is what `doc/todo/36`
@@ -48,10 +53,27 @@ enum Refused {
     /// The words name no question.
     #[error("{0}")]
     Unasked(#[from] Unasked),
+    /// The words that hand over a password do not.
+    #[error("{0}")]
+    Password(String),
     /// The confined route gave no answer.
     #[error("{0}")]
     Confined(#[from] pdf_retrieve::confined::Unanswered),
 }
+
+impl Refused {
+    /// Whether the document opens only with a password that was not given.
+    fn wants_a_password(&self) -> bool {
+        matches!(
+            self,
+            Self::Retrieval(pdf_retrieve::Error::PasswordRequired(_))
+                | Self::Confined(pdf_retrieve::confined::Unanswered::PasswordRequired(_))
+        )
+    }
+}
+
+/// The exit status that says a password is needed, the same as `quorra-transform`'s (ADR 11065).
+const PASSWORD_NEEDED: u8 = 8;
 
 /// The flag that answers in this process, unconfined.
 const IN_PROCESS: &str = "--in-process";
@@ -67,7 +89,11 @@ fn main() -> std::process::ExitCode {
                 "{}",
                 Value::Object(vec![("error".to_owned(), Value::text(error.to_string()))]).render()
             );
-            std::process::ExitCode::FAILURE
+            if error.wants_a_password() {
+                std::process::ExitCode::from(PASSWORD_NEEDED)
+            } else {
+                std::process::ExitCode::FAILURE
+            }
         }
     }
 }
@@ -77,7 +103,11 @@ fn main() -> std::process::ExitCode {
 /// The question is read here, before any worker starts, so that a word naming no question is said
 /// at once; the same words then cross to the worker, which reads them the same way.
 fn run() -> Result<String, Refused> {
-    let mut arguments = std::env::args().skip(1);
+    let mut written: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    let given = terminal_password::taken_from(&mut written).map_err(Refused::Password)?;
+    let mut arguments = written
+        .into_iter()
+        .map(|argument| argument.to_string_lossy().into_owned());
     let command = arguments.next().unwrap_or_default();
     let path = PathBuf::from(arguments.next().unwrap_or_default());
     let rest: Vec<String> = arguments.collect();
@@ -86,15 +116,26 @@ fn run() -> Result<String, Refused> {
             usage();
         }
     })?;
+    let to_open = format!("Password for {}: ", path.display());
     if rest.iter().any(|argument| argument == IN_PROCESS) {
         note(
             "--in-process: this run parses the document in this process, unconfined, with this \
              process's filesystem and network (ADR 7597)",
         );
-        let document = pdf_retrieve::read(&path)?;
+        let (document, _password) = terminal_password::that_opens(
+            given,
+            &to_open,
+            Refused::wants_a_password,
+            |password| Ok(pdf_retrieve::read(&path, password)?),
+        )?;
         return Ok(pdf_retrieve::answer::answer(document, &question)?);
     }
-    let answered = pdf_retrieve::confined::ask(&path, &command, &rest)?;
+    let (answered, _password) =
+        terminal_password::that_opens(given, &to_open, Refused::wants_a_password, |password| {
+            Ok(pdf_retrieve::confined::ask(
+                &path, &command, &rest, password,
+            )?)
+        })?;
     if !answered.confinement.is_enforced() {
         note(&format!(
             "the confined worker is not confined on this machine — {:?} — so the document was \
@@ -111,7 +152,8 @@ fn usage() {
         "usage: quorra-retrieve <document|outline|sections|structure|archive-check|text|page|section> \
          <file.pdf> \
          [<n>|<address>|<target>] \
-         [--annotations] [--subtype <Name,Name>] [--no-artifacts] [--logical] [--in-process]"
+         [--annotations] [--subtype <Name,Name>] [--no-artifacts] [--logical] [--in-process] \
+         [--password-file <file> | --password-fd <n>]"
     );
 }
 

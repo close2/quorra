@@ -517,7 +517,12 @@ impl Host {
     }
 
     /// §12.5.1's focus ring: one quadrilateral, or none.
+    ///
+    /// A comment gone to in the list is ringed for a moment as what the keyboard is on is.
     pub(crate) fn focus(&self) -> Vec<QtQuad> {
+        if let Some(ring) = self.comment_ring() {
+            return vec![ring];
+        }
         match self.state.viewer.query(Query::Focus) {
             Answer::Focus { quad: ring, .. } => vec![quad(ring)],
             _ => Vec::new(),

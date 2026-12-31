@@ -237,9 +237,9 @@ pub struct Window {
     shown: shown::Shown,
     /// ISO 19005's chooser while it is out, answered once by [`Self::archive`] (ADR 2121).
     choosing: Option<viewer_host::archiving::Choosing>,
-    /// The clean copy whose place the caller was asked for, `None` where the place is a plain
-    /// copy's (ADR 11330).
-    clean_copy: Option<viewer_host::clean::Without>,
+    /// What the copy is whose place the caller was asked for, `None` where the place is a plain
+    /// copy's (ADRs 11330, 11375).
+    copying: Option<viewer_host::clean::Copying>,
     /// A script's question while it is out, and when the window last looked for its withdrawal:
     /// answered once by [`Self::answer_script`], or withdrawn by the core past its wait (ADR 1643).
     script: Option<(DocumentId, viewer_core::ScriptQuestion, std::time::Instant)>,
@@ -338,7 +338,7 @@ impl Window {
             bar_said: false,
             shown: shown::Shown::default(),
             choosing: None,
-            clean_copy: None,
+            copying: None,
             script: None,
             zoom_wheel: viewer_host::ZoomWheel::default(),
             refused,
@@ -634,7 +634,8 @@ impl Window {
     /// caller's.
     fn act_on(&mut self, decided: viewer_host::Decided) -> (ActKind, f32) {
         match decided {
-            viewer_host::Decided::Activate { annotation, .. } => {
+            viewer_host::Decided::Activate { annotation, .. }
+            | viewer_host::Decided::Comment(annotation) => {
                 self.dispatch(Command::Activate(annotation));
             }
             viewer_host::Decided::Send(command) => {
@@ -1327,6 +1328,9 @@ impl Window {
             // §12.5.6.6's rectangle, drawn by the same gesture; the editor is owed (ADR 8430).
             WindowAct::FreeText => self.toggle_free_text(),
             WindowAct::DeleteHeld => self.delete_held(),
+            WindowAct::Note | WindowAct::InTheBox(_) | WindowAct::Decide(_) => {
+                self.say(crate::menu::NO_BOX);
+            }
             // A toolkit's: a widget shown, a dialogue opened, a tab strip's order, a window put
             // full screen — handed back as `quorra_key_press` hands them back.
             WindowAct::Present | WindowAct::LeaveFullScreen => {
@@ -1343,13 +1347,15 @@ impl Window {
                 }
                 return ActKind::of(act);
             }
+            WindowAct::UnlockedCopy => return (self.ask_for_an_unlocked_copy(), 0.0),
             WindowAct::SaveCopy => {
-                self.clean_copy = None;
+                self.copying = None;
                 return ActKind::of(act);
             }
             WindowAct::Find
             | WindowAct::CleanCopy
             | WindowAct::EarlierStates
+            | WindowAct::LockedCopy
             | WindowAct::Panel
             | WindowAct::ShowPanel(_)
             | WindowAct::ShowChanges
@@ -1992,7 +1998,8 @@ impl NativeWindow for Window {
         };
         let panel = (mode != pdf_model::viewer_preferences::PageMode::FullScreen).then(|| {
             viewer_host::Tab::at_opening(mode, collection.as_ref())
-                .and_then(|tab| i32::try_from(tab.index()).ok())
+                .and_then(crate::tabs::number)
+                .and_then(|tab| i32::try_from(tab).ok())
                 .unwrap_or(-1)
         });
         self.owing.owe(Owed::Chrome(panel));

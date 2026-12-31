@@ -126,6 +126,8 @@ impl Host {
         // A press beside the box being typed into ends the typing, and is about what is under it.
         if action == PointerAction::Pressed {
             self.end_the_text_box();
+            self.put_the_bar_away();
+            viewer_host::noting::pressed_beside(self, Some(at));
         }
         let pointed = annotating::pointed(self, at, action);
         self.after_the_gesture(pointed)
@@ -136,6 +138,10 @@ impl Host {
         match pointed {
             Pointed::Page => return false,
             Pointed::Taken => {}
+            Pointed::Noted => {
+                self.mind_the_popups();
+                self.refresh_chrome();
+            }
             Pointed::Arranged => self.refresh_chrome(),
             Pointed::Type(annotation, text) => self.edit_free_text(annotation, &text),
         }

@@ -267,6 +267,7 @@ impl Given {
             | Command::OpeningList { .. }
             | Command::OpenedList { .. }
             | Command::SetGroup { .. }
+            | Command::DrawPale(_)
             | Command::Extract { .. }
             | Command::OpenSignedRevision { .. }
             | Command::OpenEarlierState { .. }
@@ -308,6 +309,7 @@ impl Given {
             | Command::Resize { .. }
             | Command::GoTo(_)
             | Command::ShowChange(_)
+            | Command::ShowComment { .. }
             | Command::Zoom { .. }
             | Command::Scroll { .. }
             | Command::View(_)
@@ -379,6 +381,7 @@ impl Given {
             | Edit::TakeOutMetadata { .. }
             | Edit::Reply { .. }
             | Edit::State { .. }
+            | Edit::Comments { .. }
             | Edit::Delete { .. } => Self::of_the_shown(viewer, None),
         }
     }

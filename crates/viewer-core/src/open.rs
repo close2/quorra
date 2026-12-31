@@ -32,6 +32,8 @@ mod magnification;
 mod pages;
 mod past;
 
+pub(crate) use past::thing_of;
+
 pub(crate) use edits::Doing;
 pub(crate) use magnification::raster_extent;
 
@@ -1028,6 +1030,13 @@ pub(crate) enum Done {
         /// The new rectangle, `[x0, y0, x1, y1]`.
         to: [f32; 4],
     },
+    /// One thing done to several comments.
+    Comments {
+        /// The comments.
+        annotations: Vec<ObjectId>,
+        /// What is done to each.
+        deed: crate::command::CommentDeed,
+    },
     /// §12.7.8.3.4's annotations of an import the reader's level let through, each replacing the
     /// page's annotation of the same Table 166 `/NM` (ADR 8357).
     ///
@@ -1112,6 +1121,7 @@ impl Done {
             | Self::Delete { .. }
             | Self::Move { .. }
             | Self::Resize { .. }
+            | Self::Comments { .. }
             | Self::Import { .. }
             | Self::Acted
             | Self::TakeOut { .. } => None,
@@ -1138,6 +1148,7 @@ impl Done {
             | Self::Delete { .. }
             | Self::Move { .. }
             | Self::Resize { .. }
+            | Self::Comments { .. }
             | Self::Import { .. }
             | Self::Acted
             | Self::TakeOut { .. } => None,

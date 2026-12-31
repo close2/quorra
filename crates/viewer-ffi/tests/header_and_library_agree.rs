@@ -1039,7 +1039,7 @@ fn the_ribbon(expected: &mut BTreeMap<String, i64>) {
     }
 }
 
-/// The panels a window offers, `QUORRA_TAB_*` and their count, by `viewer_host::Tab`'s own index
+/// The panels a window offers, `QUORRA_TAB_*` and their count, by `viewer_ffi::TABS`' own order
 /// (RFC 0010 section 5, ADR 2104).
 fn the_tabs(expected: &mut BTreeMap<String, i64>) {
     use viewer_host::Tab;
@@ -1053,12 +1053,14 @@ fn the_tabs(expected: &mut BTreeMap<String, i64>) {
     ] {
         expected.insert(
             format!("QUORRA_TAB_{name}"),
-            i64::try_from(tab.index()).unwrap_or(i64::MAX),
+            viewer_ffi::number_of_a_tab(tab)
+                .and_then(|at| i64::try_from(at).ok())
+                .unwrap_or(i64::MAX),
         );
     }
     expected.insert(
         "QUORRA_TAB_COUNT".to_owned(),
-        i64::try_from(Tab::ALL.len()).unwrap_or(i64::MAX),
+        i64::try_from(viewer_ffi::TABS.len()).unwrap_or(i64::MAX),
     );
 }
 

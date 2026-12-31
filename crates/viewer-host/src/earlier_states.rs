@@ -3,7 +3,7 @@
 
 use viewer_core::{Did, EarlierState, Listed};
 
-use crate::list_dialogue::{ListAnswer, ListAsked, ListRow};
+use crate::list_dialogue::{ListAnswer, ListAsked, ListRow, Role};
 
 /// What the list is called.
 pub const TITLE: &str = "Earlier States";
@@ -72,7 +72,8 @@ fn row(state: &EarlierState, newest: bool) -> ListRow {
     ListRow {
         title,
         sentence,
-        ticked: None,
+        role: Role::Choice,
+        further: false,
     }
 }
 

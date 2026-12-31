@@ -1,5 +1,6 @@
-//! A card with a list on it, for the two dialogues that are one in this window: the ticks of *Save a
-//! Clean Copy…* (ADR 11330) and the states of *Earlier States…* (ADR 11332).
+//! A card with a list on it, for the dialogues that are one in this window: the ticks of *Save a
+//! Clean Copy…* (ADR 11330), the states of *Earlier States…* (ADR 11332) and the lines of *Save a Copy
+//! with a Password…* (ADR 11375).
 //!
 //! The words are the caller's, and so is what an answer means. The card wraps them to the window, keeps
 //! the row the keys are on in sight, and has its two buttons in the window whatever else there is no
@@ -10,7 +11,7 @@ use std::ops::Range;
 use pdf_font::shaping::Label;
 use pdf_render::DisplayList;
 use viewer_accessibility::{Asked, Part};
-use viewer_host::list_dialogue::{ListAnswer, ListAsked};
+use viewer_host::list_dialogue::{ListAnswer, ListAsked, ListRow, Role, Typed};
 use winit::keyboard::{Key, NamedKey};
 
 use super::{
@@ -48,9 +49,103 @@ pub enum ListPress {
 /// The card.
 #[derive(Debug, Clone, Default)]
 pub struct ListCard {
-    up: Option<ListAsked>,
+    up: Option<Up>,
+}
+
+/// A card that is over the page.
+#[derive(Debug, Clone)]
+struct Up {
+    asked: ListAsked,
     /// The row the keys are on.
     at: usize,
+    /// What is typed, a line for each [`Role::Password`] row.
+    typed: Typed,
+    /// Whether what is typed can be read.
+    shows: bool,
+    /// Whether the rows that are [`ListRow::further`] are in sight.
+    more: bool,
+}
+
+impl Up {
+    /// The rows in sight. Those that are out of it come last in every dialogue that has some.
+    fn rows(&self) -> &[ListRow] {
+        let rows = &self.asked.rows;
+        let near = rows.iter().take_while(|row| !row.further).count();
+        let many = if self.more { rows.len() } else { near };
+        rows.get(..many).unwrap_or(rows)
+    }
+
+    /// Which of the lines row `row` is.
+    fn line(&self, row: usize) -> Option<usize> {
+        let password = |row: &ListRow| row.role == Role::Password;
+        self.asked.rows.get(row).filter(|row| password(row))?;
+        let before = self.asked.rows.iter().take(row);
+        Some(before.filter(|row| password(row)).count())
+    }
+
+    /// The line the keys are on.
+    fn typed_in(&mut self) -> Option<&mut viewer_core::Secret> {
+        let line = self.line(self.at)?;
+        self.typed.0.get_mut(line)
+    }
+
+    fn answer(&self) -> ListAnswer {
+        ListAnswer {
+            ticked: self
+                .asked
+                .rows
+                .iter()
+                .filter_map(|row| match row.role {
+                    Role::Tick(ticked) => Some(ticked),
+                    _ => None,
+                })
+                .collect(),
+            row: self.at,
+            typed: self.typed.clone(),
+        }
+    }
+
+    /// What is said of the answer as it stands.
+    fn says(&self) -> String {
+        self.asked.judged(&self.answer()).says
+    }
+
+    /// What row `row` holds: a box with a tick or without one, or a line.
+    fn mark(&self, row: usize) -> Mark {
+        match self.asked.rows.get(row).map(|row| row.role) {
+            Some(Role::Tick(ticked)) => Mark::Tick(ticked),
+            Some(Role::Shows) => Mark::Tick(self.shows),
+            Some(Role::More) => Mark::More(self.more),
+            Some(Role::Password) => Mark::Line,
+            Some(Role::Choice) | None => Mark::Nothing,
+        }
+    }
+
+    /// The line of row `row` as it is drawn: a dot for each letter unless they are to be seen, and the
+    /// caret where the keys are on it.
+    fn shown(&self, row: usize) -> String {
+        let typed = self.line(row).map_or("", |line| self.typed.line(line));
+        let mut shown: String = if self.shows {
+            typed.to_owned()
+        } else {
+            typed.chars().map(|_| '\u{2022}').collect()
+        };
+        if row == self.at {
+            shown.push('|');
+        }
+        shown
+    }
+}
+
+/// What stands before a row's words, or under them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mark {
+    Nothing,
+    Tick(bool),
+    /// The arrow of what brings more into sight, and whether it has.
+    More(bool),
+    /// A line to type in.
+    Line,
 }
 
 impl ListCard {
@@ -62,8 +157,15 @@ impl ListCard {
 
     /// Puts the card up, with the keys on its first row.
     pub fn show(&mut self, asked: ListAsked) {
-        self.up = Some(asked);
-        self.at = 0;
+        let lines = asked.rows.iter().filter(|row| row.role == Role::Password);
+        let typed = Typed(lines.map(|_| viewer_core::Secret::new()).collect());
+        self.up = Some(Up {
+            asked,
+            at: 0,
+            typed,
+            shows: false,
+            more: false,
+        });
     }
 
     /// Takes the card down, unanswered.
@@ -73,19 +175,50 @@ impl ListCard {
 
     /// A key while the card is up. Every key is the card's, which is modal.
     pub fn key(&mut self, key: &Key<&str>) -> ListPress {
-        let Some(asked) = &mut self.up else {
+        let Some(up) = &mut self.up else {
             return ListPress::Nothing;
         };
-        let last = asked.rows.len().saturating_sub(1);
+        let last = up.rows().len().saturating_sub(1);
+        let next = up.at.saturating_add(1);
+        if let Some(typed) = up.typed_in() {
+            match key {
+                Key::Character(text) => typed.push_str(text),
+                Key::Named(NamedKey::Space) => typed.push_str(" "),
+                Key::Named(NamedKey::Backspace) => {
+                    typed.backspace();
+                }
+                _ => return self.moves(key, last, next),
+            }
+            return ListPress::Moved;
+        }
+        self.moves(key, last, next)
+    }
+
+    /// A key that types nothing.
+    fn moves(&mut self, key: &Key<&str>, last: usize, next: usize) -> ListPress {
+        let Some(up) = &self.up else {
+            return ListPress::Nothing;
+        };
         let to = match key {
             Key::Named(NamedKey::Escape) => {
                 self.close();
                 return ListPress::Closed;
             }
-            Key::Named(NamedKey::Enter) => return self.go(),
-            Key::Named(NamedKey::Space) | Key::Character(" ") => return self.tick(self.at),
-            Key::Named(NamedKey::ArrowUp) => self.at.saturating_sub(1),
-            Key::Named(NamedKey::ArrowDown) => self.at.saturating_add(1).min(last),
+            // From a line that is not the last thing wanted the keys go on to the next.
+            Key::Named(NamedKey::Enter) => match self.go() {
+                ListPress::Nothing => next.min(last),
+                gone => return gone,
+            },
+            Key::Named(NamedKey::Space) | Key::Character(" ") => return self.tick(up.at),
+            Key::Named(NamedKey::ArrowUp) => up.at.saturating_sub(1),
+            Key::Named(NamedKey::ArrowDown) => next.min(last),
+            Key::Named(NamedKey::Tab) => {
+                if next > last {
+                    0
+                } else {
+                    next
+                }
+            }
             Key::Named(NamedKey::Home) => 0,
             Key::Named(NamedKey::End) => last,
             _ => return ListPress::Nothing,
@@ -101,10 +234,10 @@ impl ListCard {
         (x, y): (f32, f32),
         window: (u32, u32, f32),
     ) -> ListPress {
-        let Some(asked) = &self.up else {
+        let Some(up) = &self.up else {
             return ListPress::Nothing;
         };
-        let layout = Layout::of(chrome, asked, self.at, window);
+        let layout = Layout::of(chrome, up, window);
         let inside = |(left, top, wide, tall): (f32, f32, f32, f32)| {
             (left..left + wide).contains(&x) && (top..top + tall).contains(&y)
         };
@@ -117,8 +250,8 @@ impl ListCard {
         }
         let row = layout.shown.clone().find(|row| inside(layout.row(*row)));
         match row {
-            Some(row) if asked.rows.get(row).is_some_and(|row| row.ticked.is_some()) => {
-                self.at = row;
+            Some(row) if matches!(up.mark(row), Mark::Tick(_) | Mark::More(_)) => {
+                let _moved = self.on(row);
                 self.tick(row)
             }
             Some(row) => self.on(row),
@@ -127,66 +260,82 @@ impl ListCard {
     }
 
     fn on(&mut self, row: usize) -> ListPress {
-        if row == self.at {
-            return ListPress::Nothing;
+        match &mut self.up {
+            Some(up) if up.at != row => {
+                up.at = row;
+                ListPress::Moved
+            }
+            _ => ListPress::Nothing,
         }
-        self.at = row;
-        ListPress::Moved
     }
 
     fn tick(&mut self, row: usize) -> ListPress {
-        let ticked = self
-            .up
-            .as_mut()
-            .and_then(|asked| asked.rows.get_mut(row))
-            .and_then(|row| row.ticked.as_mut());
-        match ticked {
-            Some(ticked) => {
-                *ticked = !*ticked;
-                ListPress::Moved
-            }
-            None => ListPress::Nothing,
+        let Some(up) = &mut self.up else {
+            return ListPress::Nothing;
+        };
+        match up.asked.rows.get_mut(row).map(|row| &mut row.role) {
+            Some(Role::Tick(ticked)) => *ticked = !*ticked,
+            Some(Role::Shows) => up.shows = !up.shows,
+            Some(Role::More) => up.more = !up.more,
+            Some(Role::Choice | Role::Password) | None => return ListPress::Nothing,
         }
+        ListPress::Moved
     }
 
+    /// The card taken down with its answer, where the answer is one its button takes.
     fn go(&mut self) -> ListPress {
-        self.up.take().map_or(ListPress::Nothing, |asked| {
-            ListPress::Chosen(ListAnswer {
-                ticked: asked
-                    .rows
-                    .iter()
-                    .map(|row| row.ticked == Some(true))
-                    .collect(),
-                row: self.at,
-            })
-        })
+        let good = |up: &mut Up| up.asked.judged(&up.answer()).good;
+        self.up
+            .take_if(good)
+            .map_or(ListPress::Nothing, |up| ListPress::Chosen(up.answer()))
     }
 
     /// The keys as they are said on the card's last line.
     fn keys(asked: &ListAsked) -> &'static str {
-        if asked.is_ticks() {
-            "↑ ↓ row   ·   Space ticks   ·   Enter goes on   ·   Escape closes"
-        } else {
+        if asked.has_passwords() {
+            "↑ ↓ line   ·   Space ticks   ·   Enter goes on   ·   Escape closes"
+        } else if asked.is_a_choice() {
             "↑ ↓ row   ·   Enter opens   ·   Escape closes"
+        } else if asked.rows.is_empty() {
+            "Enter goes on   ·   Escape closes"
+        } else {
+            "↑ ↓ row   ·   Space ticks   ·   Enter goes on   ·   Escape closes"
         }
     }
 
     /// The card in words, where it is up.
     #[must_use]
     pub fn aloud(&self) -> Option<Asked> {
-        let asked = self.up.as_ref()?;
+        let up = self.up.as_ref()?;
+        let asked = &up.asked;
         let mut parts: Vec<Part> = asked.about.iter().cloned().map(Part::Words).collect();
-        parts.extend(asked.rows.iter().enumerate().map(|(index, row)| {
-            let ticked = match row.ticked {
-                Some(true) => ", ticked",
-                Some(false) => ", not ticked",
-                None => "",
+        parts.extend(up.rows().iter().enumerate().map(|(index, row)| {
+            let stands = match up.mark(index) {
+                Mark::Tick(true) => ", ticked",
+                Mark::Tick(false) => ", not ticked",
+                Mark::More(true) => ", open",
+                Mark::More(false) => ", closed",
+                // How long a password is, is nobody's business in the room.
+                Mark::Line
+                    if up
+                        .line(index)
+                        .is_some_and(|line| up.typed.line(line).is_empty()) =>
+                {
+                    ", empty"
+                }
+                Mark::Line => ", typed",
+                Mark::Nothing => "",
             };
             Part::Row {
-                words: format!("{}{ticked}. {}", row.title, row.sentence),
-                chosen: index == self.at,
+                words: format!("{}{stands}. {}", row.title, row.sentence)
+                    .trim_end()
+                    .to_owned(),
+                chosen: index == up.at,
             }
         }));
+        if asked.has_passwords() {
+            parts.push(Part::Status(up.says()));
+        }
         parts.push(Part::Words(Self::keys(asked).to_owned()));
         Some(Asked {
             title: asked.title.clone(),
@@ -197,8 +346,9 @@ impl ListCard {
     /// The card, in device pixels of the window.
     #[must_use]
     pub fn draw(&self, chrome: &Chrome, window: (u32, u32, f32)) -> Option<DisplayList> {
-        let asked = self.up.as_ref()?;
-        let layout = Layout::of(chrome, asked, self.at, window);
+        let up = self.up.as_ref()?;
+        let asked = &up.asked;
+        let layout = Layout::of(chrome, up, window);
         #[expect(
             clippy::cast_precision_loss,
             reason = "a window's extent in pixels, which is thousands"
@@ -221,17 +371,36 @@ impl ListCard {
         }
         for row in layout.shown.clone() {
             let place = layout.row(row);
-            if row == self.at {
+            if row == up.at {
                 rectangle(&mut list, place, RESTRICTION_CURSOR);
             }
-            let Some((lines, ticked)) = layout.rows.get(row) else {
+            let Some((lines, mark)) = layout.rows.get(row) else {
                 continue;
             };
             let mut baseline = place.1 + layout.size * 1.2;
-            if let Some(ticked) = ticked {
-                draw_tick(&mut list, (left, baseline), layout.size, *ticked);
+            match mark {
+                Mark::Tick(ticked) => {
+                    draw_tick(&mut list, (left, baseline), layout.size, *ticked);
+                }
+                Mark::More(open) => {
+                    let arrow = if *open { "▾" } else { "▸" };
+                    let at = (left, baseline);
+                    chrome.text(&mut list, arrow, at, layout.size, plain, CARD_INK);
+                }
+                Mark::Line | Mark::Nothing => {}
             }
             for (index, label) in lines.iter().enumerate() {
+                let typed = *mark == Mark::Line && index == layout.titles(row);
+                if typed {
+                    let across = layout.card.2 - layout.pad * 2.0 - layout.indent;
+                    let top = baseline - layout.size * 1.05;
+                    let place = (left + layout.indent, top, across, layout.line);
+                    framed(&mut list, place, layout.size / 12.0);
+                    let at = (left + layout.indent + layout.size * 0.4, baseline);
+                    chrome.label(&mut list, label, at, layout.size, plain, CARD_INK);
+                    baseline += layout.line;
+                    continue;
+                }
                 let (style, ink) = if index < layout.titles(row) {
                     (BOLD, CARD_INK)
                 } else {
@@ -242,9 +411,20 @@ impl ListCard {
                 baseline += layout.line;
             }
         }
-        for (place, says, style) in [
-            (layout.go, asked.go.as_str(), BOLD),
-            (layout.cancel, CANCEL, plain),
+        for (index, label) in layout.says.iter().enumerate() {
+            #[expect(clippy::cast_precision_loss, reason = "a few lines")]
+            let up = layout.says.len().saturating_sub(index) as f32 * layout.line;
+            let at = (left, layout.go.1 - up + layout.size * 0.6);
+            chrome.label(&mut list, label, at, layout.size, plain, CARD_INK);
+        }
+        let ink = if asked.judged(&up.answer()).good {
+            CARD_INK
+        } else {
+            DIMMED
+        };
+        for (place, says, style, ink) in [
+            (layout.go, asked.go.as_str(), BOLD, ink),
+            (layout.cancel, CANCEL, plain, CARD_INK),
         ] {
             framed(&mut list, place, layout.size / 12.0);
             chrome.text(
@@ -253,7 +433,7 @@ impl ListCard {
                 (place.0 + layout.size, place.1 + layout.size * 1.35),
                 layout.size,
                 style,
-                CARD_INK,
+                ink,
             );
         }
         for (index, label) in layout.keys.iter().enumerate() {
@@ -303,14 +483,16 @@ struct Layout {
     /// How far the rows' words stand in, past the box of a tick.
     indent: f32,
     above: Vec<(Label, Style, pdf_render::Color)>,
-    /// Each row's lines, and its tick.
-    rows: Vec<(Vec<Label>, Option<bool>)>,
+    /// Each row's lines, and what stands before them or under them.
+    rows: Vec<(Vec<Label>, Mark)>,
     /// How many of a row's lines are its title.
     titles: Vec<usize>,
     /// The rows there is room for.
     shown: Range<usize>,
     /// Where the first of them begins.
     top: f32,
+    /// What is said of what is typed, over the buttons.
+    says: Vec<Label>,
     keys: Vec<Label>,
     go: (f32, f32, f32, f32),
     cancel: (f32, f32, f32, f32),
@@ -321,14 +503,16 @@ impl Layout {
         clippy::cast_precision_loss,
         reason = "a window's extent in pixels and the lines of one card, which are thousands"
     )]
-    fn of(chrome: &Chrome, asked: &ListAsked, at: usize, window: (u32, u32, f32)) -> Self {
+    fn of(chrome: &Chrome, up: &Up, window: (u32, u32, f32)) -> Self {
+        let (asked, at) = (&up.asked, up.at);
         let (window_wide, window_tall, scale) = (window.0 as f32, window.1 as f32, window.2);
         let size = TEXT_SIZE * scale;
         let line = size * STEP;
         let pad = (CARD_PADDING * scale).min(window_wide / 12.0);
         let wide = (WIDTH * scale).min(window_wide - pad);
         let inner = (wide - pad * 2.0).max(size);
-        let indent = if asked.is_ticks() { size * 1.6 } else { 0.0 };
+        let marked = (0..asked.rows.len()).any(|row| matches!(up.mark(row), Mark::Tick(_)));
+        let indent = if marked { size * 1.6 } else { 0.0 };
         let mut above: Vec<_> = wrap(chrome, &asked.title, size, inner)
             .into_iter()
             .map(|label| (label, BOLD, CARD_INK))
@@ -341,44 +525,28 @@ impl Layout {
                     .map(|label| (label, Style::default(), CARD_INK)),
             );
         }
-        let mut titles = Vec::new();
-        let rows: Vec<_> = asked
-            .rows
-            .iter()
-            .map(|row| {
-                // Bold is wider than what `wrap` measures by, so a title has less room.
-                let mut lines = wrap(chrome, &row.title, size, (inner - indent) * 0.9);
-                titles.push(lines.len());
-                lines.extend(wrap(chrome, &row.sentence, size, inner - indent));
-                (lines, row.ticked)
-            })
-            .collect();
+        let (rows, titles) = Self::measured(chrome, up, size, inner, indent);
+        let says = if asked.has_passwords() {
+            wrap(chrome, &up.says(), size, inner)
+        } else {
+            Vec::new()
+        };
         let keys = wrap(chrome, ListCard::keys(asked), size, inner);
         let gap = line * 0.5;
         let button = size * 2.0;
         // What stands whatever the list does: the words over it, the buttons and the keys.
         let fixed = pad * 2.0
-            + line * (above.len().saturating_add(keys.len())) as f32
+            + line
+                * (above
+                    .len()
+                    .saturating_add(keys.len())
+                    .saturating_add(says.len())) as f32
             + gap * 2.0
             + button
             + line * 0.4;
-        let tall_of = |row: &(Vec<Label>, Option<bool>)| line * row.0.len() as f32 + gap;
+        let tall_of = |row: &(Vec<Label>, Mark)| line * row.0.len() as f32 + gap;
         let room = (window_tall - fixed).max(0.0);
-        // The row the keys are on, then as many before it as there is room for, then after it.
-        let mut shown = at..at.saturating_add(1).min(rows.len());
-        let mut taken = rows.get(at).map_or(0.0, tall_of);
-        while let Some(row) = shown.start.checked_sub(1).and_then(|row| rows.get(row))
-            && taken + tall_of(row) <= room
-        {
-            taken += tall_of(row);
-            shown.start = shown.start.saturating_sub(1);
-        }
-        while let Some(row) = rows.get(shown.end)
-            && taken + tall_of(row) <= room
-        {
-            taken += tall_of(row);
-            shown.end = shown.end.saturating_add(1);
-        }
+        let (shown, taken) = Self::in_view(&rows, at, room, tall_of);
         let tall = fixed + taken;
         let card = (
             (window_wide - wide).max(0.0) / 2.0,
@@ -388,7 +556,7 @@ impl Layout {
         );
         let top = card.1 + pad + line * above.len() as f32 + gap;
         let left = card.0 + pad;
-        let buttons = top + taken + gap;
+        let buttons = top + taken + gap + line * says.len() as f32;
         let go = (
             left,
             buttons,
@@ -412,10 +580,61 @@ impl Layout {
             titles,
             shown,
             top,
+            says,
             keys,
             go,
             cancel,
         }
+    }
+
+    /// Each row as the lines it is written in, and how many of them are its title.
+    fn measured(
+        chrome: &Chrome,
+        up: &Up,
+        size: f32,
+        inner: f32,
+        indent: f32,
+    ) -> (Vec<(Vec<Label>, Mark)>, Vec<usize>) {
+        let of = |(index, row): (usize, &ListRow)| {
+            // Bold is wider than what `wrap` measures by, so a title has less room.
+            let mut lines = wrap(chrome, &row.title, size, (inner - indent) * 0.9);
+            let titles = lines.len();
+            let mark = up.mark(index);
+            if mark == Mark::Line {
+                let room = inner - indent - size;
+                lines.push(last_of(chrome, &up.shown(index), size, room));
+            }
+            if !row.sentence.is_empty() {
+                lines.extend(wrap(chrome, &row.sentence, size, inner - indent));
+            }
+            ((lines, mark), titles)
+        };
+        up.rows().iter().enumerate().map(of).unzip()
+    }
+
+    /// The rows that `room` holds, and how tall they are together.
+    fn in_view(
+        rows: &[(Vec<Label>, Mark)],
+        at: usize,
+        room: f32,
+        tall_of: impl Fn(&(Vec<Label>, Mark)) -> f32,
+    ) -> (Range<usize>, f32) {
+        // The row the keys are on, then as many before it as there is room for, then after it.
+        let mut shown = at..at.saturating_add(1).min(rows.len());
+        let mut taken = rows.get(at).map_or(0.0, &tall_of);
+        while let Some(row) = shown.start.checked_sub(1).and_then(|row| rows.get(row))
+            && taken + tall_of(row) <= room
+        {
+            taken += tall_of(row);
+            shown.start = shown.start.saturating_sub(1);
+        }
+        while let Some(row) = rows.get(shown.end)
+            && taken + tall_of(row) <= room
+        {
+            taken += tall_of(row);
+            shown.end = shown.end.saturating_add(1);
+        }
+        (shown, taken)
     }
 
     fn titles(&self, row: usize) -> usize {
@@ -436,13 +655,24 @@ impl Layout {
     }
 }
 
+/// The end of `words`, as much of it as `wide` holds: where one types is in sight.
+fn last_of(chrome: &Chrome, words: &str, size: f32, wide: f32) -> Label {
+    let mut from = words;
+    while chrome.width(from, size, Style::default()) > wide {
+        let mut letters = from.chars();
+        if letters.next().is_none() {
+            break;
+        }
+        from = letters.as_str();
+    }
+    Label::new(from)
+}
+
 #[cfg(test)]
 mod tests {
-    use viewer_host::list_dialogue::ListRow;
-
     use super::*;
 
-    fn asked(many: usize, ticked: Option<bool>) -> ListAsked {
+    fn asked(many: usize, role: Role) -> ListAsked {
         ListAsked {
             title: "A list".to_owned(),
             about: vec!["What it is for, in a sentence that a narrow window breaks.".to_owned()],
@@ -450,7 +680,8 @@ mod tests {
                 .map(|row| ListRow {
                     title: format!("Row {row}"),
                     sentence: "What it does.".to_owned(),
-                    ticked,
+                    role,
+                    further: false,
                 })
                 .collect(),
             go: "Go On".to_owned(),
@@ -468,8 +699,8 @@ mod tests {
         let chrome = Chrome::new().expect("the faces are compiled in");
         let window = (900, 700, 1.0);
         let mut card = ListCard::default();
-        card.show(asked(3, Some(false)));
-        let layout = Layout::of(&chrome, card.up.as_ref().expect("up"), 0, window);
+        card.show(asked(3, Role::Tick(false)));
+        let layout = Layout::of(&chrome, card.up.as_ref().expect("up"), window);
         let (second, go) = (middle(layout.row(1)), middle(layout.go));
         assert_eq!(card.press(&chrome, second, window), ListPress::Moved);
         assert_eq!(card.key(&Key::Named(NamedKey::ArrowDown)), ListPress::Moved);
@@ -479,7 +710,8 @@ mod tests {
             card.press(&chrome, go, window),
             ListPress::Chosen(ListAnswer {
                 ticked: vec![false, true, false],
-                row: 2
+                row: 2,
+                typed: Typed::default(),
             })
         );
         assert!(!card.shown());
@@ -492,9 +724,9 @@ mod tests {
         let chrome = Chrome::new().expect("the faces are compiled in");
         for window in [(320_u32, 300_u32, 1.0), (1200, 800, 2.0)] {
             let mut card = ListCard::default();
-            card.show(asked(60, None));
+            card.show(asked(60, Role::Choice));
             for at in 0..60 {
-                let layout = Layout::of(&chrome, card.up.as_ref().expect("up"), at, window);
+                let layout = Layout::of(&chrome, card.up.as_ref().expect("up"), window);
                 let bottom = f32::from(u16::try_from(window.1).expect("small"));
                 let row = layout.row(at);
                 assert!(layout.shown.contains(&at));
@@ -516,14 +748,60 @@ mod tests {
         let chrome = Chrome::new().expect("the faces are compiled in");
         let window = (900, 700, 1.0);
         let mut card = ListCard::default();
-        card.show(asked(1, None));
-        let layout = Layout::of(&chrome, card.up.as_ref().expect("up"), 0, window);
+        card.show(asked(1, Role::Choice));
+        let layout = Layout::of(&chrome, card.up.as_ref().expect("up"), window);
         assert_eq!(
             card.press(&chrome, middle(layout.cancel), window),
             ListPress::Closed
         );
-        card.show(asked(1, None));
+        card.show(asked(1, Role::Choice));
         assert_eq!(card.key(&Key::Named(NamedKey::Escape)), ListPress::Closed);
         assert!(!card.shown());
+    }
+
+    /// A password is typed in its two lines, is a row of dots until it is asked for, and the button
+    /// takes it when the two are the same. No word of the card to a screen reader has it.
+    #[test]
+    fn a_password_is_typed_twice() {
+        let chrome = Chrome::new().expect("the faces are compiled in");
+        let mut card = ListCard::default();
+        card.show(viewer_host::locked::Told::default().asked());
+        let types = |card: &mut ListCard, words: &str| {
+            for letter in words.chars() {
+                let _ = card.key(&Key::Character(letter.to_string().as_str()));
+            }
+        };
+        types(&mut card, "zither anchovy");
+        assert_eq!(card.key(&Key::Named(NamedKey::Enter)), ListPress::Moved);
+        types(&mut card, "zither anchovx");
+        let _ = card.key(&Key::Named(NamedKey::Backspace));
+        let _ = card.key(&Key::Character("y"));
+        let up = card.up.as_ref().expect("up");
+        assert_eq!(up.shown(0), "\u{2022}".repeat(14));
+        assert_eq!(up.rows().len(), 4, "the rest is behind More");
+        let aloud = format!("{:?}{card:?}", card.aloud());
+        assert!(!aloud.contains("zither"), "{aloud}");
+        for window in [(320, 300, 1.0), (1200, 900, 1.0)] {
+            assert!(card.draw(&chrome, window).is_some());
+        }
+        let ListPress::Chosen(answer) = card.key(&Key::Named(NamedKey::Enter)) else {
+            unreachable!("the two are the same")
+        };
+        assert_eq!(answer.typed.line(1), "zither anchovy");
+        assert_eq!(answer.ticked, [false; 4]);
+    }
+
+    /// *More* brings the rest into sight and puts it away again, by the pointer and by the keys.
+    #[test]
+    fn more_is_behind_more() {
+        let chrome = Chrome::new().expect("the faces are compiled in");
+        let window = (900, 900, 1.0);
+        let mut card = ListCard::default();
+        card.show(viewer_host::locked::Told::default().asked());
+        let more = middle(Layout::of(&chrome, card.up.as_ref().expect("up"), window).row(3));
+        assert_eq!(card.press(&chrome, more, window), ListPress::Moved);
+        assert_eq!(card.up.as_ref().expect("up").rows().len(), 10);
+        assert_eq!(card.key(&Key::Named(NamedKey::Space)), ListPress::Moved);
+        assert_eq!(card.up.as_ref().expect("up").rows().len(), 4);
     }
 }

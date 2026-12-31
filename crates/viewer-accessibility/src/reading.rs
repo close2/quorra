@@ -471,6 +471,7 @@ pub fn republishes(command: &viewer_core::Command) -> bool {
         }
         // §8.11's optional content: a switch, and §8.11.4.4's categories that decide one.
         | Command::SetGroup { .. }
+        | Command::DrawPale(_)
         | Command::Audience(..)
         | Command::Clock(..) => true,
         // The view, which `Showing` compares; a page change it sees republishes on its own.
@@ -478,6 +479,7 @@ pub fn republishes(command: &viewer_core::Command) -> bool {
         | Command::Resize { .. }
         | Command::GoTo(..)
         | Command::ShowChange(..)
+        | Command::ShowComment { .. }
         | Command::Zoom { .. }
         | Command::Scroll { .. }
         | Command::View(..)

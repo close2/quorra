@@ -3,7 +3,7 @@
 Status: **open**.
 Priority: 50-band. RFC 0002 §13's first question was answered on 2026-09-03 ("RFC 002 and 003
 are approved"), and every verb it proposed is built — the list below. **What is owed is section 1's
-four items, section 3's prompt and section 4's tranche**. Two of them the owner answered on
+four items and section 4's tranche**. Two of them the owner answered on
 2026-09-06: RFC §13's second question, the DCT encoder that JPEG output and
 `optimize --images` wait on ("Use mozjpeg-rs", `doc/questions/A01`), and its third, the
 confinement tranche ("Yes, implement it "now"", `doc/questions/A02`), which section 4 closes.
@@ -109,10 +109,10 @@ output, so a second implementation fails a gate. The seam gained one thing, `Sou
 because a consumer that opened the document itself would need a second `Secret`, which
 `viewer_core::secret` makes impossible (ADRs 0840, 0841, `doc/todo/58`).
 
-## 3. One thing still without its dependency
-- `--password-prompt`: an interactive prompt that suppresses echo needs a terminal-mode
-  dependency (`doc/stack.md` decides), or a host that owns a terminal. `--password-fd` is the
-  scripted route and is what exists.
+## 3. A password asked for at a terminal — closed
+
+Built (ADRs 11370, 11374): `terminal-password` asks, `--password-file` stands beside `--password-fd`, and
+the verb `protect` puts a password on a copy or leaves it out.
 
 ## 4. The confinement tranche — RFC §13 question 3, answered "now" — closed
 

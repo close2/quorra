@@ -99,6 +99,53 @@ impl Viewer {
         events.push(super::layout::damage(viewport));
     }
 
+    /// [`Command::ShowComment`]: `page`, with `annotation` in the middle of the window, or nothing moved
+    /// where all of it is in sight.
+    pub(super) fn show_comment(
+        &mut self,
+        annotation: ObjectId,
+        page: usize,
+        events: &mut Vec<Event>,
+    ) {
+        let Some(open) = self.focused() else { return };
+        let Some(object) = open.page(page) else {
+            return;
+        };
+        let rect =
+            pdf_model::structure::shown_annotation_rectangles(&open.document, &open.view, &object)
+                .get(&annotation)
+                .copied();
+        if let Some(rect) = rect
+            && self.is_in_sight(open, page, rect)
+        {
+            return;
+        }
+        let (viewport, scale) = (self.viewport, self.scale);
+        self.turn_to(PageTarget::Index(page), events);
+        let Some(open) = self.focused_mut() else {
+            return;
+        };
+        // A page event of the page left may have led the reader elsewhere, which stands.
+        if open.page_index != page {
+            return;
+        }
+        if let Some([x0, y0, x1, y1]) = rect {
+            let middle = (x0.midpoint(x1), y0.midpoint(y1));
+            let place = pdf_model::content::page_space_at(&object, middle.0, middle.1);
+            crate::layout::bring_to_middle(open, page, place, viewport, scale);
+        }
+        events.push(super::layout::damage(viewport));
+    }
+
+    /// [`Command::DrawPale`]: the page is drawn again where that is another set.
+    pub(super) fn draw_pale(&mut self, annotations: Vec<ObjectId>) {
+        if let Some(open) = self.focused_mut()
+            && open.view.draw_pale(annotations.into_iter().collect())
+        {
+            open.stale();
+        }
+    }
+
     /// Puts the log's cursor at `cursor` and rebuilds the state there.
     fn stand_at(&mut self, cursor: usize, events: &mut Vec<Event>) {
         let (Some(id), Some(open)) = (self.focused, self.focused()) else {

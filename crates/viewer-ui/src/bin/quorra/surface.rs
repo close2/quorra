@@ -169,6 +169,8 @@ impl App {
         let started = std::time::Instant::now();
         let mut stages = Stages::default();
         let mut first = false;
+        self.mind_the_note();
+        self.mind_the_comments();
         let outcome = self.present(&mut stages);
         stages.total = started.elapsed();
         if matches!(outcome, Some(Rendered::Presented | Rendered::Raster(_))) {

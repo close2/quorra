@@ -167,29 +167,31 @@ fn the_count_is_over_the_pages_the_dialogue_chose() {
     assert_eq!(pages_to_print(&operation, 2), vec![0, 1]);
 }
 
-/// The level is a row of the restrictions menu, under the machine's acts with its four levels, and
-/// the level picked there is the one the job is held at (ADR 4829): a window launched at `print`
-/// refuses the job once a person picks `refuse`.
+/// The level is a row of the settings with its four words, and the one chosen there is the one the job
+/// is held at (ADR 4829): a window launched at `print` refuses the job once a person picks `refuse`.
 #[gtk4::test]
-fn the_level_picked_in_the_restrictions_menu_is_the_one_the_job_is_held_at() {
+fn the_level_chosen_in_the_settings_is_the_one_the_job_is_held_at() {
+    use viewer_host::kept_settings::Name;
+    use viewer_host::native_window::NativeWindow as _;
+    use viewer_host::settings_dialogue::{Given, Holds, Which};
     let bytes = a_stamp_with_no_appearance();
     let host = printing("menu", &bytes, PrintLosses::Print);
-    let (me, restrictions) = {
-        let host = host.borrow();
-        (host.me.clone(), host.state.restrictions)
+    let name = Name::Act(viewer_host::Act::PrintingWithLosses);
+    let row = host
+        .borrow_mut()
+        .settings_pages(Which::Settings)
+        .into_iter()
+        .flat_map(|page| page.rows)
+        .find(|row| row.name == name)
+        .expect("the act has a row");
+    let Holds::Choice { words, .. } = row.holds else {
+        panic!("its levels are words to choose from");
     };
-    let (_, actions) = super::restrictions::restrictions_menu(&me, restrictions);
-    assert_eq!(
-        actions
-            .action_state("printlosses")
-            .and_then(|state| state.str().map(str::to_owned)),
-        Some(PrintLosses::Print.as_str().to_owned()),
-        "the menu ticks the level the window launched at"
-    );
-    actions.activate_action(
-        "printlosses",
-        Some(&PrintLosses::Refuse.as_str().to_variant()),
-    );
+    let refuse = words.iter().position(|word| word == "Refuse").expect("one");
+    let done = host
+        .borrow_mut()
+        .setting_given(Which::Settings, name, Given::Word(refuse));
+    assert_eq!(done, Ok(()));
     assert_eq!(
         host.borrow().state.restrictions.print_losses(),
         PrintLosses::Refuse

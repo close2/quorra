@@ -362,34 +362,164 @@ pub mod ffi {
         paper: u32,
         /// `viewer_host::popup::EDGE`, the line round the window, as `0xRRGGBB`.
         edge: u32,
-        /// Whether a person may retype the window's text: `viewer_core::PopupWindow::note` is a
-        /// text note, whose object the next two carry for `set_note` (ADR 1726).
-        retypes: bool,
-        /// The note's object number, where `retypes` is true.
-        note_number: u32,
+        /// The popup's object number, which a press on the window hands back to `open_note`.
+        number: u32,
         /// Its generation.
-        note_generation: u16,
-        /// Where each of [`QtPopup::rich`]'s runs stands in the note's editor, which holds
-        /// [`QtPopup::text`]: the editor sets each run's format over its characters, and nothing
-        /// where this is empty, which is where the window is plain (ADR 1782).
-        spans: Vec<QtNoteSpan>,
-        /// What the editor does not draw of [`QtPopup::rich`], said under its text; empty where
-        /// nothing.
-        editor_not_drawn: String,
+        generation: u16,
     }
 
-    /// One rich run's characters in a note's editor, as `viewer_host::popup::run_spans` found them
-    /// in `/Contents`, in the positions Qt's plain text document counts (ADR 1782).
-    #[derive(Debug, Clone)]
-    struct QtNoteSpan {
-        /// The position of the run's first character.
-        start: i32,
-        /// The position after its last.
-        end: i32,
-        /// The paragraph of [`QtPopup::rich`] the run is in.
-        paragraph: u32,
-        /// The run, by its place in that paragraph's `runs`, a list tag counted.
-        run: u32,
+    /// The list of all comments (`viewer_host::comment_list`) as it stands, without its rows.
+    #[derive(Debug, Default)]
+    struct QtComments {
+        /// What the rows shown have to change, in this order.
+        changes: Vec<QtCommentChange>,
+        /// How many rows there are after them.
+        rows: usize,
+        /// The row to bring to the top, or -1.
+        top: i32,
+        /// The row the keyboard is on, or -1.
+        current: i32,
+        /// How many comments are chosen.
+        many: usize,
+        /// The line under the search.
+        status: String,
+        /// The list holds still.
+        pinned: bool,
+        /// What the search leaves out is pale on the page.
+        pales: bool,
+        /// What is typed over the list.
+        text: String,
+        /// How it may go on.
+        offers: Vec<QtCommentOffer>,
+        /// What can be done to what is chosen.
+        acts: Vec<QtCommentAct>,
+    }
+
+    /// Rows replaced: at `at`, `removed` go and `added` come.
+    #[derive(Debug)]
+    struct QtCommentChange {
+        at: usize,
+        removed: usize,
+        added: usize,
+    }
+
+    /// One way the search may go on.
+    #[derive(Debug)]
+    struct QtCommentOffer {
+        label: String,
+        text: String,
+    }
+
+    /// One thing that can be done to the comments chosen.
+    #[derive(Debug)]
+    struct QtCommentAct {
+        /// Its number, which pressing it sends back.
+        which: u8,
+        label: String,
+        tip: String,
+        /// The colour it gives, as `QRgb`; 0 for one that gives none.
+        colour: u32,
+        /// Whether it is a tick, and then whether it is on.
+        tick: bool,
+        on: bool,
+        dimmed: bool,
+    }
+
+    /// One row of the list of all comments.
+    #[derive(Debug, Default)]
+    struct QtCommentRow {
+        /// The name of a page, which is in `head`, rather than a comment.
+        heading: bool,
+        /// It is among the chosen.
+        chosen: bool,
+        /// Its colour as `QRgb`, or 0.
+        colour: u32,
+        /// Who and when.
+        head: String,
+        /// What it says.
+        words: String,
+        /// The words of the page it is over.
+        marked: String,
+        /// Its states and answers.
+        said: String,
+        /// The whole for a screen reader.
+        spoken: String,
+    }
+
+    /// The box of a note (`viewer_host::noting::Shown`), or one that is not up.
+    #[derive(Debug, Default)]
+    struct QtNoteBox {
+        /// Whether there is one.
+        up: bool,
+        /// Whether it is what the last answer was, so that the widget there is only moved.
+        stands: bool,
+        /// What a screen reader calls it.
+        name: String,
+        /// Who wrote the note, and when; empty for one being written.
+        who: String,
+        /// When.
+        when: String,
+        /// What it says.
+        words: String,
+        /// The states it has, each in a sentence.
+        states: Vec<String>,
+        /// The answers under it.
+        thread: Vec<QtAnswer>,
+        /// How many answers are not among them, in a sentence, or empty.
+        more: String,
+        /// Whether something is written in it.
+        has_field: bool,
+        /// Whether that is one line.
+        one_line: bool,
+        /// What the field is called.
+        field_label: String,
+        /// What it holds.
+        field_text: String,
+        /// The buttons, in their order.
+        buttons: Vec<QtBoxButton>,
+    }
+
+    /// One answer in the box of a note.
+    #[derive(Debug)]
+    struct QtAnswer {
+        /// How deep it stands beneath the note.
+        depth: u32,
+        /// Who wrote it.
+        who: String,
+        /// When.
+        when: String,
+        /// What it says.
+        words: String,
+        /// The states it has.
+        states: Vec<String>,
+    }
+
+    /// One button of the box of a note.
+    #[derive(Debug)]
+    struct QtBoxButton {
+        /// The number `note_box_press` takes.
+        which: u8,
+        /// What it says.
+        label: String,
+        /// What it does, or why it can do nothing now.
+        tip: String,
+        /// Whether it can be pressed.
+        enabled: bool,
+        /// Whether it is a tick, and
+        ticks: bool,
+        /// whether the tick is on.
+        on: bool,
+    }
+
+    /// Where a widget over the page stands, in device pixels, or that there is no place for it.
+    #[derive(Debug, Default)]
+    struct QtSpot {
+        /// Whether there is a place.
+        stands: bool,
+        /// Its left edge.
+        x: f32,
+        /// Its top edge.
+        y: f32,
     }
 
     /// One paragraph of a rich note, as the popup window's `QTextDocument` takes it (ADR 1666).
@@ -617,6 +747,11 @@ pub mod ffi {
         /// repaint: rebuilding a window on every pointer move during a drag would churn the widget
         /// tree at pointer speed for a list that changes when a page turns.
         popups: bool,
+        /// Whether the box of a note is to be asked for again.
+        note_box: bool,
+        /// What becomes of the bar at the marked words: 0 nothing, 1 it comes, 2 it goes, 3 the keyboard
+        /// goes into it.
+        marked: u8,
         /// The pointer crossed into or out of §12.5.6.5's activation region or the page's text.
         ///
         /// A flag beside `over_link` and `over_text` rather than the booleans themselves, which
@@ -644,8 +779,8 @@ pub mod ffi {
         /// the dialogue is put up from `script_question_title` and the four calls beside it; what
         /// comes back is `answer_script_question` (ADR 1628).
         script_question: bool,
-        /// The restrictions menu should be put on the screen — the `r` key, in a window whose
-        /// menu bar a person may not have gone looking for.
+        /// The dialogue of what the document in front may do should be put up
+        /// (`settings_dialogue`, ADR 11346).
         menu: bool,
         /// Table 29's and §12.2's chrome changed: full screen was entered or left, or a document
         /// stated what its window should hide.
@@ -691,10 +826,15 @@ pub mod ffi {
         /// `free_text` is what it says now and where it stands, and every change goes to
         /// `set_free_text` at once (ADR 11313).
         free_text: bool,
-        /// The preferences dialogue should be put up: `preference_author`, `preference_memo` and
-        /// `preference_typing` are what its three entries hold, and the accepted entries go to
-        /// `preferences_set`. A flag for `choose_document`'s reason (ADRs 4191, 4991).
-        preferences: bool,
+        /// The dialogue of settings should be put up: `settings_dialogue` is what it holds, and each
+        /// change goes to `setting_done` as it is made. A flag for `choose_document`'s reason
+        /// (ADR 11346).
+        settings: bool,
+        /// A setting changed that nobody changed in the dialogue: one that is up shows it.
+        settings_moved: bool,
+        /// Page one is up: the folder of the settings is to be watched for what another window writes
+        /// into it (`settings_folder`, ADR 11347).
+        hears_settings: bool,
         /// The save chooser a refused update offers should be put up: `fresh_copy_question` is
         /// what it says, and "Save a copy" goes to `fresh_copy_accepted`. A flag for
         /// `choose_document`'s reason (ADR 4219).
@@ -888,22 +1028,65 @@ pub mod ffi {
         height: f32,
     }
 
-    /// One entry of the restrictions menu — `CLAUDE.md`'s four levels, as a `QMenuBar` holds them.
-    ///
-    /// Flat, with a depth, because a nested shape does not cross this bridge and because the
-    /// nesting is a toolkit's question rather than a policy's: `viewer_host::Row` is the same
-    /// list, and `viewer-ui` draws it as a card without nesting at all (ADR 1145).
+    /// The dialogue of settings: `viewer_host::settings_dialogue`'s pages, with the words of its buttons.
     #[derive(Debug, Clone)]
-    struct QtMenuEntry {
-        /// 0 a scope's heading, 1 an operation's heading, 2 a level a click chooses.
-        depth: u8,
-        /// What the entry says.
-        label: String,
-        /// What it says underneath — why a scope ends, or that this window has no such verb.
-        /// Empty where there is nothing to add.
-        note: String,
-        /// Whether this is the level that stands now, for a `depth` of 2 and never otherwise.
-        chosen: bool,
+    struct QtSettings {
+        /// What it is called.
+        title: String,
+        /// The button that gives a page back what it had at first, and its tip.
+        back: String,
+        /// Its tip.
+        back_tip: String,
+        /// The button that leads to the settings, empty where there is none.
+        leads: String,
+        /// The page it leads to.
+        leads_to: usize,
+        /// The button that finds a folder.
+        choose: String,
+        /// What its chooser is called.
+        choose_title: String,
+        /// The pages.
+        pages: Vec<QtSettingsPage>,
+    }
+
+    /// One page of it.
+    #[derive(Debug, Clone)]
+    struct QtSettingsPage {
+        /// Its name.
+        title: String,
+        /// Its rows.
+        rows: Vec<QtSettingsRow>,
+    }
+
+    /// One setting.
+    #[derive(Debug, Clone)]
+    struct QtSettingsRow {
+        /// The heading over it, empty where none begins here.
+        heading: String,
+        /// The heading's sentence.
+        heading_sentence: String,
+        /// Its name.
+        title: String,
+        /// The sentence under it.
+        sentence: String,
+        /// What a screen reader says after its name and value.
+        description: String,
+        /// 0 one of `words`, 1 a switch, 2 a text, 3 a number, 4 a folder.
+        kind: u8,
+        /// The words, for a `kind` of 0.
+        words: Vec<String>,
+        /// Which of them stands.
+        chosen: usize,
+        /// Whether a switch is on.
+        on: bool,
+        /// The text.
+        text: String,
+        /// What an empty text means.
+        empty: String,
+        /// What it holds, in words.
+        value: String,
+        /// Why it cannot be changed here, empty where it can.
+        fixed: String,
     }
 
     /// One entry of a command menu: `viewer_host::menu::Entry`, with its chord as `Qt::Key` so
@@ -1188,27 +1371,54 @@ pub mod ffi {
         fn show_page(self: &mut Host, index: usize);
         /// A control's value was typed into.
         fn set_control(self: &mut Host, index: usize, value: &str);
-        /// §12.5.6.4: a note's text was typed into in its popup window — the note a `QtPopup`
-        /// named, and the whole of what it says now (ADR 1726).
-        fn set_note(self: &mut Host, number: u32, generation: u16, text: &str);
-        /// Whether something typed into this note is not in its window's text yet.
-        fn note_waits(self: &Host, number: u32, generation: u16) -> bool;
-        /// Whether the note whose editor is up is still one of the file that is shown; where it is not,
-        /// the editor is taken down (ADR 10348).
-        fn note_stands(self: &Host, number: u32, generation: u16) -> bool;
-        /// The note's window took the keyboard, its editor's caret at `position` of its plain text
-        /// document, or gave it back to the page: said to the person.
-        fn note_editing(
-            self: &mut Host,
-            number: u32,
-            generation: u16,
-            editing: bool,
-            position: i32,
-        );
-        /// Where a press at `position` of a note's rich window's document puts the caret in its
-        /// `/Contents`, as a position of the editor's plain text document, or -1 for no place
-        /// (ADR 1770).
-        fn note_place(self: &Host, number: u32, generation: u16, position: i32) -> i32;
+        /// Which of the panels is the list of all comments (ADR 11378).
+        fn comments_panel(self: &Host) -> u8;
+        /// The words round it: the search's hint, the pin and its tip, the switch for the page and its.
+        fn comments_words(self: &Host) -> Vec<String>;
+        /// It is seen: brought up to the document. Whether anything it shows changed.
+        fn comments_look(self: &mut Host) -> bool;
+        /// Whether to look again in a tenth of a second.
+        fn comments_want_a_look(self: &Host) -> bool;
+        /// It is no longer seen.
+        fn comments_leave(self: &mut Host);
+        /// The list as it stands; `whole`, for a list that begins again.
+        fn comments(self: &mut Host, whole: bool, typing: bool) -> QtComments;
+        /// The row at `at`.
+        fn comment_row(self: &Host, at: usize) -> QtCommentRow;
+        /// These rows are chosen.
+        fn comments_choose(self: &mut Host, rows: &[u32]);
+        /// The keyboard goes `by` comments on. The row it is then on, or -1.
+        fn comments_step(self: &mut Host, by: i32, extends: bool) -> i32;
+        /// This is typed over the list.
+        fn comments_seek(self: &mut Host, text: &str);
+        /// The switch that holds the list still.
+        fn comments_pin(self: &mut Host, on: bool);
+        /// The switch that draws pale on the page what the search leaves out.
+        fn comments_pale(self: &mut Host, on: bool);
+        /// The act of this number.
+        fn comments_act(self: &mut Host, which: u8);
+        /// Enter on a row.
+        fn comments_open(self: &mut Host);
+        /// A comment's window was pressed: its box comes in its place (ADR 11354).
+        fn open_note(self: &mut Host, number: u32, generation: u16);
+        /// The box of a note as it is now. Asked when `QtUpdate::note_box` says so.
+        fn note_box(self: &mut Host) -> QtNoteBox;
+        /// Where a box of this size stands, in device pixels.
+        fn note_box_place(self: &Host, wide: f32, tall: f32) -> QtSpot;
+        /// The box's field says this now.
+        fn note_box_typed(self: &mut Host, text: &str);
+        /// The box's button of this number was pressed.
+        fn note_box_press(self: &mut Host, which: u8);
+        /// Escape in the box.
+        fn note_box_leave(self: &mut Host);
+        /// The commands of the bar at the marked words, by their index in the command table (ADR 11355).
+        fn marked_bar(self: &Host) -> Vec<usize>;
+        /// What a screen reader calls the bar.
+        fn marked_bar_name(self: &Host) -> String;
+        /// Where a bar of this size stands, in device pixels, or nowhere.
+        fn marked_bar_place(self: &mut Host, wide: f32, tall: f32) -> QtSpot;
+        /// The command at `index` as a menu shows it now.
+        fn command_at(self: &Host, index: usize) -> Vec<QtCommandEntry>;
         /// §12.7.4.3's commit: a person finished with a line edit — Enter, or the keyboard gone
         /// elsewhere — which is `QLineEdit::editingFinished` (ADR 1592). `enter` is whether
         /// `returnPressed` came first, so that Enter is the commit (ADR 2755).
@@ -1300,28 +1510,33 @@ pub mod ffi {
         /// question, in milliseconds; nought is a question withdrawn, its dialogue to close
         /// (ADRs 1643, 11124).
         fn poll_script_question(self: &mut Host) -> u32;
-        /// The headings the restrictions menu bar carries, one per group of `restriction_menu`'s
-        /// entries at depth 0 — `viewer_host::Restrictions::headings`.
-        ///
-        /// Separate from `restriction_menu` because a `QMenu` needs its title before it can be
-        /// put in a bar, and the entries under it are built when it is opened: what a menu holds
-        /// is a function of a policy that changes while the window is up, and building it at
-        /// startup would show the levels the program launched with — `CLAUDE.md` section 2's rule
-        /// and ADR 1145's both.
-        fn restriction_scopes(self: &Host) -> Vec<String>;
-        /// Every entry of the restrictions menu, flat, in the order a menu nests them.
-        ///
-        /// `QtMenuEntry::depth` is what a C++ walk pushes and pops on. The *set* of entries and
-        /// their order are fixed — two scopes, every operation a policy holds a level for, four
-        /// levels and one way back — so an index into this list names the same choice whatever
-        /// the policy is, which is what makes `chose_restriction` safe to call with one.
-        fn restriction_menu(self: &mut Host) -> Vec<QtMenuEntry>;
-        /// A person picked one of `restriction_menu`'s entries, by its index in that list.
-        fn chose_restriction(self: &mut Host, entry: usize);
+        /// The dialogue of settings as it stands now: the document's in front, or every document's
+        /// (ADR 11346).
+        fn settings_dialogue(self: &mut Host, document: bool) -> QtSettings;
+        /// The dialogue goes up over the document in front.
+        fn settings_go_up(self: &mut Host, document: bool);
+        /// The person chose the word at `at`, moved the switch to `at`, or wrote `text`, in a row of
+        /// the dialogue: why it was not taken, or nothing.
+        fn setting_done(
+            self: &mut Host,
+            document: bool,
+            page: usize,
+            row: usize,
+            at: usize,
+            text: &str,
+        ) -> String;
+        /// The page at `page` is to be as it was before anybody changed it.
+        fn settings_as_delivered(self: &mut Host, document: bool, page: usize);
+        /// The folder in which another window's changes appear, empty for a window that keeps none.
+        fn settings_folder(self: &Host) -> String;
+        /// Something in that folder changed.
+        fn settings_folder_changed(self: &mut Host);
+        /// A sentence of the dialogue's goes to the window's line.
+        fn settings_say(self: &mut Host, said: &str);
         /// The headings of the window's command menus, `viewer_host::menu::Heading::shown`'s titles,
         /// with Qt's `&` before the letter that opens each with Alt.
         ///
-        /// Titles only, for the restrictions menu's reason: a menu needs its title to be on the
+        /// Titles only: a menu needs its title to be on the
         /// bar, and its entries are built when it opens, so that a toggle shows the state it is in
         /// then (ADR 4140).
         fn command_headings(self: &Host) -> Vec<String>;
@@ -1718,13 +1933,22 @@ pub mod ffi {
         fn list_rows(self: &Host) -> Vec<String>;
         /// Each row's sentence, beside its name.
         fn list_sentences(self: &Host) -> Vec<String>;
-        /// Whether the rows are ticks, none of them set at first.
-        fn list_is_ticks(self: &Host) -> bool;
+        /// What each row is: 0 one of a list to choose from, 1 a tick, 2 a line for a password, 3 the
+        /// tick that shows the passwords, 4 what brings the rest into sight; and 16 more for a row that
+        /// is out of sight until then.
+        fn list_roles(self: &Host) -> Vec<u8>;
+        /// What stands in the dialogue now: for each tick 1 where it is set, and the lines for
+        /// passwords from the top, with a line's end between them.
+        fn list_typed(self: &mut Host, ticked: &[u8], lines: &str);
+        /// What is said of it, under the rows.
+        fn list_says(self: &Host) -> String;
+        /// Whether the button takes it.
+        fn list_good(self: &Host) -> bool;
         /// What the button says that takes the answer.
         fn list_go(self: &Host) -> String;
-        /// The row chosen, negative for a dialogue closed without an answer, and for each row 1 where
-        /// it is ticked.
-        fn list_answer(self: &mut Host, row: i32, ticked: &[u8]);
+        /// The row chosen, negative for a dialogue closed without an answer; what stood in it is what
+        /// `list_typed` said last.
+        fn list_answer(self: &mut Host, row: i32);
         /// The title of the dialogue `QtUpdate::files` asked for.
         fn files_title(self: &Host, files: u8) -> String;
         /// The file a person chose to attach: into the document, or to the page at the next
@@ -1740,16 +1964,6 @@ pub mod ffi {
         fn set_free_text(self: &mut Host, text: &str);
         /// The typing into the box ended.
         fn end_free_text(self: &mut Host);
-        /// The annotation author the preferences dialogue starts on, empty for none.
-        fn preference_author(self: &Host) -> String;
-        /// The memo budget the preferences dialogue starts on, in whole mebibytes.
-        fn preference_memo(self: &Host) -> String;
-        /// The language the reader types in that the preferences dialogue starts on: the tag a
-        /// save would state, empty for none.
-        fn preference_typing(self: &Host) -> String;
-        /// The preferences dialogue was accepted with `author`, `memo` and `typing` in its three
-        /// entries.
-        fn preferences_set(self: &mut Host, author: &str, memo: &str, typing: &str);
         /// The language question's words, one per line: its title, what it asks, the answer that
         /// states the entry's tag and the one that states none (ADR 5125).
         fn typing_question_words(self: &Host) -> String;

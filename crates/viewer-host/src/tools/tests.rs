@@ -105,11 +105,27 @@ fn a_bar_holds_its_task_but_for_what_the_row_shows() {
     let comment = bar(System::Kde, Task::Comment);
     assert_eq!(
         names(&comment.shown),
-        ["Underline", "Strike Out", "[Line]", "Measure"]
+        [
+            "Note",
+            "[Line]",
+            "Underline",
+            "Strike Out",
+            "[Line]",
+            "Measure",
+            "[Line]",
+            "Reply",
+            "Done"
+        ]
     );
     assert_eq!(
         names(&comment.behind),
-        ["Wavy Underline", "[Line]", "Attach a File to a Page…"]
+        [
+            "Wavy Underline",
+            "[Line]",
+            "Attach a File to a Page…",
+            "[Line]",
+            "Mark As ▸"
+        ]
     );
     // GNOME's header bar has neither the highlight nor the text box, and its foot has the text box: its
     // bar has the highlight.
@@ -118,10 +134,15 @@ fn a_bar_holds_its_task_but_for_what_the_row_shows() {
         [
             "Highlight",
             "[Line]",
+            "Note",
+            "[Line]",
             "Underline",
             "Strike Out",
             "[Line]",
-            "Measure"
+            "Measure",
+            "[Line]",
+            "Reply",
+            "Done"
         ]
     );
     let document = bar(System::Kde, Task::Document);
@@ -133,7 +154,7 @@ fn a_bar_holds_its_task_but_for_what_the_row_shows() {
             "Attach a File…",
             "Earlier States…",
             "[Line]",
-            "What This Document May Do"
+            "What This Document May Do…"
         ]
     );
     assert_eq!(

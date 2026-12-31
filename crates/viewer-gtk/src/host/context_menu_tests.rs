@@ -109,7 +109,7 @@ fn the_menu_is_made_when_it_is_asked_for() {
     assert_eq!(
         lines(&open[0]),
         [
-            vec!["Select All", "Text Box"],
+            vec!["Select All", "Note", "Text Box"],
             vec![
                 "Fit Page",
                 "Fit Width",
@@ -149,7 +149,17 @@ fn marked_words_have_a_row_of_pictures() {
         .iter()
         .filter_map(WidgetExt::tooltip_text)
         .collect();
-    assert_eq!(names, ["Copy", "Highlight", "Underline", "Strike Out"]);
+    assert_eq!(
+        names,
+        [
+            "Copy",
+            "Highlight",
+            "Underline",
+            "Wavy Underline",
+            "Strike Out",
+            "Note"
+        ]
+    );
     assert_eq!(lines(&menu), [vec![], vec!["Find…"]]);
     assert!(
         on_the_marking(&host.borrow()).is_some(),

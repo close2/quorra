@@ -9,10 +9,12 @@
 use std::ops::Range;
 
 use pdf_model::view::QualifiedName;
-use pdf_syntax::{Dictionary, Name, Object, ObjectId};
+use pdf_syntax::{Dictionary, Object, ObjectId};
 
 use super::{Done, Open};
-use crate::past::{Deed, HeldBy, MOST_CHARACTERS, Moment, PageName, PastEntry, Step, Thing};
+use crate::past::{
+    Deed, HeldBy, MOST_CHARACTERS, ManyDone, Moment, PageName, PastEntry, Step, Thing,
+};
 
 /// What stands beside one entry of the log for the list of what was done.
 #[derive(Debug, Clone)]
@@ -51,6 +53,8 @@ enum Target<'a> {
     Field(&'a QualifiedName),
     /// An annotation.
     Annotation(ObjectId),
+    /// Several.
+    Annotations(&'a [ObjectId]),
     /// A file, by the name it is filed under.
     File(&'a str),
     /// An entry that says something of the document, by its key.
@@ -112,19 +116,25 @@ fn file_of(pathname: &str) -> String {
 
 /// What an annotation of this dictionary is to a person.
 fn thing(dict: &Dictionary) -> Thing {
+    dict.get("Subtype")
+        .and_then(Object::as_name)
+        .map_or(Thing::Other, |subtype| thing_of(subtype.as_bytes()))
+}
+
+/// What an annotation of this Table 166 `/Subtype` is to a person.
+pub(crate) fn thing_of(subtype: &[u8]) -> Thing {
     use pdf_model::view::Markup;
-    let subtype = dict.get("Subtype").and_then(Object::as_name);
-    match subtype.map(Name::as_bytes) {
-        Some(b"Text") => Thing::Note,
-        Some(b"FreeText") => Thing::TextBox,
-        Some(b"Highlight") => Thing::Marked(Markup::Highlight),
-        Some(b"Underline") => Thing::Marked(Markup::Underline),
-        Some(b"StrikeOut") => Thing::Marked(Markup::StrikeOut),
-        Some(b"Squiggly") => Thing::Marked(Markup::Squiggly),
-        Some(b"Line" | b"Square" | b"Circle" | b"Polygon" | b"PolyLine" | b"Ink") => Thing::Drawing,
-        Some(b"Stamp") => Thing::Stamp,
-        Some(b"FileAttachment") => Thing::File,
-        Some(b"Link") => Thing::Link,
+    match subtype {
+        b"Text" => Thing::Note,
+        b"FreeText" => Thing::TextBox,
+        b"Highlight" => Thing::Marked(Markup::Highlight),
+        b"Underline" => Thing::Marked(Markup::Underline),
+        b"StrikeOut" => Thing::Marked(Markup::StrikeOut),
+        b"Squiggly" => Thing::Marked(Markup::Squiggly),
+        b"Line" | b"Square" | b"Circle" | b"Polygon" | b"PolyLine" | b"Ink" => Thing::Drawing,
+        b"Stamp" => Thing::Stamp,
+        b"FileAttachment" => Thing::File,
+        b"Link" => Thing::Link,
         _ => Thing::Other,
     }
 }
@@ -158,6 +168,7 @@ impl Done {
             | Self::Delete { annotation }
             | Self::Move { annotation, .. }
             | Self::Resize { annotation, .. } => Target::Annotation(*annotation),
+            Self::Comments { annotations, .. } => Target::Annotations(annotations),
             Self::Attach { filing } => Target::File(&filing.name),
             Self::Detach { name } => Target::File(name),
             Self::SetInformation { key, .. } => Target::Information(key),
@@ -186,6 +197,10 @@ impl Open {
                     .unwrap_or_else(|| self.field_as_it_stands(field)),
             ),
             Target::Annotation(annotation) => Some(self.thing_as_it_stands(annotation)),
+            Target::Annotations(annotations) => Some(Step {
+                deed: Deed::Deleted(Thing::Other),
+                pages: self.pages_with(annotations),
+            }),
             Target::File(_) | Target::Information(_) | Target::Nothing | Target::Anything => None,
         };
         Before {
@@ -314,6 +329,21 @@ impl Open {
             .collect()
     }
 
+    /// The first and the last page these annotations are on.
+    fn pages_with(&self, annotations: &[ObjectId]) -> Vec<PageName> {
+        let on = |annotation: &ObjectId| self.page_showing(&[*annotation]);
+        let first = annotations.iter().find_map(on);
+        let last = annotations.iter().rev().find_map(on);
+        let (from, to) = match (first, last) {
+            (Some(one), Some(other)) => (one.min(other), one.max(other)),
+            _ => return Vec::new(),
+        };
+        std::iter::once(from)
+            .chain((to > from).then_some(to))
+            .map(|index| self.named(index))
+            .collect()
+    }
+
     /// What `done` was, now that it is made.
     ///
     /// Every kind of entry has its own arm, so that one added to the log does not compile without
@@ -386,6 +416,16 @@ impl Open {
             ),
             Done::State { state, .. } => (Deed::State(*state), pages),
             Done::Delete { .. } => (Deed::Deleted(what), pages),
+            Done::Comments { annotations, deed } => {
+                use crate::command::CommentDeed;
+                let done = match deed {
+                    CommentDeed::Colour(_) => ManyDone::Coloured,
+                    CommentDeed::State(state) => ManyDone::State(*state),
+                    CommentDeed::Delete => ManyDone::Deleted,
+                };
+                let count = annotations.len();
+                (Deed::Comments { count, done }, pages)
+            }
             Done::Move { .. } => (Deed::Moved(what), pages),
             Done::Resize { .. } => (Deed::Resized(what), pages),
             Done::Attach { filing } => {
@@ -641,9 +681,17 @@ impl Open {
                 .get(line.clone())
                 .is_some_and(|noted| noted.iter().any(|noted| noted.numbers.contains(&id.number)))
         };
+        let changed = |id: ObjectId| {
+            targets.iter().any(|target| match target {
+                Target::Annotation(of) => *of == id,
+                Target::Annotations(of) => of.contains(&id),
+                _ => false,
+            })
+        };
         let rests = |later: &Done| match later.target() {
             Target::Nothing | Target::Anything => false,
-            Target::Annotation(id) if made(id) => true,
+            Target::Annotation(id) => made(id) || changed(id),
+            Target::Annotations(ids) => ids.iter().any(|id| made(*id) || changed(*id)),
             target => targets.contains(&target),
         };
         let later = (line.end..self.cursor)
@@ -804,6 +852,9 @@ impl Open {
                         .find_map(rect_of)
                         .map(middle)?,
                     Target::Annotation(annotation) => middle(rect_of(&annotation)?),
+                    Target::Annotations(annotations) => {
+                        middle(annotations.iter().find_map(rect_of)?)
+                    }
                     Target::File(_)
                     | Target::Information(_)
                     | Target::Nothing

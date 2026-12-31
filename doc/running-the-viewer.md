@@ -424,7 +424,7 @@ once the page in front is up and the window is idle or being scrolled, and dropp
 elsewhere (`doc/questions/A1203` and `A2806`, ADRs 4227, 4228 and 10246); `0` turns those off too.
 
 **A document's scripts run at the reader's level**, `--scripts off|ask|warn|on`, read by the same
-`ReaderWords` and set again from the third group of every window's restrictions menu (ADR 1616):
+`ReaderWords` and set again in the settings (ADR 1616):
 
 ```sh
 cargo build --release -p pdf-script-worker --features engine --bin pdf-script-worker  # its own run
@@ -503,7 +503,7 @@ no popup of its own is a comment in the window of the note it answers (ADR 1727)
 
 **A signature's published policy is fetched at the submissions level** (ADR 1738): where a
 §12.8.3.4.4 signature names a URL a copy of its policy document is published at, every window asks
-the level `--submissions=` and the restrictions menu set — `send` and `warn` fetch it, `ask` puts the
+the level `--submissions=` and the settings set — `send` and `warn` fetch it, `ask` puts the
 URL to you first, `refuse` says it was not fetched — and a copy that hashes to the digest the signer
 signed is opened beside the document; any other answer is a sentence, and every one says where the
 policy's constraints are enforced from (ADR 2624). `quorra-confined` has no network and fetches

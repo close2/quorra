@@ -153,7 +153,10 @@ fn the_topmost_thing_under_the_point_is_meant() {
 fn a_line_is_about_the_thing_it_was_opened_at() {
     let mut viewer = opened(RestrictionLevel::On);
     let comment = Thing::Comment(OVER_IT);
-    assert_eq!(labels(&viewer, comment), ["Move or Resize", "Delete"]);
+    assert_eq!(
+        labels(&viewer, comment),
+        [&ANSWERS[..], &["Move or Resize", "Delete"]].concat()
+    );
     send(&mut viewer, comment, "Delete");
     let gone = viewer.query(Query::Annotation(Holding::Object(OVER_IT)));
     assert!(matches!(gone, Answer::None));
@@ -165,15 +168,26 @@ fn a_line_is_about_the_thing_it_was_opened_at() {
     assert_eq!(page(&viewer), 1);
 }
 
-/// Table 167's bit 8 at the reader's level `on` refuses, so nothing is offered that would only be
-/// refused; at `off` the same comment has its lines.
+/// What is said of a comment without changing it.
+const ANSWERS: [&str; 6] = [
+    "Reply",
+    "Done",
+    "Accepted",
+    "Rejected",
+    "Cancelled",
+    "Undecided",
+];
+
+/// Table 167's bit 8 at the reader's level `on` refuses to change the comment, so nothing is offered
+/// that would only be refused: an answer to it changes nothing of it and stays. At `off` the same
+/// comment has all its lines.
 #[test]
 fn a_locked_comment_is_offered_what_the_readers_level_allows() {
     let locked = Thing::Comment(LOCKED);
-    assert_eq!(labels(&opened(RestrictionLevel::On), locked), [""; 0]);
+    assert_eq!(labels(&opened(RestrictionLevel::On), locked), ANSWERS);
     assert_eq!(
         labels(&opened(RestrictionLevel::Off), locked),
-        ["Move or Resize", "Delete"]
+        [&ANSWERS[..], &["Move or Resize", "Delete"]].concat()
     );
 }
 

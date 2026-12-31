@@ -2,6 +2,8 @@
 //
 // Read this beside `crates/viewer-gtk/src/host.rs`: the two files do the same job for the same
 // answers, and what differs between them is ADR 0246's subject.
+#include "comments.h"
+#include "noting.h"
 #include "parts.h"
 #include "tools.h"
 #include "window.h"
@@ -41,6 +43,8 @@
 #include <QDropEvent>
 #include <QEventLoop>
 #include <QFileDialog>
+#include <QFileInfo>
+#include <QFileSystemWatcher>
 #include <QInputDialog>
 #include <QStyledItemDelegate>
 #include <QMimeData>
@@ -55,6 +59,8 @@
 #include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
+#include <QSignalBlocker>
+#include <QToolButton>
 #include <QListView>
 #include <QListWidget>
 #include <QMouseEvent>
@@ -296,29 +302,6 @@ void writeTheLine(QLineEdit* entry, const QString& text)
         cap->admit(text);
     }
     entry->setText(text);
-}
-
-/// `held` with every break between its lines a line feed, which is how `typedIn` spells them.
-///
-/// A value keeps the breaks its file states, so the two are compared in the editor's spelling: a
-/// value written back because it differs takes the caret, the selection and the scrolling with it.
-QString asPlainText(QString held)
-{
-    held.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
-    for (const QChar ends : {QChar(u'\r'), QChar(QChar::LineSeparator), QChar(QChar::ParagraphSeparator),
-                             QChar(u'\uFDD0'), QChar(u'\uFDD1')}) {
-        held.replace(ends, QChar(u'\n'));
-    }
-    return held;
-}
-
-/// What a text editor holds, its lines ended by line feeds.
-///
-/// Not `toPlainText`, which answers a no-break space as a space: a key pressed anywhere in a value
-/// would then write every one of the file's over (ADR 10547).
-QString typedIn(const QPlainTextEdit* editor)
-{
-    return asPlainText(editor->document()->toRawText());
 }
 
 /// The line of text a control is typed into: the line edit itself, or an editable combo box's.
@@ -1210,18 +1193,12 @@ void ChromeOverlay::paintEvent(QPaintEvent*)
 // PopupWindow
 // ---------------------------------------------------------------------------------------------
 
-PopupWindow::PopupWindow(const QtPopup& window, QWidget* parent, std::function<void(int)> pressed)
-    : QFrame(parent), pressed_(window.retypes ? std::move(pressed) : std::function<void(int)>())
+PopupWindow::PopupWindow(const QtPopup& window, QWidget* parent, std::function<void()> pressed)
+    : QFrame(parent), pressed_(std::move(pressed))
 {
     // §12.5.6.14: a popup has "no appearance stream or associated actions of its own", so there is
-    // nothing on it to activate — and a widget over the page that swallowed a press would take the
-    // selection, the link and the form control underneath it away from the reader. The same
-    // sentence `gtk_widget_set_can_target(FALSE)` says in the other host. The one press a window
-    // takes is the one the same clause gives it, "for entry and editing" of a note's text, where
-    // the text is a note a person may retype (ADR 1726).
-    if (!window.retypes) {
-        setAttribute(Qt::WA_TransparentForMouseEvents);
-    }
+    // nothing on it to activate. The one press a window takes is the one the same clause gives it, "for
+    // entry and editing" of the comment, whose box then stands in its place (ADR 11354).
     setFocusPolicy(Qt::NoFocus);
     // The paper and the one-pixel edge are the three windows' one choice (ADR 1466): opaque, so
     // the page's words do not show through the note's, and not the page's white, so the window's
@@ -1323,19 +1300,9 @@ PopupWindow::PopupWindow(const QtPopup& window, QWidget* parent, std::function<v
 
 void PopupWindow::mousePressEvent(QMouseEvent* event)
 {
-    if (pressed_) {
-        event->accept();
-        // Where the press was in the note's document, read now from the document's own layout:
-        // the window is gone by the time the editor is built (ADRs 1770, 1782).
-        int position = -1;
-        if (note_ != nullptr) {
-            position = note_->positionAt(note_->mapFrom(this, event->position().toPoint()));
-        }
-        // Queued: the editor replaces this window, which is still delivering the press.
-        QTimer::singleShot(0, this, [pressed = pressed_, position] { pressed(position); });
-        return;
-    }
-    QFrame::mousePressEvent(event);
+    event->accept();
+    // Queued: the box replaces this window, which is still delivering the press.
+    QTimer::singleShot(0, this, pressed_);
 }
 
 void PopupWindow::paintEvent(QPaintEvent* event)
@@ -1513,44 +1480,6 @@ NoteView::NoteView(const QString& plain, const QFont& font, QWidget* parent)
 NoteView::~NoteView()
 {
     delete document_;
-}
-
-// ---------------------------------------------------------------------------------------------
-// NoteFaces
-// ---------------------------------------------------------------------------------------------
-
-NoteFaces::NoteFaces(QTextDocument* document) : QSyntaxHighlighter(document) {}
-
-void NoteFaces::setSpans(std::vector<Span> spans)
-{
-    spans_ = std::move(spans);
-    // At once rather than on the highlighter's own deferred pass, which would arrive after the
-    // editor's handler is connected and lay the text out a second time.
-    rehighlight();
-}
-
-void NoteFaces::highlightBlock(const QString& text)
-{
-    const int from = currentBlock().position();
-    const int to = from + static_cast<int>(text.size());
-    for (const Span& span : spans_) {
-        const int start = std::max(span.start, from);
-        const int end = std::min(span.end, to);
-        if (start < end) {
-            setFormat(start - from, end - start, span.format);
-        }
-    }
-}
-
-int NoteView::positionAt(QPoint point) const
-{
-    // The layout `paintEvent` draws, at the width it draws it and inside the same padding.
-    const QPointF inside = QPointF(point) - QPointF(kPopupPadding, kPopupPadding);
-    const QAbstractTextDocumentLayout* layout = document_->documentLayout();
-    if (inside.y() < 0.0 || inside.y() > layout->documentSize().height()) {
-        return -1;
-    }
-    return layout->hitTest(inside, Qt::FuzzyHit);
 }
 
 void NoteView::resizeEvent(QResizeEvent* event)
@@ -2101,9 +2030,9 @@ MainWindow::MainWindow(rust::Box<Host> host)
     // three hosts naming one panel three ways is three claims about one clause — and the loop ends
     // where the list does, so a panel added on the Rust side appears here with no line changing.
     // §12.3.4's is the one that is not a tree: a `QListView` of miniatures fetched a row at a time.
-    // **Down the side rather than across the top**, and the screen is what decided it: six tab
+    // **Down the side rather than across the top**, and the screen is what decided it: seven tab
     // labels do not fit across a sidebar, and a `QTabWidget` that cannot fit its tabs puts the rest
-    // behind scroll arrows — so three of `viewer_host::Tab`'s six panels were reachable only by
+    // behind scroll arrows — so most of `viewer_host::Tab`'s panels were reachable only by
     // pressing an arrow nobody would look for. `viewer-gtk` moved its `GtkNotebook` for the same
     // reason and in the same round, which is what "all three hosts stay level" costs when the
     // toolkits agree about a problem.
@@ -2120,6 +2049,22 @@ MainWindow::MainWindow(rust::Box<Host> host)
             trees_.push_back(nullptr);
             models_.push_back(nullptr);
             tabs_->addTab(pageView_, label);
+        } else if (which == host_->comments_panel()) {
+            comments_ = new CommentsPanel(
+                *host_,
+                [this](const std::function<void()>& done) {
+                    if (!busy_) {
+                        Busy guard(busy_);
+                        done();
+                        applyUpdates();
+                    }
+                },
+                tabs_);
+            comments_->told = [this] { dimTheEmpty(host_->comments_panel()); };
+            comments_->left = [this] { page_->setFocus(Qt::OtherFocusReason); };
+            trees_.push_back(nullptr);
+            models_.push_back(nullptr);
+            tabs_->addTab(comments_, label);
         } else {
             QTreeView* view = buildTree(which);
             if (which == filesPanel_) {
@@ -2182,6 +2127,9 @@ MainWindow::MainWindow(rust::Box<Host> host)
     });
     setCentralWidget(documents_);
     syncDocuments();
+    // The keys are the page's from the start: with nothing holding the keyboard, the first Tab would go
+    // to the window's own rows in Qt's order.
+    page_->setFocus(Qt::OtherFocusReason);
 
     status_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     statusBar()->addWidget(status_, 1);
@@ -3314,7 +3262,9 @@ void MainWindow::keyPressEvent(QKeyEvent* event)
         const int at = host_->focused_control();
         if (at >= 0 && static_cast<std::size_t>(at) < controls_.size()) {
             controls_[static_cast<std::size_t>(at)]->setFocus(Qt::TabFocusReason);
-        } else if (page_ != nullptr) {
+        } else if (page_ != nullptr
+                   && (markedBar_ == nullptr || !markedBar_->isAncestorOf(QApplication::focusWidget()))) {
+            // The bar at marked words keeps the keyboard this key brought it.
             page_->setFocus(Qt::TabFocusReason);
         }
     }
@@ -3469,18 +3419,8 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
         }
         return QMainWindow::eventFilter(watched, event);
     }
-    // A note's editor takes Escape before the window's own binding of the key does: accepting the
-    // override is what delivers the press to the editor at all (ADR 1726).
-    if (watched == noteEditor_ && noteEditor_ != nullptr
-        && (event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress)
-        && static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
-        event->accept();
-        if (event->type() == QEvent::KeyPress) {
-            QTimer::singleShot(0, this, [this] { endNote(); });
-        }
-        return true;
-    }
-    // The text box's editor takes Escape as a note's does. What was typed is in the document already
+    // The text box's editor takes Escape before the window's own binding of the key does: accepting the
+    // override is what delivers the press to the editor at all. What was typed is in the document already
     // (ADR 11313).
     if (watched == textBoxEditor_ && textBoxEditor_ != nullptr
         && (event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress)
@@ -3494,7 +3434,7 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
         }
         return true;
     }
-    // A placed text control takes Escape as a note's editor does, and abandons what was typed into
+    // A placed text control takes Escape as a text box's editor does, and abandons what was typed into
     // its field; the keyboard then goes back to the page, and the commit the control makes as it
     // loses it finds nothing typed (ADR 2756).
     if (watched->property("quorraControl").isValid()
@@ -3568,7 +3508,7 @@ bool MainWindow::altChordInAField(const QObject* watched, const QKeyEvent* event
     if (held != Qt::AltModifier || event->text().isEmpty() || !event->text().at(0).isPrint()) {
         return false;
     }
-    if ((watched == noteEditor_ && noteEditor_ != nullptr)
+    if ((noteBox_ != nullptr && watched == noteBox_->field() && watched != nullptr)
         || (watched == textBoxEditor_ && textBoxEditor_ != nullptr)) {
         return true;
     }
@@ -3681,6 +3621,9 @@ void MainWindow::applyUpdates()
         return;
     }
     const QtUpdate update = host_->take_update();
+    if (comments_ != nullptr) {
+        comments_->lookSoon();
+    }
     if (update.panels != 0) {
         rebuildPanels(update.panels);
     }
@@ -3729,6 +3672,12 @@ void MainWindow::applyUpdates()
     }
     if (update.documents) {
         syncDocuments();
+    }
+    if (update.note_box) {
+        placeNoteBox();
+    }
+    if (update.marked != 0) {
+        placeMarkedBar(update.marked);
     }
     if (update.popups) {
         rebuildPopups();
@@ -3849,17 +3798,8 @@ void MainWindow::applyUpdates()
         // Queued for `update.question`'s reason one line up (ADR 1628).
         QTimer::singleShot(0, this, [this] { askForAScript(); });
     }
-    if (update.menu && !scopes_.empty()) {
-        // The `r` key, in a window whose menu bar a person may not have gone looking for. Posted
-        // rather than popped here, because `QMenu::popup` takes the keyboard from the press that
-        // is still being handled.
-        QTimer::singleShot(0, this, [this] {
-            if (!scopes_.empty() && menus_ != nullptr && menus_->isVisible()) {
-                // Under its own heading, which the command menus have moved along the bar.
-                const QRect heading = menus_->actionGeometry(scopes_.front()->menuAction());
-                scopes_.front()->popup(menus_->mapToGlobal(heading.bottomLeft()));
-            }
-        });
+    if (update.menu) {
+        QTimer::singleShot(0, this, [this] { openSettings(true, 0); });
     }
     if (update.password) {
         // Queued rather than called: `QDialog::exec` runs a nested event loop, and starting one
@@ -3885,8 +3825,14 @@ void MainWindow::applyUpdates()
     if (update.free_text) {
         QTimer::singleShot(0, this, [this] { editFreeText(); });
     }
-    if (update.preferences) {
-        QTimer::singleShot(0, this, [this] { editPreferences(); });
+    if (update.settings) {
+        QTimer::singleShot(0, this, [this] { openSettings(false, 0); });
+    }
+    if (update.settings_moved && settings_ != nullptr) {
+        QTimer::singleShot(0, settings_, [dialog = settings_.data()] { dialog->showAgain(); });
+    }
+    if (update.hears_settings) {
+        watchTheSettings();
     }
     if (update.type_a_page) {
         // Once the tools are shown again, where they were hidden.
@@ -3992,39 +3938,100 @@ void MainWindow::askAList()
     }
     const rust::Vec<rust::String> names = host_->list_rows();
     const rust::Vec<rust::String> sentences = host_->list_sentences();
+    const rust::Vec<std::uint8_t> roles = host_->list_roles();
     const auto sentence = [&sentences](std::size_t row) {
         return row < sentences.size() ? text(sentences[row]) : QString();
     };
+    // `list_roles`' numbers.
+    constexpr std::uint8_t kChoice = 0;
+    constexpr std::uint8_t kPassword = 2;
+    constexpr std::uint8_t kShows = 3;
+    constexpr std::uint8_t kMore = 4;
+    constexpr std::uint8_t kFurther = 16;
     QList<QCheckBox*> ticks;
+    QList<QLineEdit*> lines;
     QListWidget* rows = nullptr;
-    if (host_->list_is_ticks()) {
-        for (std::size_t row = 0; row < names.size(); ++row) {
+    QCheckBox* shows = nullptr;
+    QToolButton* more = nullptr;
+    // The rows that `more` brings into sight, in a widget of their own.
+    auto* further = new QWidget(&dialog);
+    auto* furtherColumn = new QVBoxLayout(further);
+    furtherColumn->setContentsMargins(0, 0, 0, 0);
+    further->hide();
+    for (std::size_t row = 0; row < names.size() && row < roles.size(); ++row) {
+        const bool isFurther = (roles[row] & kFurther) != 0;
+        QWidget* parent = isFurther ? further : &dialog;
+        QVBoxLayout* into = isFurther ? furtherColumn : column;
+        const auto role = static_cast<std::uint8_t>(roles[row] & ~kFurther);
+        const QString below = sentence(row);
+        int indent = 0;
+        if (role == kChoice) {
+            if (rows == nullptr) {
+                rows = new QListWidget(&dialog);
+                rows->setWordWrap(true);
+                rows->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+                column->addWidget(rows, 1);
+            }
+            rows->addItem(text(names[row]) + QStringLiteral("\n") + below);
+            continue;
+        }
+        if (role == kMore) {
+            more = new QToolButton(parent);
+            more->setText(text(names[row]));
+            more->setCheckable(true);
+            more->setAutoRaise(true);
+            more->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+            more->setArrowType(Qt::RightArrow);
+            // A tool button takes no Tab by itself, and this one is on the way to what it hides.
+            more->setFocusPolicy(Qt::StrongFocus);
+            into->addWidget(more);
+            into->addWidget(further);
+            continue;
+        }
+        if (role == kPassword) {
+            auto* name = plainLabel(text(names[row]), parent);
+            auto* line = new QLineEdit(parent);
+            line->setEchoMode(QLineEdit::Password);
+            line->setInputMethodHints(Qt::ImhHiddenText | Qt::ImhNoPredictiveText |
+                                      Qt::ImhNoAutoUppercase | Qt::ImhSensitiveData);
+            line->setAccessibleName(text(names[row]));
+            line->setAccessibleDescription(below);
+            name->setBuddy(line);
+            into->addWidget(name);
+            into->addWidget(line);
+            lines.append(line);
+        } else {
             // An ampersand in a name is an ampersand, and not the mark of a key.
-            auto* tick = new QCheckBox(text(names[row]).replace(QLatin1Char('&'), QLatin1String("&&")), &dialog);
-            QFont bold = tick->font();
-            bold.setBold(true);
-            tick->setFont(bold);
-            auto* below = plainLabel(sentence(row), &dialog);
-            below->setWordWrap(true);
+            auto* tick = new QCheckBox(text(names[row]).replace(QLatin1Char('&'), QLatin1String("&&")), parent);
+            tick->setAccessibleDescription(below);
+            into->addWidget(tick);
+            if (role == kShows) {
+                shows = tick;
+            } else {
+                QFont bold = tick->font();
+                bold.setBold(true);
+                tick->setFont(bold);
+                ticks.append(tick);
+            }
             // Under the words of the tick, and not under its box.
             const QStyle* style = dialog.style();
-            below->setIndent(style->pixelMetric(QStyle::PM_IndicatorWidth) +
-                             style->pixelMetric(QStyle::PM_CheckBoxLabelSpacing));
-            tick->setAccessibleDescription(below->text());
-            column->addWidget(tick);
-            column->addWidget(below);
-            ticks.append(tick);
+            indent = style->pixelMetric(QStyle::PM_IndicatorWidth) +
+                     style->pixelMetric(QStyle::PM_CheckBoxLabelSpacing);
         }
-    } else {
-        rows = new QListWidget(&dialog);
-        for (std::size_t row = 0; row < names.size(); ++row) {
-            rows->addItem(text(names[row]) + QStringLiteral("\n") + sentence(row));
+        if (!below.isEmpty()) {
+            auto* words = plainLabel(below, parent);
+            words->setWordWrap(true);
+            words->setIndent(indent);
+            into->addWidget(words);
         }
-        rows->setCurrentRow(0);
-        rows->setWordWrap(true);
-        rows->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-        column->addWidget(rows, 1);
     }
+    if (rows != nullptr) {
+        rows->setCurrentRow(0);
+    }
+    auto* says = plainLabel(QString(), &dialog);
+    says->setWordWrap(true);
+    says->setVisible(!lines.isEmpty());
+    column->addWidget(says);
     auto* buttons = new QDialogButtonBox(&dialog);
     QPushButton* go = buttons->addButton(text(host_->list_go()), QDialogButtonBox::AcceptRole);
     buttons->addButton(QDialogButtonBox::Cancel);
@@ -4039,57 +4046,164 @@ void MainWindow::askAList()
     constexpr int kNarrowest = 280;
     constexpr int kWide = 520;
     const int wide = qBound(kNarrowest, width(), kWide);
-    dialog.resize(wide, column->hasHeightForWidth() ? column->totalHeightForWidth(wide)
-                                                    : dialog.sizeHint().height());
+    const auto fit = [&dialog, column](int across) {
+        column->activate();
+        dialog.resize(across, column->hasHeightForWidth() ? column->totalHeightForWidth(across)
+                                                          : dialog.sizeHint().height());
+    };
+    // What stands in the dialogue, told at every key: the sentence under the rows is about it.
+    const auto tell = [this, &ticks, &lines, says, go] {
+        std::vector<std::uint8_t> ticked;
+        for (const QCheckBox* tick : std::as_const(ticks)) {
+            ticked.push_back(tick->isChecked() ? 1 : 0);
+        }
+        QByteArray typed;
+        for (qsizetype line = 0; line < lines.size(); ++line) {
+            if (line > 0) {
+                typed.append('\n');
+            }
+            QByteArray one = lines[line]->text().toUtf8();
+            typed.append(one);
+            one.fill('\0');
+        }
+        host_->list_typed(rust::Slice<const std::uint8_t>(ticked.data(), ticked.size()),
+                          rust::Str(typed.constData(), static_cast<std::size_t>(typed.size())));
+        typed.fill('\0');
+        says->setText(text(host_->list_says()));
+        go->setEnabled(host_->list_good());
+    };
+    for (QLineEdit* line : std::as_const(lines)) {
+        connect(line, &QLineEdit::textChanged, &dialog, [&tell, &fit, &dialog] {
+            tell();
+            fit(dialog.width());
+        });
+    }
+    for (QCheckBox* tick : std::as_const(ticks)) {
+        connect(tick, &QCheckBox::toggled, &dialog, tell);
+    }
+    if (shows != nullptr) {
+        connect(shows, &QCheckBox::toggled, &dialog, [&lines](bool shown) {
+            for (QLineEdit* line : std::as_const(lines)) {
+                line->setEchoMode(shown ? QLineEdit::Normal : QLineEdit::Password);
+            }
+        });
+    }
+    if (more != nullptr) {
+        connect(more, &QToolButton::toggled, &dialog, [further, more, &fit, &dialog](bool open) {
+            further->setVisible(open);
+            more->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
+            fit(dialog.width());
+        });
+    }
+    tell();
+    fit(wide);
     if (rows != nullptr) {
         rows->setFocus();
+    } else if (!lines.isEmpty()) {
+        lines.first()->setFocus();
     } else if (!ticks.isEmpty()) {
         ticks.first()->setFocus();
     }
     const PressedAt only(dialog);
     const bool answered = dialog.exec() == QDialog::Accepted;
-    std::vector<std::uint8_t> ticked;
-    for (const QCheckBox* tick : std::as_const(ticks)) {
-        ticked.push_back(tick->isChecked() ? 1 : 0);
-    }
     const int row = rows != nullptr ? rows->currentRow() : 0;
+    // `askForAPassword`'s reason: what the widgets keep is emptied as far as a host can reach it.
+    for (QLineEdit* line : std::as_const(lines)) {
+        const QSignalBlocker untold(line);
+        line->clear();
+    }
     Busy guard(busy_);
-    host_->list_answer(answered ? row : -1,
-                       rust::Slice<const std::uint8_t>(ticked.data(), ticked.size()));
+    host_->list_answer(answered ? row : -1);
     applyUpdates();
 }
 
-void MainWindow::editPreferences()
+void MainWindow::openSettings(bool document, std::size_t page)
 {
     if (busy_) {
         return;
     }
-    QDialog dialog(this);
-    dialog.setWindowTitle(QStringLiteral("Preferences"));
-    auto* form = new QFormLayout(&dialog);
-    auto* author = new QLineEdit(text(host_->preference_author()), &dialog);
-    auto* memo = new QLineEdit(text(host_->preference_memo()), &dialog);
-    memo->setInputMethodHints(Qt::ImhDigitsOnly);
-    auto* typing = new QLineEdit(text(host_->preference_typing()), &dialog);
-    // The labels' buddies are the entries, so a screen reader names each entry by its label.
-    form->addRow(QStringLiteral("Your name on the annotations you add (empty for none):"), author);
-    form->addRow(QStringLiteral("Decoded images each document may keep, in MiB (0 for none):"), memo);
-    form->addRow(QStringLiteral("The language you type in, as a language tag such as en-GB (empty for none):"),
-                 typing);
-    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-    form->addRow(buttons);
-    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    if (dialog.exec() != QDialog::Accepted) {
+    if (!document && settings_ != nullptr) {
+        settings_->turnTo(page);
+        settings_->raise();
+        settings_->activateWindow();
+        return;
+    }
+    {
+        Busy guard(busy_);
+        host_->settings_go_up(document);
+    }
+    SettingsAsks asks;
+    asks.now = [this, document] {
+        Busy guard(busy_);
+        return host_->settings_dialogue(document);
+    };
+    asks.done = [this, document](std::size_t at, std::size_t row, std::size_t word, const QString& written) {
+        const QByteArray utf8 = written.toUtf8();
+        Busy guard(busy_);
+        const QString refused = text(host_->setting_done(
+            document, at, row, word,
+            rust::Str(utf8.constData(), static_cast<std::size_t>(utf8.size()))));
+        applyUpdates();
+        return refused;
+    };
+    asks.back = [this, document](std::size_t at) {
+        Busy guard(busy_);
+        host_->settings_as_delivered(document, at);
+        applyUpdates();
+    };
+    asks.leads = [this](std::size_t at) {
+        QTimer::singleShot(0, this, [this, at] { openSettings(false, at); });
+    };
+    asks.say = [this](const QString& said) {
+        const QByteArray utf8 = said.toUtf8();
+        Busy guard(busy_);
+        host_->settings_say(rust::Str(utf8.constData(), static_cast<std::size_t>(utf8.size())));
+        applyUpdates();
+    };
+    auto* dialog = new SettingsDialog(this, std::move(asks), page);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    if (document) {
+        // The levels of one document are asked for over that document.
+        dialog->setWindowModality(Qt::WindowModal);
+    } else {
+        settings_ = dialog;
+    }
+    dialog->show();
+}
+
+void MainWindow::watchTheSettings()
+{
+    if (watch_ != nullptr) {
+        return;
+    }
+    const QString folder = text(host_->settings_folder());
+    if (folder.isEmpty()) {
+        return;
+    }
+    watch_ = new QFileSystemWatcher(this);
+    // Where nobody has changed a setting yet there is no folder, and the one it will stand in is
+    // watched instead.
+    const auto listen = [this, folder] {
+        if (!watch_->addPath(folder) && !watch_->directories().contains(folder)) {
+            watch_->addPath(QFileInfo(folder).path());
+        }
+    };
+    listen();
+    connect(watch_, &QFileSystemWatcher::directoryChanged, this, [this, listen] {
+        listen();
+        hearTheSettings();
+    });
+}
+
+void MainWindow::hearTheSettings()
+{
+    if (busy_) {
+        // Inside a turn of the window's own: a moment later.
+        QTimer::singleShot(20, this, [this] { hearTheSettings(); });
         return;
     }
     Busy guard(busy_);
-    const QByteArray named = author->text().toUtf8();
-    const QByteArray budget = memo->text().toUtf8();
-    const QByteArray language = typing->text().toUtf8();
-    host_->preferences_set(rust::Str(named.constData(), static_cast<std::size_t>(named.size())),
-                           rust::Str(budget.constData(), static_cast<std::size_t>(budget.size())),
-                           rust::Str(language.constData(), static_cast<std::size_t>(language.size())));
+    host_->settings_folder_changed();
     applyUpdates();
 }
 
@@ -4438,7 +4552,7 @@ void MainWindow::applyChrome()
     shareTheWindow(chrome.other_windows);
     documents_->tabBar()->setVisible(documents_->count() > 1 && !chrome.full_screen);
     // §12.2's `/HideMenubar` takes the key table's command menus, every command still on its key
-    // (ADR 4140), and **leaves the levels' menus**: those hold the reader's own restriction levels,
+    // (ADR 4140), and **puts the way to the levels in their place**: those are the reader's own,
     // so a document that could hide them would be taking away the control over what that document
     // is allowed to do. CLAUDE.md: "a restriction a reader cannot switch off is a restriction
     // imposed on the reader by somebody else's file, and this program is the reader's". What is kept
@@ -4449,6 +4563,9 @@ void MainWindow::applyChrome()
     // smaller window.
     for (QMenu* command : commands_) {
         command->menuAction()->setVisible(chrome.menu_bar);
+    }
+    if (levels_ != nullptr) {
+        levels_->setVisible(!chrome.menu_bar);
     }
     if (menus_ != nullptr) {
         menus_->setVisible(!chrome.full_screen);
@@ -4466,6 +4583,10 @@ void MainWindow::applyChrome()
     const int wanted = host_->panel_wanted();
     if (wanted >= 0 && wanted < tabs_->count()) {
         tabs_->setCurrentIndex(wanted);
+        // No document asks for this panel, so a person did, and goes on in it.
+        if (comments_ != nullptr && tabs_->currentWidget() == comments_) {
+            comments_->takeTheKeyboard();
+        }
     }
 }
 
@@ -4720,11 +4841,12 @@ void MainWindow::rebuildPanels(std::uint8_t asked)
     // to, since a finger and a keyboard get no tip and read the reason in it (ADR 11250).
     for (int place = 0; place < tabs_->count(); ++place) {
         if (isAsked(place)) {
-            const QString why = text(host_->panel_empty(static_cast<unsigned char>(place)));
-            tabs_->tabBar()->setTabTextColor(
-                place, why.isEmpty() ? QColor() : palette().color(QPalette::PlaceholderText));
-            tabs_->setTabToolTip(place, why.isEmpty() ? QString() : plainTip(why));
+            dimTheEmpty(place);
         }
+    }
+    if (comments_ != nullptr && isAsked(host_->comments_panel())) {
+        // From the loop: the list calls the host itself.
+        QTimer::singleShot(0, comments_, [this] { comments_->startOver(); });
     }
     // The rows asked the machine for any character the compiled-in face lacks; this arms the look
     // for the answer, and leaves it stopped where nothing was asked (ADR 1418).
@@ -4736,6 +4858,14 @@ void MainWindow::rebuildPanels(std::uint8_t asked)
                              .arg(clock.nsecsElapsed() / 1000);
     const QByteArray utf8 = said.toUtf8();
     host_->note(rust::Str(utf8.constData(), static_cast<std::size_t>(utf8.size())));
+}
+
+void MainWindow::dimTheEmpty(int place)
+{
+    const QString why = text(host_->panel_empty(static_cast<unsigned char>(place)));
+    tabs_->tabBar()->setTabTextColor(
+        place, why.isEmpty() ? QColor() : palette().color(QPalette::PlaceholderText));
+    tabs_->setTabToolTip(place, why.isEmpty() ? QString() : plainTip(why));
 }
 
 // ISO 32000-2 §12.3.6's `FreeForm` and Table 158's `/Direction` `N`: the two things about a
@@ -5272,158 +5402,141 @@ void MainWindow::rebuildPopups()
 
     const qreal scale = page_->devicePixelRatioF() > 0.0 ? page_->devicePixelRatioF() : 1.0;
     const rust::Vec<QtPopup> wanted = host_->popups(static_cast<float>(page_->font().pointSizeF()));
-    bool editorPlaced = false;
-    // A copy of the file has a note of the same number: the editor stays up over its own file only.
-    const bool stands
-        = noteEditor_ != nullptr && host_->note_stands(noteNumber_, noteGeneration_);
     for (const QtPopup& window : wanted) {
         const QRect place(qRound(window.x / scale), qRound(window.y / scale),
                           qRound(window.width / scale), qRound(window.height / scale));
-        // The note being typed into keeps its editor where its window is, so that a keystroke that
-        // changes the window's text does not take the keyboard away from it.
-        if (stands && window.retypes && window.note_number == noteNumber_
-            && window.note_generation == noteGeneration_) {
-            noteFrame_->setGeometry(place);
-            styleNote(window);
-            editorPlaced = true;
-            continue;
-        }
-        const QtPopup copy = window;
-        auto* widget
-            = new PopupWindow(window, page_, [this, copy](int position) { editNote(copy, position); });
+        auto* widget = new PopupWindow(window, page_,
+                                       [this, number = window.number, generation = window.generation] {
+                                           if (busy_) {
+                                               return;
+                                           }
+                                           Busy guard(busy_);
+                                           host_->open_note(number, generation);
+                                           applyUpdates();
+                                       });
         widget->setGeometry(place);
         widget->show();
         popups_.push_back(widget);
     }
-    // A window that closed or scrolled away takes its editor with it.
-    if (noteEditor_ != nullptr && !editorPlaced) {
-        endNote();
-        return;
-    }
     // Under the chrome layer: a selection, a match and §12.5.1's ring are marks *on the page*, and
     // a window that hid them would be furniture eating the document.
     page_->chrome()->raise();
+    for (QWidget* over : {static_cast<QWidget*>(noteBox_), static_cast<QWidget*>(markedBar_)}) {
+        if (over != nullptr) {
+            over->raise();
+        }
+    }
 }
 
-void MainWindow::editNote(const QtPopup& window, int position)
+void MainWindow::placeNoteBox()
 {
-    if (noteEditor_ != nullptr && noteNumber_ == window.note_number
-        && noteGeneration_ == window.note_generation) {
+    const QtNoteBox shown = host_->note_box();
+    const bool had = noteBox_ != nullptr && noteBox_->isAncestorOf(QApplication::focusWidget());
+    if (noteBox_ != nullptr && !(shown.up && shown.stands)) {
+        noteBox_->hide();
+        noteBox_->deleteLater();
+        noteBox_ = nullptr;
+    }
+    if (!shown.up) {
+        if (had) {
+            page_->setFocus(Qt::OtherFocusReason);
+        }
         return;
     }
-    if (noteFrame_ != nullptr) {
-        noteFrame_->deleteLater();
-        noteFrame_ = nullptr;
-        noteEditor_ = nullptr;
+    const bool built = noteBox_ == nullptr;
+    if (built) {
+        // From a timer: the box may be built again in answer to one of its own buttons.
+        const auto later = [this](auto done) {
+            QTimer::singleShot(0, this, [this, done] {
+                if (!busy_) {
+                    Busy guard(busy_);
+                    done();
+                    applyUpdates();
+                }
+            });
+        };
+        NoteBox::Tells tells;
+        tells.typed = [this](const QString& now) {
+            const QByteArray utf8 = now.toUtf8();
+            host_->note_box_typed(rust::Str(utf8.constData(), static_cast<std::size_t>(utf8.size())));
+        };
+        tells.pressed = [this, later](unsigned char which) {
+            later([this, which] { host_->note_box_press(which); });
+        };
+        tells.left = [this, later] { later([this] { host_->note_box_leave(); }); };
+        tells.kept = [this, later] { later([this] { host_->note_box_press(3); }); };
+        noteBox_ = new NoteBox(shown, std::move(tells), page_);
+        noteBox_->ensurePolished();
     }
     const qreal scale = page_->devicePixelRatioF() > 0.0 ? page_->devicePixelRatioF() : 1.0;
-    auto* frame = new QWidget(page_);
-    auto* column = new QVBoxLayout(frame);
-    column->setContentsMargins(0, 0, 0, 0);
-    column->setSpacing(0);
-    auto* editor = new QPlainTextEdit(frame);
-    column->addWidget(editor, 1);
-    auto* said = plainLabel({}, frame);
-    said->setWordWrap(true);
-    said->setEnabled(false);
-    said->setContentsMargins(kPopupPadding, 0, kPopupPadding, 0);
-    said->hide();
-    column->addWidget(said, 0);
-    // Before the handler is connected, so that putting the text in and setting the runs' faces
-    // over it send no edit.
-    editor->setPlainText(text(window.text));
-    noteFrame_ = frame;
-    noteEditor_ = editor;
-    noteSaid_ = said;
-    noteFaces_ = new NoteFaces(editor->document());
-    noteSent_ = typedIn(editor);
-    styleNote(window);
-    // The character the press was on in the note's document, as a place in the editor's: a
-    // rich note's is a place in `/Contents` the host finds (ADR 1770), and a plain note's document
-    // is the editor's own text, so its position is the editor's (ADR 1782); the text's end where
-    // the press was on none.
-    const int place = position < 0          ? -1
-                      : window.rich.empty() ? position
-                                            : host_->note_place(window.note_number,
-                                                                window.note_generation, position);
-    if (place >= 0) {
-        QTextCursor caret = editor->textCursor();
-        caret.setPosition(std::min(place, editor->document()->characterCount() - 1));
-        editor->setTextCursor(caret);
-    } else {
-        editor->moveCursor(QTextCursor::End);
+    const QSize size = noteBox_->fitted(page_->size());
+    const QtSpot spot = host_->note_box_place(static_cast<float>(size.width() * scale),
+                                              static_cast<float>(size.height() * scale));
+    noteBox_->move(qRound(spot.x / scale), qRound(spot.y / scale));
+    noteBox_->show();
+    noteBox_->raise();
+    if (built) {
+        noteBox_->takeTheKeyboard();
     }
-    frame->setGeometry(QRect(qRound(window.x / scale), qRound(window.y / scale),
-                             qRound(window.width / scale), qRound(window.height / scale)));
-    const std::uint32_t number = window.note_number;
-    const std::uint16_t generation = window.note_generation;
-    connect(editor, &QPlainTextEdit::textChanged, this, [this, editor, number, generation] {
-        if (busy_) {
-            return;
-        }
-        // A format set over the text changes the document and no character of it.
-        const QString typed = typedIn(editor);
-        if (typed == noteSent_) {
-            return;
-        }
-        noteSent_ = typed;
-        Busy guard(busy_);
-        const QByteArray utf8 = typed.toUtf8();
-        host_->set_note(number, generation,
-                        rust::Str(utf8.constData(), static_cast<std::size_t>(utf8.size())));
-        applyUpdates();
-    });
-    // Escape is read off the editor's own key presses (`eventFilter`), since the window binds the
-    // key for itself.
-    editor->installEventFilter(this);
-    noteNumber_ = number;
-    noteGeneration_ = generation;
-    host_->note_editing(number, generation, true, editor->textCursor().position());
-    frame->show();
-    editor->setFocus(Qt::MouseFocusReason);
-    rebuildPopups();
 }
 
-void MainWindow::styleNote(const QtPopup& window)
+void MainWindow::placeMarkedBar(unsigned char what)
 {
-    if (noteEditor_ == nullptr) {
+    if (what == 3) {
+        if (markedBar_ != nullptr) {
+            markedBar_->takeTheKeyboard();
+        }
         return;
     }
-    // The spans are positions of the text the window answers, so they are set only over that
-    // text; and the faces are the window's, sized at the resolution it draws them at.
-    std::vector<NoteFaces::Span> spans;
-    const QString answered = asPlainText(text(window.text));
-    // The window's text is the note's: an undo, a redo, a script's words or a refusal is what the
-    // editor shows next, or the next key would write the old words back. Not while something typed
-    // here waits, when the window still says what the note held before it (ADR 10546). As the text
-    // sent, so that the change is not one to send.
-    if (typedIn(noteEditor_) != answered && !host_->note_waits(noteNumber_, noteGeneration_)) {
-        const int caret = noteEditor_->textCursor().position();
-        noteSent_ = answered;
-        noteEditor_->setPlainText(answered);
-        QTextCursor put = noteEditor_->textCursor();
-        put.movePosition(QTextCursor::End);
-        put.setPosition(std::min(caret, put.position()));
-        noteEditor_->setTextCursor(put);
-    }
-    const bool same = typedIn(noteEditor_) == answered;
-    const qreal pixelsPerPoint = noteEditor_->logicalDpiX() / 72.0;
-    for (const QtNoteSpan& span : window.spans) {
-        if (!same || span.paragraph >= window.rich.size()) {
-            break;
+    if (markedBar_ != nullptr) {
+        const bool had = markedBar_->isAncestorOf(QApplication::focusWidget());
+        markedBar_->hide();
+        markedBar_->deleteLater();
+        markedBar_ = nullptr;
+        if (had) {
+            page_->setFocus(Qt::OtherFocusReason);
         }
-        const QtRichParagraph& paragraph = window.rich[span.paragraph];
-        if (span.run >= paragraph.runs.size()) {
-            continue;
-        }
-        spans.push_back(NoteFaces::Span{
-            span.start, span.end,
-            runFormat(paragraph.runs[span.run], noteEditor_->font(), pixelsPerPoint, noteEditor_)});
     }
-    noteFaces_->setSpans(std::move(spans));
-    const bool says = same && !window.spans.empty() && !window.editor_not_drawn.empty();
-    noteSaid_->setText(says ? text(window.editor_not_drawn) : QString());
-    noteSaid_->setVisible(says);
+    if (what != 1) {
+        return;
+    }
+    auto* bar = new MarkedBar(text(host_->marked_bar_name()), page_);
+    for (const std::size_t index : host_->marked_bar()) {
+        for (const QtCommandEntry& entry : host_->command_at(index)) {
+            const QString key = chordOf(entry);
+            const QString name = text(entry.label);
+            bar->add(pictureOf(host_->tool_picture(entry.label, false, layoutDirection() == Qt::RightToLeft)),
+                     name, key.isEmpty() ? name : QStringLiteral("%1 (%2)").arg(name, key), [this, index] {
+                         QTimer::singleShot(0, this, [this, index] {
+                             if (busy_) {
+                                 return;
+                             }
+                             Busy guard(busy_);
+                             placeMarkedBar(2);
+                             host_->choose_command(index);
+                             applyUpdates();
+                         });
+                     });
+        }
+    }
+    bar->adjustSize();
+    const qreal scale = page_->devicePixelRatioF() > 0.0 ? page_->devicePixelRatioF() : 1.0;
+    const QtSpot spot = host_->marked_bar_place(static_cast<float>(bar->width() * scale),
+                                                static_cast<float>(bar->height() * scale));
+    if (!spot.stands) {
+        delete bar;
+        return;
+    }
+    bar->move(qRound(spot.x / scale), qRound(spot.y / scale));
+    bar->show();
+    bar->raise();
+    markedBar_ = bar;
+    // Words are marked on the page, by a key or the pointer, so the next key is the page's: Tab, which
+    // goes into the bar, would leave a button of the window's rows for the one after it.
+    if (qobject_cast<QAbstractButton*>(QApplication::focusWidget()) != nullptr
+        || QApplication::focusWidget() == nullptr) {
+        page_->setFocus(Qt::OtherFocusReason);
+    }
 }
 
 void MainWindow::keys(bool arrows)
@@ -5432,21 +5545,6 @@ void MainWindow::keys(bool arrows)
     // Control at the event the message raises (ADR 1771).
     const Qt::KeyboardModifiers held = QGuiApplication::keyboardModifiers();
     host_->keys(held.testFlag(Qt::ShiftModifier), held.testFlag(Qt::ControlModifier), arrows);
-}
-
-void MainWindow::endNote()
-{
-    if (noteEditor_ == nullptr) {
-        return;
-    }
-    noteFrame_->deleteLater();
-    noteFrame_ = nullptr;
-    noteEditor_ = nullptr;
-    noteSaid_ = nullptr;
-    noteFaces_ = nullptr;
-    host_->note_editing(noteNumber_, noteGeneration_, false, -1);
-    page_->setFocus(Qt::OtherFocusReason);
-    rebuildPopups();
 }
 
 // A control kept where it stands with nothing of it painted, or painted again. An effect rather than
@@ -5965,7 +6063,7 @@ rust::Vec<rust::String> window_checks(rust::Box<Host> host, rust::Str chosen)
         QContextMenuEvent asked(QContextMenuEvent::Mouse, QPoint(3, 3),
                                 window.page_->mapToGlobal(QPoint(3, 3)));
         QCoreApplication::sendEvent(window.page_, &asked);
-        const QString page = QStringLiteral("Select All, Text Box, |, Fit Page, Fit Width, "
+        const QString page = QStringLiteral("Select All, Note, Text Box, |, Fit Page, Fit Width, "
                                             "Rotate View Left, Rotate View Right");
         if (open().size() != 1 || lines(open().front()) != page) {
             fail(QStringLiteral("a right click on the page opened %1 menus, the first with \"%2\"")
@@ -5987,7 +6085,7 @@ rust::Vec<rust::String> window_checks(rust::Box<Host> host, rust::Str chosen)
         QKeyEvent key(QEvent::KeyPress, Qt::Key_F10, Qt::ShiftModifier);
         QCoreApplication::sendEvent(window.page_, &key);
         const QString marked =
-            QStringLiteral("Copy, |, Highlight, Underline, Strike Out, |, Find…");
+            QStringLiteral("Copy, |, Highlight, Underline, Wavy Underline, Strike Out, Note, |, Find…");
         if (open().size() != 1 || lines(open().front()) != marked) {
             fail(QStringLiteral("Shift with F10 on marked words opened \"%1\"")
                      .arg(open().isEmpty() ? QString() : lines(open().front())));
@@ -6190,7 +6288,7 @@ rust::Vec<rust::String> window_checks(rust::Box<Host> host, rust::Str chosen)
         }
     }
 
-    // 2392-Q10: the key table's commands are on the menu bar, ahead of the levels, each with its
+    // 2392-Q10: the key table's commands are on the menu bar, each with its
     // chord shown in the shortcut column and none installed as a shortcut; and the panel's entry,
     // chosen, does what its key does (ADR 4140).
     {
@@ -6237,6 +6335,7 @@ rust::Vec<rust::String> window_checks(rust::Box<Host> host, rust::Str chosen)
                                          QStringLiteral("Panel"),
                                          QStringLiteral("Tools"),
                                          QStringLiteral("Print Preview Aids"),
+                                         QStringLiteral("Mark As"),
                                          QStringLiteral("Ask the Issuers")};
         if (inner != menusInside) {
             fail(QStringLiteral("the menus inside menus are %1").arg(inner.join(QStringLiteral(", "))));
@@ -6262,7 +6361,7 @@ rust::Vec<rust::String> window_checks(rust::Box<Host> host, rust::Str chosen)
             fail(QStringLiteral("the Panel menu has no \"Layers\" entry"));
         } else {
             layers->trigger();
-            if (window.tabs_->currentIndex() != 2) {
+            if (window.tabs_->currentIndex() != 3) {
                 fail(QStringLiteral("the \"Layers\" entry left the panel on tab %1")
                          .arg(window.tabs_->currentIndex()));
             }
@@ -6270,10 +6369,10 @@ rust::Vec<rust::String> window_checks(rust::Box<Host> host, rust::Str chosen)
         // ADR 11250: a list with nothing in it is dimmed in its place and its tip says why. The
         // document of this check has pages and states no layers.
         const QColor dimmed = window.palette().color(QPalette::PlaceholderText);
-        if (window.tabs_->tabToolTip(2).isEmpty()
-            || window.tabs_->tabBar()->tabTextColor(2) != dimmed || !window.tabs_->isTabEnabled(2)) {
+        if (window.tabs_->tabToolTip(3).isEmpty()
+            || window.tabs_->tabBar()->tabTextColor(3) != dimmed || !window.tabs_->isTabEnabled(3)) {
             fail(QStringLiteral("the empty list of layers has the tip \"%1\"")
-                     .arg(window.tabs_->tabToolTip(2)));
+                     .arg(window.tabs_->tabToolTip(3)));
         }
         const int pagesAt = window.tabs_->indexOf(window.pageView_);
         if (!window.tabs_->tabToolTip(pagesAt).isEmpty()) {
@@ -6873,64 +6972,59 @@ rust::Vec<rust::String> form_checks(rust::Box<Host> host)
                  .arg(size == nullptr ? -2 : size->currentIndex()));
     }
 
-    // 3174-H24: a note's editor shows what the note says after an undo and after a redo, and the
-    // next key adds to that; a no-break space of the file's is still one after a key.
-    const auto says = [&window] {
-        for (const QtPopup& popup : window.host_->popups(9.0F)) {
-            if (popup.retypes) {
-                return asPlainText(text(popup.text));
-            }
-        }
-        return QString();
-    };
-    for (const QtPopup& popup : window.host_->popups(9.0F)) {
-        if (popup.retypes) {
-            window.editNote(popup, -1);
-            break;
-        }
-    }
-    if (window.noteEditor_ == nullptr) {
-        fail(QStringLiteral("the note's window opened no editor"));
-        return failed;
-    }
-    const auto both = [&](const QString& expected, const QString& after) {
-        const QString shows = window.noteEditor_ == nullptr ? QStringLiteral("(no editor)")
-                                                            : typedIn(window.noteEditor_);
-        if (shows != expected || says() != expected) {
-            fail(QStringLiteral("%1, the note's editor shows \"%2\" and the note says \"%3\"")
-                     .arg(after, shows, says()));
-        }
-    };
-    const QString opened = QStringLiteral("a\u00A0b\nc");
-    both(opened, QStringLiteral("as opened"));
-    window.noteEditor_->insertPlainText(QStringLiteral("d"));
-    both(opened + QStringLiteral("d"), QStringLiteral("after a key"));
-    undo();
-    both(opened, QStringLiteral("after the undo"));
-    window.noteEditor_->moveCursor(QTextCursor::End);
-    window.noteEditor_->insertPlainText(QStringLiteral("e"));
-    both(opened + QStringLiteral("e"), QStringLiteral("after a key that follows an undo"));
-
-    // 3419-C03: a key changes the characters it touches, so a line separator and a paragraph
-    // separator of the file's are still themselves after one, in a note and in a field.
+    // The box of a note: its field holds the note's words, a no-break space and the file's own breaks
+    // are still themselves after a key (3174-H24, 3419-C03), and an undo is shown in it.
     const auto keeps = [&fail](const QString& what, const QString& holds, const QString& expected) {
         if (holds != expected) {
             fail(QStringLiteral("after a key, %1 holds \"%2\"")
                      .arg(what, QString::fromLatin1(holds.toUtf8().toPercentEncoding())));
         }
     };
-    for (const QtPopup& popup : window.host_->popups(9.0F)) {
-        if (popup.retypes && popup.note_number != window.noteNumber_) {
-            window.editNote(popup, -1);
-            break;
+    const auto at = [&](auto done) {
+        {
+            Busy guard(window.busy_);
+            done();
+            window.applyUpdates();
         }
-    }
-    window.noteEditor_->moveCursor(QTextCursor::End);
-    window.noteEditor_->insertPlainText(QStringLiteral("d"));
+        turn(20);
+    };
+    const auto typing = [&]() -> QPlainTextEdit* {
+        return window.noteBox_ == nullptr ? nullptr
+                                          : qobject_cast<QPlainTextEdit*>(window.noteBox_->field());
+    };
+    const auto change = [&] { at([&] { window.host_->note_box_press(2); }); };
+    std::vector<std::pair<std::uint32_t, std::uint16_t>> notes;
     for (const QtPopup& popup : window.host_->popups(9.0F)) {
-        if (popup.note_number == window.noteNumber_) {
-            keeps(QStringLiteral("the note"), text(popup.text),
-                  QStringLiteral("a\u2028b\u2029cd"));
+        notes.emplace_back(popup.number, popup.generation);
+    }
+    const QStringList opened{QStringLiteral("a\u00A0b\rc"), QStringLiteral("a\u2028b\u2029c")};
+    for (qsizetype nth = 0; nth < opened.size(); ++nth) {
+        if (static_cast<std::size_t>(nth) >= notes.size()) {
+            fail(QStringLiteral("the page has fewer notes than it states"));
+            return failed;
+        }
+        const auto [number, generation] = notes[static_cast<std::size_t>(nth)];
+        at([&, number = number, generation = generation] { window.host_->open_note(number, generation); });
+        change();
+        if (typing() == nullptr) {
+            fail(QStringLiteral("the note's box has no field to change its words in"));
+            return failed;
+        }
+        typing()->moveCursor(QTextCursor::End);
+        typing()->insertPlainText(QStringLiteral("d"));
+        at([&] { window.host_->note_box_press(3); });
+        change();
+        keeps(QStringLiteral("the note"), text(window.host_->note_box().field_text),
+              opened[nth] + QStringLiteral("d"));
+        at([&] { window.host_->note_box_leave(); });
+        undo();
+        change();
+        keeps(QStringLiteral("the note after an undo"),
+              text(window.host_->note_box().field_text), opened[nth]);
+        at([&] { window.host_->note_box_leave(); });
+        at([&] { window.host_->note_box_leave(); });
+        if (window.noteBox_ != nullptr) {
+            fail(QStringLiteral("the box stays up after Escape"));
         }
     }
     auto* breaks = qobject_cast<QPlainTextEdit*>(window.controls_[10]);

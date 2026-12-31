@@ -95,6 +95,8 @@ mod arrivals;
 mod cadence;
 #[path = "quorra/commands.rs"]
 mod commands;
+#[path = "quorra/comments.rs"]
+mod comments;
 #[path = "quorra/composer.rs"]
 mod composer;
 #[path = "quorra/context_menu.rs"]
@@ -113,6 +115,8 @@ mod lists;
 mod media_window;
 #[path = "quorra/message_line.rs"]
 mod message_line;
+#[path = "quorra/noting.rs"]
+mod noting;
 #[path = "quorra/overlays.rs"]
 mod overlays;
 #[path = "quorra/pictures.rs"]
@@ -121,6 +125,8 @@ mod pictures;
 mod presentation;
 #[path = "quorra/printer.rs"]
 mod printer;
+#[path = "quorra/settings.rs"]
+mod settings;
 #[path = "quorra/sidebar.rs"]
 mod sidebar;
 #[path = "quorra/surface.rs"]
@@ -393,6 +399,8 @@ fn main() {
     let archive = reader.archive.clone();
     let trusting = reader.trusting();
     let typing_language = reader.typing_language.clone();
+    let words = reader.clone();
+    let preferences = viewer_host::Preferences::stated(&reader);
     launch.mark("arguments");
 
     // **The document opens on a thread of its own, and this is the launch path's one lever that
@@ -483,7 +491,9 @@ fn main() {
         standing,
         archive,
         trusting,
+        reader: words,
         typing_language,
+        preferences,
         separations,
         chrome,
         opening: Some(opening),

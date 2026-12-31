@@ -17,9 +17,6 @@ use crate::app::App;
 /// Why the other form of the tools is not here (ADR 11127 point 6).
 const ONE_FORM: &str = "This window has its tools in one row only.";
 
-/// Why the settings are not here.
-const NO_PREFERENCES: &str = "This window has no settings. Start it with --help to see them.";
-
 /// Why no field needs fitting here.
 const FIELDS_FIT: &str = "Every field of this window fits already.";
 
@@ -93,6 +90,9 @@ impl App {
                 "note: {}",
                 viewer_host::menu::null_font_note(self.null_font_substitute)
             );
+            self.keep_setting(viewer_host::kept_settings::Value::FontSubstitute(
+                self.null_font_substitute,
+            ));
             return;
         }
         if let Does::SavesTo(to) = entry.does {
@@ -135,7 +135,6 @@ impl App {
     pub(crate) fn command_dimmed(&self, entry: &Entry) -> Option<&'static str> {
         match (entry.does, entry.acts(SYSTEM)) {
             (Does::Tools(_) | Does::FoldTools, _) => return Some(ONE_FORM),
-            (_, Some(WindowAct::Preferences)) => return Some(NO_PREFERENCES),
             (_, Some(WindowAct::FitControls)) => return Some(FIELDS_FIT),
             _ => {}
         }
@@ -143,12 +142,14 @@ impl App {
             Needs::Nothing => true,
             Needs::MarkedWords => self.words_are_marked(),
             Needs::HeldThing => self.arranging.held().is_some(),
+            Needs::OpenBox => self.noting.is_on_a_comment(),
             Needs::AnotherDocument => self.documents.len() > 1,
             Needs::LongDraw => self.still_drawing.is_some(),
             Needs::Conversion => self.converter.is_running(),
             Needs::ToUndo => self.steps().undo.is_some(),
             Needs::ToRedo => self.steps().redo.is_some(),
             Needs::EarlierStates => self.viewer.states_of(self.documents.focused()) > 1,
+            Needs::Password => self.kept.holds(self.documents.focused()),
             Needs::Changes => self.viewer.past_count(self.documents.focused()) > 0,
             // This window has none, and said so above.
             Needs::LargeTools => false,

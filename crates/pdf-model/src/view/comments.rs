@@ -456,6 +456,10 @@ pub enum RearrangeRefusal {
     /// A move by a distance, or a resize to a rectangle, that is not a finite number.
     #[error("a move or a resize by a number that is not a finite number")]
     NotFinite,
+    /// A colour for an annotation whose colours are in the drawing its producer made of it, and not in
+    /// Table 166's `/C` alone.
+    #[error("the annotation's colours are part of its own drawing")]
+    ItsOwnDrawing,
     /// A resize to a rectangle with no width or no height, or of an annotation whose own
     /// rectangle has none: §12.5.5's Algorithm 8.1 scales the appearance by the ratio of the two,
     /// and a ratio to or from nothing is no scale (ADR 8166).
@@ -636,6 +640,7 @@ impl ViewState {
                 self.removed.insert(*id, page);
             }
             self.moved.remove(id);
+            self.recoloured.remove(id);
             self.regrouped.remove(id);
             self.retyped.remove(id);
         }
@@ -803,6 +808,64 @@ impl ViewState {
         Ok(())
     }
 
+    /// Gives an annotation another colour: Table 166's `/C`, which colours the mark itself on the
+    /// four text markups of §12.5.6.10 and the icon of a note.
+    ///
+    /// Those five are the ones whose whole look their own entries state, so the appearance stream a
+    /// producer made in the old colour goes, and the mark is drawn from its entries as one made here is
+    /// (ADR 11380). Every other keeps its drawing and with it its colours.
+    ///
+    /// # Errors
+    ///
+    /// [`Self::recolour_refused`]'s.
+    pub fn recolour(
+        &mut self,
+        document: &Document,
+        annotation: ObjectId,
+        colour: [f32; 3],
+    ) -> Result<(), RearrangeRefusal> {
+        if let Some(refused) = self.recolour_refused(document, annotation) {
+            return Err(refused);
+        }
+        if let Some(added) = self.added.iter_mut().find(|added| added.id == annotation) {
+            coloured(&mut added.dict, colour);
+            added.retyped = true;
+        } else {
+            self.recoloured.insert(annotation, colour);
+        }
+        Ok(())
+    }
+
+    /// Why [`Self::recolour`] would decline, asked without changing anything.
+    #[must_use]
+    pub fn recolour_refused(
+        &self,
+        document: &Document,
+        annotation: ObjectId,
+    ) -> Option<RearrangeRefusal> {
+        match self.located(document, annotation) {
+            Err(refused) => Some(refused),
+            Ok((_, dict)) => (!matches!(
+                subtype(document, &dict).as_deref(),
+                Some(b"Highlight" | b"Underline" | b"Squiggly" | b"StrikeOut" | b"Text")
+            ))
+            .then_some(RearrangeRefusal::ItsOwnDrawing),
+        }
+    }
+
+    /// Has these annotations, and no others, drawn pale on the screen: those a search of the comments
+    /// left out. It changes nothing a save writes. Whether that is another set than before.
+    pub fn draw_pale(&mut self, annotations: std::collections::BTreeSet<ObjectId>) -> bool {
+        let another = self.pale != annotations;
+        self.pale = annotations;
+        another
+    }
+
+    /// Whether `annotation` is drawn pale.
+    pub(crate) fn is_pale(&self, annotation: ObjectId) -> bool {
+        self.pale.contains(&annotation)
+    }
+
     /// The map [`Self::resize_annotation`] would compose, asked without resizing anything: what a
     /// host asks before it logs an entry, and Table 167's bit 8 after.
     ///
@@ -887,6 +950,7 @@ impl ViewState {
     pub fn clear_all_rearrangements(&mut self) {
         self.removed.clear();
         self.moved.clear();
+        self.recoloured.clear();
         self.regrouped.clear();
     }
 
@@ -911,6 +975,9 @@ impl ViewState {
         };
         if let Some(primary) = self.regrouped.get(&id) {
             answer(shown.to_mut(), *primary);
+        }
+        if let Some(colour) = self.recoloured.get(&id) {
+            coloured(shown.to_mut(), *colour);
         }
         Some(shown)
     }
@@ -974,6 +1041,22 @@ pub(super) struct Taking {
 /// Has the annotation `dict` states answer `to`: Table 172's `/IRT`, its `/RT` left as it is.
 pub(super) fn answer(dict: &mut Dictionary, to: ObjectId) {
     dict.insert(Name::new(&b"IRT"[..]), Object::Reference(to));
+}
+
+/// Gives the annotation `dict` states `colour`, and takes out the appearance made in another.
+pub(super) fn coloured(dict: &mut Dictionary, colour: [f32; 3]) {
+    dict.insert(
+        Name::new(&b"C"[..]),
+        Object::Array(
+            colour
+                .into_iter()
+                // not a repair: a colour the person chose, bounded to the unit interval.
+                .map(|value| Object::Real(f64::from(value.clamp(0.0, 1.0))))
+                .collect(),
+        ),
+    );
+    dict.remove("AP");
+    dict.remove("AS");
 }
 
 /// How much of a group a deletion is of.
