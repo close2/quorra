@@ -203,7 +203,7 @@ There are two shapes of window, and the difference is who draws the field.
   words, Ctrl + F1, Alt with a tab's letter, and a letter or Escape while the letters are shown
   (`crates/viewer-host/src/ribbon.rs::press`, ADR 11188). The menu key, and Shift with F10, opens the
   toolkit's own menu of a text field, with this program's lines beneath it (ADR 11212). A letter with Alt
-  alone is the window's too, which GTK's controls leave to it and Qt's would type
+  alone is the window's too, which GTK's controls leave to it and Qt's would type, as would the search above its comments
   (`crates/viewer-qt/cpp/window.cpp`'s `altChordInAField`, ADR 11282). Every other key is the control's.
 - **`quorra` draws the field itself.** It places no toolkit control: a click aims the keyboard at
   the field (`crates/viewer-ui/src/bin/quorra/typing/aiming.rs::aim_at_field`, through `Query::FieldAt`),
