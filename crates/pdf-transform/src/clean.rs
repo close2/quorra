@@ -14,7 +14,7 @@
 //!   ([`notes`]);
 //! - ***without who and when***: the author, the programs and the dates ([`traces`]);
 //! - ***without hidden layers***: what the document's own configuration hides, with its names
-//!   ([`layers`]);
+//!   (`layers`);
 //! - ***smaller pictures***: [`crate::smaller::dots`]'s.
 //!
 //! What a producer wrote on a page crosses as it stands.
