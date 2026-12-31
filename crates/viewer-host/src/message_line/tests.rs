@@ -778,7 +778,7 @@ fn a_line_said_again_stands_once_and_comes_back_only_as_an_answer() {
     let number = messages.all(ONE)[0].number;
     messages.hide(number);
     assert!(!messages.say_better(ONE, "a.pdf", line("Compared again.")));
-    assert!(stands(&messages).is_empty());
+    assert_eq!(stands(&messages), Vec::<String>::new());
     messages.raise_anew(ONE, "a.pdf", line("Withdrawn."));
     assert_eq!(stands(&messages), ["Withdrawn."]);
 }
