@@ -76,10 +76,11 @@ it is the easiest thing to lose gradually to unnoticed initialisation. Rules:
 - **Nothing eager.** Anything not needed to show page one is deferred until first use
   (`OnceLock`, not startup). No system font enumeration unless page one names a font it does
   not embed, no full page-tree walk unless page one needs it, no configuration or recent-file
-  scanning, no thumbnail generation on the launch path. **One exception**: a single file of settings,
-  bounded at a few kilobytes and read in one call, that holds only what page one's own look needs — the
-  window's size, the form of its tools, the page colours, the layout, and a restriction's level the person
-  changed. `launch_path` counts its cost, inside the bands that stand (`doc/questions/A2948`).
+  scanning, no thumbnail generation on the launch path. **One exception**: one file of settings of
+  the person's and one of their organisation's, each bounded at a few kilobytes and read in one call. The
+  person's holds only what page one's own look needs — the window's size, the form of its tools, the page
+  colours, the layout, and a restriction's level the person changed. `launch_path` counts the cost of
+  both, inside the bands that stand (`doc/questions/A2948`, `doc/questions/A2980`).
 - **No parsed data at startup.** The Arlington-generated tables are compiled-in `static`
   data, so the object model costs zero parse time at launch. Any future data resource
   follows the same rule.
