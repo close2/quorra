@@ -482,7 +482,7 @@ fn what_it_printed(said: &str) {
         // header's, the acts the windows' keys come to, the markup key's sentence with nothing
         // selected, and Space on the push-button the Tab key reached — whose §12.7.6.2 submission
         // owes Table 240 bit 11, set without bit 8, as a sentence beside the request.
-        "keys 50 (header 50), acts 45 (header 45), unknown is unknown",
+        "keys 51 (header 51), acts 48 (header 48), unknown is unknown",
         "keyboard: Down scrolls 60.0, Control + F is Find, F presenting is Nothing, Control + T is \
          Nothing, Escape warned is AbortDrawing",
         "keyboard: H with nothing selected says \"Select some text on the page first",
@@ -615,6 +615,8 @@ fn a_c_program_drives_a_window_one_call_per_thing_that_happened() {
         String::from_utf8_lossy(&ran.stderr)
     );
     what_the_window_owed(&said);
+    what_the_settings_answered(&said);
+    what_the_settings_said(&said);
     what_the_titles_say(&said);
     let union = written_to(private, "quorra_window_union_fixture.pdf", &union_fixture());
     the_declined_page_is_titled(&program, &union);
@@ -838,19 +840,64 @@ fn what_the_titles_say(said: &str) {
     }
 }
 
+/// Every setting as a list (ADR 11419): the name written in its row, and a number that is none refused
+/// with a reason.
+fn what_the_settings_said(said: &str) {
+    for expected in [
+        "window settings: named \"Grace\"; lots: there is nothing to answer with",
+        "\"Write a whole number, or 0 for none.\"; leads: there is nothing to answer with",
+    ] {
+        assert!(said.contains(expected), "not {expected:?} in {said}");
+    }
+}
+
+/// What the settings a host states answered, the reader's words among them, and what there is before a
+/// document.
+fn what_the_settings_answered(said: &str) {
+    for expected in [
+        // The levels a host states, by word and by number, read as every window reads them; the
+        // refusal is `--links=`' own sentence, and the form's submission is refused under them
+        // where the default level asked (ADR 2120).
+        "settings: --submissions=refuse taken 1, --cpu taken 0; --links=sometimes: the message at \
+         that index is not of the kind this accessor reads, \"--links=sometimes: no such level. \
+         One of refuse, ask, warn, open\"",
+        "window under the stated levels: 0 question(s); ",
+        // Before there is a document: the words are there, no file is, and the last time has nothing
+        // to open (ADR 11443).
+        "without a document: \"Open…\", 0 file(s); the last time: there is nothing to answer with; \
+         under other settings: there is nothing to answer with",
+        // The reader's other words, by word and by number, refused in the command line's
+        // sentences; the file in the directory said by name for the anchors and for the target
+        // documents, as the toolkit windows say it; the conversion stated is where the chooser
+        // starts; and the print key ends the print that stands (ADRs 2156, 2157).
+        "reader: --reader-name used 2, --accept-unknown-revocation used 1; --trust-anchors \
+         alone: the message at that index is not of the kind this accessor reads, \
+         \"--trust-anchors wants a directory of PEM or DER certificates\"; no such directory: \
+         the message at that index is not of the kind this accessor reads; word 6: the message at \
+         that index is not of the kind this accessor reads; target 99: the index names nothing",
+        "said: words.txt in the trust anchor directory is neither DER nor a PEM CERTIFICATE block",
+        "window under the reader's words: the chooser starts on 1 and 0",
+    ] {
+        assert!(
+            said.contains(expected),
+            "the C program did not say {expected:?}"
+        );
+    }
+}
+
 /// What the window owed the C program, checked here rather than in the C, as
 /// [`what_it_printed`] checks the vocabulary's program.
 fn what_the_window_owed(said: &str) {
     for expected in [
         // The counted kinds against the header's, and a path that names no file refused by its
         // own status rather than opened into a window that says nothing.
-        "owed kinds 25 (header 25), unknown is unknown",
+        "owed kinds 31 (header 31), unknown is unknown",
         // The host's opener refused an OPEN_URI record's URL; the window says it, and a null
         // argument is refused by status (ADRs 3217, 3219).
         "window open failed: \"https://example.org/clip.mp4\" was handed to the program hosting this \
          window, for the platform's own opener, which did not open it: no player; null is 1",
         // `viewer_host::Tab`'s six, in the order and the words every window shows them.
-        "panels offered 6 (header 6): Contents Pages Layers Files Read About",
+        "panels offered 7 (header 7): Contents Pages Layers Files Read About Comments",
         "an unreadable file: the file named could not be opened for reading",
         // Table 147's `/FitWindow` and `/CenterWindow` (ADR 2308): a 200 by 100 page fitted to the
         // width of an 800-pixel page area is drawn 800 by 400, so a window of 800 by 640 whose page
@@ -974,24 +1021,6 @@ fn what_the_window_owed(said: &str) {
         // them, and a null tag is refused by status (ADRs 4191, 4991, 5039).
         "window preferences: act Nothing; stated \"Ada|64|de-AT\"; a tag of the wrong shape: \"",
         "\", then \"Ada|64|de-AT\"; no tag: a required pointer argument was null",
-        // The levels a host states, by word and by number, read as every window reads them; the
-        // refusal is `--links=`' own sentence, and the form's submission is refused under them
-        // where the default level asked (ADR 2120).
-        "settings: --submissions=refuse taken 1, --cpu taken 0; --links=sometimes: the message at \
-         that index is not of the kind this accessor reads, \"--links=sometimes: no such level. \
-         One of refuse, ask, warn, open\"",
-        "window under the stated levels: 0 question(s); ",
-        // The reader's other words, by word and by number, refused in the command line's
-        // sentences; the file in the directory said by name for the anchors and for the target
-        // documents, as the toolkit windows say it; the conversion stated is where the chooser
-        // starts; and the print key ends the print that stands (ADRs 2156, 2157).
-        "reader: --reader-name used 2, --accept-unknown-revocation used 1; --trust-anchors \
-         alone: the message at that index is not of the kind this accessor reads, \
-         \"--trust-anchors wants a directory of PEM or DER certificates\"; no such directory: \
-         the message at that index is not of the kind this accessor reads; word 6: the message at \
-         that index is not of the kind this accessor reads; target 99: the index names nothing",
-        "said: words.txt in the trust anchor directory is neither DER nor a PEM CERTIFICATE block",
-        "window under the reader's words: the chooser starts on 1 and 0",
         "window print key again: \"the printed page is no longer what this window shows\"; then \
          finished: there is nothing to answer with",
         // A script's `app.alert` at the scripts' PROCEED level: the record in Adobe's numbers —

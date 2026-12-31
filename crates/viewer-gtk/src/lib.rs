@@ -58,7 +58,9 @@ mod controls;
 mod host;
 mod page;
 mod pages;
+mod recent;
 mod settings;
+pub mod start;
 mod tree;
 
 /// A test's own directory, gone when the test ends (one helper for every crate's tests).

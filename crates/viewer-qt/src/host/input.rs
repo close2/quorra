@@ -339,6 +339,7 @@ impl Host {
             viewer_host::WindowAct::LockedCopy => self.ask_for_a_lock(false),
             viewer_host::WindowAct::UnlockedCopy => self.ask_for_a_lock(true),
             viewer_host::WindowAct::EarlierStates => self.ask_for_an_earlier_state(),
+            viewer_host::WindowAct::Remembered(wants) => self.ask_what_is_wanted(wants),
             viewer_host::WindowAct::Find => self.update.find_bar = true,
             viewer_host::WindowAct::FindAgain { backward } => self.find_again(backward),
             // Table 29's "any other window visible" is a *permission* and this is the reader's
@@ -370,6 +371,9 @@ impl Host {
                 self.state.guidelines = !self.state.guidelines;
                 self.dispatch(Command::Guidelines(self.state.guidelines));
                 self.say(&viewer_host::guidelines_note(self.state.guidelines));
+            }
+            viewer_host::WindowAct::SignatureLayer | viewer_host::WindowAct::IsThisSigned => {
+                self.about_the_signatures(act);
             }
             viewer_host::WindowAct::Notices => self.update.notices = true,
             viewer_host::WindowAct::FindCommand => self.update.find_command = true,
@@ -609,15 +613,24 @@ impl Host {
             }
             return;
         }
+        let mut told_at = (x, y);
         match action {
             PointerAction::Moved => self.the_pointer_leaves_the_bar((x, y)),
-            PointerAction::Released => viewer_host::noting::clicked(&mut self.state, (x, y)),
+            PointerAction::Released => {
+                told_at = viewer_host::noting::clicked(&mut self.state, (x, y));
+            }
             _ => {}
         }
         match action {
             PointerAction::Pressed if self.on_a_box => {}
             PointerAction::Released if self.on_a_box => self.clicked_at = Some((x, y)),
-            _ => self.dispatch(Command::Pointer { at: (x, y), action }),
+            _ => self.dispatch(Command::Pointer {
+                at: told_at,
+                action,
+            }),
+        }
+        if action == PointerAction::Released && self.state.showing.noting.told().is_some() {
+            self.mind_the_popups();
         }
         match action {
             PointerAction::Pressed => self.marks_words = true,

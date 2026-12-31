@@ -139,6 +139,7 @@ impl Words {
         for known in [
             crate::kept_settings::AS_DELIVERED,
             crate::kept_settings::SETTINGS,
+            crate::kept_settings::PRIVATE,
         ] {
             if word == known {
                 return Ok(Some(Taken::Setting(known)));
@@ -147,8 +148,9 @@ impl Words {
         Ok(self.settings.take(&spelt)?.map(Taken::Setting))
     }
 
-    /// What a file of settings says, before the words are read that are nearer than it.
-    pub(crate) fn stands(&mut self, value: &crate::kept_settings::Value) {
+    /// What a file of settings says, before the words are read that are nearer than it; and what a person
+    /// changed before there is a window.
+    pub fn stands(&mut self, value: &crate::kept_settings::Value) {
         value.put(&mut self.settings, &mut self.reader);
     }
 

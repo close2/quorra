@@ -444,6 +444,8 @@ impl Host {
             | WindowAct::Note
             | WindowAct::InTheBox(_)
             | WindowAct::Decide(_)
+            | WindowAct::SignatureLayer
+            | WindowAct::IsThisSigned
             | WindowAct::NextDocument
             | WindowAct::CloseDocument
             | WindowAct::OpenDocument
@@ -457,6 +459,7 @@ impl Host {
             | WindowAct::LockedCopy
             | WindowAct::UnlockedCopy
             | WindowAct::EarlierStates
+            | WindowAct::Remembered(_)
             | WindowAct::SignedRevision
             | WindowAct::Files(_) => viewer_host::say!("note: {NOT_IN_THIS_WINDOW}"),
         }

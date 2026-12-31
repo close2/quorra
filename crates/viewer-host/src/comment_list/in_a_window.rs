@@ -51,6 +51,9 @@ pub fn act<W: NativeWindow + ?Sized>(window: &mut W, act: Act) {
     if let Some((comment, act)) = came.in_the_box {
         noting::for_a_note(window, comment, act);
     }
+    if let Some((comment, deed)) = came.for_a_name {
+        noting::for_a_name(window, comment, deed);
+    }
     for command in came.send {
         window.dispatch_to_the_shown(command);
     }

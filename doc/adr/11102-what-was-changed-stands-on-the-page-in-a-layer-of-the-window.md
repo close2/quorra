@@ -4,6 +4,8 @@ Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3464. Cla
 
 Takes the place of ADR 10904, points 2 and 4. Fills the line of ADR 10900.
 
+**Built** (ADR 11427): points 1, 4, 7 and 8 but for the corner mark, and the list of point 9. The changed places of points 2, 3, 5 and 6, and the announcement, are not.
+
 ## Context
 
 **Elsewhere.** No viewer was found that marks the changes on the open page by itself. Foxit lists them in a panel and marks them in a new document [F-version,

@@ -1,5 +1,9 @@
 //! The list held against real documents: its number, its rows, and what it says of pages it cannot
 //! search.
+#![expect(
+    clippy::arithmetic_side_effects,
+    reason = "test code: the numbers of a handful of objects this file writes"
+)]
 
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
@@ -245,7 +249,7 @@ fn a_page_that_is_only_a_picture_is_spoken_of() {
     window.words = "word".to_owned();
     window.settle();
     assert_eq!(window.list.beside_the_words(), "1 found");
-    assert!(!window.list.last_line(&window.viewer).is_empty());
+    assert_ne!(window.list.last_line(&window.viewer), "");
 
     let mut window = Window::on(&[lines(&["a word"])], "absent");
     window.settle();

@@ -115,11 +115,27 @@ pub enum OwedKind {
     /// be saved, to the question `quorra_window_closing` or `quorra_window_close_document` owed
     /// (ADR 10054).
     Close = 24,
+    /// Another window of this person's changed a setting: a list of settings that is up is read again,
+    /// `quorra_window_list_again` (ADR 11347).
+    Settings = 25,
+    /// The box of a note came, went, says something else or stands elsewhere:
+    /// `quorra_window_note_box_read` (ADR 11421).
+    NoteBox = 26,
+    /// The bar at the marked words comes, goes or is given the keyboard, `quorra_owed_marked_bar`
+    /// says which (ADR 11421).
+    MarkedBar = 27,
+    /// The list of comments has something else to say, `quorra_window_comments_read` (ADR 11422).
+    Comments = 28,
+    /// A person who wants their files remembered opened the one at `quorra_owed_text`, whose first page
+    /// is up: for the list of files the caller's system keeps, if it keeps one (ADR 11444).
+    FileOpened = 29,
+    /// The file at `quorra_owed_text` is to be gone from that list.
+    FileForgotten = 30,
 }
 
 impl OwedKind {
     /// How many kinds this build defines: `QUORRA_OWED_KIND_COUNT`.
-    pub const COUNT: u32 = 25;
+    pub const COUNT: u32 = 31;
 
     /// The number the header declares, as C sees it.
     #[must_use]
@@ -156,6 +172,12 @@ impl OwedKind {
             22 => Self::TypingLanguage,
             23 => Self::FreeText,
             24 => Self::Close,
+            25 => Self::Settings,
+            26 => Self::NoteBox,
+            27 => Self::MarkedBar,
+            28 => Self::Comments,
+            29 => Self::FileOpened,
+            30 => Self::FileForgotten,
             _ => return None,
         })
     }
@@ -189,6 +211,12 @@ impl OwedKind {
             Self::TypingLanguage => "typing language\0",
             Self::FreeText => "free text\0",
             Self::Close => "close\0",
+            Self::Settings => "settings\0",
+            Self::NoteBox => "note box\0",
+            Self::MarkedBar => "marked bar\0",
+            Self::Comments => "comments\0",
+            Self::FileOpened => "file opened\0",
+            Self::FileForgotten => "file forgotten\0",
         }
     }
 }
@@ -288,6 +316,18 @@ pub(crate) enum Owed {
     FreeText(String),
     /// The window closed by its caller.
     Close,
+    /// The settings read again.
+    Settings,
+    /// The box of a note read again.
+    NoteBox,
+    /// What becomes of the bar at the marked words.
+    MarkedBar(super::noting::BarKind),
+    /// The list of comments read again.
+    Comments,
+    /// A file for the list the caller's system keeps.
+    FileOpened(String),
+    /// A file to be gone from it.
+    FileForgotten(String),
 }
 
 impl Owed {
@@ -320,6 +360,12 @@ impl Owed {
             Self::TypingLanguage(_) => OwedKind::TypingLanguage,
             Self::FreeText(_) => OwedKind::FreeText,
             Self::Close => OwedKind::Close,
+            Self::Settings => OwedKind::Settings,
+            Self::NoteBox => OwedKind::NoteBox,
+            Self::MarkedBar(_) => OwedKind::MarkedBar,
+            Self::Comments => OwedKind::Comments,
+            Self::FileOpened(_) => OwedKind::FileOpened,
+            Self::FileForgotten(_) => OwedKind::FileForgotten,
         }
     }
 
@@ -331,6 +377,8 @@ impl Owed {
             | Self::Title(text)
             | Self::Clipboard(text)
             | Self::OpenFile(text)
+            | Self::FileOpened(text)
+            | Self::FileForgotten(text)
             | Self::OpenUri(text)
             | Self::Preferences(text)
             | Self::FreshCopy(text)
@@ -351,7 +399,11 @@ impl Owed {
             | Self::Controls(_)
             | Self::Popups
             | Self::Close
-            | Self::Strip => None,
+            | Self::Settings
+            | Self::Strip
+            | Self::NoteBox
+            | Self::MarkedBar(_)
+            | Self::Comments => None,
         }
     }
 }
@@ -411,7 +463,13 @@ impl Owing {
                     None => self.records.push(Owed::Panels(later)),
                 }
             }
-            Owed::Place | Owed::Popups | Owed::Strip if self.records.contains(&owed) => {}
+            Owed::Place
+            | Owed::Popups
+            | Owed::Strip
+            | Owed::Settings
+            | Owed::NoteBox
+            | Owed::Comments
+                if self.records.contains(&owed) => {}
             Owed::Title(title) => {
                 match self
                     .records
@@ -421,6 +479,12 @@ impl Owing {
                     Some(record) => *record = Owed::Title(title),
                     None => self.records.push(Owed::Title(title)),
                 }
+            }
+            Owed::MarkedBar(kind) => {
+                // What came last stands: a bar that comes and goes again is not made for nothing.
+                self.records
+                    .retain(|record| !matches!(record, Owed::MarkedBar(_)));
+                self.records.push(Owed::MarkedBar(kind));
             }
             owed => self.records.push(owed),
         }
@@ -582,6 +646,18 @@ impl Owing {
         }
     }
 
+    /// What becomes of the bar at the marked words, as the record at `index` says.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::document`], for a kind that is not the bar's.
+    pub fn marked_bar(&self, index: usize) -> Result<super::noting::BarKind, crate::Status> {
+        match self.records.get(index).ok_or(crate::Status::OutOfRange)? {
+            Owed::MarkedBar(kind) => Ok(*kind),
+            _ => Err(crate::Status::WrongKind),
+        }
+    }
+
     /// What the repaint at `index` changed.
     ///
     /// # Errors
@@ -740,6 +816,12 @@ mod tests {
             OwedKind::TypingLanguage => Owed::TypingLanguage(words()),
             OwedKind::FreeText => Owed::FreeText(words()),
             OwedKind::Close => Owed::Close,
+            OwedKind::Settings => Owed::Settings,
+            OwedKind::NoteBox => Owed::NoteBox,
+            OwedKind::MarkedBar => Owed::MarkedBar(super::super::noting::BarKind::Comes),
+            OwedKind::Comments => Owed::Comments,
+            OwedKind::FileOpened => Owed::FileOpened(words()),
+            OwedKind::FileForgotten => Owed::FileForgotten(words()),
         }
     }
 

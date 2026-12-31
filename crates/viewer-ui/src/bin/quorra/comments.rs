@@ -166,6 +166,10 @@ impl App {
             self.panel.leave_the_keyboard();
             self.note_from_a_menu(comment, act);
         }
+        if let Some((comment, deed)) = came.for_a_name {
+            self.panel.leave_the_keyboard();
+            self.name_for(comment, deed);
+        }
         for command in came.send {
             self.dispatch(command);
         }

@@ -45,6 +45,7 @@ use crate::host::{
     Host, command_not_found, command_prompt, in_two_lines, leader_cycles, no_page_field,
     outline_ink, reached_stop, rule_pieces, rule_thickness, wheel_in_pixels,
 };
+use crate::start::{Starting, start_words};
 
 /// The generated bridge.
 ///
@@ -509,6 +510,69 @@ pub mod ffi {
         ticks: bool,
         /// whether the tick is on.
         on: bool,
+    }
+
+    /// A line of the signature layer: of a plate's shape, in a square of one by one, or over the page, in
+    /// device pixels.
+    #[derive(Debug, Clone)]
+    struct QtStroke {
+        /// Its points, x and y in turn.
+        points: Vec<f32>,
+        /// Whether the last is joined to the first.
+        closed: bool,
+        /// How long a dash and a gap are; nothing where the line is whole.
+        dash: f32,
+        /// How thick it is.
+        width: f32,
+        /// Its colour's red,
+        red: u8,
+        /// green
+        green: u8,
+        /// and blue.
+        blue: u8,
+    }
+
+    /// A plate of the strip beside the page: `viewer_host::signature_strip::Plate` (ADR 11427).
+    #[derive(Debug, Clone)]
+    struct QtPlate {
+        /// Its top edge, in logical pixels.
+        top: f32,
+        /// How tall it is, in logical pixels.
+        height: f32,
+        /// The lines of its shape.
+        picture: Vec<QtStroke>,
+        /// Whether its edge is dashed: no signature is there.
+        dashed: bool,
+        /// The upper line.
+        heading: String,
+        /// The lower line.
+        under: String,
+        /// All of it as sentences.
+        sentence: String,
+    }
+
+    /// The strip beside the page.
+    #[derive(Debug, Default)]
+    struct QtStrip {
+        /// How wide it is, in logical pixels; nothing where there is no strip.
+        width: f32,
+        /// Whether there is room for words.
+        wide: bool,
+        /// What a screen reader calls it.
+        name: String,
+        /// Its plates, from the top.
+        plates: Vec<QtPlate>,
+    }
+
+    /// What the signature layer draws over the page.
+    #[derive(Debug)]
+    struct QtOver {
+        /// The frames and leaders.
+        strokes: Vec<QtStroke>,
+        /// How dark the page is while a card is open, of 255.
+        shade: u8,
+        /// The place left light: one, or none.
+        light: Vec<QtQuad>,
     }
 
     /// Where a widget over the page stands, in device pixels, or that there is no place for it.
@@ -1311,6 +1375,35 @@ pub mod ffi {
         /// (`viewer_host::ItemStyle::ink_on`).
         fn outline_ink(ink: u32, ground: u32) -> u32;
 
+        /// The window of a program started without a document, as `cpp/start.cpp` shows it (ADR 11405).
+        type Starting;
+
+        /// The words of that window that never change: its title, *Open…*, what stands beneath it, what
+        /// stands over the last documents, and its three other buttons.
+        fn start_words() -> Vec<String>;
+        /// The sentence beneath *Open…*, or nothing.
+        fn says(self: &Starting) -> String;
+        /// The last documents, two lines for each: its name and what is said of it.
+        fn rows(self: &Starting) -> Vec<String>;
+        /// Whether the document in `row` is not where it was.
+        fn gone(self: &Starting, row: usize) -> bool;
+        /// Whether the window before this one had documents that can be opened again.
+        fn has_a_last_time(self: &Starting) -> bool;
+        /// The document in `row` was chosen; whether it is there to be opened.
+        fn choose(self: &mut Starting, row: usize) -> bool;
+        /// The file at `path` was chosen in the system's dialogue.
+        fn open(self: &mut Starting, path: &str);
+        /// These addresses were dropped, one a line: the sentence that refuses them, or nothing.
+        fn dropped(self: &mut Starting, named: &str) -> String;
+        /// What was open last time was chosen.
+        fn open_last_time(self: &mut Starting);
+        /// The document in `row` is to be forgotten: the sentence that says so.
+        fn forget(self: &mut Starting, row: usize) -> String;
+        /// All of them are: the sentence that says so.
+        fn forget_all(self: &mut Starting) -> String;
+        /// The places the last of those two took out of the list.
+        fn take_forgotten(self: &mut Starting) -> Vec<String>;
+
         /// One document, one viewer, and everything a window needs to draw it.
         type Host;
 
@@ -1411,6 +1504,12 @@ pub mod ffi {
         fn note_box_press(self: &mut Host, which: u8);
         /// Escape in the box.
         fn note_box_leave(self: &mut Host);
+        /// The strip beside the page as it is now, for a light window or a `dark` one (ADR 11427).
+        fn strip(self: &Host, dark: bool) -> QtStrip;
+        /// What the signature layer draws over the page.
+        fn over_the_page(self: &Host) -> QtOver;
+        /// The plate of this place in the strip was pressed.
+        fn press_a_plate(self: &mut Host, index: usize);
         /// The commands of the bar at the marked words, by their index in the command table (ADR 11355).
         fn marked_bar(self: &Host) -> Vec<usize>;
         /// What a screen reader calls the bar.
@@ -1934,8 +2033,8 @@ pub mod ffi {
         /// Each row's sentence, beside its name.
         fn list_sentences(self: &Host) -> Vec<String>;
         /// What each row is: 0 one of a list to choose from, 1 a tick, 2 a line for a password, 3 the
-        /// tick that shows the passwords, 4 what brings the rest into sight; and 16 more for a row that
-        /// is out of sight until then.
+        /// tick that shows the passwords, 4 what brings the rest into sight, 5 one of a list that cannot be
+        /// chosen any more; and 16 more for a row that is out of sight until then.
         fn list_roles(self: &Host) -> Vec<u8>;
         /// What stands in the dialogue now: for each tick 1 where it is set, and the lines for
         /// passwords from the top, with a line's end between them.
@@ -1946,9 +2045,13 @@ pub mod ffi {
         fn list_good(self: &Host) -> bool;
         /// What the button says that takes the answer.
         fn list_go(self: &Host) -> String;
+        /// What a second button says; empty where there is none.
+        fn list_other(self: &Host) -> String;
+        /// The dialogue stands on this row, for `list_good`.
+        fn list_on(self: &mut Host, row: i32);
         /// The row chosen, negative for a dialogue closed without an answer; what stood in it is what
-        /// `list_typed` said last.
-        fn list_answer(self: &mut Host, row: i32);
+        /// `list_typed` said last. `other` where the second button closed it.
+        fn list_answer(self: &mut Host, row: i32, other: bool);
         /// The title of the dialogue `QtUpdate::files` asked for.
         fn files_title(self: &Host, files: u8) -> String;
         /// The file a person chose to attach: into the document, or to the page at the next
@@ -2157,6 +2260,13 @@ pub mod ffi {
         /// an `Xvfb` run terminate; zero means never, which is what a person gets.
         fn run_qt_host(host: Box<Host>, quit_after: i32) -> i32;
 
+        /// Shows the window of a program started without a document until one is chosen in it or it is
+        /// closed; `start` holds what was (ADR 11405).
+        fn run_qt_start(start: &mut Starting, quit_after: i32);
+
+        /// Puts the document at `path` in KDE's list of files, or takes it out (ADR 11406).
+        fn tell_the_desktop(path: &str, gone: bool);
+
         /// The window built around `host` on Qt's offscreen platform and checked from inside: one
         /// sentence per failed check (`cpp/host.h`). `chosen` is an existing file for the
         /// file-select chooser to be answered with.
@@ -2174,5 +2284,8 @@ pub mod ffi {
         /// checked in it, on the damaged form the tests write: one sentence per failed check
         /// (`cpp/host.h`).
         fn message_checks(host: Box<Host>) -> Vec<String>;
+
+        /// The same of the strip beside the page, on a document one person signed and one drew on.
+        fn strip_checks(host: Box<Host>) -> Vec<String>;
     }
 }

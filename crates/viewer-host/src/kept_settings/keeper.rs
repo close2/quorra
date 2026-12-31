@@ -66,6 +66,8 @@ pub struct Keeper {
     pub(super) files: Vec<Value>,
     /// What the organisation says.
     pub(super) company: Company,
+    /// Whether the window was started with [`super::PRIVATE`].
+    pub(super) private: bool,
 }
 
 /// Puts `value` among `values` in the place of the one for its setting.
@@ -93,6 +95,17 @@ impl Keeper {
     pub fn shelf(&self, codec: crate::left_unsaved::Codec) -> Option<crate::left_unsaved::Shelf> {
         self.path.as_ref()?;
         crate::left_unsaved::Shelf::of_this_person(codec)
+    }
+
+    /// What this window remembers of the files opened in it: nothing on the disk for a window as
+    /// delivered, which keeps nothing of the person's, and for a private one (ADR 11403).
+    #[must_use]
+    pub fn files(&self) -> crate::remembered::Files {
+        let here = !self.private && self.path.is_some();
+        crate::remembered::Files::kept_at(
+            here.then(crate::remembered::place).flatten(),
+            self.private,
+        )
     }
 
     /// What `name` is in this window.

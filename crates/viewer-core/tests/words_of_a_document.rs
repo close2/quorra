@@ -3,7 +3,7 @@
 
 #![expect(
     clippy::expect_used,
-    clippy::panic,
+    clippy::arithmetic_side_effects,
     reason = "test code: a fixture that cannot exercise the rule must fail loudly rather than \
               pass by doing nothing"
 )]
@@ -21,9 +21,10 @@ const ID: DocumentId = DocumentId(1);
 /// name is in no list §9.10.2 names, with no `/ToUnicode`, and `/P` a picture.
 fn file(contents: &[&str]) -> Vec<u8> {
     let first = 9_usize;
-    let kids: String = (0..contents.len())
-        .map(|at| format!("{} 0 R ", first + 2 * at))
+    let kids: Vec<String> = (0..contents.len())
+        .map(|at| format!("{} 0 R", first + 2 * at))
         .collect();
+    let kids = kids.join(" ");
     let mut objects = vec![
         "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
         format!(

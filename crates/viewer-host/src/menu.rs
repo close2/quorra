@@ -59,6 +59,7 @@ use crate::Tab;
 use crate::attaching::Files;
 use crate::keys::{Decided, Key, Meaning, Mode, Modifiers, System, Waiting, WindowAct, meaning};
 use crate::native_window::WindowState;
+use crate::remembered::Wants;
 use crate::saving::SaveTo;
 use crate::tools::Form;
 
@@ -324,6 +325,12 @@ pub enum Does {
     UnlockedCopy,
     /// The list of the states the file was saved in, which no key states (ADR 11332).
     EarlierStates,
+    /// The strip beside the page that says who signed, off or on; no key states it (ADR 11427).
+    SignatureLayer,
+    /// The card that says whether the document is signed, which no key states (ADR 11428).
+    IsThisSigned,
+    /// One of the commands about the files that are remembered (ADR 11402).
+    Remembered(Wants),
     /// A button of the open note's box ([`crate::noting::Button`]), which no key states: in the box it
     /// is a press on it.
     InTheBox(crate::noting::Button),
@@ -377,6 +384,12 @@ pub enum Needs {
     EarlierStates,
     /// A document that opened with a password.
     Password,
+    /// A tab closed in this window.
+    ClosedTab,
+    /// A list of files this window keeps.
+    ListOfFiles,
+    /// That list, and a person who wants it.
+    RememberedFiles,
 }
 
 impl Needs {
@@ -397,6 +410,8 @@ impl Needs {
             Self::Changes => Some("You have changed nothing in this document."),
             Self::EarlierStates => Some(crate::earlier_states::ONLY_ONE),
             Self::Password => Some(crate::locked::NO_PASSWORD),
+            Self::ClosedTab => Some(crate::remembered::NO_CLOSED_TAB),
+            Self::ListOfFiles | Self::RememberedFiles => Some(crate::remembered::NOT_REMEMBERED),
         }
     }
 
@@ -415,6 +430,9 @@ impl Needs {
             Self::Conversion => window.converter.is_running(),
             Self::LargeTools => window.tools.form == Form::Large && !window.tools.hidden,
             Self::Changes => window.viewer.past_count(window.documents.focused()) > 0,
+            Self::ClosedTab => window.files.can_reopen(),
+            Self::ListOfFiles => window.files.has_a_list(),
+            Self::RememberedFiles => window.files.writes(window.look.remember),
             Self::Password => window.kept.holds(window.documents.focused()),
             Self::EarlierStates => window.viewer.states_of(window.documents.focused()) > 1,
             Self::ToUndo | Self::ToRedo => {
@@ -503,6 +521,8 @@ impl Entry {
             | Does::Tools(_)
             | Does::SavesTo(_)
             | Does::FoldTools
+            | Does::SignatureLayer
+            | Does::Remembered(Wants::Remember)
             | Does::NullFontSubstitute => true,
             Does::Files(_)
             | Does::RotateView(_)
@@ -512,6 +532,8 @@ impl Entry {
             | Does::LockedCopy
             | Does::UnlockedCopy
             | Does::EarlierStates
+            | Does::IsThisSigned
+            | Does::Remembered(_)
             | Does::InTheBox(_)
             | Does::State(_)
             | Does::FollowLink
@@ -536,7 +558,9 @@ impl Entry {
             Does::ToolBar => Some(!window.tools.hidden),
             Does::Tools(form) => Some(window.tools.form == form),
             Does::SavesTo(to) => Some(window.look.save == to),
+            Does::Remembered(Wants::Remember) => Some(window.files.writes(window.look.remember)),
             Does::FoldTools => Some(window.tools.body != crate::tools::Body::Open),
+            Does::SignatureLayer => Some(window.strip.is_on()),
             Does::NullFontSubstitute => Some(window.null_font_substitute),
             Does::Files(_)
             | Does::RotateView(_)
@@ -546,6 +570,8 @@ impl Entry {
             | Does::LockedCopy
             | Does::UnlockedCopy
             | Does::EarlierStates
+            | Does::IsThisSigned
+            | Does::Remembered(_)
             | Does::InTheBox(_)
             | Does::State(_)
             | Does::FollowLink
@@ -655,6 +681,9 @@ pub fn chosen(system: System, window: &mut WindowState, entry: &Entry) -> Chosen
         | Does::LockedCopy
         | Does::UnlockedCopy
         | Does::EarlierStates
+        | Does::SignatureLayer
+        | Does::IsThisSigned
+        | Does::Remembered(_)
         | Does::InTheBox(_)
         | Does::State(_)
         | Does::FollowLink => decided(system, &window.viewer, mode, entry).into(),
@@ -747,6 +776,9 @@ pub fn decided(
         Does::LockedCopy => Decided::Window(WindowAct::LockedCopy),
         Does::UnlockedCopy => Decided::Window(WindowAct::UnlockedCopy),
         Does::EarlierStates => Decided::Window(WindowAct::EarlierStates),
+        Does::SignatureLayer => Decided::Window(WindowAct::SignatureLayer),
+        Does::IsThisSigned => Decided::Window(WindowAct::IsThisSigned),
+        Does::Remembered(wants) => Decided::Window(WindowAct::Remembered(wants)),
         Does::InTheBox(button) => Decided::Window(WindowAct::InTheBox(button)),
         Does::State(state) => Decided::Window(WindowAct::Decide(state)),
         Does::FollowLink => follow_the_link(viewer),

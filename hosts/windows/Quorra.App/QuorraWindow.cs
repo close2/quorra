@@ -65,13 +65,15 @@ internal sealed record Picture(
 /// The annotation held in QUORRA_KEY_E's mode, where it is or where a drag would put it, or null
 /// where nothing is held (ADR 8398).
 /// </param>
+/// <param name="Ringed">The comment gone to from the list of them, for a moment, or null.</param>
 internal sealed record Marks(
     IReadOnlyList<float[]> Selection,
     IReadOnlyList<float[]> Matches,
     IReadOnlyList<float[]> Highlights,
     float[]? Focus,
     float[] Traced,
-    float[]? Held);
+    float[]? Held,
+    float[]? Ringed);
 
 /// <summary>One widget of a field on the page shown, which this window places a control over.</summary>
 /// <param name="Field">§12.7.4.2's qualified name, which every commit addresses.</param>
@@ -126,7 +128,7 @@ internal sealed record Note(
     bool Rich);
 
 /// <summary>The reader's levels a window opens under, read from command-line words (ADR 2120).</summary>
-internal sealed unsafe class QuorraSettings : IDisposable
+internal sealed unsafe partial class QuorraSettings : IDisposable
 {
     private nint handle;
 
@@ -251,9 +253,16 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
         return new QuorraWindow(window);
     }
 
+    /// <summary>A window another call opened.</summary>
+    internal static QuorraWindow Of(nint window) => new(window);
+
     /// <summary>Another document in the strip, brought to the front.</summary>
     internal void OpenBeside(string path) =>
         Library.Check("quorra_window_open_beside", Native.quorra_window_open_beside(handle, path));
+
+    /// <summary>Another document in the strip, behind the one in front.</summary>
+    internal void OpenBehind(string path) =>
+        Library.Check("quorra_window_open_behind", Native.quorra_window_open_behind(handle, path));
 
     /// <summary>The viewport in device pixels, at <paramref name="scale"/> device pixels per logical one.</summary>
     internal void Resize(uint width, uint height, float scale) =>
@@ -404,14 +413,6 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
     /// <summary>The answer to an ARCHIVE record: a negative index is a chooser closed with nothing chosen.</summary>
     internal void Archive(int target, int profile) =>
         Library.CheckStillThere("quorra_window_archive", Native.quorra_window_archive(handle, target, profile));
-
-    /// <summary>The answer to a PREFERENCES record: the author's name (empty for none) and the memo budget in whole MiB as text ("0" for none).</summary>
-    internal void Preferences(string author, string memo) =>
-        Library.Check("quorra_window_preferences", Native.quorra_window_preferences(handle, author, memo));
-
-    /// <summary>The answer to a PREFERENCES record whose dialogue holds its third entry too: the language the reader types in, a BCP 47 tag (empty for none); a tag of the wrong shape is said and changes none of the three (ADR 5039).</summary>
-    internal void Preferences(string author, string memo, string typing) =>
-        Library.Check("quorra_window_preferences_typing", Native.quorra_window_preferences_typing(handle, author, memo, typing));
 
     /// <summary>The answer to a TYPING_LANGUAGE record: a BCP 47 tag, the empty text for none, or null where the question was closed and the held save is not made (ADR 5125).</summary>
     internal void TypingLanguage(string? answer) =>
@@ -582,6 +583,10 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
                 fresh.Add(again != 0);
             }
         }
+        if (kind == Native.QUORRA_OWED_MARKED_BAR)
+        {
+            Library.Check("quorra_owed_marked_bar", Native.quorra_owed_marked_bar(owed, index, &changed));
+        }
         int? panel = null;
         if (kind == Native.QUORRA_OWED_CHROME)
         {
@@ -728,7 +733,8 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
             highlighted,
             focused == Native.QUORRA_OK ? corners : null,
             Traced(),
-            holding == Native.QUORRA_OK ? outline : null);
+            holding == Native.QUORRA_OK ? outline : null,
+            CommentRing());
     }
 
     /// <summary>

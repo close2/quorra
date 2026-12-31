@@ -592,6 +592,8 @@ pub(crate) struct Open {
     /// So [`crate::Command::Report`] is what asks, and this is what makes asking twice cost once.
     /// ADR 1044.
     pub(crate) about: OnceLock<crate::notes::About>,
+    /// What was found for the marks beside the page.
+    pub(crate) signatures: crate::signature_marks::Found,
     /// Whether a window is to keep room for a line about this document ([`crate::facts::foreseen`]),
     /// once asked. The thread that draws page one early and the window that takes the document in
     /// both ask, and both are to be told the same: the early drawing is made for the window's size.
@@ -1445,6 +1447,9 @@ pub(crate) struct Interpreted {
     /// The readback taken from a reading that asked the structure, the first time anything asks
     /// a [`Self::deferred`] page for its readback ([`OnScreen::readback`]).
     settled: OnceLock<Readback>,
+    /// What on this page looks like a signature by its words, looked for when the marks beside the page
+    /// are first asked for ([`crate::Viewer::signature_marks`]).
+    looks_signed: OnceLock<Vec<crate::signature_marks::Drawn>>,
     /// Whether this page has an annotation §12.5.3's `NoZoom` makes depend on the magnification.
     ///
     /// The whole point of `NeedsRender` carrying a display list is that a zoom re-rasterises
@@ -1549,6 +1554,7 @@ impl Interpreted {
             readback,
             deferred,
             settled: OnceLock::new(),
+            looks_signed: OnceLock::new(),
             view_dependent: interpretation.view_dependent,
             declined: Vec::new(),
             own_reports: reports_len,
@@ -1581,6 +1587,19 @@ impl OnScreen {
         self.interpreted = None;
         self.behind = None;
         self.revision = 0;
+    }
+
+    /// What on this page looks like a signature by its words, where the page has been interpreted.
+    pub(crate) fn drawn_signatures(&self) -> Option<&[crate::signature_marks::Drawn]> {
+        let interpreted = self.interpreted.as_ref()?;
+        // The words as shown, whatever §14.9.4 has them read as: this asks what a person sees, and the
+        // reading that asks the structure is not made for it.
+        let readback = &interpreted.readback;
+        Some(
+            interpreted
+                .looks_signed
+                .get_or_init(|| crate::signature_marks::drawn(&readback.text, &readback.placed)),
+        )
     }
 
     /// This page's readback, where it has been interpreted: the reading's own, or — where that
@@ -1807,6 +1826,7 @@ impl Open {
             repairs_said: std::collections::BTreeSet::new(),
             cuts_said: std::collections::BTreeSet::new(),
             about: OnceLock::new(),
+            signatures: crate::signature_marks::Found::default(),
             foreseen: OnceLock::new(),
             earlier: Arc::default(),
             judged: 0,

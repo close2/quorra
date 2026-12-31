@@ -93,6 +93,7 @@ pub(super) fn holds(window: &mut (impl NativeWindow + ?Sized), value: &Value) {
         }
         Value::PageLayout(layout) => return lays_out(window, *layout),
         Value::Save(to) => state.look.save = *to,
+        Value::RememberFiles(remember) => return super::remembering::stands(window, *remember),
         Value::EarlierText(on) => state.look.earlier_text_known = !on,
         Value::FontSubstitute(on) => {
             state.null_font_substitute = *on;

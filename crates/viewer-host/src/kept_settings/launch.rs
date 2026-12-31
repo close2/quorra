@@ -6,10 +6,11 @@ use std::path::Path;
 
 use super::company::{self, Company};
 use super::{
-    AS_DELIVERED, Keeper, LOOKS, Name, READERS, RESTS, SETTINGS, TOOLS, Unread, Value, file,
-    word_of,
+    AS_DELIVERED, Keeper, LOOKS, Name, PRIVATE, READERS, RESTS, SETTINGS, TOOLS, Unread, Value,
+    file, word_of,
 };
 use crate::policy::{RESTRICTIONS, SettingError, Taken, Words};
+use crate::remembered::Remember;
 use crate::restriction::Act;
 use crate::saving::SaveTo;
 use crate::tools::Form;
@@ -38,6 +39,7 @@ impl Delivered {
             Name::PageLayout => Value::PageLayout(PageLayout::SinglePage),
             Name::Save => Value::Save(SaveTo::Ask),
             Name::EarlierText => Value::EarlierText(true),
+            Name::RememberFiles => Value::RememberFiles(Remember::Ask),
             Name::FontSubstitute => Value::FontSubstitute(false),
             Name::Author => Value::Author(None),
             Name::Typing => Value::Typing(crate::typing::Typing::Unasked),
@@ -63,6 +65,7 @@ fn in_force(words: &Words, name: Name, delivered: Delivered) -> Value {
         Name::PageLayout => look.layout.map(Value::PageLayout),
         Name::Save => Some(Value::Save(look.save)),
         Name::EarlierText => Some(Value::EarlierText(!look.earlier_text_known)),
+        Name::RememberFiles => Some(Value::RememberFiles(look.remember)),
         Name::FontSubstitute => Some(Value::FontSubstitute(look.font_substitute)),
         Name::Author => Some(Value::Author(reader.annotation_author.clone())),
         Name::Typing => Some(Value::Typing(reader.typing_language.clone())),
@@ -108,7 +111,7 @@ pub fn at_launch(typed: &[OsString], delivered: Delivered) -> AtLaunch {
     } else {
         AtLaunch::from(Some(file::place()), company.as_ref(), delivered)
     };
-    start.hear(typed);
+    start.hears(typed);
     // The file's line is another window's to obey; a word typed at this one is answered.
     if delivered.tools.is_none()
         && typed
@@ -181,6 +184,14 @@ impl AtLaunch {
         Self { keeper }
     }
 
+    /// Takes the words `typed` at this start: whether its windows are private, and the settings among
+    /// them. [`at_launch`] does so by itself; a caller that reads its command line a word at a time says
+    /// each word here with the value after it.
+    pub fn hears(&mut self, typed: &[OsString]) {
+        self.keeper.private |= typed.iter().any(|word| word == PRIVATE);
+        self.hear(typed);
+    }
+
     /// Takes the settings among the words `typed` as this window's, for what its dialogue of settings
     /// shows, and says which of them the organisation fixed otherwise. A word that sets nothing is the
     /// window's own to refuse ([`Words::take`]).
@@ -239,6 +250,11 @@ impl AtLaunch {
     #[must_use]
     pub fn keeper(&self) -> Keeper {
         self.keeper.clone()
+    }
+
+    /// The same to be changed, for a caller whose settings can be changed before it has a window.
+    pub const fn keeper_mut(&mut self) -> &mut Keeper {
+        &mut self.keeper
     }
 
     /// Each setting, its value and where that is from, where [`SETTINGS`] is among the words

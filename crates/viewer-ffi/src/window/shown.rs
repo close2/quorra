@@ -47,6 +47,8 @@ pub(super) struct Shown {
     holds: Vec<Holds>,
     /// §12.5.6.14's open windows as the viewer last answered them.
     popups: Vec<viewer_core::PopupWindow>,
+    /// The box of a note as the caller was last told of it.
+    pub(super) note_box: Option<viewer_host::noting::Shown>,
     /// The pictures and the marks over them, as the last repaint told them (ADR 2168).
     pub(super) painted: super::repainted::Painted,
     /// The magnification at which every control on the page fits its `/Rect`, from what the
@@ -112,8 +114,9 @@ impl Window {
         let why = match tab {
             Tab::Pages => nothing(self.reads().page_count() == Ok(0)),
             Tab::Files => nothing(self.reads().attachments().map_or(0, |files| files.len()) == 0),
+            Tab::Comments => self.why_no_comments(),
             // Not among `crate::TABS`.
-            Tab::Comments | Tab::Finds => None,
+            Tab::Finds => None,
             Tab::Contents if self.state.preparing.is_some() => None,
             // The four a person says of a document stand there whether it says them or not.
             Tab::Document => nothing(self.reads().properties().is_err()),
@@ -478,6 +481,8 @@ impl Window {
             Answer::Popups(windows) => windows,
             _ => Vec::new(),
         };
+        let popups = viewer_host::noting::beside_the_popups(&mut self.state, popups);
+        self.owe_the_box();
         if popups != self.shown.popups || another && !popups.is_empty() {
             self.shown.popups = popups;
             self.owing.owe(Owed::Popups);

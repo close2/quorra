@@ -15,6 +15,7 @@ use viewer_core::{Command, Query, Selection};
 use viewer_host::command_search::Line;
 use viewer_host::menu::{Does, Entry, Needs, decided};
 use viewer_host::past::Steps;
+use viewer_host::signature_strip::NOT_IN_THIS_WINDOW;
 use viewer_host::{Decided, Mode, WindowAct};
 use viewer_ui::chrome::{Chrome, CommandPress};
 use viewer_ui::winit_input::SYSTEM;
@@ -77,6 +78,8 @@ const fn has(act: WindowAct) -> bool {
         | WindowAct::Note
         | WindowAct::InTheBox(_)
         | WindowAct::Decide(_)
+        | WindowAct::SignatureLayer
+        | WindowAct::IsThisSigned
         | WindowAct::NextDocument
         | WindowAct::CloseDocument
         | WindowAct::OpenDocument
@@ -90,6 +93,7 @@ const fn has(act: WindowAct) -> bool {
         | WindowAct::LockedCopy
         | WindowAct::UnlockedCopy
         | WindowAct::EarlierStates
+        | WindowAct::Remembered(_)
         | WindowAct::SignedRevision
         | WindowAct::Files(_) => false,
     }
@@ -265,6 +269,9 @@ impl Host {
         if self.stopped.is_some() {
             return Some(STOPPED);
         }
+        if matches!(entry.does, Does::SignatureLayer | Does::IsThisSigned) {
+            return Some(NOT_IN_THIS_WINDOW);
+        }
         let here = !matches!(
             entry.does,
             Does::ToolBar | Does::Tools(_) | Does::FoldTools | Does::NullFontSubstitute
@@ -286,6 +293,9 @@ impl Host {
             Needs::Nothing
             | Needs::Changes
             | Needs::EarlierStates
+            | Needs::ClosedTab
+            | Needs::ListOfFiles
+            | Needs::RememberedFiles
             | Needs::Password
             | Needs::MarkedWords
             | Needs::HeldThing

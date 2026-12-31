@@ -203,7 +203,8 @@ impl Host {
 
     /// A look at the finds once the window has run dry, where something is looked for.
     pub(super) fn look_at_the_finds_soon(&mut self) {
-        let looked_for = !self.state.needle.is_empty() || !self.ui.beside.count.text().is_empty();
+        let looked_for =
+            !self.state.needle.is_empty() || !self.ui.find_beside.count.text().is_empty();
         if looked_for && !self.finds_armed {
             self.finds_armed = true;
             later(&self.me, Self::look_at_the_finds);
@@ -238,7 +239,7 @@ impl Host {
 
     /// The number beside the words, and the list where a person sees it: rows nobody sees are not made.
     pub(super) fn show_the_finds(&mut self) {
-        let count = &self.ui.beside.count;
+        let count = &self.ui.find_beside.count;
         let said = self.state.showing.finds.beside_the_words();
         if count.text() != said {
             count.set_text(&said);

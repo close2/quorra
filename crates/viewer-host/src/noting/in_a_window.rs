@@ -2,7 +2,7 @@
 //! C interface's.
 
 use pdf_syntax::ObjectId;
-use viewer_core::{Answer, PointerAction, PopupWindow, Query};
+use viewer_core::{Answer, Edit, PointerAction, PopupWindow, Query};
 
 use super::{Came, NO_BOX, Noting, Shown, beside_the_marking};
 use crate::answering::Answering;
@@ -17,6 +17,9 @@ pub fn carry<W: NativeWindow + ?Sized>(window: &mut W, came: Came) {
     }
     if let Some(said) = came.said {
         window.say(said);
+    }
+    if let Some(place) = came.show_signed {
+        window.show_as_signed(place);
     }
 }
 
@@ -54,8 +57,19 @@ pub fn pressed_beside<W: NativeWindow + ?Sized>(window: &mut W, at: Option<(f32,
 }
 
 /// The primary button is let go at `at`, before the viewer is told: where that opens a comment, its box
-/// is what comes.
-pub fn clicked(state: &mut WindowState, at: (f32, f32)) {
+/// is what comes, and where it is on a signature or on what only looks like one, its card. Returns where
+/// the viewer is to be told so ([`crate::signature_strip::clicked`]).
+pub fn clicked(state: &mut WindowState, at: (f32, f32)) -> (f32, f32) {
+    if state.waits_for_its_document() {
+        return at;
+    }
+    let showing = &mut state.showing;
+    let told =
+        crate::signature_strip::clicked(&state.strip, &mut showing.noting, &state.viewer, at);
+    if showing.noting.told().is_some() {
+        crate::signature_strip::traced(state);
+        return told;
+    }
     let comment = match state
         .viewer
         .query(Query::Annotation(viewer_core::Holding::At(at)))
@@ -65,6 +79,7 @@ pub fn clicked(state: &mut WindowState, at: (f32, f32)) {
     };
     let open = crate::popup::open(&state.viewer);
     state.showing.noting.clicked(comment, &open);
+    at
 }
 
 /// The popups to be drawn now, less the one the box stands for, and the box brought up to them.
@@ -73,6 +88,7 @@ pub fn beside_the_popups(state: &mut WindowState, popups: Vec<PopupWindow>) -> V
     if state.waits_for_its_document() {
         return popups;
     }
+    crate::signature_strip::follow(state);
     state.showing.noting.follow(&state.viewer, &popups);
     state.showing.noting.others(popups)
 }
@@ -98,6 +114,7 @@ pub fn named<W: NativeWindow + ?Sized>(window: &mut W, act: WindowAct) -> bool {
         _ if !noting.is_on_a_comment() => Came {
             send: Vec::new(),
             said: Some(NO_BOX),
+            show_signed: None,
         },
         WindowAct::InTheBox(button) => noting.press(viewer, preferences, button),
         WindowAct::Decide(state) => noting.set(preferences, state),
@@ -109,13 +126,26 @@ pub fn named<W: NativeWindow + ?Sized>(window: &mut W, act: WindowAct) -> bool {
 /// `act` chosen for `comment` in the menu under the pointer: the comment's box is put up, and the act is
 /// done in it.
 pub fn for_a_note<W: NativeWindow + ?Sized>(window: &mut W, comment: ObjectId, act: WindowAct) {
+    box_of(window, comment);
+    named(window, act);
+}
+
+/// `deed` was asked of what is chosen in the list, of which `comment` is the first, by a person without a
+/// name: that comment's box is put up and asks for it ([`Noting::ask_for_a_name`]).
+pub fn for_a_name<W: NativeWindow + ?Sized>(window: &mut W, comment: ObjectId, deed: Edit) {
+    box_of(window, comment);
+    let came = window.state_mut().showing.noting.ask_for_a_name(deed);
+    carry(window, came);
+}
+
+/// The box of `comment` is put up.
+fn box_of<W: NativeWindow + ?Sized>(window: &mut W, comment: ObjectId) {
     let state = window.state_mut();
     let came = state.showing.noting.open_on(&state.viewer, comment);
     carry(window, came);
     let state = window.state_mut();
     let popups = crate::popup::open(&state.viewer);
     state.showing.noting.follow(&state.viewer, &popups);
-    named(window, act);
 }
 
 /// `n`: with words marked, a box for a note beside them; otherwise the tool is taken up, or put down,

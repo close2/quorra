@@ -25,10 +25,10 @@ How the state is said: **there**; **there elsewhere** (in another menu, or by a 
 | | entries |
 |---|---|
 | there | 0 |
-| there elsewhere | 50 |
+| there elsewhere | 51 |
 | missing in this window only | 2 |
 | missing, though beneath it is there | 31 |
-| missing beneath | 58 |
+| missing beneath | 57 |
 
 ## The menus
 
@@ -52,8 +52,10 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | entry | opens | key | ours today | confined | key today | described in |
 |---|---|---|---|---|---|---|
 | Open… |  | ⌘O | there elsewhere: by its key only | not in this window | ⌘O |  |
-| Open Recent ▸ | files with their folders; Forget This File; Forget All |  | missing beneath | missing |  | ADR 10978 |
-| Reopen Closed Tab |  | ⇧⌘T | missing beneath | missing |  | ADR 10978 |
+| Open Recent… | the files with when and in which folder, in a dialogue; *Forget This File* |  | missing: the C interface hands no list over | missing |  | ADR 10978, 11402 |
+| Reopen Closed Tab |  | ⇧⌘T | missing in this window only | missing |  | ADR 10978, 11404 |
+| Open What Was Open Last Time |  |  | missing in this window only | missing |  | ADR 10978, 11402 |
+| Remembered Files ▸ | Remember Files; Forget This File; Forget All Files |  | missing in this window only | missing |  | ADR 11402 |
 | · | | | | | | |
 | Save |  | ⌘S | there elsewhere: by its key only | by its key | ⌘S; writes a new file beside the old | ADR 10842, 11288 |
 | Save a Copy… |  | ⇧⌘S | missing beneath | missing |  | ADR 10842, 11290 |
@@ -126,7 +128,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | All Pages |  |  | missing beneath | missing |  | ADR 10822 |
 | Tool Bar |  |  | missing beneath | missing |  | ADR 10752 |
 | Tools ▸ | Large with Words; Small in One Row; Fold the Tools Away |  | missing in this window only: it has no tools | missing |  | ADR 11188 |
-| Signature Layer |  |  | missing beneath | missing |  | ADR 11102 |
+| Signature Layer |  |  | there elsewhere: in *Find a Command…* | dimmed with its reason |  | ADR 11102, 11427 |
 | · | | | | | | |
 | Print Preview Aids ▸ | Simulate the Separations; Page Boundary Guidelines; Substitute for Missing Fonts |  | there elsewhere: two by key; the substitute is missing in this window only | not in this window | Shift+S; B |  |
 | Stop Drawing |  | Esc | there elsewhere: by its key only | by its key | Esc while the bar warns |  |
@@ -218,7 +220,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Put My Handwriting Here… |  |  | missing beneath | missing |  | ADR 10925 |
 | Sign Several… |  |  | missing beneath | missing |  | ADR 10923 |
 | · | | | | | | |
-| Is This Signed? |  |  | there elsewhere: notes and the panel *About* | not in this window |  | ADR 11107, 10900, 10903 |
+| Is This Signed? |  |  | there elsewhere: in *Find a Command…* | dimmed with its reason |  | ADR 11107, 11428, 10900, 10903 |
 | Show the Signed Version |  | ⇧O | there elsewhere: by its key only | not in this window | Shift+O, in Document | ADR 10906 |
 | Ask the Issuers ▸ | Fetch the Trusted Lists; Fetch the Revocation Status; Save What Was Fetched |  | there elsewhere: by its key only | not in this window | Shift+T; Shift+R; ⇧⌘R; in Document | ADR 10912, 10914 |
 | Copy the Full Report |  |  | missing; beneath only partly | missing |  | ADR 10916 |
@@ -315,7 +317,7 @@ Control-click opens the menu of what lies under the pointer. **None of them is t
 | a layer | Show · Show Only This · — · Rename · Lock · Print It |
 | an attached file | Open · Save as… · — · Replace… · Describe… · Remove |
 | a comment in the panel | Go There · Reply · Done · Delete |
-| a tab | Close Tab · Close the Others · — · Show in Finder · Copy the Path · Split ▸ |
+| a tab | Close Tab · Reopen Closed Tab · Open Recent… · Close the Others · — · Show in Finder · Copy the Path · Split ▸ |
 | a line of the message bar | what the line itself offers, and Hide It |
 | the row or the task bar | Change the Row… · Hide the Task Bar |
 

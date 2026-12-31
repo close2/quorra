@@ -1110,6 +1110,7 @@ answers in two places"
                 if self.opened_in_a_tab_behind(document) {
                     viewer_host::tell!("{}: {pages} page(s)", self.documents.label_of(document));
                     self.arrival_due = true;
+                    self.remember_one_behind(document);
                     return;
                 }
                 let behind = self.opened_beside(document);
@@ -1210,6 +1211,7 @@ answers in two places"
                     section.as_deref(),
                 );
                 self.page_changed(document, caption);
+                self.remember_the_page(document, index);
             }
             Event::NeedsRender(request) => {
                 // Page one's display list arriving is the launch milestone between

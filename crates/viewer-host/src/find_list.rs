@@ -281,12 +281,11 @@ impl FindList {
         let rows: Vec<RowId> = held
             .as_ref()
             .filter(|held| !held.places.is_empty())
-            .map(|held| {
+            .map_or_else(Vec::new, |held| {
                 std::iter::once(RowId::Heading(page))
                     .chain((0..held.places.len()).map(|nth| RowId::Find(page, nth)))
                     .collect()
-            })
-            .unwrap_or_default();
+            });
         let same = match (&gone, &held) {
             (Some(gone), Some(held)) => {
                 gone.places == held.places

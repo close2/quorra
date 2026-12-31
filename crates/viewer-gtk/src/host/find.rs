@@ -110,7 +110,7 @@ impl Host {
 /// What stands beside the words in the bar: which find a person is on, the two switches, and the way to
 /// the list of all finds.
 #[derive(Debug, Clone)]
-pub(crate) struct Beside {
+pub(super) struct Beside {
     /// *3 of 41*.
     pub(super) count: gtk4::Label,
     pub(super) whole_words: gtk4::ToggleButton,
@@ -164,7 +164,7 @@ impl Beside {
     }
 
     /// The switches and the list, which a window that cannot serve them shows dimmed with the reason.
-    pub(crate) fn cannot(&self) {
+    fn cannot(&self) {
         for (button, why) in [
             (
                 self.whole_words.upcast_ref::<gtk4::Button>(),
@@ -222,7 +222,7 @@ impl Beside {
 /// Nothing about it is drawn by this program — which is `doc/ui-boundary.md`'s whole argument,
 /// applied to a find bar: what crosses from the core is the geometry of the matches and the
 /// vocabulary of the search, and the *bar* is the platform's.
-pub(crate) fn find_bar() -> (gtk4::SearchBar, gtk4::SearchEntry, Beside) {
+pub(super) fn find_bar() -> (gtk4::SearchBar, gtk4::SearchEntry, Beside) {
     let entry = gtk4::SearchEntry::new();
     entry.update_property(&[gtk4::accessible::Property::Label("Find in the Document")]);
     entry.set_hexpand(true);
@@ -246,4 +246,12 @@ pub(crate) fn find_bar() -> (gtk4::SearchBar, gtk4::SearchEntry, Beside) {
         slides.set_transition_duration(0);
     }
     (bar, entry, beside)
+}
+
+/// The bar of a window whose pages' words are in another process: the switches and the list stand in it
+/// dimmed, with the reason.
+pub(crate) fn find_bar_without_a_list() -> (gtk4::SearchBar, gtk4::SearchEntry) {
+    let (bar, entry, beside) = find_bar();
+    beside.cannot();
+    (bar, entry)
 }

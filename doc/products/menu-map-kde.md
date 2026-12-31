@@ -20,11 +20,11 @@ How the state is said: **there**; **there elsewhere** (in another menu, or by a 
 
 | | entries |
 |---|---|
-| there | 33 |
-| there elsewhere | 17 |
+| there | 39 |
+| there elsewhere | 16 |
 | missing in this window only | 0 |
 | missing, though beneath it is there | 31 |
-| missing beneath | 58 |
+| missing beneath | 55 |
 
 ## The menus
 
@@ -35,8 +35,10 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | entry | opens | key | ours today | key today | described in |
 |---|---|---|---|---|---|
 | Open… |  | Ctrl+O | there | Ctrl+O |  |
-| Open Recent ▸ | files with their folders; Forget This File; Forget All |  | missing beneath |  | ADR 10978 |
-| Reopen Closed Tab |  | Ctrl+Shift+T | missing beneath |  | ADR 10978 |
+| Open Recent… | the files with when and in which folder, in a dialogue; *Forget This File* |  | there |  | ADR 10978, 11402 |
+| Reopen Closed Tab |  | Ctrl+Shift+T | there | Ctrl+Shift+T | ADR 10978, 11404 |
+| Open What Was Open Last Time |  |  | there |  | ADR 10978, 11402 |
+| Remembered Files ▸ | Remember Files; Forget This File; Forget All Files |  | there |  | ADR 11402 |
 | · | | | | | |
 | Save |  | Ctrl+S | there | Ctrl+S; into this file or beside it, asked once | ADR 10842, 11288 |
 | Save a Copy… |  | Ctrl+Shift+S | there |  | ADR 10842, 11290 |
@@ -109,7 +111,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Side Panel |  | F7 | there | O |  |
 | Panel ▸ | Contents, Pages, Comments, Signatures, Layers, Files, Read, Things, About |  | there elsewhere: seven of the nine as tabs; Signatures and Things are missing beneath | tabs of the panel | ADR 10758 |
 | All Pages |  |  | missing beneath |  | ADR 10822 |
-| Signature Layer |  |  | missing beneath |  | ADR 11102 |
+| Signature Layer |  |  | there: on as delivered, for as long as the window is open |  | ADR 11102, 11427 |
 | · | | | | | |
 | Print Preview Aids ▸ | Simulate the Separations; Page Boundary Guidelines; Substitute for Missing Fonts |  | there | Shift+S; B |  |
 | Stop Drawing |  | Esc | there | Esc while the bar warns |  |
@@ -201,7 +203,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Put My Handwriting Here… |  |  | missing beneath |  | ADR 10925 |
 | Sign Several… |  |  | missing beneath |  | ADR 10923 |
 | · | | | | | |
-| Is This Signed? |  |  | there elsewhere: notes and the panel *About* |  | ADR 11107, 10900, 10903 |
+| Is This Signed? |  |  | there: a card that always answers |  | ADR 11107, 11428, 10900, 10903 |
 | Show the Signed Version |  | Shift+O | there elsewhere: in *Document* | Shift+O, in Document | ADR 10906 |
 | Ask the Issuers ▸ | Fetch the Trusted Lists; Fetch the Revocation Status; Save What Was Fetched |  | there elsewhere: in *Document*, three entries | Shift+T; Shift+R; Ctrl+Shift+R; in Document | ADR 10912, 10914 |
 | Copy the Full Report |  |  | missing; beneath only partly |  | ADR 10916 |
@@ -286,7 +288,7 @@ The bars of *Comment* and *Document* are there with the commands that exist (ADR
 
 ## Context menus
 
-Right click, or the menu key opens the menu of what lies under the pointer. **Six of the cases are there** (ADR 11212): the page (*Select All · Note · Text Box · Fit Page · Fit Width · Rotate View Left · Rotate View Right*), marked words (*Copy · Highlight · Underline · Wavy Underline · Strike Out · Note · Find…*), a comment (*Reply · Done · Accepted · Rejected · Cancelled · Undecided · Move or Resize · Delete*), a link (*Follow the Link · Delete*), a field (Qt's own lines, then *Fit Fields*) and a tab (*Close Tab*). The other entries and cases come with their commands and panels. Every entry also stands in a menu above or in its panel, so each has its state from there; entries that make no sense at that place are left out. ADR 10755.
+Right click, or the menu key opens the menu of what lies under the pointer. **Six of the cases are there** (ADR 11212): the page (*Select All · Note · Text Box · Fit Page · Fit Width · Rotate View Left · Rotate View Right*), marked words (*Copy · Highlight · Underline · Wavy Underline · Strike Out · Note · Find…*), a comment (*Reply · Done · Accepted · Rejected · Cancelled · Undecided · Move or Resize · Delete*), a link (*Follow the Link · Delete*), a field (Qt's own lines, then *Fit Fields*) and a tab (*Close Tab · Reopen Closed Tab · Open Recent…*). The other entries and cases come with their commands and panels. Every entry also stands in a menu above or in its panel, so each has its state from there; entries that make no sense at that place are left out. ADR 10755.
 
 | under the pointer | entries |
 |---|---|
@@ -304,7 +306,7 @@ Right click, or the menu key opens the menu of what lies under the pointer. **Si
 | a layer | Show · Show Only This · — · Rename · Lock · Print It |
 | an attached file | Open · Save as… · — · Replace… · Describe… · Remove |
 | a comment in the panel | Go There · Reply · Done · Delete |
-| a tab | Close Tab · Close the Others · — · Show in File Manager · Copy the Path · Split ▸ |
+| a tab | Close Tab · Reopen Closed Tab · Open Recent… · Close the Others · — · Show in File Manager · Copy the Path · Split ▸ |
 | a line of the message bar | what the line itself offers, and Hide It |
 | the row or the task bar | Change the Row… · Hide the Task Bar |
 

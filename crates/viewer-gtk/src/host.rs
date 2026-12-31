@@ -48,7 +48,7 @@ use gtk4::glib;
 use pdf_model::view::WidgetAppearances;
 use viewer_core::{Command, DocumentId};
 use viewer_host::native_window::{
-    Asked, DOCUMENT, Launch, NativeWindow, Refusals, Showing, WindowState,
+    Asked, DOCUMENT, Launch, NativeWindow, OnTheDesktop, Refusals, Showing, WindowState,
 };
 
 use crate::controls::Placed;
@@ -125,6 +125,9 @@ mod rich_text;
 mod settings;
 #[cfg(test)]
 mod shown_here;
+mod signature_strip;
+#[cfg(test)]
+mod signature_strip_tests;
 mod sounds;
 pub(crate) mod stand_in;
 mod tabs;
@@ -159,7 +162,7 @@ pub(crate) fn require_the_view_worker() {
 }
 /// The scale a page is drawn at and the extent it is shown at, which the confined window reads as
 /// this one does (ADR 2250).
-pub(crate) use find::find_bar;
+pub(crate) use find::find_bar_without_a_list;
 pub(crate) use questions::{
     beep, closes_on_escape, password_window, question_window, script_window,
 };
@@ -338,6 +341,12 @@ pub(crate) struct Chrome {
     /// outlines it — where it is, or where the drag in progress would put it — in the same pixels.
     /// Its handles are this platform's to draw (ADR 8389).
     held: Option<[f32; 8]>,
+    /// The frames round what is signed or looks so, and the shade while a card is open
+    /// (`viewer_host::signature_strip`), in the same pixels.
+    over: viewer_host::signature_strip::Over,
+    /// Where the box over the page stands, in logical pixels: it is beneath this layer, and the shade
+    /// leaves it light.
+    card: Option<[f64; 4]>,
     /// Device pixels per logical pixel, because GTK draws in logical ones.
     scale: f64,
 }
@@ -452,6 +461,10 @@ struct Ui {
     /// to the file navigation view" — the same way full screen takes the notebook out, and for
     /// the same reason: a `GtkPaned` keeps a position that was set (ADR 1252).
     page_area: gtk4::Overlay,
+    /// The page's area and the strip beside it, under the line.
+    beside: gtk4::Box,
+    /// The strip that says who signed.
+    strip: signature_strip::StripWidgets,
     /// The line above the page and its place (ADR 11213).
     message: message_line::Place,
     /// The tools beside the page, which are what §12.2's `/HideToolbar` hides here with the find
@@ -478,7 +491,7 @@ struct Ui {
     /// The string in it.
     find_entry: gtk4::SearchEntry,
     /// What stands beside the string.
-    beside: find::Beside,
+    find_beside: find::Beside,
     /// The dialogues of settings that are up.
     settings: Vec<crate::settings::Dialogue>,
 }
@@ -795,6 +808,10 @@ impl NativeWindow for Host {
 
     fn say(&mut self, what: &str) {
         Self::say(self, what);
+    }
+
+    fn on_the_desktop(&mut self, told: OnTheDesktop) {
+        crate::recent::tell(told);
     }
 
     fn note(&mut self, what: &str) {

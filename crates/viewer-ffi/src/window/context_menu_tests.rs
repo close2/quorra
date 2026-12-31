@@ -54,7 +54,7 @@ fn document(name: &str) -> std::path::PathBuf {
     path
 }
 
-fn opened(name: &str) -> Window {
+pub(super) fn opened(name: &str) -> Window {
     let path = document(name);
     let mut window =
         Window::open(&path, None, viewer_host::policy::Words::default()).expect("open");
@@ -85,6 +85,15 @@ fn lines(window: &mut Window, asked: Asked) -> (Vec<Vec<&'static str>>, usize) {
     ((0..groups).map(names).collect(), pictured)
 }
 
+/// The lines at a comment, the first two groups of which are its box's.
+fn of_a_comment() -> Vec<Vec<&'static str>> {
+    vec![
+        vec!["Reply", "Done"],
+        vec!["Accepted", "Rejected", "Cancelled", "Undecided"],
+        vec!["Move or Resize", "Delete"],
+    ]
+}
+
 fn row(label: &str) -> usize {
     let named = |entry: &viewer_host::menu::Entry| entry.label == label;
     menu::rows()
@@ -109,7 +118,7 @@ fn each_thing_has_its_own_lines() {
         (
             (350.0, 50.0),
             vec![
-                vec!["Select All", "Text Box"],
+                vec!["Select All", "Note", "Text Box"],
                 vec!["Fit Page", "Fit Width", "Left", "Right"],
             ],
         ),
@@ -117,7 +126,7 @@ fn each_thing_has_its_own_lines() {
             (100.0, 210.0),
             vec![vec!["Follow the Link"], vec!["Delete"]],
         ),
-        ((250.0, 210.0), vec![vec!["Move or Resize", "Delete"]]),
+        ((250.0, 210.0), of_a_comment()),
         ((100.0, 110.0), vec![vec!["Fit Fields"]]),
     ] {
         let asked = at(&window, place);
@@ -145,7 +154,13 @@ fn marked_words_go_into_the_find_bar() {
         names,
         [
             vec!["Copy"],
-            vec!["Highlight", "Underline", "Wavy Underline", "Strike Out"],
+            vec![
+                "Highlight",
+                "Underline",
+                "Wavy Underline",
+                "Strike Out",
+                "Note"
+            ],
             vec!["Find…"]
         ]
     );
@@ -192,6 +207,17 @@ fn a_line_is_about_the_thing_under_the_pointer() {
     assert_eq!(page_shown(&window), 1);
 }
 
+/// *Reply* on a comment puts its box up, in which the answer is written.
+#[test]
+fn an_answer_is_written_in_the_box_of_the_comment() {
+    let mut window = opened("reply.pdf");
+    let comment = at(&window, (250.0, 210.0));
+    lines(&mut window, comment);
+    window.choose_in_the_menu(row("Reply")).expect("a line");
+    let shown = window.note_box().expect("the comment's box");
+    assert_ne!(shown.field(), 0);
+}
+
 /// A menu is over with its line, and a row that is no line of it does nothing.
 #[test]
 fn only_a_line_of_the_open_menu_is_done() {
@@ -225,7 +251,7 @@ fn the_key_opens_it_at_what_has_the_focus() {
     assert_eq!(window.menu_open().expect("open").beside, None);
     let _ = window.state.showing.annotating.hold(COMMENT);
     let (names, _) = lines(&mut window, Asked::WithTheKeyboard);
-    assert_eq!(names, [vec!["Move or Resize", "Delete"]]);
+    assert_eq!(names, of_a_comment());
     assert!(window.menu_open().expect("open").beside.is_some());
 }
 
@@ -243,7 +269,8 @@ fn a_tab_behind_closes_and_the_front_stays() {
     let label = window.document_label(front).map(str::to_owned);
     assert_eq!(
         lines(&mut window, Asked::AtTab(front)),
-        (vec![vec!["Close Tab"]], 0)
+        (vec![vec!["Close Tab"], vec!["Open Recent…"]], 0),
+        "no tab was closed yet that could be opened again"
     );
     let close = row("Close Tab");
     assert_eq!(

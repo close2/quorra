@@ -15,6 +15,7 @@
 namespace quorra_qt {
 
 struct Host;
+struct Starting;
 struct QtRow;
 struct QtFrame;
 struct QtControl;
@@ -31,6 +32,14 @@ void append_frame(QtFrameSink& sink, QtFrame frame, rust::Slice<const std::uint8
 /// `quit_after` is a millisecond count after which the application quits by itself, which is what
 /// makes a run under `Xvfb` terminate; zero means never. Returns what `exec` returned.
 std::int32_t run_qt_host(rust::Box<Host> host, std::int32_t quit_after);
+
+/// Shows the window of a program started without a document until one is chosen in it or it is
+/// closed, and leaves in `start` what was (ADR 11405). `quit_after` is `run_qt_host`'s.
+void run_qt_start(Starting& start, std::int32_t quit_after);
+
+/// Puts the document at `path` in KDE's list of files, or with `gone` takes it out, where the desktop
+/// is KDE's (ADR 11406).
+void tell_the_desktop(rust::Str path, bool gone);
 
 /// Builds the window around `host` on Qt's offscreen platform and makes the checks only a running
 /// `QApplication` can make: one sentence for each that failed, so an empty answer is a pass.
@@ -53,5 +62,8 @@ rust::Vec<rust::String> form_checks(rust::Box<Host> host);
 /// (ADR 11213), on the damaged form `host/tests/window_checks.rs` writes: one sentence for each check
 /// that failed. Called by the crate's tests and nothing else.
 rust::Vec<rust::String> message_checks(rust::Box<Host> host);
+
+/// The same of the strip beside the page (ADR 11427), on a document one person signed and one drew on.
+rust::Vec<rust::String> strip_checks(rust::Box<Host> host);
 
 } // namespace quorra_qt

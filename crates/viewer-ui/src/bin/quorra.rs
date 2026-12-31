@@ -125,10 +125,16 @@ mod pictures;
 mod presentation;
 #[path = "quorra/printer.rs"]
 mod printer;
+#[path = "quorra/remembering.rs"]
+mod remembering;
 #[path = "quorra/settings.rs"]
 mod settings;
 #[path = "quorra/sidebar.rs"]
 mod sidebar;
+#[path = "quorra/signatures.rs"]
+mod signatures;
+#[path = "quorra/start.rs"]
+mod start;
 #[path = "quorra/surface.rs"]
 mod surface;
 #[path = "quorra/timing.rs"]

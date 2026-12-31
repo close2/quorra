@@ -136,7 +136,7 @@ fn the_menu_holds_the_level_and_a_pick_moves_the_tick() {
     );
     assert_eq!(
         act_chosen(ActLevel::EmbeddedDocuments(EmbeddedDocuments::Warn)),
-        "opening an embedded document is now warn in this window"
+        "Opening a file it carries: now \"Warn\" in this window"
     );
     assert_eq!(
         restrictions.headings().len(),

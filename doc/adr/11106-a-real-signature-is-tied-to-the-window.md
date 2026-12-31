@@ -4,6 +4,8 @@ Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3464. Cla
 
 Takes the place of ADR 10904, points 2 and 3; the rest of 10904 stands.
 
+**Built** (ADRs 11427, 11428): points 1, 2 and 4, and of point 3 what the line said already. Points 5 and 6 are not.
+
 ## Context
 
 **Elsewhere.** Nine of the thirteen viewers that check by themselves hide the certificate's name, every one on a desktop among them [H-human]. A viewer of the same authors lays the

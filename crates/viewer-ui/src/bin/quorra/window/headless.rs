@@ -67,8 +67,12 @@ mod left_unsaved;
 mod message_line;
 #[path = "headless/places_told.rs"]
 mod places_told;
+#[path = "headless/remembered_files.rs"]
+mod remembered_files;
 #[path = "headless/signature_report.rs"]
 mod signature_report;
+#[path = "headless/signature_strip.rs"]
+mod signature_strip;
 #[path = "headless/the_panel_of_the_document_in_front.rs"]
 mod the_panel_of_the_document_in_front;
 #[path = "headless/tools.rs"]

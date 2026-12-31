@@ -68,6 +68,7 @@ use crate::policy::{
     REMOTE_DOCUMENTS, SCRIPTS, SUBMISSIONS,
 };
 use crate::printing::PRINT_LOSSES;
+use crate::remembered::Remember;
 use crate::restriction::{Act, ActLevel};
 use crate::saving::SaveTo;
 use crate::tools::Form;
@@ -96,6 +97,12 @@ pub const SAVE: &str = "--save=";
 /// 10842 point 4).
 pub const EARLIER_TEXT: &str = "--earlier-text-note=";
 
+/// The word for whether the files a person opens are remembered, `ask`, `on` or `off` (ADR 11402).
+pub const REMEMBER_FILES: &str = "--remember-files=";
+
+/// The word that starts a private window: nothing of what is opened in it is remembered, whatever
+/// [`REMEMBER_FILES`] says. The settings are read and kept as ever (ADR 11403).
+pub const PRIVATE: &str = "--private";
 /// The word for whether text whose font the document names nowhere is drawn in a substitute, `on` or
 /// `off` (ADR 4141).
 pub const FONT_SUBSTITUTE: &str = "--font-substitute=";
@@ -108,10 +115,11 @@ const LOOKS: [(&str, Name); 3] = [
 ];
 
 /// The words page one does not need and that carry their value after a `=`.
-const RESTS: [(&str, Name); 3] = [
+const RESTS: [(&str, Name); 4] = [
     (SAVE, Name::Save),
     (EARLIER_TEXT, Name::EarlierText),
     (FONT_SUBSTITUTE, Name::FontSubstitute),
+    (REMEMBER_FILES, Name::RememberFiles),
 ];
 
 /// The reader's words that are settings, none of which page one needs ([`crate::ReaderWords`]).
@@ -152,6 +160,8 @@ pub struct Look {
     pub save: SaveTo,
     /// Whether the person wants no more word that the earlier text is still in a file they saved.
     pub earlier_text_known: bool,
+    /// Whether the files the person opens are remembered: where the switch *Remember Files* stands.
+    pub remember: Remember,
     /// Whether text whose font the document names nowhere is drawn in a substitute.
     pub font_substitute: bool,
 }
@@ -169,6 +179,8 @@ pub enum Name {
     Save,
     /// [`EARLIER_TEXT`].
     EarlierText,
+    /// [`REMEMBER_FILES`].
+    RememberFiles,
     /// [`FONT_SUBSTITUTE`].
     FontSubstitute,
     /// [`crate::reader::ANNOTATION_AUTHOR`].
@@ -204,6 +216,8 @@ pub enum Value {
     Save(SaveTo),
     /// Whether a save says that the earlier text is still in the file.
     EarlierText(bool),
+    /// Whether files are remembered.
+    RememberFiles(Remember),
     /// Whether text whose font the document names nowhere is drawn in a substitute.
     FontSubstitute(bool),
     /// The name on the comments this person adds, or none.
@@ -306,6 +320,18 @@ const fn save_word(to: SaveTo) -> &'static str {
         SaveTo::Ask => "ask",
         SaveTo::IntoTheFile => "into-the-file",
         SaveTo::Beside => "beside",
+    }
+}
+
+/// The three answers about remembering.
+const REMEMBERS: [Remember; 3] = [Remember::Ask, Remember::On, Remember::Off];
+
+/// Whether files are remembered, as a person writes it.
+const fn remember_word(remember: Remember) -> &'static str {
+    match remember {
+        Remember::Ask => "ask",
+        Remember::On => "on",
+        Remember::Off => "off",
     }
 }
 
@@ -452,6 +478,7 @@ impl Name {
             Self::Tools => FORMS.map(form_word).join(", "),
             Self::PageLayout => LAYOUTS.map(layout_word).join(", "),
             Self::Save => SAVES.map(save_word).join(", "),
+            Self::RememberFiles => REMEMBERS.map(remember_word).join(", "),
             Self::EarlierText | Self::FontSubstitute | Self::UnknownRevocation => {
                 [true, false].map(switch_word).join(", ")
             }
@@ -498,6 +525,10 @@ impl Name {
                 .into_iter()
                 .find(|to| save_word(*to) == text)
                 .map(Value::Save),
+            Self::RememberFiles => REMEMBERS
+                .into_iter()
+                .find(|remember| remember_word(*remember) == text)
+                .map(Value::RememberFiles),
             Self::EarlierText => switch_of(text).map(Value::EarlierText),
             Self::FontSubstitute => switch_of(text).map(Value::FontSubstitute),
             Self::UnknownRevocation => switch_of(text).map(Value::UnknownRevocation),
@@ -536,6 +567,7 @@ impl fmt::Display for Name {
             Self::PageLayout => formatter.write_str(bare(PAGE_LAYOUT)),
             Self::Save => formatter.write_str(bare(SAVE)),
             Self::EarlierText => formatter.write_str(bare(EARLIER_TEXT)),
+            Self::RememberFiles => formatter.write_str(bare(REMEMBER_FILES)),
             Self::FontSubstitute => formatter.write_str(bare(FONT_SUBSTITUTE)),
             Self::Author
             | Self::Typing
@@ -575,6 +607,7 @@ impl Value {
             Self::PageLayout(_) => Name::PageLayout,
             Self::Save(_) => Name::Save,
             Self::EarlierText(_) => Name::EarlierText,
+            Self::RememberFiles(_) => Name::RememberFiles,
             Self::FontSubstitute(_) => Name::FontSubstitute,
             Self::Author(_) => Name::Author,
             Self::Typing(_) => Name::Typing,
@@ -621,6 +654,7 @@ impl Value {
             | Self::Tools(_)
             | Self::Save(_)
             | Self::EarlierText(_)
+            | Self::RememberFiles(_)
             | Self::Typing(_) => return (Vec::new(), Vec::new()),
         };
         (vec![command], Vec::new())
@@ -635,6 +669,7 @@ impl Value {
             Self::PageLayout(layout) => look.layout = Some(*layout),
             Self::Save(to) => look.save = *to,
             Self::EarlierText(on) => look.earlier_text_known = !on,
+            Self::RememberFiles(remember) => look.remember = *remember,
             Self::FontSubstitute(on) => look.font_substitute = *on,
             Self::Author(name) => reader.annotation_author.clone_from(name),
             Self::Typing(typing) => reader.typing_language.clone_from(typing),
@@ -672,6 +707,7 @@ impl fmt::Display for Value {
             Self::Tools(form) => formatter.write_str(form_word(*form)),
             Self::PageLayout(layout) => formatter.write_str(layout_word(*layout)),
             Self::Save(to) => formatter.write_str(save_word(*to)),
+            Self::RememberFiles(remember) => formatter.write_str(remember_word(*remember)),
             Self::EarlierText(on) | Self::FontSubstitute(on) | Self::UnknownRevocation(on) => {
                 formatter.write_str(switch_word(*on))
             }

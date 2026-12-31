@@ -372,7 +372,8 @@ impl App {
         let Some((width, height, _)) = self.window() else {
             return;
         };
-        let (inset, row) = (self.inset(), self.room.row());
+        let beside = width.saturating_sub(self.page_width(width));
+        let row = self.room.row();
         let drawn = match self.viewer.query(Query::PageGeometry(page)) {
             Answer::Geometry(geometry) => Some((geometry.width, geometry.height)),
             _ => None,
@@ -388,7 +389,7 @@ impl App {
             let wanted = viewer_host::fitted(
                 inner,
                 (
-                    f64::from(width.saturating_sub(inset)),
+                    f64::from(width.saturating_sub(beside)),
                     f64::from(height.saturating_sub(row)),
                 ),
                 (f64::from(page_wide), f64::from(page_tall)),

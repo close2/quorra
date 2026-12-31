@@ -286,8 +286,8 @@ impl Host {
             }
             // §12.3.4 is a page count and a picture per row rather than a tree; the C++ side asks
             // `page_count` and `page_row` for it, one row at a time.
-            // `cpp/comments.cpp` asks for a comment's row as it draws it.
-            Tab::Pages | Tab::Comments => Vec::new(),
+            // `cpp/comments.cpp` and `cpp/finds.cpp` ask for a row as they draw it.
+            Tab::Pages | Tab::Comments | Tab::Finds => Vec::new(),
             Tab::Contents | Tab::Layers | Tab::Articles => {
                 viewer_host::panel::rows(tab, &self.state.viewer).unwrap_or_default()
             }
@@ -464,10 +464,11 @@ pub(super) const fn panel_bit(tab: Tab) -> u8 {
         Tab::Contents => 0b1,
         Tab::Pages => 0b10,
         Tab::Comments => 0b100,
-        Tab::Layers => 0b1000,
-        Tab::Files => 0b1_0000,
-        Tab::Articles => 0b10_0000,
-        Tab::Document => 0b100_0000,
+        Tab::Finds => 0b1000,
+        Tab::Layers => 0b1_0000,
+        Tab::Files => 0b10_0000,
+        Tab::Articles => 0b100_0000,
+        Tab::Document => 0b1000_0000,
     }
 }
 

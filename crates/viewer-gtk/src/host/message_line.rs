@@ -65,7 +65,7 @@ pub(super) struct Place {
 
 impl Place {
     /// The place of the line over `page`, empty.
-    pub(super) fn new(page: &gtk4::Overlay) -> Self {
+    pub(super) fn new(page: &gtk4::Box) -> Self {
         let around = gtk4::Overlay::new();
         around.set_child(Some(page));
         Self {
@@ -408,8 +408,8 @@ impl Host {
             0 => 0,
             row => super::window::logical(f64::from(row), self.scale),
         };
-        self.ui.page_area.set_margin_top(margin);
-        let page = self.ui.page_area.downgrade();
+        self.ui.beside.set_margin_top(margin);
+        let page = self.ui.beside.downgrade();
         glib::idle_add_local_once(move || {
             if let Some(page) = page.upgrade() {
                 page.queue_resize();

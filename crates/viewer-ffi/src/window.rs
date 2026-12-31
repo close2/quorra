@@ -60,6 +60,9 @@ mod chrome_tests;
 #[cfg(test)]
 mod closing_tests;
 mod commands;
+mod commenting;
+#[cfg(test)]
+mod commenting_tests;
 mod context_menu;
 #[cfg(test)]
 mod context_menu_tests;
@@ -84,6 +87,9 @@ mod made_again_tests;
 mod message_line;
 #[cfg(test)]
 mod message_line_tests;
+mod noting;
+#[cfg(test)]
+mod noting_tests;
 mod opening;
 #[cfg(test)]
 mod opening_tests;
@@ -141,9 +147,14 @@ use viewer_host::native_window::{
 use viewer_host::trace::{Topic, Trace};
 
 pub use chrome::WindowChrome;
+pub use commenting::{
+    Comment, CommentAct, CommentActKind, CommentTextKind, Comments, CommentsTextKind, Run,
+};
 pub use context_menu::AskedKind;
-pub use lists::{AskedList, ListTextKind};
+pub(crate) use lists::HoldsSettings;
+pub use lists::{AskedList, ListTextKind, Listed, ListedKind};
 pub use message_line::{MessageKind, MessageTextKind, NoticeTextKind, Notices, Said};
+pub use noting::{BarKind, BoxButtonKind, BoxTextKind, NoteBox};
 pub use owed::{OwedKind, Owing};
 pub use pictures::PictureInfo;
 pub use placement::{WindowExtents, WindowPlacement};
@@ -255,6 +266,10 @@ pub struct Window {
     pub(crate) look: Option<viewer_host::tools::Look>,
     /// The menu under the pointer that is open, or was closed with nothing chosen (ADR 11232).
     context_menu: Option<viewer_host::context_menu::Opened>,
+    /// The words being marked, which a bar is to come for (ADR 11421).
+    marking: noting::Marking,
+    /// What the caller has of the list of comments.
+    commenting: commenting::Commenting,
     /// Why what was typed last into the page's or the size's field meant nothing; empty where it
     /// did.
     typed_wrong: String,
@@ -346,6 +361,8 @@ impl Window {
             typed_wrong: String::new(),
             line: message_line::Line::default(),
             context_menu: None,
+            marking: noting::Marking::default(),
+            commenting: commenting::Commenting::default(),
             #[cfg(test)]
             holding: false,
         })
@@ -365,6 +382,7 @@ impl Window {
         let mut window = Self::open_hearing(path, fragment, settings.words(), settings.hearing())?;
         window.state.keeper = settings.keeper();
         window.state.shelf = window.state.keeper.shelf(CODEC);
+        window.state.files = window.state.keeper.files();
         Ok(window)
     }
 
@@ -409,6 +427,9 @@ impl Window {
     pub fn resize(&mut self, width: u32, height: u32, scale: f32) -> Result<(), Status> {
         if width == 0 || height == 0 || !scale.is_finite() || scale <= 0.0 {
             return Err(Status::OutOfRange64);
+        }
+        if (width, height) != self.state.viewport {
+            self.put_the_bar_away();
         }
         self.scale = scale;
         // The caller's tick looks at a document still opening, so nothing is armed for it here.
@@ -531,6 +552,10 @@ impl Window {
             let left = at.saturating_duration_since(std::time::Instant::now());
             interval = Some(interval.map_or(left, |interval| interval.min(left)));
         }
+        if self.comments_want_a_look() {
+            let look = viewer_host::comment_list::LOOK;
+            interval = Some(interval.map_or(look, |interval| interval.min(look)));
+        }
         // A search with pages left takes its next page as soon as the caller's loop is idle.
         if self.state.search_step().is_some() {
             interval = Some(std::time::Duration::ZERO);
@@ -573,6 +598,16 @@ impl Window {
             self.settle();
             return (ActKind::Nothing, 0.0);
         }
+        // Then the bar at the marked words, the box of a note and the tool: one step a press.
+        if matches!(key, viewer_host::Key::Escape) {
+            if self.key_at_the_bar(key, true) {
+                return (ActKind::Nothing, 0.0);
+            }
+            if self.state.showing.noting.is_open() {
+                self.note_box_leave();
+                return (ActKind::Nothing, 0.0);
+            }
+        }
         // The tool in the hand takes Escape next, and the task's bar after it, one step a press; the
         // selection stays.
         if matches!(key, viewer_host::Key::Escape) && self.step_back() {
@@ -586,6 +621,17 @@ impl Window {
         {
             self.after_the_gesture(pointed);
             self.settle();
+            return (ActKind::Nothing, 0.0);
+        }
+        let plain = held == viewer_host::Modifiers::default();
+        // The same with the *Note* tool puts a note there, whose box comes with it.
+        if matches!(key, viewer_host::Key::Enter) && plain && viewer_host::noting::tool_by_key(self)
+        {
+            self.owe_what_moved();
+            self.settle();
+            return (ActKind::Nothing, 0.0);
+        }
+        if self.key_at_the_bar(key, plain) {
             return (ActKind::Nothing, 0.0);
         }
         // The page has the keyboard: a control the caller placed over it that has it keeps its own
@@ -634,17 +680,21 @@ impl Window {
     /// caller's.
     fn act_on(&mut self, decided: viewer_host::Decided) -> (ActKind, f32) {
         match decided {
-            viewer_host::Decided::Activate { annotation, .. }
-            | viewer_host::Decided::Comment(annotation) => {
+            viewer_host::Decided::Activate { annotation, .. } => {
                 self.dispatch(Command::Activate(annotation));
             }
+            viewer_host::Decided::Comment(comment) => self.open_the_box_of(comment),
             viewer_host::Decided::Send(command) => {
                 // A save asked for now is beside the document, whatever became of a copy asked for
                 // before it.
                 if matches!(command, Command::Save) {
                     self.state.copy_to = None;
                 }
+                let marked = matches!(command, Command::Select(viewer_core::Selection::All));
                 self.dispatch(command);
+                if marked {
+                    self.words_were_marked(viewer_host::marked_bar::By::TheKeyboard);
+                }
             }
             viewer_host::Decided::Fill(commands) => {
                 for command in commands {
@@ -674,6 +724,7 @@ impl Window {
         if self.state.held().is_some() {
             return;
         }
+        self.put_the_bar_away();
         self.dispatch(Command::Scroll { dx, dy });
         self.settle();
     }
@@ -711,6 +762,7 @@ impl Window {
         } else {
             viewer_core::Zoom::Out
         };
+        self.put_the_bar_away();
         for _ in 0..steps.unsigned_abs() {
             self.dispatch(Command::Zoom { zoom, at: Some(at) });
         }
@@ -750,7 +802,7 @@ impl Window {
                 self.repaint();
             }
         } else {
-            self.dispatch(Command::Pointer { at, action });
+            self.on_the_page(at, action);
         }
         let over = matches!(
             self.state.viewer.query(Query::LinkAt(at)),
@@ -758,6 +810,38 @@ impl Window {
         );
         self.settle();
         over
+    }
+
+    /// An event of the pointer that is the page's: it may bring up the box of a comment, and mark words.
+    fn on_the_page(&mut self, at: (f32, f32), action: viewer_core::PointerAction) {
+        use viewer_core::PointerAction;
+        let mut told = at;
+        match action {
+            PointerAction::Moved => self.the_pointer_leaves_the_bar(at),
+            PointerAction::Released => told = viewer_host::noting::clicked(&mut self.state, at),
+            PointerAction::Pressed => self.marking.pressed = Some(at),
+            PointerAction::Dragged => {
+                self.marking.pressed = self.marking.pressed.map(|_| at);
+            }
+        }
+        // A press let go elsewhere than it was last heard of was dragged there, and a system that is busy
+        // tells a caller of the two ends alone.
+        let lifted = action == PointerAction::Released;
+        let began = if lifted {
+            self.marking.pressed.take()
+        } else {
+            None
+        };
+        if began.is_some_and(|heard| heard != at) {
+            self.dispatch(Command::Pointer {
+                at,
+                action: PointerAction::Dragged,
+            });
+        }
+        self.dispatch(Command::Pointer { at: told, action });
+        if began.is_some() {
+            self.words_were_marked(viewer_host::marked_bar::By::ThePointer(at));
+        }
     }
 
     /// What the keyboard holds, told to the core where it changed since it was last told: a
@@ -832,6 +916,7 @@ impl Window {
             // The fields of the document left are finished with while the core has it in front
             // (ADR 9752).
             self.leave_the_fields();
+            self.put_the_bar_away();
         }
         if self.take_the_front(id, false) {
             self.state.panels.owe_every();
@@ -849,6 +934,25 @@ impl Window {
             .wait(viewer_host::Named::file(path.to_owned()), false);
         self.open_the_next();
         self.settle();
+    }
+
+    /// Opens the file at `path` in a tab behind the one in front, which stays there: the later of
+    /// several files a person named at once, as every window opens its command line's.
+    pub fn open_behind(&mut self, path: &Path) {
+        self.state
+            .arrivals
+            .wait(viewer_host::Named::file(path.to_owned()), true);
+        self.open_the_next();
+        self.settle();
+    }
+
+    /// `named` open in tabs behind the one in front, from the next call on that settles the window: the
+    /// first size it is told.
+    pub(crate) fn waits_behind(&mut self, named: impl Iterator<Item = viewer_host::Named>) {
+        for one in named {
+            self.state.arrivals.wait(one, true);
+            self.arrival_due = true;
+        }
     }
 
     /// Closes the document in front and brings its neighbour forward, answering `true` where it
@@ -1116,6 +1220,7 @@ impl Window {
                     self.state.trace.since_start()
                 ),
             );
+            self.first_frame_shown();
             self.later_open_the_next();
             self.settle();
         }
@@ -1250,6 +1355,7 @@ impl Window {
         if self.state.viewer.is_scrolling() {
             self.read_ahead_at_rest();
         }
+        self.look_at_the_comments();
         self.ask_what_the_front_owes();
         let now = std::time::Instant::now();
         self.look_at_the_line(now);
@@ -1328,8 +1434,9 @@ impl Window {
             // §12.5.6.6's rectangle, drawn by the same gesture; the editor is owed (ADR 8430).
             WindowAct::FreeText => self.toggle_free_text(),
             WindowAct::DeleteHeld => self.delete_held(),
-            WindowAct::Note | WindowAct::InTheBox(_) | WindowAct::Decide(_) => {
-                self.say(crate::menu::NO_BOX);
+            WindowAct::Note | WindowAct::InTheBox(_) | WindowAct::Decide(_) => self.note_act(act),
+            WindowAct::SignatureLayer | WindowAct::IsThisSigned => {
+                self.say(crate::menu::NO_STRIP);
             }
             // A toolkit's: a widget shown, a dialogue opened, a tab strip's order, a window put
             // full screen — handed back as `quorra_key_press` hands them back.
@@ -1347,7 +1454,14 @@ impl Window {
                 }
                 return ActKind::of(act);
             }
-            WindowAct::UnlockedCopy => return (self.ask_for_an_unlocked_copy(), 0.0),
+            // The list alone is the caller's to put up; it asks for it with [`Self::list_of`].
+            WindowAct::Remembered(viewer_host::remembered::Wants::List) => {
+                return ActKind::of(act);
+            }
+            WindowAct::Remembered(wants) => {
+                let _ = self.remembered(wants);
+                return (ActKind::Nothing, 0.0);
+            }
             WindowAct::SaveCopy => {
                 self.copying = None;
                 return ActKind::of(act);
@@ -1356,6 +1470,7 @@ impl Window {
             | WindowAct::CleanCopy
             | WindowAct::EarlierStates
             | WindowAct::LockedCopy
+            | WindowAct::UnlockedCopy
             | WindowAct::Panel
             | WindowAct::ShowPanel(_)
             | WindowAct::ShowChanges
@@ -1719,6 +1834,21 @@ impl NativeWindow for Window {
         self.arrival_due = true;
     }
 
+    fn on_the_desktop(&mut self, told: viewer_host::native_window::OnTheDesktop) {
+        use viewer_host::native_window::OnTheDesktop;
+        let named = |path: std::path::PathBuf| path.to_string_lossy().into_owned();
+        match told {
+            OnTheDesktop::Opened(path) => self.owing.owe(Owed::FileOpened(named(path))),
+            // A window that keeps no list told that one of nothing, and takes nothing out of it.
+            OnTheDesktop::Forgotten(_) if !self.state.files.has_a_list() => {}
+            OnTheDesktop::Forgotten(paths) => {
+                for path in paths {
+                    self.owing.owe(Owed::FileForgotten(named(path)));
+                }
+            }
+        }
+    }
+
     fn repaint(&mut self) {
         self.owe_the_repaint();
     }
@@ -1734,7 +1864,8 @@ impl NativeWindow for Window {
     /// The caller's dialogue, as a record: the three entries' text — the author, the memo budget
     /// and the language the reader types in — a line feed between each, answered by
     /// `quorra_window_preferences_typing`, or by `quorra_window_preferences` where the caller's
-    /// dialogue holds the first two alone (ADRs 4191, 4991, 5039).
+    /// dialogue holds the first two alone (ADRs 4191, 4991, 5039). A caller that puts up every
+    /// setting reads their list instead ([`Window::list_of`], ADR 11419).
     fn offer_preferences(&mut self) {
         let preferences = &self.state().preferences;
         let words = format!(
@@ -1744,6 +1875,10 @@ impl NativeWindow for Window {
             preferences.typing_text()
         );
         self.owing.owe(Owed::Preferences(words));
+    }
+
+    fn settings_moved(&mut self) {
+        self.owing.owe(Owed::Settings);
     }
 
     /// The caller's save chooser, as a record of its two answers' labels and what it says,

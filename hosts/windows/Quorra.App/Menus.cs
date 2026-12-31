@@ -33,7 +33,7 @@ internal readonly struct WordsNow(Func<QuorraWindow?> window)
 internal static class CommandLook
 {
     // How strongly a command that can do nothing now is drawn, in every theme alike.
-    private const double Dimmed = 0.4;
+    internal const double Dimmed = 0.4;
 
     /// <summary>Names <paramref name="shown"/> for a screen reader and gives it the command's tip.</summary>
     internal static void Name(FrameworkElement shown, Command command)

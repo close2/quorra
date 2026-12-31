@@ -32,12 +32,15 @@ pub(super) struct Ask {
     pub near: usize,
 }
 
+/// Where the finds of a page are in its words.
+type Places = Vec<(usize, usize)>;
+
 /// A page searched.
 #[derive(Debug)]
 pub(super) struct Searched {
     pub page: usize,
     /// The places, and the words they stand in, where there are any.
-    pub found: Option<(Arc<PageWords>, Vec<(usize, usize)>)>,
+    pub found: Option<(Arc<PageWords>, Places)>,
     pub unsearched: Option<Unsearched>,
 }
 

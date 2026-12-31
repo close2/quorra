@@ -65,6 +65,7 @@ mod panel_keys;
 mod print;
 mod rich;
 mod settings;
+mod signature_strip;
 mod spoken;
 mod tools;
 
@@ -80,6 +81,7 @@ pub use message_line::{
 pub use noting::{MarkedButtons, NoteCard, NotePress, Over};
 pub use print::{a_page, print_card};
 pub use settings::{Done, SettingsCard, SettingsPress};
+pub use signature_strip::{SignatureStrip, over_the_page};
 pub use spoken::panel_aloud;
 pub use tools::{StripPlace, TOOLS_HEIGHT, ToolPart, ToolStrip, TypedField, moved_down};
 
@@ -1361,6 +1363,8 @@ pub struct Sidebar {
     scroll: [f32; Tab::ALL.len()],
     /// The document has no comments, as the host found once somebody looked.
     pub no_comments: bool,
+    /// The list of finds has nothing in it, as far as is known.
+    pub no_finds: bool,
     /// Which row the pointer is over, for the hover highlight.
     hovered: Option<usize>,
     /// Which row the keyboard is on, once a click or a key has put it on one.
@@ -1853,8 +1857,8 @@ impl Sidebar {
                     }));
                 }
             }
-            // Drawn by [`CommentsPane`], whose rows are as tall as their words.
-            Tab::Comments => {}
+            // Drawn by their own panes, whose rows are as tall as their words.
+            Tab::Comments | Tab::Finds => {}
             Tab::Layers => {
                 layer_rows(content.layers, 0, &mut out);
                 if out.is_empty() {

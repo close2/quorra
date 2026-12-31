@@ -545,7 +545,7 @@ internal sealed class PageControls
         };
         var mine = new Written();
         written[index] = mine;
-        box.TextChanged += (_, _) =>
+        void Takes()
         {
             if (box.Text == mine.Text)
             {
@@ -563,12 +563,13 @@ internal sealed class PageControls
             {
                 commits.Typed(Current(field), kept);
             }
-        };
+        }
+        box.TextChanged += (_, _) => Takes();
         // The keyboard leaving a field is Table 197's /Bl, and Enter gives the keyboard back to the
         // page, so the two end in one commit; in a multi-line field Enter is a character, and
         // Escape abandons what was typed as it does in one line (ADRs 2756, 9751).
-        box.LostFocus += (_, _) => Left(box, field);
-        box.KeyDown += (_, pressed) => ToPageOnEnter(field, pressed, multiline);
+        box.LostFocus += (_, _) => Left(box, field, Takes);
+        box.KeyDown += (_, pressed) => ToPageOnEnter(field, pressed, Takes, multiline);
         return Fitted(box);
     }
 
@@ -581,7 +582,7 @@ internal sealed class PageControls
         written[index] = mine;
         // A PasswordBox has no read-only state, and this one is never written to (see Write), so
         // what is typed into a read-only one is taken back out and nothing is sent (ADR 8273).
-        box.PasswordChanged += (_, _) =>
+        void Takes()
         {
             if (readOnly)
             {
@@ -607,9 +608,10 @@ internal sealed class PageControls
             {
                 commits.Typed(Current(field), kept);
             }
-        };
-        box.LostFocus += (_, _) => Left(box, field);
-        box.KeyDown += (_, pressed) => ToPageOnEnter(field, pressed);
+        }
+        box.PasswordChanged += (_, _) => Takes();
+        box.LostFocus += (_, _) => Left(box, field, Takes);
+        box.KeyDown += (_, pressed) => ToPageOnEnter(field, pressed, Takes);
         return Fitted(box);
     }
 
@@ -736,11 +738,13 @@ internal sealed class PageControls
     }
 
     // The keyboard left a control, which is Table 197's /Bl and the field's commit — unless it was
-    // taken by the control made in this one's place (ADR 9750).
-    private void Left(Control control, Placed field)
+    // taken by the control made in this one's place (ADR 9750). `takes` tells what was typed last: WinUI
+    // says that a text changed only once it has drawn it, which can be after the keyboard went.
+    private void Left(Control control, Placed field, Action? takes = null)
     {
         if (!ReferenceEquals(control.Tag, Replaced) && !HoldsTheKeyboard(control))
         {
+            takes?.Invoke();
             commits.Finished(Current(field));
         }
     }
@@ -759,18 +763,20 @@ internal sealed class PageControls
 
     // Enter commits and Escape abandons what was typed, XFA 3.3 page 402's example of a value
     // "not committed"; either gives the keyboard back to the page, and the commit the control's
-    // LostFocus then makes finds nothing typed (ADRs 2755, 2756).
-    private void ToPageOnEnter(Placed field, KeyRoutedEventArgs pressed, bool multiline = false)
+    // LostFocus then makes finds nothing typed (ADRs 2755, 2756). `takes` is as in Left.
+    private void ToPageOnEnter(Placed field, KeyRoutedEventArgs pressed, Action takes, bool multiline = false)
     {
         if (pressed.Key == VirtualKey.Enter && !multiline)
         {
             pressed.Handled = true;
+            takes();
             commits.Entered(Current(field));
             toPage();
         }
         else if (pressed.Key == VirtualKey.Escape)
         {
             pressed.Handled = true;
+            takes();
             commits.Abandoned(Current(field));
             toPage();
         }

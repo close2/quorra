@@ -53,8 +53,8 @@ impl AskedKind {
 }
 
 /// Whether a caller's window has `entry`. *Find a Command…* has a field and a menu of its own there.
-fn has(entry: &Entry) -> bool {
-    entry.acts(SYSTEM) != Some(WindowAct::FindCommand) && !menu::wants_the_box(entry)
+pub(super) fn has(entry: &Entry) -> bool {
+    entry.acts(SYSTEM) != Some(WindowAct::FindCommand)
 }
 
 impl Window {
@@ -66,6 +66,7 @@ impl Window {
     /// [`Status::OutOfRange`] for a tab the strip has not, and [`Status::NoAnswer`] where no menu opens.
     pub fn open_the_menu(&mut self, asked: Asked) -> Result<(usize, usize), Status> {
         self.context_menu = None;
+        self.put_the_bar_away();
         if let Asked::AtTab(tab) = asked
             && tab >= self.document_count()
         {
@@ -132,9 +133,9 @@ impl Window {
                 self.repaint();
                 nothing
             }
-            // Left out of the menu by `menu::has`.
-            CarriedOut::InTheBoxOf(..) => {
-                self.say(menu::NO_BOX);
+            CarriedOut::InTheBoxOf(comment, act) => {
+                viewer_host::noting::for_a_note(self, comment, act);
+                self.owe_what_moved();
                 nothing
             }
             CarriedOut::Find(words) => {

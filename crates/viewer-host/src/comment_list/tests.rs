@@ -7,8 +7,7 @@ use std::time::{Duration, Instant};
 use pdf_syntax::ObjectId;
 use viewer_core::{Command, DocumentId, Edit, PageTarget, Viewer};
 
-use super::{Act, Change, CommentList, FLASH, Row, RowId, walk};
-use crate::noting::Button;
+use super::{Act, Change, CommentList, FLASH, Row, RowId, State, walk};
 
 const DOCUMENT: DocumentId = DocumentId(1);
 
@@ -347,10 +346,48 @@ fn without_a_name_the_box_asks_for_it() {
     window.list.press(1, false, false);
     let came = window.list.act(&window.viewer, "", Act::Done);
     assert!(came.send.is_empty());
-    assert_eq!(
-        came.in_the_box,
-        Some((nth(0), crate::keys::WindowAct::InTheBox(Button::Done)))
+    assert!(
+        matches!(came.for_a_name, Some((at, Edit::State { to, .. })) if at == nth(0) && to == at),
+        "{came:?}"
     );
+}
+
+/// The name asked for in one box is for all that were chosen, and what waited is not done for a person who
+/// gives none.
+#[test]
+fn what_waits_for_a_name_is_done_to_every_one_that_was_chosen() {
+    let mut window = Window::on(&three_pages());
+    window.read();
+    window.list.press(1, false, false);
+    window.list.press(4, true, false);
+    for name in ["", "Eve"] {
+        let came = window
+            .list
+            .act(&window.viewer, "", Act::Decide(State::Accept));
+        let (comment, deed) = came.for_a_name.expect("it waits for a name");
+        let mut preferences = crate::Preferences::default();
+        let mut noting = crate::noting::Noting::default();
+        for command in noting.open_on(&window.viewer, comment).send {
+            window.does(command);
+        }
+        noting.follow(&window.viewer, &crate::popup::open(&window.viewer));
+        assert!(noting.ask_for_a_name(deed).send.is_empty());
+        noting.typed(name.to_owned());
+        let came = noting.keep(&window.viewer, &mut preferences);
+        for command in came.send {
+            window.does(command);
+        }
+        for command in noting.leave().send {
+            window.does(command);
+        }
+        window.look();
+        window.read();
+        let accepted = (0..window.list.rows().len())
+            .filter_map(|at| window.list.entry(at))
+            .filter(|entry| entry.states.iter().any(|state| state.contains("Accepted")))
+            .count();
+        assert_eq!(accepted, if name.is_empty() { 0 } else { 3 }, "{name}");
+    }
 }
 
 #[test]

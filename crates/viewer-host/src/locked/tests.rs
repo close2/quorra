@@ -21,6 +21,7 @@ fn typed(lines: [&str; 4], ticked: &[bool]) -> ListAnswer {
                 .map(|line| Secret::from((*line).to_owned()))
                 .collect(),
         ),
+        other: false,
     }
 }
 

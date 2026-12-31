@@ -1,0 +1,284 @@
+// The window while it has no document: Open… large, a place to drop a file, and beneath them the last files,
+// where the person wants them remembered (ADRs 11405 and 11443). What is listed, its words and what each press
+// means are the library's; a file chosen here opens in this window.
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Quorra.Interop;
+
+namespace Quorra.App;
+
+/// <summary>One of the last files.</summary>
+/// <param name="Name">Its name.</param>
+/// <param name="Sentence">When it was opened, or that it is gone, and its folder.</param>
+/// <param name="Place">Its whole path.</param>
+/// <param name="Gone">Whether it is not there any more.</param>
+internal sealed record LastFile(string Name, string Sentence, string Place, bool Gone);
+
+/// <summary>What the library has for a window without a document: the last files and the words.</summary>
+internal sealed unsafe class Starting : IDisposable
+{
+    private readonly QuorraSettings settings;
+    private nint start;
+
+    private Starting(nint start, QuorraSettings settings)
+    {
+        this.start = start;
+        this.settings = settings;
+        Files = Enumerable.Range(0, checked((int)Native.quorra_start_len(start))).Select(Row).ToList();
+    }
+
+    /// <summary>The last files as the disk has them now, or null for a window that reads no settings.</summary>
+    internal static Starting? Read(QuorraSettings settings)
+    {
+        nint start = 0;
+        int status = Native.quorra_start_read(settings.Handle, &start);
+        if (status == Native.QUORRA_NO_ANSWER)
+        {
+            return null;
+        }
+        Library.Check("quorra_start_read", status);
+        return new Starting(start, settings);
+    }
+
+    /// <summary>The files, the one opened last first, as they were when this was read.</summary>
+    internal IReadOnlyList<LastFile> Files { get; }
+
+    /// <summary>The words of <paramref name="part"/>, a QUORRA_START_*.</summary>
+    internal string Words(uint part, int row = 0) => Library.ReadText("quorra_start_text",
+        (into, cap, needed) => Native.quorra_start_text(start, part, checked((nuint)row), into, cap, needed));
+
+    /// <summary>The file in the row is forgotten: the sentence that says so.</summary>
+    internal string Forget(int row)
+    {
+        Library.Check("quorra_start_forget", Native.quorra_start_forget(start, checked((nuint)row)));
+        return Words(Native.QUORRA_START_SAID);
+    }
+
+    /// <summary>Every file is.</summary>
+    internal string ForgetAll()
+    {
+        Library.Check("quorra_start_forget_all", Native.quorra_start_forget_all(start));
+        return Words(Native.QUORRA_START_SAID);
+    }
+
+    /// <summary>The window for the file in the row, or null where it cannot be opened.</summary>
+    internal QuorraWindow? Open(int row)
+    {
+        nint window = 0;
+        int status = Native.quorra_start_open(start, settings.Handle, checked((nuint)row), &window);
+        return Opened("quorra_start_open", status, window);
+    }
+
+    /// <summary>The window for what was open the last time, or null where it cannot be opened.</summary>
+    internal QuorraWindow? OpenLastTime()
+    {
+        nint window = 0;
+        int status = Native.quorra_start_open_last_time(start, settings.Handle, &window);
+        return Opened("quorra_start_open_last_time", status, window);
+    }
+
+    public void Dispose()
+    {
+        Native.quorra_start_free(start);
+        start = 0;
+    }
+
+    private static QuorraWindow? Opened(string entryPoint, int status, nint window)
+    {
+        // What was there when the list was read may have gone since.
+        if (status is Native.QUORRA_UNREADABLE or Native.QUORRA_NO_ANSWER)
+        {
+            return null;
+        }
+        Library.Check(entryPoint, status);
+        return QuorraWindow.Of(window);
+    }
+
+    private LastFile Row(int row)
+    {
+        byte gone = 0;
+        Library.Check("quorra_start_gone", Native.quorra_start_gone(start, checked((nuint)row), &gone));
+        return new LastFile(Words(Native.QUORRA_START_ROW, row), Words(Native.QUORRA_START_ROW_SENTENCE, row),
+            Words(Native.QUORRA_START_ROW_PLACE, row), gone != 0);
+    }
+}
+
+/// <summary>What the page's area shows until there is a document.</summary>
+internal sealed class StartPage
+{
+    // The widest the list becomes, and the room around it.
+    private const double Widest = 640;
+
+    private readonly Grid room;
+    private readonly PageArea area;
+    private readonly Func<string, Style> look;
+    private readonly Func<QuorraSettings?> settings;
+    private readonly Action<string, Action> guard;
+    private readonly Action openOne;
+    private readonly Action<Func<QuorraWindow?>> open;
+    private readonly Action<string> forgotten;
+    private Button? large;
+    private Starting? starting;
+
+    /// <param name="openOne">Open…, with the system's dialogue.</param>
+    /// <param name="open">Takes the window a press here opened; null where it could not be.</param>
+    /// <param name="forgotten">Something was forgotten: the sentence that says so.</param>
+    internal StartPage(Grid room, PageArea area, Func<string, Style> look, Func<QuorraSettings?> settings,
+        Action<string, Action> guard, Action openOne, Action<Func<QuorraWindow?>> open, Action<string> forgotten)
+    {
+        this.room = room;
+        this.area = area;
+        this.look = look;
+        this.settings = settings;
+        this.guard = guard;
+        this.openOne = openOne;
+        this.open = open;
+        this.forgotten = forgotten;
+    }
+
+    /// <summary>Whether it is what the window shows.</summary>
+    internal bool Stands => room.Visibility == Visibility.Visible;
+
+    /// <summary>Shows it, with the last files as they are now.</summary>
+    internal void Show()
+    {
+        starting?.Dispose();
+        starting = settings() is QuorraSettings read ? Starting.Read(read) : null;
+        room.Children.Clear();
+        large = null;
+        if (starting is not Starting shown)
+        {
+            return;
+        }
+        var column = new StackPanel { Spacing = 8, MaxWidth = Widest, Padding = new Thickness(24, 40, 24, 24) };
+        large = new Button
+        {
+            Content = shown.Words(Native.QUORRA_START_OPEN),
+            Style = (Style)Application.Current.Resources["AccentButtonStyle"],
+            FontSize = 20,
+            Padding = new Thickness(32, 12, 32, 12),
+            HorizontalAlignment = HorizontalAlignment.Center,
+        };
+        large.Click += (_, _) => openOne();
+        column.Children.Add(large);
+        column.Children.Add(Sentence(shown.Words(Native.QUORRA_START_DROP_HERE), HorizontalAlignment.Center));
+        if (shown.Words(Native.QUORRA_START_SAYS) is { Length: > 0 } says)
+        {
+            column.Children.Add(Sentence(says, HorizontalAlignment.Center));
+        }
+        if (shown.Words(Native.QUORRA_START_LAST_FILES) is { Length: > 0 } heading)
+        {
+            Listed(shown, column, heading);
+        }
+        // Over the page's area, which has nothing to show, and is then no stop of the Tab key.
+        // The column in a room of its own: as the content itself, one with a widest is not put in the middle.
+        var middle = new Grid();
+        middle.Children.Add(column);
+        room.Children.Add(new ScrollViewer
+        {
+            Content = middle,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+        });
+        room.Visibility = Visibility.Visible;
+        area.IsTabStop = false;
+    }
+
+    /// <summary>A document is there: the page's area is the page's again.</summary>
+    internal void Leave()
+    {
+        room.Visibility = Visibility.Collapsed;
+        room.Children.Clear();
+        large = null;
+        area.IsTabStop = true;
+        starting?.Dispose();
+        starting = null;
+    }
+
+    /// <summary>The keyboard on Open….</summary>
+    internal bool TakeKeyboard(FocusState how)
+    {
+        if (large is not Button open)
+        {
+            return false;
+        }
+        Keyboard.Give(open, how, guard);
+        return true;
+    }
+
+    private void Listed(Starting shown, StackPanel column, string heading)
+    {
+        var over = new TextBlock
+        {
+            Text = heading,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            FontSize = 16,
+            Margin = new Thickness(0, 24, 0, 0),
+        };
+        AutomationProperties.SetHeadingLevel(over, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level2);
+        column.Children.Add(over);
+        if (shown.Words(Native.QUORRA_START_LAST_TIME) is { Length: > 0 } lastTime)
+        {
+            var again = new Button { Content = lastTime };
+            again.Click += (_, _) => open(shown.OpenLastTime);
+            column.Children.Add(again);
+        }
+        string forget = shown.Words(Native.QUORRA_START_FORGET_ONE);
+        for (int at = 0; at < shown.Files.Count; at++)
+        {
+            column.Children.Add(Row(shown, at, forget));
+        }
+        var all = new Button { Content = shown.Words(Native.QUORRA_START_FORGET_ALL), Margin = new Thickness(0, 8, 0, 0) };
+        all.Click += (_, _) => Forgets("every file forgotten", shown.ForgetAll);
+        column.Children.Add(all);
+    }
+
+    private Grid Row(Starting shown, int at, string forget)
+    {
+        LastFile file = shown.Files[at];
+        var words = new StackPanel { Spacing = 2 };
+        words.Children.Add(new TextBlock
+        {
+            Text = file.Name,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            TextWrapping = TextWrapping.Wrap,
+        });
+        words.Children.Add(Sentence(file.Sentence, HorizontalAlignment.Left));
+        // One that is gone opens nothing, and its sentence says why.
+        var name = new Button
+        {
+            Content = words,
+            Style = look("StartFile"),
+            IsEnabled = !file.Gone,
+        };
+        AutomationProperties.SetName(name, file.Name);
+        AutomationProperties.SetHelpText(name, file.Sentence);
+        ToolTipService.SetToolTip(name, file.Place);
+        name.Click += (_, _) => open(() => shown.Open(at));
+        var away = new Button { Content = forget, VerticalAlignment = VerticalAlignment.Center };
+        AutomationProperties.SetName(away, $"{forget}: {file.Name}");
+        away.Click += (_, _) => Forgets("a file forgotten", () => shown.Forget(at));
+        var row = new Grid { ColumnSpacing = 8 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.Children.Add(name);
+        Grid.SetColumn(away, 1);
+        row.Children.Add(away);
+        return row;
+    }
+
+    // The button pressed goes with what it stood beside, so the keyboard is given a place.
+    private void Forgets(string what, Func<string> forgets) => guard(what, () =>
+    {
+        string said = forgets();
+        Show();
+        TakeKeyboard(FocusState.Programmatic);
+        forgotten(said);
+    });
+
+    private TextBlock Sentence(string text, HorizontalAlignment at) =>
+        new() { Text = text, Style = look("SettingSentence"), HorizontalAlignment = at };
+}

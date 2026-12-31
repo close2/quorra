@@ -24,6 +24,7 @@ mod replaced_file;
 mod runs_and_replaces;
 mod shown_here;
 mod signature_report;
+mod signature_strip;
 mod trusted_lists_shift_t;
 mod turned_controls;
 mod two_questions;
@@ -102,8 +103,9 @@ fn every_panel_the_list_states_has_a_widget_in_this_toolkit() {
         let tree = match tab {
             Tab::Contents | Tab::Layers | Tab::Files | Tab::Articles | Tab::Document => true,
             Tab::Pages => false,
-            // `cpp/comments.cpp`'s own list, at `Host::comments_panel`.
-            Tab::Comments => continue,
+            // `cpp/comments.cpp`'s and `cpp/finds.cpp`'s own lists, at `Host::comments_panel` and
+            // `Host::finds_panel`.
+            Tab::Comments | Tab::Finds => continue,
         };
         if !tree {
             assert_eq!(

@@ -1,5 +1,5 @@
 //! The dialogue that is a list: the ticks of *Save a Clean Copy…* (ADR 11330), the states of
-//! *Earlier States…* (ADR 11332) and the lines of *Save a Copy with a Password…* (ADR 11375). Its words are `viewer_host::list_dialogue`'s.
+//! *Earlier States…* (ADR 11332) and the lines of *Save a Copy with a Password…* (ADR 11375), and the files of *Open Recent…* (ADR 11402). Its words are `viewer_host::list_dialogue`'s.
 
 use std::rc::Rc;
 
@@ -35,6 +35,8 @@ impl Host {
                     }
                     if let Some(copying) = of.copying(&answer) {
                         host.choose_a_made_copy(copying);
+                    } else if let ListOf::Recent(listed) = &of {
+                        host.recent_chosen(listed, &answer);
                     } else if of == ListOf::EarlierStates {
                         host.earlier_state_chosen(&answer);
                     }
@@ -100,6 +102,7 @@ impl Rows {
                     })
                     .collect(),
             ),
+            other: false,
         }
     }
 
@@ -116,6 +119,11 @@ impl Rows {
             let into = if row.further { &further } else { column };
             match row.role {
                 Role::Choice => rows.list.append(&words_of(row)),
+                Role::Gone => {
+                    let words = words_of(row);
+                    words.add_css_class("dim-label");
+                    rows.list.append(&words);
+                }
                 Role::Tick(ticked) => {
                     let tick = gtk4::CheckButton::new();
                     tick.set_active(ticked);
@@ -188,6 +196,18 @@ fn sentence(words: &str) -> gtk4::Label {
     label
 }
 
+/// `list` with its first row chosen, as tall as it needs to be up to [`TALLEST`].
+fn chosen_from(list: &gtk4::ListBox) -> gtk4::ScrolledWindow {
+    list.set_selection_mode(gtk4::SelectionMode::Browse);
+    list.select_row(list.row_at_index(0).as_ref());
+    let scrolled = gtk4::ScrolledWindow::new();
+    scrolled.set_hscrollbar_policy(gtk4::PolicyType::Never);
+    scrolled.set_propagate_natural_height(true);
+    scrolled.set_max_content_height(TALLEST);
+    scrolled.set_child(Some(list));
+    scrolled
+}
+
 /// The dialogue over `parent`. `answered` is called once it was answered; Escape and *Cancel* answer
 /// nothing.
 fn list_dialogue(parent: &gtk4::Window, asked: ListAsked, answered: impl Fn(ListAnswer) + 'static) {
@@ -208,23 +228,18 @@ fn list_dialogue(parent: &gtk4::Window, asked: ListAsked, answered: impl Fn(List
 
     let rows = Rows::of(&asked, &column);
     if asked.is_a_choice() {
-        let list = &rows.list;
-        list.set_selection_mode(gtk4::SelectionMode::Browse);
-        list.select_row(list.row_at_index(0).as_ref());
-        let scrolled = gtk4::ScrolledWindow::new();
-        scrolled.set_hscrollbar_policy(gtk4::PolicyType::Never);
-        scrolled.set_propagate_natural_height(true);
-        scrolled.set_max_content_height(TALLEST);
-        scrolled.set_child(Some(list));
-        column.append(&scrolled);
+        column.append(&chosen_from(&rows.list));
     }
     let says = sentence("");
     says.set_visible(asked.has_passwords());
     column.append(&says);
 
+    let other = asked.other.clone();
     let asked = Rc::new(asked);
+    let answered = Rc::new(answered);
     let on_go: Rc<dyn Fn()> = {
         let (dialogue, rows, asked) = (dialog.clone(), rows.clone(), Rc::clone(&asked));
+        let answered = Rc::clone(&answered);
         Rc::new(move || {
             let answer = rows.answer();
             if asked.judged(&answer).good {
@@ -246,6 +261,18 @@ fn list_dialogue(parent: &gtk4::Window, asked: ListAsked, answered: impl Fn(List
     let on_button = Rc::clone(&on_go);
     go.connect_clicked(move |_| on_button());
     buttons.append(&cancel);
+    if let Some(says) = &other {
+        let other = gtk4::Button::with_label(says);
+        let (dialogue, rows) = (dialog.clone(), rows.clone());
+        other.connect_clicked(move |_| {
+            dialogue.close();
+            answered(ListAnswer {
+                other: true,
+                ..rows.answer()
+            });
+        });
+        buttons.append(&other);
+    }
     buttons.append(&go);
     column.append(&buttons);
     dialog.set_child(Some(&column));
@@ -268,6 +295,8 @@ fn list_dialogue(parent: &gtk4::Window, asked: ListAsked, answered: impl Fn(List
         let judge = Rc::clone(&judge);
         tick.connect_toggled(move |_| judge());
     }
+    let judged = Rc::clone(&judge);
+    rows.list.connect_row_selected(move |_, _| judged());
     judge();
 
     keys(&dialog, on_go);

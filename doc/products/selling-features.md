@@ -105,7 +105,7 @@ A is Acrobat, F Foxit, X PDF-XChange, N Nitro, W PDFelement, T Power PDF, S Suma
 | Rights services | y | y | – | y | – | y | – | missing | | 10975 |
 | Measure | y | y | y | y | y | y | y | partly | `crates/viewer-host/src/measuring.rs:45`; one measurement, never listed | 10976 |
 | 3D models | y | y | y | – | – | y | – | missing | excluded, `doc/scope-ratifications.md` | 10977 |
-| Recent files, last page | y | y | y | – | y | y | y | missing | | 10978 |
+| Recent files, last page | y | y | y | – | y | y | y | there | after a yes, in every window but the confined ones; `crates/viewer-host/src/remembered.rs` | 10978, 11402 to 11406, 11442 to 11444 |
 | Dark or coloured page | – | y | y | – | y | – | y | missing | | 10979 |
 | Page as flowing text | y | y | – | – | p | – | y | missing | named as not had: `crates/pdf-model/src/view/script_model.rs:1352` | 10980 |
 | Tabs, full screen, two pages | y | y | y | y | y | y | y | there | `crates/viewer-host/src/documents.rs:91`, `presentation.rs:26`, `crates/viewer-core/src/layout.rs:82` | |

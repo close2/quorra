@@ -49,7 +49,7 @@ impl App {
         self.put_up_the_list(ListOf::EarlierStates, earlier_states::asked(&listed));
     }
 
-    fn put_up_the_list(&mut self, asks: ListOf, asked: ListAsked) {
+    pub(crate) fn put_up_the_list(&mut self, asks: ListOf, asked: ListAsked) {
         self.close_the_find_bar();
         self.cards.put_up();
         self.list_asks = Some((self.documents.focused(), asks));
@@ -94,6 +94,8 @@ impl App {
         }
         if let Some(copying) = asks.copying(&answer) {
             self.ask_for_a_copy(Some(copying));
+        } else if let ListOf::Recent(listed) = &asks {
+            self.recent_chosen(listed, &answer);
         } else if asks == ListOf::EarlierStates {
             let many = self.viewer.states_of(document);
             if let Some(state) = earlier_states::answered(&answer, many) {

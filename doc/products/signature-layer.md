@@ -1,6 +1,6 @@
 # The signature layer: what was changed, and which signature is real
 
-By round 3464, 2026-12-28, at the project owner's wish. A design; nothing is built. ADRs 11102 to 11108 hold the decisions, [`signature-ideas.md`](signature-ideas.md) the
+By round 3464, 2026-12-28, at the project owner's wish. The strip, the plates of signatures and of drawings, the card and *Is This Signed?* are built (ADRs 11427, 11428); the changed places and the unasked line are not. ADRs 11102 to 11108 hold the decisions, [`signature-ideas.md`](signature-ideas.md) the
 ideas it was chosen from, [`signing.md`](signing.md) the study beneath. Words the program shows are in italics. All names are made up.
 
 Two needs, one answer:

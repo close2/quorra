@@ -118,6 +118,9 @@
 //!   library alike (ADR 1954).
 //! - [`clean`] — *Save a Clean Copy…*: the ticks and sentences of its dialogue, and the run in
 //!   `quorra-transform-worker` that writes the copy and reads it again (ADR 11330).
+//! - [`start`] — the window of a program that was started without a document.
+//! - [`remembered`] — the last files a person opened and the page they stopped at, kept only after they
+//!   agreed, and read by nobody on the way to page one (ADR 10978).
 //! - [`earlier_states`] — *Earlier States…*: the states a file was saved in, each with its day and
 //!   what the save did, in the words every window lists (ADR 11332).
 //! - [`list_dialogue`] — the one shape of the two dialogues above that are lists.
@@ -229,6 +232,7 @@ pub mod print_submission;
 pub mod printing;
 pub mod question_queue;
 pub mod reader;
+pub mod remembered;
 pub mod report;
 pub mod restriction;
 pub mod revocation_fetch;
@@ -247,11 +251,13 @@ mod scratch_dir;
 pub mod script_asks;
 pub mod script_timers;
 pub mod settings_dialogue;
+pub mod signature_strip;
 pub mod signed_changes;
 pub mod sound;
 pub mod spool;
 pub mod stamp;
 pub mod stand_in;
+pub mod start;
 pub mod status;
 pub mod submit;
 pub mod terminal;

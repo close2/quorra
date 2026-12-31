@@ -1,29 +1,27 @@
-//! The panels the header names, which are fewer than [`Tab::ALL`]'s (ADR 11378).
+//! The panels the header names, which are [`Tab::ALL`]'s but one (ADR 11481).
 //!
-//! The lists of every comment and of every find have no `QUORRA_TAB_*` and no rows in the header, so a
-//! window of this library neither offers their tabs nor is told of them, and their rows in the menu are
-//! dimmed for [`NO_LIST`] and [`NO_FINDS`]. The numbers here are the header's own and do not move with the toolkit windows' order.
+//! `QUORRA_TAB_*` is a published list, so a panel keeps its number: they do not move with the order the
+//! toolkit windows have, and the list of the comments, third there, is the last here (ADR 11422). The
+//! list of every find has no number and no rows in the header, so a window of this library neither offers
+//! its tab nor is told of it, and its row in the menu is dimmed for [`NO_FINDS`].
 
 use viewer_host::Tab;
 
 /// The panels in the order of `QUORRA_TAB_*`.
-pub const TABS: [Tab; 6] = [
+pub const TABS: [Tab; 7] = [
     Tab::Contents,
     Tab::Pages,
     Tab::Layers,
     Tab::Files,
     Tab::Articles,
     Tab::Document,
+    Tab::Comments,
 ];
 
 /// Where the panel of the document's own facts stands, which *Changes* is a part of.
 pub(crate) const DOCUMENT: usize = 5;
 
-/// Why the list of every comment is not in a window of this library.
-pub(crate) const NO_LIST: &str = "This window does not list the comments. Each note opens in its \
-     own window on the page.";
-
-/// Why the list of finds is not in a window of this library either.
+/// Why the list of finds is not in a window of this library.
 pub(crate) const NO_FINDS: &str = "This window does not list the places it finds. Find Next goes \
      from one to the next.";
 
@@ -33,11 +31,12 @@ pub const fn number(tab: Tab) -> Option<usize> {
     match tab {
         Tab::Contents => Some(0),
         Tab::Pages => Some(1),
-        Tab::Comments | Tab::Finds => None,
         Tab::Layers => Some(2),
         Tab::Files => Some(3),
         Tab::Articles => Some(4),
         Tab::Document => Some(DOCUMENT),
+        Tab::Comments => Some(6),
+        Tab::Finds => None,
     }
 }
 
@@ -46,13 +45,12 @@ mod tests {
     use super::{TABS, number};
     use viewer_host::Tab;
 
-    /// Every panel but the lists of the comments and of the finds has the number its place in the list is.
+    /// Every panel but the list of the finds has the number its place in the list is.
     #[test]
     fn the_numbers_are_the_places() {
         for tab in Tab::ALL {
             assert_eq!(number(*tab), TABS.iter().position(|named| named == tab));
         }
-        assert_eq!(number(Tab::Comments), None);
         assert_eq!(number(Tab::Finds), None);
     }
 }

@@ -517,6 +517,8 @@ pub enum WindowAct {
     /// The list of the states the file was saved in ([`crate::earlier_states`]), whose answer opens one
     /// to be read. No key states it; the *Document* menu does (ADR 11332).
     EarlierStates,
+    /// One of the commands about the files that are remembered ([`crate::remembered`]).
+    Remembered(crate::remembered::Wants),
     /// Show or hide the panel of trees — §12.3.3's outline, §8.11.4.3's layers, §7.11.4's files.
     Panel,
     /// Show the levels this reader has set for what a document asserts over them
@@ -580,6 +582,12 @@ pub enum WindowAct {
     /// A note: beside the marked words, or where the next press is ([`crate::noting::note_by_key`],
     /// ADR 11354).
     Note,
+    /// The strip beside the page turned off, or on again ([`crate::signature_strip::named`]), which a menu
+    /// names.
+    SignatureLayer,
+    /// The card that says whether the document is signed ([`crate::signature_strip::named`]), which a menu
+    /// names.
+    IsThisSigned,
     /// This button of the open note's box pressed ([`crate::noting::named`]), which a menu names.
     InTheBox(crate::noting::Button),
     /// §12.5.6.3's state set on the comment whose box is open ([`crate::noting::named`]), which a menu
@@ -1042,6 +1050,10 @@ pub fn ctrl_meaning(system: System, key: Key, held: Modifiers, mode: Mode) -> Op
             Meaning::Window(WindowAct::Preferences)
         }
         Key::P => Meaning::Window(WindowAct::Print),
+        // What browsers open a closed tab again with, and gone with the tabs while a presentation runs.
+        Key::T if held.shift && !matches!(mode, Mode::Presenting) => {
+            Meaning::Window(WindowAct::Remembered(crate::remembered::Wants::ReopenTab))
+        }
         // These rows go away while a presentation is running, and for one reason: Table 29's
         // `FullScreen` shows "no menu bar, window controls, or any other window visible", so the
         // find bar and the strip of open documents are both chrome the clause takes away — and a

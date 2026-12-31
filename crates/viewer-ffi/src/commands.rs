@@ -127,7 +127,7 @@ mod tests {
             .filter(|(_, dimmed)| !dimmed)
             .map(|(row, _)| menu::rows()[row].label)
             .collect();
-        assert_eq!(usable, ["Open…", "Third-Party Notices"]);
+        assert_eq!(usable, ["Open…", "Settings…", "Third-Party Notices"]);
         let print = FoundCommands::look(None, "print".to_owned());
         let beneath = print.text(CommandsTextKind::Beneath, 0).expect("a line");
         assert!(beneath.contains("No document is open"), "{beneath}");

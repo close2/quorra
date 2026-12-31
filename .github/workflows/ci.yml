@@ -608,19 +608,19 @@ jobs:
   # viewer_ffi.dll first, which no other job builds for Windows, so the window's project copies the
   # library it loads beside the executable and the step after it checks that it did.
   #
-  # The ceiling is fifty-three minutes, restated from runs as ADR 2024's are: the four green runs of
+  # The ceiling is seventy-eight minutes, restated from runs as ADR 2024's are: the four green runs of
   # 2026-10-20 to 22 took 311 to 610 s, twice the longer is about twenty minutes, and the publish,
   # its check and the start on a document added after them are priced at up to seven more, the
   # start's own five-minute ceiling among them (ADR 2374), and Table 147's run after it at up to
-  # ten, its own ceiling, for three windows of up to two minutes each (ADRs 2436, 3099). Fifteen more are
-  # for the window read and pressed through UI Automation, that step's own ceiling (ADR 11172).
+  # ten, its own ceiling, for three windows of up to two minutes each (ADRs 2436, 3099). The rest is
+  # for the window read and pressed through UI Automation, that step's own ceiling (ADRs 11172, 11419, 11422).
   #
   # The window is released (ADR 2374): on a push to main the published folder is handed to
-  # `snapshot-window` below, which puts the decoder's worker beside it for the snapshot.
+  # `snapshot-window` below, which puts the workers beside it for the snapshot.
   window:
     runs-on: windows-latest
     name: window (WinUI 3)
-    timeout-minutes: 53  # see `check` above, and the comment above this job
+    timeout-minutes: 78  # see `check` above, and the comment above this job
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -671,6 +671,16 @@ jobs:
           $files = Get-ChildItem -Path window-publish -Recurse -File
           $bytes = ($files | Measure-Object -Property Length -Sum).Sum
           "published: $($files.Count) files, $bytes bytes"
+
+      # A copy without its past or with a password is made in a process of its own (ADRs 11330, 11375), which
+      # the window looks for beside itself. The snapshot takes the Windows leg's; the window read below has this
+      # one, built here because no artifact of that leg is there on a pull request.
+      - name: Put the worker that makes copies beside the window
+        shell: pwsh
+        run: |
+          cargo build --release -p quorra-transform --bin quorra-transform-worker
+          if ($LASTEXITCODE -ne 0) { throw "cargo exited $LASTEXITCODE" }
+          Copy-Item target/release/quorra-transform-worker.exe window-publish
 
       # The published executable started on a document, and its title read until it names that
       # document (ADR 2374). It shows that the runtimes the folder carries start, that the library
@@ -851,7 +861,7 @@ jobs:
       # a save into the file, what was not saved after the window is ended, What I Changed and the bar of a task (ADRs 11320 to 11323). It needs the desktop this runner has. The photographs are kept
       # whatever it said, because nobody here can look at the window otherwise.
       - name: Read and press the window's commands through UI Automation
-        timeout-minutes: 29
+        timeout-minutes: 54
         shell: pwsh
         run: |
           tools/check-winui-window.ps1 -Window window-publish/Quorra.App.exe -Document doc/corpora-own/type4_pi.pdf -Shots window-shots
@@ -1786,8 +1796,9 @@ jobs:
           if-no-files-found: error
 
   # The WinUI window as a Windows user runs it (ADR 2374): the self-contained folder `window`
-  # published, with the decoder's worker the Windows leg of `snapshot` built beside it -- the library
-  # looks for `pdf-sandbox-worker.exe` beside the running executable, which here is Quorra.App.exe --
+  # published, with the helper programs the Windows leg of `snapshot` built beside it -- the library
+  # looks for each beside the running executable, which here is Quorra.App.exe: the decoder's worker, the
+  # one that makes copies and archives, those of scripts and of video, and the one that plays sound --
   # and LICENSE, LICENSE-EPSG, LICENSE-ESRI, NOTICE and THIRD-PARTY-NOTICES for the reason the Package step above gives; the
   # Windows notices carry `viewer_ffi.dll`'s graph for this folder's sake (`tools/third-party-notices.py`). Assembled from the two jobs'
   # artifacts rather than rebuilt, so nothing is compiled twice for one target, and on Linux,
@@ -1820,13 +1831,19 @@ jobs:
           stage="quorra-winui-x64-${COMMIT:0:8}"
           cp -R window-publish "$stage"
           unzip -q windows-snapshot/quorra-snapshot-x86_64-pc-windows-msvc.zip -d windows-snapshot/unpacked
-          for name in pdf-sandbox-worker.exe LICENSE LICENSE-EPSG LICENSE-ESRI NOTICE THIRD-PARTY-NOTICES; do
-            found=$(find windows-snapshot/unpacked -type f -name "$name" | head -n 1)
+          from_the_archive() {
+            found=$(find windows-snapshot/unpacked -type f -name "$1" | head -n 1)
             if [ -z "$found" ]; then
-              echo "$name is not in the Windows snapshot archive" >&2
+              echo "$1 is not in the Windows snapshot archive" >&2
               exit 1
             fi
             cp "$found" "$stage"/
+          }
+          for name in quorra-transform-worker.exe pdf-script-worker.exe pdf-media-worker.exe quorra-sound.exe; do
+            from_the_archive "$name"
+          done
+          for name in pdf-sandbox-worker.exe LICENSE LICENSE-EPSG LICENSE-ESRI NOTICE THIRD-PARTY-NOTICES; do
+            from_the_archive "$name"
           done
           cat > "$stage"/README.txt <<TXT
           quorra for Windows -- the WinUI 3 window, a snapshot build of commit ${COMMIT:0:8}.
@@ -1837,19 +1854,28 @@ jobs:
           The program is not signed, so Windows may say it comes from an unknown publisher; "More
           info" and then "Run anyway" starts it.
 
-          KEEP EVERY FILE IN THIS ONE FOLDER. viewer_ffi.dll is the viewer itself, and
-          pdf-sandbox-worker.exe decodes JPEG, JPEG 2000, JBIG2 and CCITT fax images in a separate
-          process; the window looks for both beside Quorra.App.exe and refuses those images rather
-          than decoding them in its own process if the worker is missing. Windows starts that process
-          in a job object that caps its memory, with win32k's system calls refused and a restricted
-          token. An AppContainer closes files and the network to it as well, but only where ALL
-          APPLICATION PACKAGES may read and execute it, which a folder you unpacked into does not
-          grant. To grant it, open a terminal in this folder and run
+          KEEP EVERY FILE IN THIS ONE FOLDER. viewer_ffi.dll is the viewer itself. The window looks
+          for these beside Quorra.App.exe and starts each only when it is needed. If one is missing it
+          says so, and does not do that work in its own process unasked:
+
+              pdf-sandbox-worker.exe       decodes JPEG, JPEG 2000, JBIG2 and CCITT fax images
+              quorra-transform-worker.exe  makes clean copies, copies with a password and PDF/A
+              pdf-script-worker.exe        runs a document's scripts, if you allow them
+              pdf-media-worker.exe         decodes sound and video, if you play them
+              quorra-sound.exe             plays the sound
+
+          Windows starts each worker in a job object that caps its memory, with win32k's system calls
+          refused and a restricted token. An AppContainer closes files and the network to it as well,
+          but only where ALL APPLICATION PACKAGES may read and execute it, which a folder you unpacked
+          into does not grant. To grant it, open a terminal in this folder and run
 
               icacls pdf-sandbox-worker.exe /grant "*S-1-15-2-1:(RX)"
+              icacls quorra-transform-worker.exe /grant "*S-1-15-2-1:(RX)"
+              icacls pdf-script-worker.exe /grant "*S-1-15-2-1:(RX)"
+              icacls pdf-media-worker.exe /grant "*S-1-15-2-1:(RX)"
 
           once, and again after you unpack a newer snapshot over this one: a replaced file has lost
-          it. Until then the process runs without the AppContainer.
+          it. Until then a worker runs without the AppContainer.
 
           What the window does and does not do yet is in the release's notes. LICENSE and NOTICE
           are the licences this program and the font programs inside it are distributed under,

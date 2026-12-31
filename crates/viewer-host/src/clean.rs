@@ -180,6 +180,7 @@ impl Choosing {
                 })
                 .collect(),
             go: GO.to_owned(),
+            other: None,
         }
     }
 

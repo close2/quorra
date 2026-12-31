@@ -688,9 +688,7 @@ impl ConfinedWindow {
         let popups = popups_layer();
         let overlay = stacked(&area, &fixed, &popups, &chrome_layer);
         let positions = filling::placed_in(&overlay);
-        let (find_bar, find_entry, beside) = crate::host::find_bar();
-        beside.cannot();
-        let find = (find_bar, find_entry);
+        let find = crate::host::find_bar_without_a_list();
         let mut side = panels::Side::new();
         let column = one_under_the_other(&find.0, &side.beside(&overlay));
         let this = Rc::new_cyclic(|me| {
@@ -1377,6 +1375,7 @@ impl ConfinedWindow {
             | WindowAct::LockedCopy
             | WindowAct::UnlockedCopy
             | WindowAct::EarlierStates
+            | WindowAct::Remembered(_)
             | WindowAct::Notices
             | WindowAct::FindCommand
             | WindowAct::GoToPage
@@ -1395,6 +1394,10 @@ impl ConfinedWindow {
             | WindowAct::Note
             | WindowAct::InTheBox(_)
             | WindowAct::Decide(_) => self.say(NOT_IN_THIS_WINDOW),
+            // What its worker answers holds no word of how a signature stands (ADR 11427).
+            WindowAct::SignatureLayer | WindowAct::IsThisSigned => {
+                self.say(viewer_host::signature_strip::NOT_IN_THIS_WINDOW);
+            }
         }
         true
     }

@@ -21,9 +21,10 @@ namespace Quorra.App;
 /// <summary>The page area: the window's pictures, the marks and controls over them, its keyboard focus and its pointer.</summary>
 /// <remarks>
 /// A control rather than a bare panel, because a panel takes no keyboard focus and the cursor over
-/// a link is <c>ProtectedCursor</c>, which only a subclass can set. Four layers, in the order they
+/// a link is <c>ProtectedCursor</c>, which only a subclass can set. Five layers, in the order they
 /// are drawn: the pictures, the marks, which the pointer passes through to the page, the controls,
-/// which take the pointer and the keyboard themselves, and the popup windows, which do too.
+/// which take the pointer and the keyboard themselves, and the popup windows and what lies over them,
+/// which do too.
 /// </remarks>
 public sealed partial class PageArea : ContentControl
 {
@@ -48,6 +49,7 @@ public sealed partial class PageArea : ContentControl
     private readonly Canvas marks = new() { IsHitTestVisible = false };
     private readonly Canvas controls = new();
     private readonly Canvas notes = new();
+    private readonly Canvas over = new();
     private readonly UISettings colours = new();
     private readonly RectangleGeometry clip = new();
     private readonly List<Image> images = new();
@@ -68,6 +70,7 @@ public sealed partial class PageArea : ContentControl
         canvas.Children.Add(marks);
         canvas.Children.Add(controls);
         canvas.Children.Add(notes);
+        canvas.Children.Add(over);
         // The page keeps its white in every look, and what lies on it as a field is a part of the page. High
         // contrast has its own colours whatever is asked for here.
         controls.RequestedTheme = ElementTheme.Light;
@@ -146,8 +149,11 @@ public sealed partial class PageArea : ContentControl
     /// <summary>The layer the controls over the page are placed in, above the pictures and the marks.</summary>
     internal Canvas ControlLayer => controls;
 
-    /// <summary>The layer §12.5.6.14's popup windows are placed in, above everything else.</summary>
+    /// <summary>The layer §12.5.6.14's popup windows are placed in, above the controls.</summary>
     internal Canvas NoteLayer => notes;
+
+    /// <summary>The layer of the box of a note and the bar at the marked words, above everything else.</summary>
+    internal Canvas OverLayer => over;
 
     /// <summary>Whether <paramref name="source"/>, an event's original source, is the page rather than a control over it.</summary>
     /// <remarks>
@@ -158,7 +164,7 @@ public sealed partial class PageArea : ContentControl
     {
         for (DependencyObject? at = source as DependencyObject; at is not null; at = VisualTreeHelper.GetParent(at))
         {
-            if (ReferenceEquals(at, controls) || ReferenceEquals(at, notes))
+            if (ReferenceEquals(at, controls) || ReferenceEquals(at, notes) || ReferenceEquals(at, over))
             {
                 return false;
             }
@@ -198,6 +204,14 @@ public sealed partial class PageArea : ContentControl
         if (shown.Focus is float[] focus)
         {
             Polygon ring = PolygonOf(focus, scale);
+            ring.Stroke = new SolidColorBrush(colours.GetColorValue(UIColorType.Accent));
+            ring.StrokeThickness = RingThickness;
+            marks.Children.Add(ring);
+        }
+        // The comment the page has just gone to from the list of them, for a moment.
+        if (shown.Ringed is float[] ringed)
+        {
+            Polygon ring = PolygonOf(ringed, scale);
             ring.Stroke = new SolidColorBrush(colours.GetColorValue(UIColorType.Accent));
             ring.StrokeThickness = RingThickness;
             marks.Children.Add(ring);

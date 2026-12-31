@@ -16,17 +16,20 @@ internal sealed class PageNotes
 {
     private readonly Canvas layer;
     private readonly Action<Note> close;
+    private readonly Action<Note> open;
     private readonly Action<string> log;
     private readonly HashSet<(uint, ushort)> saidRich = new();
 
     /// <summary>Popup windows in <paramref name="layer"/>.</summary>
     /// <param name="layer">The page area's top layer.</param>
     /// <param name="close">Closes one, which is quorra_window_activate on the popup (quorra.h).</param>
+    /// <param name="open">Puts the box of its comment up in its place, where the person answers it.</param>
     /// <param name="log">Where what this window does not draw of a note is said.</param>
-    internal PageNotes(Canvas layer, Action<Note> close, Action<string> log)
+    internal PageNotes(Canvas layer, Action<Note> close, Action<Note> open, Action<string> log)
     {
         this.layer = layer;
         this.close = close;
+        this.open = open;
         this.log = log;
     }
 
@@ -92,7 +95,6 @@ internal sealed class PageNotes
             {
                 Text = note.Contents,
                 TextWrapping = TextWrapping.Wrap,
-                IsTextSelectionEnabled = true,
                 Margin = new Thickness(6),
             },
         };
@@ -103,6 +105,14 @@ internal sealed class PageNotes
         Grid.SetRow(body, 1);
         frame.Children.Add(body);
         var window = new Border { Child = frame, BorderThickness = new Thickness(1) };
+        window.Tapped += (_, e) =>
+        {
+            if (!Faces.IsWithin(e.OriginalSource as DependencyObject, closing))
+            {
+                e.Handled = true;
+                open(note);
+            }
+        };
         if (Application.Current.Resources.TryGetValue("SolidBackgroundFillColorBaseBrush", out object? fill) && fill is Brush background)
         {
             window.Background = background;

@@ -142,6 +142,7 @@ impl App {
         match value {
             Value::PageLayout(layout) => return self.lays_out_from_now_on(*layout),
             Value::Save(to) => self.look.save = *to,
+            Value::RememberFiles(remember) => self.files_are_remembered(*remember),
             Value::EarlierText(on) => self.look.earlier_text_known = !on,
             Value::FontSubstitute(on) => self.null_font_substitute = *on,
             Value::Typing(typing) => self.typing_language.clone_from(typing),

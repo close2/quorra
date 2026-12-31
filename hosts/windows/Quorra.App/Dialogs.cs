@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Input;
 using Quorra.Interop;
 
 namespace Quorra.App;
@@ -27,6 +26,8 @@ internal sealed class WindowDialogs
     private ContentDialog? dialog;
     private bool running;
     private bool closed;
+    // Done when what is up now has gone: another dialogue of this window is put up after it.
+    private TaskCompletionSource rested = new();
 
     internal WindowDialogs(Func<XamlRoot?> root, Action<string, Action<QuorraWindow>> commit, Action<string> broke)
     {
@@ -74,6 +75,32 @@ internal sealed class WindowDialogs
         dialog?.Hide();
     }
 
+    /// <summary>A dialogue that is no card of this queue, shown when none is up and with the cards waiting
+    /// for it: WinUI has room for one. Nothing is shown once the window closes.</summary>
+    internal async Task Alone(Func<Task> show)
+    {
+        while (running) await rested.Task;
+        if (closed) return;
+        running = true;
+        try
+        {
+            await show();
+        }
+        finally
+        {
+            Rest();
+        }
+        Start();
+    }
+
+    private void Rest()
+    {
+        running = false;
+        TaskCompletionSource over = rested;
+        rested = new TaskCompletionSource();
+        over.SetResult();
+    }
+
     // The event-facing async void contains its exceptions. A failed card is declined explicitly,
     // so an SDK refusal does not strand a question whose window never appeared.
     internal async void Start()
@@ -105,7 +132,7 @@ internal sealed class WindowDialogs
         }
         finally
         {
-            running = false;
+            Rest();
         }
     }
 
@@ -121,6 +148,7 @@ internal sealed class WindowDialogs
         switch (record.Kind)
         {
             case Native.QUORRA_OWED_PASSWORD:
+                Secrets.KeepOutOfReports();
                 var password = new PasswordBox { Header = "Password" };
                 card.Content = password;
                 card.PrimaryButtonText = "Open";
@@ -167,6 +195,7 @@ internal sealed class WindowDialogs
                 if (script.Kind == Native.QUORRA_SCRIPT_QUESTION_RESPONSE)
                 {
                     var input = new TextBox { Header = script.Label ?? "Response", Text = script.Default };
+                    if (script.Password) Secrets.KeepOutOfReports();
                     var secret = new PasswordBox { Header = script.Label ?? "Response", Password = script.Default };
                     card.Content = Stack(Text(script.Message), script.Password ? secret : input);
                     card.PrimaryButtonText = "OK";
@@ -207,25 +236,6 @@ internal sealed class WindowDialogs
                 card.CloseButtonText = "Finish preview";
                 answer = (open, _) => open.PrintFinished();
                 break;
-            case Native.QUORRA_OWED_PREFERENCES:
-                // ADRs 4191 and 5039: the author, the memo budget and the language the reader
-                // types in, a line feed between each, answered together.
-                string[] entries = record.Text.Split('\n', 3);
-                string authorText = entries[0];
-                string memoText = entries.Length > 1 ? entries[1] : string.Empty;
-                string typingText = entries.Length > 2 ? entries[2] : string.Empty;
-                var authorBox = new TextBox { Header = "Your name on the annotations you add (empty for none)", Text = authorText };
-                var memoBox = new TextBox { Header = "Decoded images each document may keep, in MiB (0 for none)", Text = memoText,
-                    InputScope = new InputScope { Names = { new InputScopeName(InputScopeNameValue.Number) } } };
-                var typingBox = new TextBox { Header = "The language you type in, as a language tag such as en-GB (empty for none)", Text = typingText };
-                card.Title = "Preferences";
-                card.Content = Stack(authorBox, memoBox, typingBox);
-                card.PrimaryButtonText = "Set";
-                answer = (open, result) =>
-                {
-                    if (result == ContentDialogResult.Primary) open.Preferences(authorBox.Text, memoBox.Text, typingBox.Text);
-                };
-                break;
             case Native.QUORRA_OWED_FRESH_COPY:
                 // ADRs 4219 and 4331: the refused save's offer. The record is the default answer's
                 // label, the revision 6 answer's label and the words, a line feed between each.
@@ -234,6 +244,7 @@ internal sealed class WindowDialogs
                 // and each password matches its repetition, as viewer_host::saving::
                 // revision6_refusal checks for the Rust windows. Cancel leaves the document unsaved.
                 string[] offered = record.Text.Split('\n', 3);
+                Secrets.KeepOutOfReports();
                 var newUser = new PasswordBox { Header = "User password for the copy" };
                 var newUserAgain = new PasswordBox { Header = "User password again" };
                 var newOwner = new PasswordBox { Header = "Owner password for the copy" };

@@ -46,6 +46,7 @@ mod clean_copies;
 mod closing;
 mod launch;
 mod placing;
+mod remembering;
 mod requests;
 pub mod saves;
 mod settings;
@@ -53,6 +54,7 @@ mod unsaved_changes;
 
 pub use launch::{FirstSize, Joining, Launch, Refusals, Sizing};
 pub use placing::{Extents, NOT_CENTRED, NOT_CENTRED_TITLE, Placement};
+pub use remembering::OnTheDesktop;
 pub use requests::{Asked, prints, takes_the_front};
 
 /// The identity a native window gives the one document it opens with.
@@ -379,6 +381,8 @@ pub struct WindowState {
     pub cleaner: crate::clean::Cleaner,
     /// Where lists of unsaved changes are kept; `None` in a window that keeps none (ADR 11291).
     pub shelf: Option<crate::left_unsaved::Shelf>,
+    /// The files a person opened, where they are remembered (ADR 11402).
+    pub files: crate::remembered::Files,
     /// The file a save was asked for of while the person is asked which language they type in, or
     /// where saves go: the answer saves that one and no other (ADRs 9993, 11288).
     pub save_held_for: Option<crate::asker::Asker>,
@@ -450,6 +454,10 @@ pub struct WindowState {
     /// Which page [`Self::shown`] is, counted from zero, so that where it stands can be read again
     /// before it is left (ADR 11122).
     pub shown_page: usize,
+    /// The strip beside the page: who signed, and what only looks signed (ADR 11427).
+    pub strip: crate::signature_strip::Strip,
+    /// Device pixels in a logical one, as the window was last sized.
+    pub(crate) strip_scale: f32,
     /// The viewport in device pixels, which is the rectangle a transition's frames are drawn in.
     pub viewport: (u32, u32),
     /// The window as the core was last told it, which a page turn's drawing ahead draws into
@@ -630,6 +638,10 @@ impl WindowState {
             notes.push_str(" — ");
             notes.push_str(lane);
         }
+        if self.files.is_private() {
+            notes.push_str(" — ");
+            notes.push_str(crate::remembered::PRIVATE_TITLE);
+        }
         if let Some(declined) = crate::status::declined_pages(&self.showing.declined) {
             notes.push_str(" — ");
             notes.push_str(&declined);
@@ -783,6 +795,7 @@ impl WindowState {
             copy_to: None,
             cleaner: crate::clean::Cleaner::default(),
             shelf: None,
+            files: crate::remembered::Files::default(),
             save_held_for: None,
             // No thread yet, and none until a page needs one: `CLAUDE.md` section 2's rule that
             // nothing page one does not need happens before page one.
@@ -802,6 +815,8 @@ impl WindowState {
             arming: None,
             shown: None,
             shown_page: 0,
+            strip: crate::signature_strip::Strip::default(),
+            strip_scale: 1.0,
             viewport: (1, 1),
             extent: None,
             ahead: Some(ahead),
@@ -1246,6 +1261,7 @@ pub trait NativeWindow {
             ListOf::CleanCopy(choosing) => choosing.asked(),
             ListOf::LockedCopy(told) => told.asked(),
             ListOf::UnlockedCopy(told) => told.asked_without(),
+            ListOf::Recent(listed) => crate::remembered::asked(listed),
             ListOf::EarlierStates => {
                 let state = self.state();
                 crate::earlier_states::asked(
@@ -1315,8 +1331,38 @@ pub trait NativeWindow {
         self.state_mut().messages.page_seen(document);
         self.say_what_stands();
         unsaved_changes::first_page_is_up(self);
+        // The viewer is answered for a page before the window has put it up, and the list of the last
+        // files is not so much as looked for until then (ADR 11402).
+        if self.state().presented {
+            remembering::first_page_is_up(self);
+        }
         settings::listens(self);
     }
+
+    /// The window put up its first frame: what [`Self::first_page_seen`] left for it.
+    fn first_frame_shown(&mut self) {
+        remembering::first_page_is_up(self);
+    }
+
+    /// A person chose one of the commands about the files that are remembered. What comes back is the
+    /// list for the window to put up; everything else is done.
+    fn remembered(&mut self, wants: crate::remembered::Wants) -> Option<ListOf> {
+        remembering::wanted(self, wants)
+    }
+
+    /// *Open Recent…* was answered: the document chosen opens, or is forgotten.
+    fn recent_chosen(
+        &mut self,
+        listed: &[crate::remembered::Listed],
+        answer: &crate::list_dialogue::ListAnswer,
+    ) {
+        remembering::chosen(self, listed, answer);
+    }
+
+    /// The list of files the desktop keeps is to have a document, or to have some no more. Nothing in a
+    /// window that has no such list to reach. Never called before the person wanted files remembered,
+    /// except to take some out.
+    fn on_the_desktop(&mut self, _told: OnTheDesktop) {}
 
     /// The lines a document's own state makes, each once: after its first page, and again once its
     /// signatures were checked.
@@ -1816,6 +1862,7 @@ pub trait NativeWindow {
                 }
                 self.expect_a_line(document);
                 self.opened(document, pages, queue);
+                remembering::opened(self, document);
             }
             Event::OpenFailed { document, reason } => self.open_failed(document, &reason),
             // §7.6.5.1's failed match, said with the words that supply a key (ADR 2822).
@@ -1854,6 +1901,7 @@ pub trait NativeWindow {
                 let caption =
                     crate::documents::caption(index, label.as_deref(), of, section.as_deref());
                 self.turned(document, caption);
+                remembering::turned(self.state_mut(), document, index);
             }
             Event::NeedsRender(request) => self.needs_render(request),
             Event::OpenUri { document, uri } => self.follow_the_link(document, &uri),
@@ -4549,6 +4597,8 @@ pub trait NativeWindow {
             Reply::PutBack => unsaved_changes::wanted_back(self),
             Reply::ThrowAway => unsaved_changes::thrown_away(self),
             Reply::KeepAnyway => unsaved_changes::kept_anyway(self),
+            Reply::RememberFiles(on) => remembering::remember(self, on),
+            Reply::GoToPage(page) => remembering::go_there(self, page),
         }
     }
 

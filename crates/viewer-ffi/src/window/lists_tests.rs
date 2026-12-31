@@ -1,5 +1,5 @@
-//! The two dialogues that are a list, and *Go to Page…*, as a C caller has them (ADRs 11312, 11330 and
-//! 11332). The words and what an answer means are `viewer_host`'s and tested there.
+//! The dialogues that are a list, and *Go to Page…*, as a C caller has them (ADRs 11312, 11330,
+//! 11332 and 11420). The words and what an answer means are `viewer_host`'s and tested there.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -10,7 +10,7 @@ use viewer_host::native_window::NativeWindow as _;
 
 use viewer_host::{Key, Modifiers};
 
-use super::{ListTextKind, Window};
+use super::{ListTextKind, ListedKind, Window};
 use crate::keyboard::ActKind;
 use crate::{Status, menu};
 
@@ -27,6 +27,10 @@ fn opened(test: &str) -> (Window, PathBuf) {
     let path = directory.join("letter.pdf");
     std::fs::write(&path, SIGNED).expect("the document");
     let mut window = on(&path);
+    // The first resize joins the open for a while only, which a busy machine can be longer than.
+    until(&mut window, "the document opens", |window| {
+        window.state.awaiting.is_none()
+    });
     let _ = said(&mut window);
     (window, directory)
 }
@@ -76,10 +80,10 @@ fn a_clean_copy_is_ticked_and_then_placed() {
     let list = window.list_of(ActKind::CleanCopy).expect("a list");
     assert_eq!(list.len(), 3);
     for row in 0..list.len() {
-        assert!(list.tick(row).expect("a row").0, "row {row} is a tick");
+        assert_eq!(list.listed(row).expect("a row").kind, ListedKind::Tick);
         assert_ne!(list.text(ListTextKind::RowSentence, row), Ok(String::new()));
     }
-    assert_eq!(list.tick(3), Err(Status::OutOfRange));
+    assert_eq!(list.listed(3), Err(Status::OutOfRange));
     let about = list.text(ListTextKind::About, 0).expect("words");
     assert!(about.contains("Layers that are hidden"), "{about}");
     assert_eq!(
@@ -114,6 +118,94 @@ fn a_clean_copy_is_ticked_and_then_placed() {
     std::fs::remove_dir_all(directory).expect("removed");
 }
 
+/// The lines of a password are judged as they are typed, an answer they are not good for is refused, and the
+/// copy that is written opens with what was typed and not without; a plain copy asked for afterwards has none.
+#[test]
+fn a_copy_is_locked_with_what_was_typed_twice() {
+    let (mut window, directory) = opened("locked");
+    assert_eq!(
+        choose(&mut window, viewer_host::locked::COMMAND),
+        ActKind::LockedCopy
+    );
+    let mut list = window.list_of(ActKind::LockedCopy).expect("a list");
+    let kinds: Vec<ListedKind> = (0..list.len())
+        .map(|row| list.listed(row).expect("a row").kind)
+        .collect();
+    let lines: Vec<usize> = (0..kinds.len())
+        .filter(|row| kinds[*row] == ListedKind::Password)
+        .collect();
+    let none = vec![
+        false;
+        kinds
+            .iter()
+            .filter(|kind| **kind == ListedKind::Tick)
+            .count()
+    ];
+    assert_eq!((lines.len(), none.len()), (4, 4), "{kinds:?}");
+    let judged = list.judged(none.clone()).expect("judged");
+    assert!(!judged.good && !judged.says.is_empty(), "{judged:?}");
+    assert_eq!(list.judged(Vec::new()), Err(Status::OutOfRange));
+    assert_eq!(
+        window.list_answered(&list, none.clone(), 0),
+        Err(Status::NoAnswer)
+    );
+
+    let word = "nineteen herons at low tide";
+    let shows = list.len();
+    assert_eq!(
+        list.type_in(shows, word.to_owned().into()),
+        Err(Status::OutOfRange)
+    );
+    assert_eq!(
+        list.type_in(2, word.to_owned().into()),
+        Err(Status::WrongKind)
+    );
+    list.type_in(lines[0], word.to_owned().into())
+        .expect("typed");
+    assert!(!list.judged(none.clone()).expect("judged").good);
+    list.type_in(lines[1], word.to_owned().into())
+        .expect("typed again");
+    assert!(list.judged(none.clone()).expect("judged").good);
+    assert!(!format!("{list:?}").contains("herons"));
+    let mut held = none.clone();
+    held[0] = true;
+    assert!(
+        !list.judged(held).expect("judged").good,
+        "a tick needs the second password"
+    );
+    assert_eq!(window.list_answered(&list, none, 0), Ok(ActKind::SaveCopy));
+    assert!(window.copying.is_some());
+    window.no_copy();
+    assert!(window.copying.is_none(), "no place, and nothing is kept");
+    assert_eq!(
+        window.list_answered(&list, vec![false; 4], 0),
+        Ok(ActKind::SaveCopy)
+    );
+    let place = directory.join("locked.pdf");
+    window.save_copy(window.document_shown(), &place);
+    until(&mut window, "the locked copy", |window| {
+        !window.state.cleaner.is_running()
+    });
+    let words = said(&mut window);
+    assert!(
+        !words.iter().any(|said| said.contains("herons")),
+        "{words:?}"
+    );
+    let mut copy =
+        Window::open(&place, None, viewer_host::policy::Words::default()).expect("the copy");
+    copy.message_measured(48);
+    copy.resize(600, 600, 1.0).expect("resize");
+    let owed = copy.take_owed();
+    assert!(
+        (0..owed.len()).any(|index| owed.kind(index) == Some(crate::OwedKind::Password)),
+        "the copy asks for its password: {words:?}"
+    );
+
+    assert_eq!(choose(&mut window, "Save a Copy…"), ActKind::SaveCopy);
+    assert!(window.copy_name().ends_with(".edited.pdf"));
+    std::fs::remove_dir_all(directory).expect("removed");
+}
+
 /// A state that is chosen opens in a tab of its own under a name of its own, where nothing can be changed;
 /// an answer that comes after another document took the front does nothing, and that is said.
 #[test]
@@ -125,7 +217,7 @@ fn an_earlier_state_opens_beside_the_file() {
     );
     let list = window.list_of(ActKind::EarlierStates).expect("a list");
     assert!(list.len() >= 2, "{list:?}");
-    assert_eq!(list.tick(0), Ok((false, false)));
+    assert_eq!(list.listed(0).map(|row| row.kind), Ok(ListedKind::Choice));
     assert_eq!(
         window.list_answered(&list, Vec::new(), list.len()),
         Err(Status::OutOfRange)
@@ -223,10 +315,99 @@ fn go_to_page_has_its_field_or_says_why_not() {
 /// Another act has no list, and is told so.
 #[test]
 fn an_act_without_a_list_is_refused() {
-    let (window, directory) = opened("none");
+    let (mut window, directory) = opened("none");
     assert_eq!(
         window.list_of(ActKind::Print).err(),
         Some(Status::WrongKind)
     );
+    std::fs::remove_dir_all(directory).expect("removed");
+}
+
+/// After the yes the caller's system is told of the document, *Open Recent…* lists it with the one that is
+/// gone, which only the second button takes, and what is forgotten is taken out of the system's list too.
+#[test]
+fn the_last_files_are_chosen_from_or_forgotten() {
+    use viewer_host::remembered::{Files, Remember};
+    let (mut window, directory) = opened("recent");
+    window.state.files = Files::kept_at(Some(directory.join("files.txt")), false);
+    let told = |window: &mut Window, kind| {
+        let owed = window.take_owed();
+        (0..owed.len())
+            .filter(|index| owed.kind(*index) == Some(kind))
+            .filter_map(|index| owed.text(index).ok().map(str::to_owned))
+            .collect::<Vec<_>>()
+    };
+    let recent = "Open Recent…";
+    until(&mut window, "a page to put up", |window| {
+        !window.frames().is_empty()
+    });
+    window.presented();
+    assert_eq!(
+        told(&mut window, crate::OwedKind::FileOpened),
+        Vec::<String>::new()
+    );
+    let row = |label: &str| menu::rows().iter().position(|entry| entry.label == label);
+    let why = |window: &Window, label| {
+        let at = row(label).expect("a row");
+        menu::reason(Some(window), &menu::rows()[at])
+    };
+    assert_eq!(
+        why(&window, recent),
+        Some(viewer_host::remembered::NOT_REMEMBERED)
+    );
+
+    let _ = choose(&mut window, "Remember Files");
+    assert_eq!(window.state.look.remember, Remember::On);
+    let here = directory.join("letter.pdf").display().to_string();
+    assert_eq!(
+        told(&mut window, crate::OwedKind::FileOpened),
+        std::slice::from_ref(&here)
+    );
+    let gone = directory.join("gone.pdf");
+    let mut other = Files::kept_at(Some(directory.join("files.txt")), false);
+    other.arrived(viewer_core::DocumentId(9), &gone, Remember::On, None);
+    other.window_closed();
+
+    assert_eq!(why(&window, recent), None);
+    assert_eq!(choose(&mut window, recent), ActKind::OpenRecent);
+    let list = window.list_of(ActKind::OpenRecent).expect("a list");
+    let text = |part, row| list.text(part, row).expect("words");
+    assert_eq!(text(ListTextKind::Go, 0), "Open");
+    assert_eq!(text(ListTextKind::Other, 0), "Forget This File");
+    assert_eq!(list.len(), 2);
+    let at = (0..2)
+        .find(|row| text(ListTextKind::Row, *row) == "gone.pdf")
+        .expect("the one that is gone");
+    assert_eq!(list.listed(at).map(|row| row.kind), Ok(ListedKind::Gone));
+    assert_eq!(
+        list.listed(1 - at).map(|row| row.kind),
+        Ok(ListedKind::Choice)
+    );
+    assert_eq!(
+        window.list_answered(&list, Vec::new(), at),
+        Err(Status::NoAnswer)
+    );
+    assert_eq!(window.list_other(&list, 2), Err(Status::OutOfRange));
+    assert_eq!(window.list_other(&list, at), Ok(()));
+    assert_eq!(
+        told(&mut window, crate::OwedKind::FileForgotten),
+        [gone.display().to_string()]
+    );
+    assert_eq!(
+        window.list_answered(&list, Vec::new(), 1 - at),
+        Ok(ActKind::Nothing)
+    );
+    until(&mut window, "it opens beside", |window| {
+        window.document_count() == 2
+    });
+
+    let _ = choose(&mut window, "Forget All Files");
+    assert_eq!(told(&mut window, crate::OwedKind::FileForgotten), [here]);
+    assert_eq!(
+        window.list_of(ActKind::OpenRecent).err(),
+        Some(Status::NoAnswer)
+    );
+    let states = window.list_of(ActKind::EarlierStates).expect("a list");
+    assert_eq!(window.list_other(&states, 0), Err(Status::WrongKind));
     std::fs::remove_dir_all(directory).expect("removed");
 }
