@@ -89,7 +89,7 @@ impl App {
     pub(crate) fn archive_list(&self, width: u32, height: u32) -> Option<pdf_render::DisplayList> {
         let chrome = self.chrome.as_ref()?;
         let scale = self.window().map_or(1.0, |(_, _, scale)| scale);
-        self.archive_card.draw(chrome, width, height, scale)
+        self.archive_card.draw(chrome, (width, height, scale))
     }
 
     /// Why there is no document at all, where there is none.

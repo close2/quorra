@@ -17,7 +17,7 @@ use winit::keyboard::{Key, NamedKey};
 
 use super::{
     CARD_INK, CARD_PADDING, CARD_PAPER, Chrome, DIMMED, RESTRICTION_CURSOR, Style, TEXT_SIZE,
-    dimmed, rectangle, wrap,
+    dimmed, rectangle, rows_in_view, wrap,
 };
 
 /// How wide the card is, in logical pixels, where the window is wider.
@@ -672,9 +672,12 @@ impl Layout {
             + gap * 2.0
             + button
             + line * 0.4;
-        let tall_of = |row: &(Vec<Label>, Mark)| tall_of(row, line, picture.1);
+        let heights: Vec<f32> = rows
+            .iter()
+            .map(|row| tall_of(row, line, picture.1))
+            .collect();
         let room = (window_tall - fixed).max(0.0);
-        let (shown, taken) = Self::in_view(&rows, at, room, tall_of);
+        let (shown, taken) = rows_in_view(&heights, at, room);
         let tall = fixed + taken;
         let card = (
             (window_wide - wide).max(0.0) / 2.0,
@@ -749,31 +752,6 @@ impl Layout {
             ((lines, mark), titles)
         };
         up.rows().iter().enumerate().map(of).unzip()
-    }
-
-    /// The rows that `room` holds, and how tall they are together.
-    fn in_view(
-        rows: &[(Vec<Label>, Mark)],
-        at: usize,
-        room: f32,
-        tall_of: impl Fn(&(Vec<Label>, Mark)) -> f32,
-    ) -> (Range<usize>, f32) {
-        // The row the keys are on, then as many before it as there is room for, then after it.
-        let mut shown = at..at.saturating_add(1).min(rows.len());
-        let mut taken = rows.get(at).map_or(0.0, &tall_of);
-        while let Some(row) = shown.start.checked_sub(1).and_then(|row| rows.get(row))
-            && taken + tall_of(row) <= room
-        {
-            taken += tall_of(row);
-            shown.start = shown.start.saturating_sub(1);
-        }
-        while let Some(row) = rows.get(shown.end)
-            && taken + tall_of(row) <= room
-        {
-            taken += tall_of(row);
-            shown.end = shown.end.saturating_add(1);
-        }
-        (shown, taken)
     }
 
     fn titles(&self, row: usize) -> usize {

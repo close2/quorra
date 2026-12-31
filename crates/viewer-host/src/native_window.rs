@@ -514,6 +514,8 @@ pub struct WindowState {
     /// The latest viewport the window was given while the document was still opening, which the
     /// join tells the core rather than the first one.
     pub awaiting: Option<Command>,
+    /// The moves of the view a person asked for before the document was there (ADR 11574).
+    pub before_the_document: crate::before_the_document::BeforeTheDocument,
     /// Whether the viewport has had a size, the first of which joins the open (ADR 2172).
     pub sized: bool,
     /// Whether the first frame has been reported, so that the launch line is printed once.
@@ -851,6 +853,7 @@ impl WindowState {
             decided_again: None,
             reading_ahead: None,
             awaiting: None,
+            before_the_document: crate::before_the_document::BeforeTheDocument::default(),
             sized: false,
             presented: false,
             presenting: crate::Presenting::default(),
@@ -3191,6 +3194,7 @@ pub trait NativeWindow {
             }
             self.dispatch(resize);
             self.open_document(None);
+            self.move_as_asked_before();
             self.say_what_the_opening_refused();
             return;
         };
@@ -3237,7 +3241,15 @@ pub trait NativeWindow {
         if self.state().viewer.shows_a_first_look() && self.state().turning.is_none() {
             self.hand_out_the_page_itself();
         }
+        self.move_as_asked_before();
         self.say_what_the_opening_refused();
+    }
+
+    /// Carries out what a person asked of the view while the document was still being opened.
+    fn move_as_asked_before(&mut self) {
+        for command in self.state_mut().before_the_document.take() {
+            self.dispatch(command);
+        }
     }
 
     /// What the opening thread's named directories refused, where [`launch::Refusals::Held`] kept
@@ -3759,6 +3771,11 @@ pub trait NativeWindow {
     /// for it (ADR 10139). **A tick waits as a turn does**, because §12.4.4.1's `/Dur` turns the page
     /// inside one and its read is handed out as a turn's is (ADR 2360).
     fn through_the_viewer(&mut self, command: Command) -> Option<Vec<Event>> {
+        let command = if self.state().anticipated.is_some() {
+            self.state_mut().before_the_document.keep(command)?
+        } else {
+            command
+        };
         crate::Preparing::forget_if_superseded(&mut self.state_mut().preparing, &command);
         let out = self.state().turning.is_some();
         if out

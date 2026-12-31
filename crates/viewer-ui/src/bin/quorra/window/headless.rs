@@ -351,6 +351,60 @@ fn the_windows_hearing_is_the_one_the_opening_thread_handed_back() {
     let _ = std::fs::remove_file(&path);
 }
 
+/// **A page turned while the document is still being opened is turned once it is there** (ADR 11574).
+#[test]
+fn a_page_turned_before_the_document_is_there_is_turned() {
+    let path = temporary("turned-early.pdf");
+    std::fs::write(
+        &path,
+        file_of(&[
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>",
+        ]),
+    )
+    .expect("the temporary directory takes a test's document");
+    let opening = viewer_host::Loading::start({
+        let path = path.clone();
+        move || {
+            let (viewer, events) = crate::open_document(
+                &path,
+                None,
+                None,
+                crate::Policies {
+                    restrictions: RestrictionPolicy::uniform(RestrictionLevel::Off),
+                    reader: viewer_host::ReaderWords::default(),
+                    separations: false,
+                    plays_here: false,
+                },
+            );
+            let missing = viewer_host::sound::Hearing::WithoutHelper("not asked".to_owned());
+            (viewer, events, missing)
+        }
+    });
+    let mut app = launched(
+        &path,
+        viewer_host::ReaderWords::default().trusting(),
+        opening,
+    );
+    app.pressed(&Key::Named(NamedKey::PageDown));
+    app.take_the_opening();
+    app.dispatch(Command::Resize {
+        width: 800,
+        height: 1000,
+        scale: 1.0,
+    });
+    // The window of a test has no size to give the document as it is taken in, which is what this is
+    // carried out after.
+    app.move_as_asked_before();
+    let _ = std::fs::remove_file(&path);
+    assert!(matches!(
+        app.viewer.query(Query::CurrentPage),
+        Answer::Page { index: 1, .. }
+    ));
+}
+
 /// **A reopen of the document in front stops the preparation the join started for it** (ADR
 /// 6845): the core replaces what was open under the identity, so the outline and page tree being
 /// read are of a document nobody will be shown, and the window drops the answer and raises its flag

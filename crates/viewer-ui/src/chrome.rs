@@ -3665,6 +3665,26 @@ fn plain_carets(
     carets
 }
 
+/// The rows of a card's list that `room` holds, each as tall as `heights` says, and how tall they are
+/// together: the row `at` that the keys are on, then as many before it as there is room for, then after it.
+fn rows_in_view(heights: &[f32], at: usize, room: f32) -> (Range<usize>, f32) {
+    let mut shown = at..at.saturating_add(1).min(heights.len());
+    let mut taken = heights.get(at).copied().unwrap_or(0.0);
+    while let Some(tall) = shown.start.checked_sub(1).and_then(|row| heights.get(row))
+        && taken + tall <= room
+    {
+        taken += tall;
+        shown.start = shown.start.saturating_sub(1);
+    }
+    while let Some(tall) = heights.get(shown.end)
+        && taken + tall <= room
+    {
+        taken += tall;
+        shown.end = shown.end.saturating_add(1);
+    }
+    (shown, taken)
+}
+
 /// Breaks a paragraph into lines that fit `room`, at word boundaries where it can.
 ///
 /// A word longer than the line is broken by character, because the alternative is a line that
@@ -4646,8 +4666,8 @@ impl Refusal {
         });
         let size = TEXT_SIZE * scale;
         let pad = CARD_PADDING * scale;
-        let card_wide = PASSWORD_WIDTH * scale;
-        let inner = (card_wide - pad * 2.0).max(0.0);
+        let card_wide = (PASSWORD_WIDTH * scale).min(wide);
+        let inner = (card_wide - pad * 2.0).max(size);
         let lines = wrap(chrome, said, size, inner);
         #[expect(
             clippy::cast_precision_loss,

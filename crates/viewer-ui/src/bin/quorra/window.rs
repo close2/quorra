@@ -1651,6 +1651,14 @@ impl App {
             height: size.height.saturating_sub(self.room.row()).max(1),
             scale,
         });
+        self.move_as_asked_before();
+    }
+
+    /// Carries out what a person asked of the view while the document was still being opened (ADR 11574).
+    pub(super) fn move_as_asked_before(&mut self) {
+        for command in self.before_the_document.take() {
+            self.dispatch(command);
+        }
     }
 
     /// Takes in the viewer the opening thread opened, and what its open said.

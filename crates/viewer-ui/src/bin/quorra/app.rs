@@ -1079,6 +1079,8 @@ pub(crate) struct App {
     /// scrolls, until the loop takes it in (`doc/questions/A1203`, ADRs 4227 and 10246):
     /// `App::read_ahead`.
     pub(crate) reading_ahead: Option<viewer_host::loading::ReadingAhead>,
+    /// The moves of the view a person asked for before the document was there (ADR 11574).
+    pub(crate) before_the_document: viewer_host::before_the_document::BeforeTheDocument,
     /// The commands that came behind a turn whose read is out — a second turn, and every command
     /// after it — handed on in order once the read is in (ADR 2344).
     pub(crate) behind_the_turn: std::collections::VecDeque<viewer_host::in_order::Behind>,
@@ -1427,6 +1429,7 @@ impl App {
             moved_beside_the_read: false,
             keyboard: crate::typing::Keyboard::default(),
             reading_ahead: None,
+            before_the_document: viewer_host::before_the_document::BeforeTheDocument::default(),
             behind_the_turn: std::collections::VecDeque::new(),
             presses: crate::typing::Keeping::default(),
             drawn_on: None,
