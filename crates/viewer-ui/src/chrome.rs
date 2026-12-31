@@ -4366,7 +4366,11 @@ impl QuestionCard {
         let answers = self
             .answers
             .unwrap_or(viewer_host::restriction::Answers::GO_AHEAD_OR_NOT); // not a repair: the card's usual two.
-        format!("Enter — {}   ·   Escape — {}", answers.yes, answers.no)
+        let two = format!("Enter — {}   ·   Escape — {}", answers.yes, answers.no);
+        match answers.instead {
+            Some(instead) => format!("{two}   ·   C — {instead}"),
+            None => two,
+        }
     }
 
     /// The card's lines in a window `tall` device pixels high, each with whether it is this program's own,

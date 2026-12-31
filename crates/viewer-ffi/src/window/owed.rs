@@ -650,6 +650,8 @@ impl Owing {
                 QuestionLabelKind::Title => title,
                 QuestionLabelKind::GoAhead => answers.yes,
                 QuestionLabelKind::DoNot => answers.no,
+                // not a repair: most questions have two answers.
+                QuestionLabelKind::Instead => answers.instead.unwrap_or_default(),
             }),
             Some(_) => Err(crate::Status::WrongKind),
         }

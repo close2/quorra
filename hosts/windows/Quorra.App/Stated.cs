@@ -31,8 +31,9 @@ internal sealed partial record Stated(QuorraSettings Settings, IReadOnlyList<str
         var paths = new List<string>();
         bool probed = false;
         string? refused = null;
-        foreach (string argument in arguments)
+        for (int at = 0; at < arguments.Count; at++)
         {
+            string argument = arguments[at];
             if (!argument.StartsWith("--", StringComparison.Ordinal))
             {
                 paths.Add(argument);
@@ -43,7 +44,10 @@ internal sealed partial record Stated(QuorraSettings Settings, IReadOnlyList<str
             }
             else
             {
-                refused ??= settings.Take(argument);
+                (int used, string? why) = settings.Take(argument, at + 1 < arguments.Count ? arguments[at + 1] : null);
+                refused ??= why;
+                // The word after it was its value.
+                at += Math.Max(used, 1) - 1;
             }
         }
         return new Stated(settings, paths, probed, refused);

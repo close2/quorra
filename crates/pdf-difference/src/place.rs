@@ -23,7 +23,7 @@ const ABOVE: f32 = 1.0;
 const MOST_PLACES: usize = 256;
 
 /// Most words quoted for a place in one version.
-const MOST_WORDS: usize = 64;
+pub(crate) const MOST_WORDS: usize = 64;
 
 /// What a place belongs to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,12 +36,15 @@ pub enum On {
         object: Option<ObjectId>,
         /// Whether it is the box of a signature field (ISO 32000-2 §12.7.5.5).
         signature: bool,
+        /// Whether that field held a signature in the earlier version already, so that what is another in
+        /// its box is not that somebody signed there.
+        was_signed: bool,
         /// Whether it is the box of another field of a form (§12.7).
         field: bool,
-        /// Whether a word the earlier version's page holds lies beneath it.
+        /// The words the earlier version's page holds beneath it, in the order the page reads.
         ///
-        /// By their boxes, so also of a word nobody could see and of one that shows through.
-        covers_words: bool,
+        /// By their boxes, so also a word nobody could see and one that shows through.
+        covers_words: Vec<String>,
         /// Whether something the earlier version's page shows there, a word, a drawing or a
         /// picture, looks another way because of it.
         ///
@@ -81,6 +84,27 @@ pub struct Place {
     pub by: FoundBy,
     /// Whether a picture shows another thing there.
     pub picture: bool,
+}
+
+impl Place {
+    /// Takes in that `other`'s version had a signature in this box already, where it had: that box, and
+    /// not the empty paper before anybody signed there, is what it is held to.
+    pub(crate) fn was_signed_in(&mut self, other: &Self) {
+        if let (
+            On::AnAnnotation { was_signed, .. },
+            On::AnAnnotation {
+                was_signed: there, ..
+            },
+        ) = (&mut self.on, &other.on)
+            && *there
+            && !*was_signed
+        {
+            *was_signed = true;
+            self.area = other.area;
+            self.was.clone_from(&other.was);
+            self.is.clone_from(&other.is);
+        }
+    }
 }
 
 /// What a comparison found before places are joined.

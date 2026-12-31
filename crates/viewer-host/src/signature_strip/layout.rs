@@ -1,7 +1,7 @@
 //! Where the plates stand: beside what they are tied to, never one over another, and the rest at the
 //! foot (ADR 11427).
 
-use super::{Of, Plate, Room, Said, Shape, Shown, Tone};
+use super::{Frame, Of, Plate, Room, Said, Shape, Shown, Tone, flags};
 
 /// How wide the strip is where it has words, in logical pixels.
 pub const WIDE: f32 = 176.0;
@@ -68,10 +68,66 @@ pub(super) fn outside(quad: [f32; 8], by: f32) -> [f32; 8] {
     [left, top, right, top, right, bottom, left, bottom]
 }
 
-/// The marks as plates in `room`, beside a strip `now` device pixels wide.
+/// The upright rectangle round all of `quads`; `None` for none.
+pub(super) fn round_all(quads: &[[f32; 8]]) -> Option<[f32; 8]> {
+    let (first, rest) = quads.split_first()?;
+    let [left, top, right, bottom] =
+        rest.iter()
+            .fold(round(*first), |[left, top, right, bottom], quad| {
+                let [l, t, r, b] = round(*quad);
+                [left.min(l), top.min(t), right.max(r), bottom.max(b)]
+            });
+    Some([left, top, right, top, right, bottom, left, bottom])
+}
+
+/// The height of a mark's middle, in device pixels.
+fn middle(mark: &Said) -> f32 {
+    mark.quad.map_or(0.0, |quad| {
+        let [_, top, _, bottom] = round(quad);
+        f32::midpoint(top, bottom)
+    })
+}
+
+/// `flags`, from the top, as `most` of them or fewer: those that stand nearest to each other are
+/// gathered first, so that a flag alone in its part of the page keeps its own.
+fn gathered_to(flags: &[&Said], most: usize) -> Vec<Said> {
+    let mut groups: Vec<Vec<Said>> = flags.iter().map(|flag| vec![(*flag).clone()]).collect();
+    while groups.len() > most.max(1) {
+        let gap = |at: usize| {
+            let last = groups.get(at).and_then(|group| group.last());
+            let next = groups
+                .get(at.saturating_add(1))
+                .and_then(|group| group.first());
+            last.zip(next)
+                .map_or(f32::INFINITY, |(last, next)| middle(next) - middle(last))
+        };
+        let nearest = (0..groups.len().saturating_sub(1))
+            .min_by(|one, other| gap(*one).total_cmp(&gap(*other)))
+            .unwrap_or(0);
+        let next = groups.remove(nearest.saturating_add(1));
+        if let Some(group) = groups.get_mut(nearest) {
+            group.extend(next);
+        }
+    }
+    groups
+        .iter()
+        .filter_map(|group| flags::gathered(group))
+        .collect()
+}
+
+/// The marks as plates in `room`, beside a strip `now` device pixels wide, and the flags of `here`.
 ///
 /// `passed` counts the presses on *more*, and is brought back into what there is.
-pub(super) fn laid_out(said: &[Said], room: Room, now: u32, passed: &mut usize) -> Shown {
+///
+/// **A flag never takes a signature's plate away.** The plates have their room first; the flags beside
+/// the page are gathered into what is left, and into one at the foot where nothing is.
+pub(super) fn laid_out(
+    said: &[Said],
+    here: &flags::Here,
+    room: Room,
+    now: u32,
+    passed: &mut usize,
+) -> Shown {
     let scale = if room.scale > 0.0 { room.scale } else { 1.0 };
     #[expect(clippy::cast_precision_loss, reason = "a window's extent in pixels")]
     let (across, height) = (
@@ -90,24 +146,40 @@ pub(super) fn laid_out(said: &[Said], room: Room, now: u32, passed: &mut usize) 
             right > 0.0 && left < wide && bottom > 0.0 && top < high
         })
     };
+    let wanted = |mark: &Said| middle(mark) / scale - tall / 2.0;
     let mut tied: Vec<(f32, &Said)> = said
         .iter()
         .filter(in_sight)
-        .filter_map(|mark| {
-            let [_, top, _, bottom] = round(mark.quad?);
-            Some((f32::midpoint(top, bottom) / scale - tall / 2.0, mark))
-        })
+        .map(|mark| (wanted(mark), mark))
         .collect();
     tied.sort_by(|one, other| one.0.total_cmp(&other.0));
     let mut foot: Vec<&Said> = said.iter().filter(|mark| !in_sight(mark)).collect();
+
+    let (mut flagged, beyond): (Vec<&Said>, Vec<&Said>) =
+        here.on_the_screen.iter().partition(in_sight);
+    flagged.sort_by(|one, other| middle(one).total_cmp(&middle(other)));
+    let beyond = one_a_page(&beyond);
+    foot.extend(beyond.iter().chain(&here.foot));
+
     let slots = fit(height - APART, step);
     // The foot has what the ties leave, and a third of the strip at least where it has anything.
-    let kept = if foot.is_empty() {
-        0
-    } else {
-        foot.len().min(slots.div_ceil(3))
+    let kept = |foot: usize| {
+        if foot == 0 {
+            0
+        } else {
+            foot.min(slots.div_ceil(3))
+        }
     };
-    let beside = slots.saturating_sub(kept).max(1);
+    let beside = |foot: usize| slots.saturating_sub(kept(foot)).max(1);
+    let room_for_flags = beside(foot.len()).saturating_sub(tied.len());
+    let flagged = gathered_to(&flagged, room_for_flags);
+    if room_for_flags == 0 {
+        foot.extend(&flagged);
+    } else {
+        tied.extend(flagged.iter().map(|flag| (wanted(flag), flag)));
+        tied.sort_by(|one, other| one.0.total_cmp(&other.0));
+    }
+    let beside = beside(foot.len());
     if tied.len() > beside {
         let keep = beside.saturating_sub(usize::from(foot.is_empty()));
         foot.extend(tied.drain(keep.min(tied.len())..).map(|(_, mark)| mark));
@@ -144,19 +216,7 @@ pub(super) fn laid_out(said: &[Said], room: Room, now: u32, passed: &mut usize) 
         top += step;
     }
     if more > 0 && slots > 1 {
-        plates.push(Plate {
-            of: Of::More,
-            top,
-            height: tall,
-            shape: Shape::More,
-            tone: Tone::Quiet,
-            dashed: false,
-            heading: format!("{more} more"),
-            under: "Show them here".to_owned(),
-            sentence: format!("{more} more are not shown here. Press to see them."),
-            frame: None,
-            elsewhere: None,
-        });
+        plates.push(the_rest(more, (top, tall)));
     }
     Shown {
         width: if wide { WIDE } else { NARROW },
@@ -165,27 +225,62 @@ pub(super) fn laid_out(said: &[Said], room: Room, now: u32, passed: &mut usize) 
     }
 }
 
+/// One flag for the part of each page that is scrolled away, of its flags `beyond` the window.
+fn one_a_page(beyond: &[&Said]) -> Vec<Said> {
+    beyond
+        .chunk_by(|one, other| one.page == other.page)
+        .filter_map(|of_a_page| {
+            let of_a_page: Vec<Said> = of_a_page.iter().map(|said| (*said).clone()).collect();
+            flags::gathered(&of_a_page)
+        })
+        .collect()
+}
+
+/// The last plate of a foot that has no room for `more` of them.
+fn the_rest(more: usize, (top, height): (f32, f32)) -> Plate {
+    Plate {
+        of: Of::More,
+        top,
+        height,
+        shape: Shape::More,
+        tone: Tone::Quiet,
+        dashed: false,
+        heading: format!("{more} more"),
+        under: "Show them here".to_owned(),
+        sentence: format!("{more} more are not shown here. Press to see them."),
+        frames: Vec::new(),
+        elsewhere: None,
+        members: Vec::new(),
+    }
+}
+
 /// `mark` as a plate at this top and this tall, tied to its place where that is `seen`.
 fn plate(mark: &Said, seen: bool, (top, height): (f32, f32), scale: f32) -> Plate {
-    let frame = mark
-        .quad
+    let frames: Vec<Frame> = mark
+        .frames
+        .iter()
         .filter(|_| seen)
-        .map(|quad| outside(quad, super::OUTSIDE * scale));
-    let elsewhere = mark.page.filter(|_| frame.is_none());
+        .map(|frame| Frame {
+            quad: outside(frame.quad, super::OUTSIDE * scale),
+            ..*frame
+        })
+        .collect();
+    let elsewhere = mark.page.filter(|_| frames.is_empty());
     Plate {
         of: mark.of,
         top,
         height,
         shape: mark.shape,
         tone: mark.tone,
-        dashed: matches!(mark.of, Of::LooksSigned(_)),
+        dashed: mark.dashed,
         heading: mark.heading.clone(),
         under: match elsewhere {
             Some(page) => format!("{}, on {}", mark.under, super::on_page(page)),
             None => mark.under.clone(),
         },
         sentence: mark.sentence.clone(),
-        frame,
+        frames,
         elsewhere,
+        members: mark.members.clone(),
     }
 }

@@ -2695,6 +2695,9 @@ void MainWindow::reportActivation()
         QTimer::singleShot(100, this, [this] { reportActivation(); });
         return;
     }
+    if (!isActiveWindow()) {
+        letGo();
+    }
     Busy guard(busy_);
     host_->window_activated(isActiveWindow());
 }
@@ -3270,8 +3273,38 @@ void MainWindow::runThePrintDialogue()
 #endif
 }
 
+// Under X11 the system repeats a held key as releases and presses. Qt knows them by the press that has
+// come behind the release, and where it has not come yet takes the key for let go: so a release counts
+// once no press has followed it.
+void MainWindow::keyReleaseEvent(QKeyEvent* event)
+{
+    constexpr int longerThanARepeat = 50;
+    QMainWindow::keyReleaseEvent(event);
+    if (!event->isAutoRepeat()) {
+        const int presses = presses_;
+        QTimer::singleShot(longerThanARepeat, this, [this, presses] {
+            if (presses == presses_) {
+                letGo();
+            }
+        });
+    }
+}
+
+// Told once the call the window is in has returned, as its activation is.
+void MainWindow::letGo()
+{
+    if (busy_) {
+        QTimer::singleShot(10, this, [this] { letGo(); });
+        return;
+    }
+    Busy guard(busy_);
+    host_->let_go();
+    applyUpdates();
+}
+
 void MainWindow::keyPressEvent(QKeyEvent* event)
 {
+    ++presses_;
     if (busy_) {
         QMainWindow::keyPressEvent(event);
         return;
@@ -3553,7 +3586,7 @@ bool MainWindow::altChordInAField(const QObject* watched, const QKeyEvent* event
         return true;
     }
     for (const QObject* at = watched; at != nullptr && at != page_; at = at->parent()) {
-        if (at->property("quorraControl").isValid()) {
+        if (at == comments_ || at->property("quorraControl").isValid()) {
             return true;
         }
     }
@@ -4649,7 +4682,11 @@ void MainWindow::applyChrome()
         tabs_->setCurrentIndex(wanted);
         // No document asks for this panel, so a person did, and goes on in it.
         if (comments_ != nullptr && tabs_->currentWidget() == comments_) {
-            comments_->takeTheKeyboard();
+            if (host_->comments_are_stepping()) {
+                comments_->lookSoon();
+            } else {
+                comments_->takeTheKeyboard();
+            }
         }
         if (finds_ != nullptr && tabs_->currentWidget() == finds_) {
             if (needle_->text().isEmpty()) {
@@ -5535,6 +5572,7 @@ void MainWindow::showTheStrip()
     }
     room_->setStripWidth(qRound(shown.width));
     strip_->show(shown);
+    strip_->tell(text(host_->strip_news()));
 }
 
 void MainWindow::placeNoteBox()
@@ -5819,6 +5857,11 @@ void MainWindow::askAQuestion()
     QPushButton* proceed =
         buttons->addButton(text(host_->go_ahead()), QDialogButtonBox::AcceptRole);
     buttons->addButton(text(host_->do_not()), QDialogButtonBox::RejectRole);
+    constexpr int kInstead = 2;
+    if (const QString instead = text(host_->instead()); !instead.isEmpty()) {
+        QPushButton* other = buttons->addButton(instead, QDialogButtonBox::ActionRole);
+        connect(other, &QPushButton::clicked, &dialog, [&dialog] { dialog.done(kInstead); });
+    }
     proceed->setDefault(true);
     proceed->setFocus();
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
@@ -5827,9 +5870,13 @@ void MainWindow::askAQuestion()
     // Closing the window without pressing anything rejects, so Escape and the close button are a
     // decline rather than silence — which is what the core, holding the operation, is waiting for.
     const PressedAt only(dialog);
-    const bool answered = dialog.exec() == QDialog::Accepted;
+    const int answered = dialog.exec();
     Busy guard(busy_);
-    host_->answer_question(answered);
+    if (answered == kInstead) {
+        host_->answer_question_instead();
+    } else {
+        host_->answer_question(answered == QDialog::Accepted);
+    }
     applyUpdates();
 }
 

@@ -2,6 +2,7 @@
 
 Status: proposed, with `doc/questions/Q2948`: outside the smaller plan `A2948` took, so it waits for the look after stage 2. Session 3462.
 Clauses: ISO 32000-2 §7.5.6, §7.7.3, §7.11.4. Keys in square brackets are rows of `doc/products/tools-sources.md`.
+Built by ADR 11332; what each leaves open stands in it.
 
 ## Context
 

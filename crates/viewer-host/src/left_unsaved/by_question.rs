@@ -190,6 +190,7 @@ fn source(file: &OpenFile) -> Option<Source> {
 const THROW_AWAY: Answers = Answers {
     yes: "Throw Away",
     no: "Keep for Now",
+    instead: None,
 };
 
 /// `saying`, for a card with two answers: the yes is called what the line's button is.
@@ -204,7 +205,14 @@ fn told(saying: &Saying) -> Told {
     .find_map(|(reply, asks, no)| {
         let mut acts = saying.acts.iter().flatten();
         let act = acts.find(|act| act.does == ActDoes::Reply(reply))?;
-        Some((asks, Answers { yes: act.label, no }))
+        Some((
+            asks,
+            Answers {
+                yes: act.label,
+                no,
+                instead: None,
+            },
+        ))
     });
     match asks {
         Some((asks, answers)) => Told::Asks(asks, question(said, asks), answers),

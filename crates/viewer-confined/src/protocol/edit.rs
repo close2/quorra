@@ -529,6 +529,7 @@ pub(super) fn operation_code(operation: Operation) -> u8 {
         Operation::OverridePreference => 10,
         Operation::ChangeReadOnly => 11,
         Operation::SwitchLockedLayer => 12,
+        Operation::BreakCertification => 13,
     }
 }
 
@@ -548,6 +549,7 @@ pub(super) fn operation_of(reader: &mut Reader<'_>) -> Result<Operation, Protoco
         10 => Operation::OverridePreference,
         11 => Operation::ChangeReadOnly,
         12 => Operation::SwitchLockedLayer,
+        13 => Operation::BreakCertification,
         value => {
             return Err(ProtocolError::Unrecognised {
                 what: "an operation",

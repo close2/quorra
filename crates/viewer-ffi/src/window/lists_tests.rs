@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use viewer_core::{Command, Edit};
+use viewer_core::{Command, DocumentId, Edit};
 use viewer_host::context_menu::Asked;
 use viewer_host::native_window::NativeWindow as _;
 
@@ -78,20 +78,20 @@ fn a_clean_copy_is_ticked_and_then_placed() {
         ActKind::CleanCopy
     );
     let list = window.list_of(ActKind::CleanCopy).expect("a list");
-    assert_eq!(list.len(), 3);
+    assert_eq!(list.len(), 4);
     for row in 0..list.len() {
         assert_eq!(list.listed(row).expect("a row").kind, ListedKind::Tick);
         assert_ne!(list.text(ListTextKind::RowSentence, row), Ok(String::new()));
     }
-    assert_eq!(list.listed(3), Err(Status::OutOfRange));
+    assert_eq!(list.listed(4), Err(Status::OutOfRange));
     let about = list.text(ListTextKind::About, 0).expect("words");
-    assert!(about.contains("Layers that are hidden"), "{about}");
+    assert!(about.contains("Hidden layers stay in it"), "{about}");
     assert_eq!(
         window.list_answered(&list, vec![true], 0),
         Err(Status::OutOfRange),
-        "two ticks are missing"
+        "three ticks are missing"
     );
-    let next = window.list_answered(&list, vec![true, false, false], 0);
+    let next = window.list_answered(&list, vec![true, false, false, false], 0);
     assert_eq!(next, Ok(ActKind::SaveCopy));
     assert!(window.copy_name().ends_with(".clean.pdf"));
 
@@ -111,7 +111,7 @@ fn a_clean_copy_is_ticked_and_then_placed() {
 
     let list = window.list_of(ActKind::CleanCopy).expect("a list");
     window
-        .list_answered(&list, vec![false; 3], 0)
+        .list_answered(&list, vec![false; 4], 0)
         .expect("answered");
     assert_eq!(choose(&mut window, "Save a Copy…"), ActKind::SaveCopy);
     assert!(window.copy_name().ends_with(".edited.pdf"));
@@ -191,6 +191,18 @@ fn a_copy_is_locked_with_what_was_typed_twice() {
         !words.iter().any(|said| said.contains("herons")),
         "{words:?}"
     );
+    let front = window.document_shown();
+    let command = viewer_host::message_line::Reply::CopyTheCommand;
+    let offered = window.state.messages.all(DocumentId(front));
+    assert!(offered.iter().any(|line| line.saying.offers(command)));
+    window.replied(command);
+    let owed = window.take_owed();
+    let on_the_clipboard = (0..owed.len())
+        .find(|index| owed.kind(*index) == Some(crate::OwedKind::Clipboard))
+        .and_then(|index| owed.text(index).ok())
+        .expect("the command");
+    assert!(on_the_clipboard.starts_with("quorra-transform protect "));
+    assert!(!on_the_clipboard.contains("herons"), "{on_the_clipboard}");
     let mut copy =
         Window::open(&place, None, viewer_host::policy::Words::default()).expect("the copy");
     copy.message_measured(48);
@@ -287,6 +299,23 @@ fn what_was_signed_opens_from_the_menu_over_the_signature() {
     assert!(label.contains("signed it"), "{label}");
     let title = window.title();
     assert!(title.contains("signed it (read-only)"), "{title}");
+
+    // And is saved as exactly what was signed: this file ends with its one signature.
+    let name = window.copy_name();
+    assert!(name.ends_with("signed it.pdf"), "{name}");
+    let place = directory.join(&name);
+    assert_eq!(choose(&mut window, "Save a Copy…"), ActKind::SaveCopy);
+    window.save_copy(window.document_shown(), &place);
+    let shown = window
+        .state
+        .viewer
+        .as_it_was(window.state.documents.focused());
+    let shown = shown
+        .expect("as it was")
+        .whole()
+        .expect("in memory")
+        .to_vec();
+    assert_eq!(std::fs::read(&place).expect("written"), shown);
     std::fs::remove_dir_all(directory).expect("removed");
 }
 
@@ -365,7 +394,7 @@ fn the_last_files_are_chosen_from_or_forgotten() {
     );
     let gone = directory.join("gone.pdf");
     let mut other = Files::kept_at(Some(directory.join("files.txt")), false);
-    other.arrived(viewer_core::DocumentId(9), &gone, Remember::On, None);
+    other.arrived(DocumentId(9), &gone, Remember::On, None);
     other.window_closed();
 
     assert_eq!(why(&window, recent), None);

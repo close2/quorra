@@ -238,6 +238,11 @@ impl Pending {
     pub(crate) const fn answers(&self) -> viewer_host::restriction::Answers {
         match self {
             Self::Close { subject, .. } => subject.answers(),
+            Self::Restricted {
+                operation: pdf_model::restriction::Operation::BreakCertification,
+                ..
+            } => viewer_host::Subject::Certified.answers(),
+            Self::Revocation { .. } => viewer_host::Subject::Revocation.answers(),
             _ => viewer_host::restriction::Answers::GO_AHEAD_OR_NOT,
         }
     }
@@ -409,6 +414,8 @@ pub(crate) struct App {
     pub(crate) keeping: viewer_host::keeping::Keeping,
     /// The document a save was asked of while the person is asked where saves go (ADR 11288).
     pub(crate) save_held_for: Option<viewer_core::DocumentId>,
+    /// Prints that wait for a word, and the documents printed as they are whatever was signed (ADR 11491).
+    pub(crate) on_paper: viewer_host::printing::on_paper::OnPaper,
     /// Where the next save of this document goes, a place the person chose for a copy.
     pub(crate) copy_to: Option<viewer_host::clean::CopyTo>,
     /// The clean copy being made (ADR 11330).
@@ -780,6 +787,8 @@ pub(crate) struct App {
     pub(crate) reader: viewer_host::ReaderWords,
     /// Whether another window changed a setting since this one looked, once it listens (ADR 11347).
     pub(crate) settings_news: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// What is asked of the issuers of certificates (ADR 11487).
+    pub(crate) issuers: viewer_host::issuers::Issuers,
     /// The trusted lists' refresh, on a thread of its own that wakes this loop when it is done —
     /// collected where a server's answer is (ADR 2886).
     pub(crate) refresher: viewer_host::trusted_list_fetch::Refresher,
@@ -1250,6 +1259,7 @@ impl App {
             filing: crate::filing::Filing::default(),
             keeping: viewer_host::keeping::Keeping::default(),
             save_held_for: None,
+            on_paper: viewer_host::printing::on_paper::OnPaper::default(),
             copy_to: None,
             cleaner: viewer_host::clean::Cleaner::default(),
             list_card: viewer_ui::chrome::ListCard::default(),
@@ -1343,6 +1353,7 @@ impl App {
             reader,
             settings_news: None,
             typing_language,
+            issuers: viewer_host::issuers::Issuers::default(),
             refresher: viewer_host::trusted_list_fetch::Refresher::new(),
             asked: None,
             held: viewer_host::question_queue::QuestionQueue::default(),
@@ -2088,6 +2099,7 @@ impl App {
         match self.documents.close(closing, &mut parked) {
             viewer_host::Close::Last => {
                 self.unpark(parked);
+                viewer_host::start::the_last_one_closed();
                 self.leaving = true;
             }
             viewer_host::Close::Unknown => self.unpark(parked),
@@ -2496,7 +2508,9 @@ impl App {
         // (`doc/questions/A1157`, ADR 3991).
         let mut asked = None;
         if self.presenting.full_screen() {
-            match viewer_host::policy::entering_full_screen(self.restrictions.full_screen()) {
+            match viewer_host::policy::entering_full_screen(self.restrictions.full_screen(), || {
+                self.viewer.holds_a_signature(self.documents.focused())
+            }) {
                 viewer_host::Entering::Enter(said) => {
                     if let Some(said) = said {
                         viewer_host::tell!("note: {said}");

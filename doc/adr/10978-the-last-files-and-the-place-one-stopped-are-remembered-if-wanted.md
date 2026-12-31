@@ -1,6 +1,7 @@
 # 10978 — The last files and the place one stopped are remembered, if wanted
 
 Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3461. Keys in square brackets are rows of `doc/products/selling-features-sources.md`.
+Built by ADRs 11402 to 11404, 11406; what each leaves open stands in it.
 
 ## Context
 

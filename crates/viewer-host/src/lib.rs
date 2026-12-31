@@ -197,6 +197,7 @@ pub mod geometry;
 pub mod gesture;
 mod in_hand;
 pub mod in_order;
+pub mod issuers;
 pub mod keeping;
 pub mod kept_edits;
 pub mod kept_settings;
@@ -294,7 +295,7 @@ pub use geometry::{bounds, covers, in_use};
 pub use gesture::{SmartZoom, pinch};
 pub use in_order::Press;
 pub use keys::{
-    Decided, Key, Keyboard, Meaning, Mode, Modifiers, PRINT_ENDED, PrintKey, Printer, System,
+    Decided, Hold, Key, Keyboard, Meaning, Mode, Modifiers, PRINT_ENDED, PrintKey, Printer, System,
     Waiting, WindowAct, ctrl_meaning, decide, meaning, print_key, scroll_by,
 };
 pub use loading::{Ahead, Loading};

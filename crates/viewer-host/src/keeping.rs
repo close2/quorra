@@ -293,6 +293,7 @@ pub fn question() -> crate::Question {
 pub const ANSWERS: crate::restriction::Answers = crate::restriction::Answers {
     yes: "Into This File",
     no: "Beside It",
+    instead: None,
 };
 
 /// Where saves go for that answer.

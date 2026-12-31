@@ -91,6 +91,17 @@ def signed(file, who):
     return file.replace(b"0" * ROOM, value.hex().encode().ljust(ROOM, b"0"))
 
 
+def changed(file, number, body):
+    """`file` with object `number` written anew after its end, as a save does (ISO 32000-2 §7.5.6)."""
+    before = int(file[file.rindex(b"startxref") :].split()[1])
+    size = int(file[file.rindex(b"/Size ") :].split()[1])
+    place = len(file)
+    file += b"%d 0 obj\n%s\nendobj\n" % (number, body)
+    table = len(file)
+    return file + (b"xref\n%d 1\n%010d 00000 n \ntrailer\n<< /Size %d /Root 1 0 R /Prev %d >>\nstartxref\n%d\n%%%%EOF\n"
+                   % (number, place, size, before, table))
+
+
 def appearance(lines, wide=210, tall=64):
     return stream(b"/Type /XObject /Subtype /Form /BBox [0 0 %d %d] /Resources << /Font << /F 3 0 R >> >>"
                   % (wide, tall), frame(0, 0, lines, wide, tall))
@@ -113,8 +124,10 @@ def main():
         real = dict(annotations=[("field", FIELD % (60, 480, 270, 544, b"/V @value@"))], fields=["field"],
                     others=[("look", appearance(["Digitally signed by", "Anna Berg", "Date: 2026.12.28 09:00"])),
                             ("value", VALUE)])
+        one = signed(written(SAYS + jonas, pages=3, **real), anna)
         files = {
-            "one-signed-one-drawn": signed(written(SAYS + jonas, pages=3, **real), anna),
+            "one-signed-one-drawn": one,
+            "signed-then-changed": changed(one, 5, stream(b"", SAYS.replace(b"100", b"900") + jonas)),
             "drawn-only": written(SAYS + jonas, pages=2),
             "drawn-in-german": written(SAYS + frame(60, 300, ["Digital unterschrieben von Jörg Vale",
                                                               "Datum: 2026.12.28 09:00"], wide=260)),

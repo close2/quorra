@@ -115,13 +115,16 @@ impl App {
         for saying in about::document(&facts) {
             self.raise(saying);
         }
+        // Whoever has gone on over a certification was told already, in the question.
         if self.dirty
+            && !self.viewer.went_on_over_a_certification(document)
             && let Some(saying) = about::changed_after_signing(&facts)
         {
             self.raise(saying);
         }
         if facts.signatures.is_some() {
             self.messages.expect(document, false);
+            self.ask_what_was_changed(document);
         }
     }
 
@@ -131,6 +134,7 @@ impl App {
         let name = self.documents.label_of(document);
         let Some(page) = page else {
             told::keep(&self.viewer, document, &name, notes);
+            self.messages.told(document, &name, notes);
             self.say_what_stands();
             return;
         };

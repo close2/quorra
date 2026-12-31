@@ -103,7 +103,7 @@ fn what_is_said_before() {
     ));
     assert!(!says(Told::default(), "Signatures"));
     let signed = Told::of(true, true, Allowed::Asked).expect("asked, not refused");
-    assert!(says(signed, "Signatures will not hold"));
+    assert!(says(signed, "no signatures"));
     assert!(says(signed, "It is for you to decide"));
     assert!(says(signed, "not with the one it has now"));
     assert_eq!(signed.asked_without().rows, []);

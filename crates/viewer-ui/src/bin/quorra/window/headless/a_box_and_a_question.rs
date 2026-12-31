@@ -30,7 +30,9 @@ fn a_window(name: &str, level: RestrictionLevel) -> (App, std::path::PathBuf) {
     std::fs::write(&path, document).expect("the fixture is written");
     let mut app = window_on(&path, viewer_host::ReaderWords::default());
     app.dispatch(Command::Restrict(RestrictionScope::Window(
-        RestrictionPolicy::default().with(Operation::FillInForm, level),
+        RestrictionPolicy::default()
+            .with(Operation::BreakCertification, RestrictionLevel::Off)
+            .with(Operation::FillInForm, level),
     )));
     (app, path)
 }

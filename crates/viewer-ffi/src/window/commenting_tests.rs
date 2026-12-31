@@ -321,3 +321,23 @@ fn a_state_waits_for_a_name_and_stands_in_the_rows() {
     assert!(words.starts_with("Note by Ada. one. "), "{words}");
     assert!(words.contains("Done"), "{words}");
 }
+
+/// *Next Comment* asks the caller for the list, and goes on in it at each look from then on (ADR 11489).
+#[test]
+fn the_next_comment_puts_the_list_up_and_goes_on_in_it() {
+    let next = viewer_host::menu::ENTRIES
+        .iter()
+        .position(|entry| entry.label == "Next Comment")
+        .expect("a command");
+    let mut window = opened("next", &[&["one"], &[], &["two"]]);
+    let (act, _) = window.choose(next).expect("it is there");
+    assert_eq!(act, crate::ActKind::ShowPanel);
+    window.comments_in_sight(true);
+    let mut caller = Caller::of(&mut window);
+    assert_eq!(said(&window, 1, CommentTextKind::Words), "one");
+    assert_eq!(caller.last.current, Some(1));
+    let _ = window.choose(next).expect("it is there");
+    caller.looks(&mut window);
+    caller.reads(&mut window, false);
+    assert_eq!(caller.last.current, Some(3), "over the page without one");
+}

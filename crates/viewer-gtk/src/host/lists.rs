@@ -54,7 +54,7 @@ impl Host {
     }
 
     /// Where the copy goes that the worker makes, which `gtk4::FileDialog` asks.
-    fn choose_a_made_copy(&self, copying: Copying) {
+    pub(super) fn choose_a_made_copy(&self, copying: Copying) {
         let me = self.me.clone();
         let sitting = self.state.showing.sitting();
         super::annotating::choose_a_place(

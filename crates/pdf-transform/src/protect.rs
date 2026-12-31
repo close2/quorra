@@ -2,7 +2,8 @@
 //! or without either (ADRs 10974, 11063, 11370, 11543).
 //!
 //! The copy holds what the document leads to and nothing of its earlier states, since the writer is
-//! the clean copy's ([`standing_copy`]); nothing else of it changes. Under a password it is encrypted
+//! the clean copy's ([`standing_copy`]), and none of its signatures ([`crate::unsigned`]); nothing
+//! else of it changes. Under a password it is encrypted
 //! by ISO 32000-2 §7.6.4 at revision 6, the only one the standard does not deprecate, whatever the
 //! document was encrypted by.
 //!
@@ -103,7 +104,7 @@ pub(crate) fn run(
     let unsigning = Unsigning::of(document);
     let mut unsigned = crate::clean::Changed::new();
     crate::optimize::without_the_security_store(document, root, &mut unsigned);
-    let standing = crate::clean::with(document, unsigned);
+    let standing = crate::unsigned::without(crate::clean::with(document, unsigned), root);
     let options = Options {
         form: Form::of(document),
         object_streams: ObjectStreams::DEFAULT,
@@ -129,7 +130,7 @@ pub(crate) fn run(
             "the copy was made and has not as many pages as the document, so it was not written",
         ));
     }
-    report.warnings.extend(crate::signatures::warnings(
+    report.warnings.extend(crate::unsigned::warnings(
         &unsigning,
         plan.source,
         "the copy",

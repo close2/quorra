@@ -29,6 +29,7 @@ const NEW: &str = "Grace Hopper";
 const EVERYTHING: Without = Without {
     notes: true,
     who_and_when: true,
+    hidden_layers: true,
     picture_dots: true,
 };
 
@@ -443,7 +444,7 @@ fn a_signature_does_not_go_along_and_is_said() {
     let (bytes, account, report) = cleaned(Source::new(signed), Without::default());
     let copy = opened(bytes);
     assert!(!says(&copy, OLD));
-    assert!(says(&copy, "signature"), "the field itself stays");
+    assert!(!says(&copy, "signature"), "nor its field");
     assert_eq!((account.signatures, account.left), (1, Vec::new()));
     assert!(
         report
@@ -451,6 +452,69 @@ fn a_signature_does_not_go_along_and_is_said() {
             .iter()
             .any(|warning| warning.detail.contains("signature"))
     );
+}
+
+/// §12.7.5.5: a signature's box shows a signer and a date, so it goes with the signature, wherever
+/// something leads to it: the form's list and its order of calculation (§12.7.3), a parent that held
+/// nothing else, the pages' lists, one box the form never named, and the structure tree's object
+/// reference (§14.7.5.3). A field that waits for a signature is none, and stays with its box and with
+/// Table 225's first bit alone.
+#[test]
+fn a_signatures_box_goes_with_it() {
+    let drawn = |text: &str| {
+        stream(
+            "/Type /XObject /Subtype /Form /BBox [0 0 50 20]",
+            &format!("BT /F 9 Tf ({text}) Tj ET"),
+        )
+    };
+    let signature = format!("<< /Type /Sig /Filter /Adobe.PPKLite /Name ({OLD}) /Contents <00> >>");
+    let widget = "/Type /Annot /Subtype /Widget /Rect [10 10 60 30] /P 3 0 R /AP << /N 15 0 R >>";
+    let more = [
+        "<< /Fields [8 0 R 9 0 R 12 0 R] /SigFlags 3 /CO [12 0 R 11 0 R] >>".to_owned(),
+        // One box that is its field too, which the structure tree names.
+        format!("<< {widget} /FT /Sig /T (One) /V 14 0 R /StructParent 0 >>"),
+        // A parent that holds one signed field and nothing else, whose box is a kid of its own.
+        "<< /T (Group) /Kids [10 0 R] >>".to_owned(),
+        "<< /T (Two) /Parent 9 0 R /FT /Sig /V 14 0 R /Kids [11 0 R] >>".to_owned(),
+        format!("<< {widget} /Parent 10 0 R >>"),
+        "<< /Type /Annot /Subtype /Widget /Rect [10 50 60 70] /P 3 0 R /FT /Sig /T (Waiting) >>"
+            .to_owned(),
+        // A box that no form names.
+        format!("<< {widget} /FT /Sig /T (Lost) /V 14 0 R >>"),
+        signature,
+        drawn("Signed by hand"),
+        "<< /Type /StructTreeRoot /K 17 0 R /ParentTree << /Nums [0 17 0 R] >> >>".to_owned(),
+        "<< /S /Form /P 16 0 R /K << /Type /OBJR /Obj 8 0 R /Pg 3 0 R >> >>".to_owned(),
+    ];
+    let page = "/Annots [8 0 R 11 0 R 12 0 R 13 0 R]";
+    let document = opened(letter(NEW, page, &more));
+    let mut catalog = document.get(id(1)).as_dict().expect("the catalog").clone();
+    for (key, at) in [("AcroForm", 7), ("StructTreeRoot", 16)] {
+        let key = pdf_syntax::Name::new(key.as_bytes());
+        catalog.insert(key, Object::Reference(id(at)));
+    }
+    let changed = BTreeMap::from([(id(1), Object::Dictionary(catalog))]);
+    let signed = incremental_update(&document, &changed).expect("written");
+    assert!(says(&opened(signed.clone()), "Signed by hand"));
+
+    let (bytes, account, _) = cleaned(Source::new(signed), Without::default());
+    let copy = opened(bytes);
+    assert_eq!((account.signatures, account.left), (2, Vec::new()));
+    for gone in ["Signed by hand", OLD, "One", "Group", "Two", "Lost", "OBJR"] {
+        assert!(!says(&copy, gone), "{gone} is still there");
+    }
+    let root = copy.trailer().get("Root").and_then(Object::as_reference);
+    let form = copy.get_key_of(root.expect("a catalog"), "AcroForm");
+    let form = form.expect("a form");
+    let form = form.as_dict().expect("a dictionary");
+    let long = |key: &str| copy.get_key(form, key).as_array().map(<[Object]>::len);
+    assert_eq!((long("Fields"), long("CO")), (Some(1), Some(1)));
+    assert_eq!(copy.get_key(form, "SigFlags").as_integer(), Some(1));
+    assert!(says(&copy, "Waiting"));
+    let pages = Pages::new(&copy);
+    let page = pages.get(0).expect("the page");
+    let boxes = copy.get_key(&page.dict, "Annots");
+    assert_eq!(boxes.as_array().map(<[Object]>::len), Some(1));
 }
 
 /// A copy of a clean copy has nothing left to lose.

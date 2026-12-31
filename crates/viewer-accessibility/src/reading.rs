@@ -437,6 +437,7 @@ pub fn republishes(command: &viewer_core::Command) -> bool {
         | Command::SupplyFor { .. }
         | Command::OpenSignedRevision { .. }
         | Command::OpenEarlierState { .. }
+        | Command::AsSigned(_)
         // §12.7's field values and states, directly or through the scripts §12.6.3's triggers run.
         | Command::Edit(..)
         | Command::Undo

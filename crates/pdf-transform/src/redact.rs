@@ -483,6 +483,17 @@ pub(crate) fn run(
     })?;
     let root = catalog_of(document)?;
     refuse_a_source_a_copy_would_carry_broken(document, root)?;
+    // A file a person has blacked out from the window is one they send, so no box in it looks signed
+    // (ADR 11519); a producer's `/Redact` applied from the command line keeps the field, as every
+    // rewriting verb does (ADR 3969).
+    let signed = document;
+    let bare = black_out.then(|| {
+        crate::unsigned::without(
+            crate::clean::with(document, crate::clean::Changed::new()),
+            root,
+        )
+    });
+    let document = bare.as_ref().unwrap_or(document); // not a repair: the document as it is.
     if document.is_encrypted() && protect.is_none() {
         // §12.5.6.23 requires a redaction to "remove all traces of the specified content", and a
         // person who put a password on a document meant its contents not to be read. Writing the
@@ -829,7 +840,7 @@ pub(crate) fn run(
     let uses = undrawn::adopt(document, &mut applied, &counts);
     let is_redacted = |number: usize| applied.iter().any(|page| page.number == number);
     let sources = sources.said(document, &is_redacted);
-    let unsigning = Unsigning::of(document);
+    let unsigning = Unsigning::of(signed);
     let mut written = write_document(
         (document, root),
         &mut applied,
@@ -840,7 +851,12 @@ pub(crate) fn run(
         protect,
     )?;
     report.redaction = account;
-    report_unsigning(document, root, &unsigning, plan.source, report);
+    if black_out {
+        let gone = crate::unsigned::warnings(&unsigning, plan.source, "the new file");
+        report.warnings.extend(gone);
+    } else {
+        report_unsigning(document, root, &unsigning, plan.source, report);
+    }
     // What was marked and stays is said before every other note, the heaviest first: a partial
     // output, the objects that hold it, the places its words are repeated in, and what has its shape
     // alone (ADR 10538).

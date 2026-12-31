@@ -913,6 +913,11 @@ private:
 protected:
     /// What a key means is `src/keys.rs`'s, so this carries the `Qt::Key` number and no meaning.
     void keyPressEvent(QKeyEvent* event) override;
+    void keyReleaseEvent(QKeyEvent* event) override;
+    // What a key does while it is held ends.
+    void letGo();
+    // How many keys were pressed, and repeated.
+    int presses_ = 0;
     void closeEvent(QCloseEvent* event) override;
     /// Takes Tab from the page before Qt's own focus chain can, for §12.5.1's walk (ADR 1357),
     /// and tells the core of the pointer over a placed control (ADR 1752).

@@ -8,7 +8,8 @@ use std::rc::Rc;
 use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib, pango};
 use viewer_host::start::{
-    DROP_HERE, FORGET_ALL, FORGET_ONE, LAST_FILES, LAST_TIME, OPEN, Start, TITLE, lines,
+    DO_NOT_REMEMBER, DROP_HERE, FORGET_ALL, FORGET_ONE, LAST_FILES, LAST_TIME, LOOK_FOR_IT,
+    NONE_FOUND, OPEN, SEARCH, Start, TITLE, lines,
 };
 
 /// How wide the column is where the window is wider.
@@ -129,38 +130,19 @@ impl Window {
         while let Some(child) = self.remembered.first_child() {
             self.remembered.remove(&child);
         }
-        let (rows, last_time) = {
-            let start = self.start.borrow();
-            let rows: Vec<(bool, [String; 2])> = start
-                .listed()
-                .iter()
-                .map(|row| (row.gone, lines(row)))
-                .collect();
-            (rows, start.has_a_last_time())
+        let (any, kept, long, last_time, stops) = {
+            let mut start = self.start.borrow_mut();
+            (
+                start.shows_a_list(),
+                start.has_a_list(),
+                start.is_long(),
+                start.has_a_last_time(),
+                start.may_stop_remembering(),
+            )
         };
-        if rows.is_empty() {
-            return;
+        if any {
+            self.files(long);
         }
-        let over = words(LAST_FILES);
-        over.add_css_class("heading");
-        over.set_margin_top(ROOM);
-        self.remembered.append(&over);
-        let list = gtk4::ListBox::new();
-        list.set_selection_mode(gtk4::SelectionMode::None);
-        list.add_css_class("rich-list");
-        list.set_size_request(280, -1);
-        list.update_property(&[gtk4::accessible::Property::Label(LAST_FILES)]);
-        for (index, (gone, [name, when])) in rows.into_iter().enumerate() {
-            list.append(&self.row(index, gone, &name, &when));
-        }
-        let me = Rc::clone(self);
-        list.connect_row_activated(move |_, row| {
-            if let Ok(row) = usize::try_from(row.index()) {
-                me.choose(row);
-            }
-        });
-        self.remembered.append(&list);
-
         let buttons = gtk4::Box::new(gtk4::Orientation::Vertical, ROOM / 4);
         buttons.set_margin_top(ROOM / 2);
         if last_time {
@@ -172,18 +154,86 @@ impl Window {
             });
             buttons.append(&button);
         }
-        let button = gtk4::Button::with_label(FORGET_ALL);
-        button.add_css_class("flat");
-        let me = Rc::clone(self);
-        button.connect_clicked(move |_| {
-            let every = me.start.borrow_mut().every_place();
-            let said = me.start.borrow_mut().forget_all();
-            crate::recent::forget(&every);
-            me.say(&said);
-            me.later_list();
-        });
-        buttons.append(&button);
+        if kept {
+            let button = gtk4::Button::with_label(FORGET_ALL);
+            button.add_css_class("flat");
+            let me = Rc::clone(self);
+            button.connect_clicked(move |_| {
+                let every = me.start.borrow_mut().every_place();
+                let said = me.start.borrow_mut().forget_all();
+                crate::recent::forget(&every);
+                me.say(&said);
+                me.later_list();
+            });
+            buttons.append(&button);
+        }
+        if stops {
+            let button = gtk4::Button::with_label(DO_NOT_REMEMBER);
+            button.add_css_class("flat");
+            let me = Rc::clone(self);
+            button.connect_clicked(move |_| {
+                let said = me.start.borrow_mut().do_not_remember();
+                me.say(&said);
+                me.later_list();
+            });
+            buttons.append(&button);
+        }
         self.remembered.append(&buttons);
+    }
+
+    /// The heading, the line to search in where the list is `long`, and the list.
+    fn files(self: &Rc<Self>, long: bool) {
+        let over = words(LAST_FILES);
+        over.add_css_class("heading");
+        over.set_margin_top(ROOM);
+        self.remembered.append(&over);
+        let list = gtk4::ListBox::new();
+        list.set_selection_mode(gtk4::SelectionMode::None);
+        list.add_css_class("rich-list");
+        list.set_size_request(280, -1);
+        list.update_property(&[gtk4::accessible::Property::Label(LAST_FILES)]);
+        let none = words(NONE_FOUND);
+        none.set_margin_top(ROOM / 4);
+        none.set_margin_bottom(ROOM / 4);
+        list.set_placeholder(Some(&none));
+        self.fill(&list);
+        let me = Rc::clone(self);
+        list.connect_row_activated(move |_, row| {
+            if let Ok(row) = usize::try_from(row.index()) {
+                me.choose(row);
+            }
+        });
+        if long {
+            let search = gtk4::SearchEntry::new();
+            search.set_placeholder_text(Some(SEARCH));
+            search.update_property(&[gtk4::accessible::Property::Label(SEARCH)]);
+            search.set_text(self.start.borrow().searched());
+            let (me, listed) = (Rc::clone(self), list.clone());
+            search.connect_search_changed(move |search| {
+                me.start.borrow_mut().search(&search.text());
+                me.fill(&listed);
+            });
+            search.connect_stop_search(|search| search.set_text(""));
+            self.remembered.append(&search);
+        }
+        self.remembered.append(&list);
+    }
+
+    /// Puts into `list` the documents that are shown of it.
+    fn fill(self: &Rc<Self>, list: &gtk4::ListBox) {
+        while let Some(row) = list.row_at_index(0) {
+            list.remove(&row);
+        }
+        let rows: Vec<(bool, [String; 2])> = self
+            .start
+            .borrow()
+            .listed()
+            .iter()
+            .map(|row| (row.gone, lines(row)))
+            .collect();
+        for (index, (gone, [name, when])) in rows.into_iter().enumerate() {
+            list.append(&self.row(index, gone, &name, &when));
+        }
     }
 
     fn row(self: &Rc<Self>, index: usize, gone: bool, name: &str, when: &str) -> gtk4::ListBoxRow {
@@ -197,7 +247,15 @@ impl Window {
         both.append(&title);
         both.append(&below);
         if gone {
-            both.add_css_class("dim-label");
+            title.add_css_class("dim-label");
+            let look = gtk4::Button::with_label(LOOK_FOR_IT);
+            look.set_halign(gtk4::Align::Start);
+            look.update_property(&[gtk4::accessible::Property::Label(&format!(
+                "{LOOK_FOR_IT} {name}"
+            ))]);
+            let me = Rc::clone(self);
+            look.connect_clicked(move |_| me.look_for(index));
+            both.append(&look);
         }
         across.append(&both);
         let forget = gtk4::Button::from_icon_name("window-close-symbolic");
@@ -244,7 +302,22 @@ impl Window {
     }
 
     fn choose_a_file(self: &Rc<Self>) {
+        self.asks_for_a_file(&gtk4::FileDialog::new());
+    }
+
+    /// *Look for It…*: what is found is opened, and is known again by its sum.
+    fn look_for(self: &Rc<Self>, row: usize) {
+        let Some(sought) = self.start.borrow().sought(row) else {
+            self.later_list();
+            return;
+        };
         let dialog = gtk4::FileDialog::new();
+        dialog.set_title(&sought.title);
+        dialog.set_initial_folder(Some(&gio::File::for_path(&sought.folder)));
+        self.asks_for_a_file(&dialog);
+    }
+
+    fn asks_for_a_file(self: &Rc<Self>, dialog: &gtk4::FileDialog) {
         dialog.set_modal(true);
         let me = Rc::clone(self);
         dialog.open(Some(&self.shown), gio::Cancellable::NONE, move |chosen| {

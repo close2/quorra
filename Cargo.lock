@@ -6630,6 +6630,7 @@ name = "viewer-host"
 version = "0.1.0"
 dependencies = [
  "confined-transport",
+ "ed25519-dalek",
  "flate2",
  "ipp",
  "pdf-archive",

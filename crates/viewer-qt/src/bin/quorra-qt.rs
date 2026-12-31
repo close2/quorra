@@ -102,6 +102,8 @@ fn arguments(
             widget_appearances = WidgetAppearances::Drawn;
         } else if word == viewer_host::stand_in::RETAINED_PAGES_WORD {
             proxy_pages = viewer_host::stand_in::retained_pages(words.next().as_deref())?;
+        } else if word == viewer_host::start::CHOSEN {
+            // What follows was chosen in the window without a document (ADR 11488).
         } else if word == "--cpu" {
             processor = true;
         } else if word == "--trace" {
@@ -233,6 +235,10 @@ fn main() -> std::process::ExitCode {
         format_args!("host ready, handing Qt the loop"),
     );
     let code = viewer_qt::run(host, arguments.quit_after);
+    if let Some(refused) = viewer_host::start::goes_back() {
+        viewer_host::say!("{refused}");
+        return std::process::ExitCode::FAILURE;
+    }
     if code == 0 {
         std::process::ExitCode::SUCCESS
     } else {

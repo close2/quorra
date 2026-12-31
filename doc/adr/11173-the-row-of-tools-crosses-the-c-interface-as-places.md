@@ -2,6 +2,7 @@
 
 Status: accepted, 2026-12-29. Builds ADRs 10751, 10752, 10757 and 11164 for the window behind the C interface. Context:
 `doc/questions/A2948`. Code: `crates/viewer-ffi/src/tools.rs`, `src/abi/tool_calls.rs`, `hosts/windows/Quorra.App/Tools.cs`.
+Built by ADRs 11204, 11232; what each leaves open stands in it.
 
 ## The question
 

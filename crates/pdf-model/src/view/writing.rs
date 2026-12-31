@@ -3523,6 +3523,21 @@ fn unreferenced_in_structure(
     (referenced_objects, unsearched)
 }
 
+/// The objects of `document` written again so that its structure tree names none of `gone`, for a
+/// whole file that leaves those annotations out (§14.7.5.3, ADR 11519).
+///
+/// They have to stand in `document` still, since an element is found by what the annotation says of
+/// it. A reference in a part of the tree past the walk's bound stays and names nothing (§7.3.10).
+#[must_use]
+pub fn released_from_structure(
+    document: &Document,
+    gone: &[ObjectId],
+) -> BTreeMap<ObjectId, Object> {
+    let mut update = Update::beside(document, document.next_object_number(), None);
+    let _ = unreferenced_in_structure(document, &mut update, gone);
+    update.replacements
+}
+
 /// [`without_references`] over the structure tree root, where an element written inline in the
 /// root's own `/K` holds a reference: the root is written again where it is an object of its own,
 /// and the catalog where the root is written in it. Answers `false` where neither can be read, for

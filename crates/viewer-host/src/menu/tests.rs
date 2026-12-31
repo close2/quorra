@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use super::{Chord, Does, ENTRIES, Entry, Heading, Picture, Submenu, Task, Weight, plain_row};
 use crate::Tab;
 use crate::attaching::Files;
-use crate::keys::{Key, Meaning, Mode, Modifiers, System, Waiting, WindowAct, meaning};
+use crate::keys::{Hold, Key, Meaning, Mode, Modifiers, System, Waiting, WindowAct, meaning};
 
 /// Everything that can be held with a key.
 fn held() -> impl Iterator<Item = Modifiers> {
@@ -24,12 +24,14 @@ fn offered(system: System, entry: &Entry) -> Option<String> {
         Does::Layout(layout) => Meaning::Window(WindowAct::Layout(layout)),
         Does::RotateView(asked) => Meaning::Send(viewer_core::Command::RotateView(asked)),
         Does::Panel(tab) => Meaning::Window(WindowAct::ShowPanel(tab)),
+        Does::StepComment { onward } => return Some(format!("a step, onward: {onward}")),
         Does::WhatIChanged => Meaning::Window(WindowAct::ShowChanges),
         Does::CleanCopy => Meaning::Window(WindowAct::CleanCopy),
         Does::LockedCopy => Meaning::Window(WindowAct::LockedCopy),
         Does::UnlockedCopy => Meaning::Window(WindowAct::UnlockedCopy),
         Does::EarlierStates => Meaning::Window(WindowAct::EarlierStates),
         Does::SignatureLayer => Meaning::Window(WindowAct::SignatureLayer),
+        Does::AsSigned => Meaning::Window(WindowAct::AsSigned(Hold::Turned)),
         Does::IsThisSigned => Meaning::Window(WindowAct::IsThisSigned),
         Does::Remembered(wants) => Meaning::Window(WindowAct::Remembered(wants)),
         Does::InTheBox(button) => Meaning::Window(WindowAct::InTheBox(button)),
@@ -37,6 +39,7 @@ fn offered(system: System, entry: &Entry) -> Option<String> {
         Does::BlackOut(act) => Meaning::Window(WindowAct::BlackOut(act)),
         Does::FollowLink
         | Does::Notices
+        | Does::HiddenNotices
         | Does::ToolBar
         | Does::Tools(_)
         | Does::SavesTo(_)
@@ -85,6 +88,13 @@ fn every_command_the_key_table_states_has_an_entry() {
                     if matches!(meant, Meaning::Window(WindowAct::ScrollBy(_))) {
                         continue;
                     }
+                    // A menu cannot be held, so its entry turns what the key shows while it is down.
+                    let meant = match meant {
+                        Meaning::Window(WindowAct::AsSigned(Hold::Begun)) => {
+                            Meaning::Window(WindowAct::AsSigned(Hold::Turned))
+                        }
+                        meant => meant,
+                    };
                     let text = format!("{meant:?}");
                     assert!(
                         offered.contains(&text),
@@ -108,6 +118,7 @@ fn every_entry_is_one_meaning_of_its_own() {
             entry.does,
             Does::FollowLink
                 | Does::Notices
+                | Does::HiddenNotices
                 | Does::ToolBar
                 | Does::Tools(_)
                 | Does::SavesTo(_)
@@ -282,6 +293,8 @@ const EXPECTED: &[(&str, &str)] = &[
     ("Measure", "Window(Measure)"),
     ("Reply", "Window(InTheBox(Reply))"),
     ("Done", "Window(InTheBox(Done))"),
+    ("Next Comment", "a step, onward: true"),
+    ("Previous Comment", "a step, onward: false"),
     ("Accepted", "Window(Decide(Accepted))"),
     ("Rejected", "Window(Decide(Rejected))"),
     ("Cancelled", "Window(Decide(Cancelled))"),
@@ -290,6 +303,15 @@ const EXPECTED: &[(&str, &str)] = &[
     ("Not Ticked", "Window(Decide(Unmarked))"),
     ("Is This Signed?", "Window(IsThisSigned)"),
     ("Show the Signed Version", "Window(SignedRevision)"),
+    ("Show the Signed Page", "Window(AsSigned(Turned))"),
+    (
+        "Next Change After Signing",
+        "Window(ChangedPlace { backward: false })",
+    ),
+    (
+        "Previous Change After Signing",
+        "Window(ChangedPlace { backward: true })",
+    ),
     ("Fetch the Trusted Lists", "Window(TrustedLists)"),
     ("Fetch the Revocation Status", "Window(FetchRevocation)"),
     ("Save What Was Fetched", "Window(SaveRevocation)"),

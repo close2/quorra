@@ -1,6 +1,7 @@
 # 10832 — Every comment stands in one list that reads along
 
 Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3459. Clauses: ISO 32000-2 §12.5.6.2, §12.5.6.3, §12.7.8.3.
+Built by ADRs 11378 to 11380, 11489; what each leaves open stands in it.
 
 ## Context
 

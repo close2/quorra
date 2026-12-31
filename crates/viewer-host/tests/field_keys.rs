@@ -486,7 +486,9 @@ fn certified(actions: &str, level: RestrictionLevel) -> Viewer {
     let mut viewer = focused_in(bytes, BOX);
     viewer
         .handle(Command::Restrict(RestrictionScope::Window(
-            RestrictionPolicy::default().with(Operation::FillInForm, level),
+            RestrictionPolicy::default()
+                .with(Operation::BreakCertification, RestrictionLevel::Off)
+                .with(Operation::FillInForm, level),
         )))
         .for_each(drop);
     viewer

@@ -373,6 +373,7 @@ const KNOWN: &[&str] = &[
     "--anyway",
     "--without-notes",
     "--without-who-and-when",
+    "--without-hidden-layers",
     "--smaller-pictures",
     "--draw-heavy",
     "--native",
@@ -548,6 +549,7 @@ fn options_of(verb: &str) -> Option<&'static [&'static str]> {
         "clean" => &[
             "--without-notes",
             "--without-who-and-when",
+            "--without-hidden-layers",
             "--smaller-pictures",
         ],
         "archive" => &[
@@ -1538,6 +1540,7 @@ fn job(io: &mut dyn World, arguments: &Arguments, output: Option<&str>) -> Resul
             without: Without {
                 notes: arguments.switch("--without-notes"),
                 who_and_when: arguments.switch("--without-who-and-when"),
+                hidden_layers: arguments.switch("--without-hidden-layers"),
                 picture_dots: arguments.switch("--smaller-pictures"),
             },
         })),
@@ -4105,6 +4108,8 @@ clean:
                              pages, with their replies
   --without-who-and-when     and without the author, the programs and the dates: the title, the
                              subject and the keywords stay, and so does a claim to an ISO standard
+  --without-hidden-layers    and without what is on layers that are off when the document is opened,
+                             on the screen and on paper, and without their names
   --smaller-pictures         and with the pictures at 150 dots an inch where they have more
   A password stays, the same one. A signature no longer holds in the copy, and this is said.
   Attached files go along as they are, whatever they say of their own past.

@@ -52,7 +52,7 @@ pub(super) fn without(document: &Document) -> Result<(Document, usize), Refusal>
 }
 
 /// The entries of a page's `/Annots`, as they are written.
-pub(super) fn listed(document: &Document, page: &Dictionary) -> Vec<Object> {
+pub(crate) fn listed(document: &Document, page: &Dictionary) -> Vec<Object> {
     document
         .get_key(page, "Annots")
         .as_array()

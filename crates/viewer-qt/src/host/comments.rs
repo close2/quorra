@@ -57,6 +57,11 @@ impl Host {
         self.state.showing.comments.wants_a_look()
     }
 
+    /// Whether it was put up for a step from comment to comment.
+    pub(crate) fn comments_are_stepping(&self) -> bool {
+        self.state.showing.comments.is_stepping()
+    }
+
     /// It is no longer seen.
     pub(crate) fn comments_leave(&mut self) {
         self.state.showing.comments.leave();

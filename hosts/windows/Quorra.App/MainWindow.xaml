@@ -160,6 +160,8 @@
             Background="{ThemeResource ApplicationPageBackgroundThemeBrush}"
             SizeChanged="OnPageSizeChanged"
             KeyDown="OnPageKeyDown"
+            KeyUp="OnPageKeyUp"
+            LostFocus="OnPageLostFocus"
             PointerPressed="OnPagePointerPressed"
             PointerMoved="OnPagePointerMoved"
             PointerReleased="OnPagePointerReleased"

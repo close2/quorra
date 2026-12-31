@@ -167,6 +167,17 @@ pub struct CommentList {
     /// Where a run of rows chosen together begins.
     anchor: Option<ObjectId>,
     flash: Option<Flash>,
+    /// A step that waits for the pages between here and there to be read: whether it goes onward.
+    step: Option<bool>,
+}
+
+/// Where a step from comment to comment ended ([`CommentList::take_step`]).
+#[derive(Debug)]
+pub enum Stepped {
+    /// At a comment: what brings the page there.
+    To(Command),
+    /// Nowhere: the sentence that says so.
+    Nowhere(&'static str),
 }
 
 impl CommentList {
@@ -206,12 +217,13 @@ impl CommentList {
     /// Whether the window is to look again after [`LOOK`], though nothing else happens.
     #[must_use]
     pub const fn wants_a_look(&self) -> bool {
-        self.walk.is_some() || self.flash.is_some()
+        self.walk.is_some() || self.flash.is_some() || self.step.is_some()
     }
 
     /// The person turned to another panel, or another document came to the front: the reading stops.
     pub fn leave(&mut self) {
         self.walk = None;
+        self.step = None;
     }
 
     /// A new reader, and which of the pages held an edit may have moved.
@@ -428,6 +440,15 @@ impl CommentList {
         }
     }
 
+    /// How many of what is listed are places to be blacked out.
+    fn black_out_marks(&self) -> usize {
+        self.pages
+            .values()
+            .flat_map(|held| &held.entries)
+            .filter(|entry| entry.to_black_out)
+            .count()
+    }
+
     /// The line under the search: how many there are, how far the reading is, and which bound was met.
     #[must_use]
     pub fn status(&self) -> String {
@@ -436,12 +457,7 @@ impl CommentList {
             .iter()
             .filter(|row| matches!(row, RowId::Comment(..)))
             .count();
-        let marks = self
-            .pages
-            .values()
-            .flat_map(|held| &held.entries)
-            .filter(|entry| entry.to_black_out)
-            .count();
+        let marks = self.black_out_marks();
         let all = [
             (self.held.saturating_sub(marks), "comment", "comments"),
             (marks, "black-out mark", "black-out marks"),
@@ -650,6 +666,70 @@ impl CommentList {
             comments.partition_point(|&at| at < from)
         };
         comments.get(nth.min(last)).copied()
+    }
+
+    /// *Next Comment*, or *Previous Comment* where not `onward`: gone to from where the person is, once
+    /// [`Self::take_step`] finds it read.
+    pub fn step(&mut self, onward: bool) {
+        self.step = Some(onward);
+    }
+
+    /// Whether a step is under way. The list is shown for it, and the keyboard stays where it was: whoever
+    /// goes through the comments goes on.
+    #[must_use]
+    pub const fn is_stepping(&self) -> bool {
+        self.step.is_some()
+    }
+
+    /// Where the step that was asked for ends; `None` while there is none, or while a page it may end on is
+    /// not read yet. A window asks after [`Self::attend`].
+    ///
+    /// It begins at the comment gone to last, unless the person has left its page since, and else at the
+    /// page in view. It goes past what a search leaves out, and does not begin again at the other end.
+    pub fn take_step(&mut self) -> Option<Stepped> {
+        let onward = self.step?;
+        let page = self.page?;
+        let from = self
+            .current()
+            .filter(|_| self.went_to.is_some())
+            .and_then(|at| Some((at, self.rows.get(at)?.page())));
+        let is_beyond = |at: usize, of: usize| match (from, onward) {
+            (Some((from, _)), true) => at > from,
+            (Some((from, _)), false) => at < from,
+            (None, true) => of >= page,
+            (None, false) => of < page,
+        };
+        let mut beyond = self.rows.iter().enumerate().filter_map(|(at, row)| {
+            // A place to be blacked out stands in the list too, and is nobody's comment (ADR 11413).
+            let comment = self.entry(at).is_some_and(|entry| !entry.to_black_out);
+            (comment && is_beyond(at, row.page())).then_some((at, row.page()))
+        });
+        let found = if onward {
+            beyond.next()
+        } else {
+            beyond.next_back()
+        };
+        let begins = from.map_or(page, |(_, page)| page);
+        let count = self.reader.as_ref().map_or(0, |reader| reader.page_count());
+        let ends = found.map_or(if onward { count } else { 0 }, |(_, page)| page);
+        let mut between = begins.min(ends)..begins.max(ends);
+        if !self.full && !between.all(|page| self.pages.contains_key(&page)) {
+            return None;
+        }
+        self.step = None;
+        let Some((at, _)) = found else {
+            return Some(Stepped::Nowhere(if self.held == self.black_out_marks() {
+                crate::panel::NO_COMMENTS
+            } else if onward {
+                "There is no comment after this one."
+            } else {
+                "There is no comment before this one."
+            }));
+        };
+        self.anchor = self.entry(at).map(|entry| entry.annotation);
+        // Its row is brought into sight even where the list is held still: the person asked for it.
+        self.top = Some(at);
+        self.choose(&[at], Some(at)).map(Stepped::To)
     }
 
     /// Whether the ring round the place gone to comes or goes now.

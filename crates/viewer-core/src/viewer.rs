@@ -42,6 +42,7 @@ mod editing;
 mod geometry;
 mod history;
 mod layout;
+mod looking;
 mod media;
 mod navigation;
 mod opening;
@@ -214,6 +215,8 @@ pub struct Viewer {
     pressed_in: Option<InFront>,
     /// The document that was in front as the last one to open took its place.
     opened_over: Option<DocumentId>,
+    /// What was signed of a document that was looked at so ([`Command::AsSigned`]).
+    looking: Option<looking::Looking>,
     /// The viewport in device pixels.
     viewport: (u32, u32),
     /// Device pixels per logical pixel.
@@ -540,6 +543,7 @@ impl Viewer {
             } else {
                 1.0
             },
+            looking: None,
             next_token: 0,
             raising: false,
             stepping: false,
@@ -590,6 +594,7 @@ impl Viewer {
     /// nothing — an empty iterator is a normal answer and not a failure.
     pub fn handle(&mut self, command: Command) -> impl Iterator<Item = Event> + use<> {
         let mut events = Vec::new();
+        let command = self.mind_the_look(command, &mut events);
         // A read ahead ends here where the command may make its page another one, and below, once the
         // command is carried out, where the view no longer comes to the page (ADR 10246).
         self.mind_the_read_ahead_before(&command);
@@ -632,6 +637,7 @@ impl Viewer {
         let arriving = &self.arriving;
         self.questions
             .number(&mut events, |id| arriving.contains_key(&id));
+        self.as_the_host_names_it(&mut events);
         events.into_iter()
     }
 
@@ -765,6 +771,7 @@ impl Viewer {
                 if self.documents.remove(&id).is_some() || arriving {
                     events.push(Event::Closed(id));
                 }
+                self.mind_what_closed(id);
                 if self.focused == Some(id) {
                     self.focused = self.documents.keys().next().copied();
                     self.announce_page(events);
@@ -1117,6 +1124,7 @@ impl Viewer {
             Command::OpenSignedRevision { id, of, signature } => {
                 self.open_signed_revision(id, of, signature, events);
             }
+            Command::AsSigned(signature) => self.look(signature, events),
             Command::OpenEarlierState { id, of, state } => {
                 self.open_earlier_state(id, of, state, events);
             }
@@ -1362,6 +1370,38 @@ impl Viewer {
         signed_revision::to_compare(self.documents.get(&document)?)
     }
 
+    /// The bytes of `document` where it is shown as it once was, by a signature or a save: a file that
+    /// was whole then, and that no edit of it can change. `None` for every other document.
+    #[must_use]
+    pub fn as_it_was(&self, document: DocumentId) -> Option<pdf_syntax::FileBytes> {
+        let open = self.documents.get(&document)?;
+        open.signed_view
+            .is_some()
+            .then(|| open.opened.bytes().clone())
+    }
+
+    /// How many pages were put into `document` since it opened: while that is another number than when a
+    /// file was compared, the places found in it are of other pages than the window has.
+    #[must_use]
+    pub fn pages_put_in(&self, document: DocumentId) -> usize {
+        self.documents
+            .get(&document)
+            .map_or(0, |open| open.view.appended_pages().len())
+    }
+
+    /// Whether somebody signed `document` in a way that a later version can be compared with: once its
+    /// report was made, and not for a document that is shown as it once was.
+    #[must_use]
+    pub fn was_signed(&self, document: DocumentId) -> bool {
+        self.documents.get(&document).is_some_and(|open| {
+            open.signed_view.is_none()
+                && open
+                    .about
+                    .get()
+                    .is_some_and(|about| !about.signed.is_empty())
+        })
+    }
+
     /// What a window may have to tell a person about `document`, in values and not in sentences
     /// (ADR 11213). Its signatures are among them once [`Command::Report`] was answered.
     ///
@@ -1496,6 +1536,13 @@ impl Viewer {
             .is_some_and(crate::facts::foreseen)
     }
 
+    /// Whether `document` holds a signature, asked before any was checked: the signature fields and
+    /// the catalog's `/Perms` are read and nothing is digested.
+    #[must_use]
+    pub fn holds_a_signature(&self, document: DocumentId) -> bool {
+        self.documents.get(&document).is_some_and(Open::is_signed)
+    }
+
     /// Whether the report on `document` was made, its signatures' verdicts among it. One that found
     /// nothing raises no event, so a host that waits for more to say asks this.
     #[must_use]
@@ -1568,7 +1615,7 @@ impl Viewer {
     /// given for ([`InFront`]).
     #[must_use]
     pub fn in_front(&self) -> Option<InFront> {
-        self.stands_in(self.focused?)
+        self.stands_in(self.front_by_name()?)
     }
 
     /// `document` and the file that stands under its name now, where one is open, in front or behind.

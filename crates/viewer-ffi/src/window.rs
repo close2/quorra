@@ -53,6 +53,8 @@ mod arranging_tests;
 mod asker_tests;
 #[cfg(test)]
 mod blackout_tests;
+#[cfg(test)]
+mod certified_tests;
 mod changes;
 #[cfg(test)]
 mod changes_tests;
@@ -1081,6 +1083,35 @@ impl Window {
         Ok(())
     }
 
+    /// The answer to the question numbered `question` by the button [`crate::QuestionLabelKind::Instead`]
+    /// names. What the caller does next is handed back: [`ActKind::SaveCopy`] for the place of
+    /// the copy that button is about, as after a list that asks for one.
+    ///
+    /// # Errors
+    ///
+    /// [`Status::NoAnswer`] where no question of that number is waiting, and [`Status::WrongKind`] for
+    /// one without that button.
+    pub fn answer_question_instead(&mut self, question: u64) -> Result<ActKind, Status> {
+        let held = self.question.as_ref();
+        let (_, about) = held
+            .filter(|(number, _)| *number == question)
+            .ok_or(Status::NoAnswer)?;
+        if about.subject().answers().instead.is_none() {
+            return Err(Status::WrongKind);
+        }
+        let Some((_, about)) = self.question.take() else {
+            return Err(Status::NoAnswer);
+        };
+        self.copying = None;
+        NativeWindow::answer_the_question_instead(self, about);
+        self.settle();
+        Ok(if self.copying.is_some() {
+            ActKind::SaveCopy
+        } else {
+            ActKind::Nothing
+        })
+    }
+
     /// [`Self::answer_question`] for whichever question is waiting, for a test about what an answer
     /// does rather than about which question it is for.
     #[cfg(test)]
@@ -1464,7 +1495,10 @@ impl Window {
             }
             WindowAct::BlackOut(act) => self.black_out(act),
             WindowAct::Note | WindowAct::InTheBox(_) | WindowAct::Decide(_) => self.note_act(act),
-            WindowAct::SignatureLayer | WindowAct::IsThisSigned => self.about_the_signatures(act),
+            WindowAct::SignatureLayer
+            | WindowAct::IsThisSigned
+            | WindowAct::AsSigned(_)
+            | WindowAct::ChangedPlace { .. } => self.about_the_signatures(act),
             // A toolkit's: a widget shown, a dialogue opened, a tab strip's order, a window put
             // full screen — handed back as `quorra_key_press` hands them back.
             WindowAct::Present | WindowAct::LeaveFullScreen => {
@@ -1875,8 +1909,14 @@ impl NativeWindow for Window {
         }
     }
 
+    fn shows_the_strip(&self) -> bool {
+        true
+    }
+
     fn repaint(&mut self) {
         self.owe_the_repaint();
+        // What lies over the page and beside it is made from the same state.
+        self.owe_what_moved();
     }
 
     fn retitle(&mut self) {
@@ -2080,6 +2120,11 @@ impl NativeWindow for Window {
         self.question = Some((number, about));
     }
 
+    /// Held for the caller's dialogue for a place, which it is told to put up.
+    fn choose_where(&mut self, copying: viewer_host::clean::Copying) {
+        self.copying = Some(copying);
+    }
+
     /// One question at a time, as `viewer-qt`'s one dialogue holds it.
     fn question_waiting(&self) -> bool {
         self.question.is_some() || self.print_question.is_some()
@@ -2221,7 +2266,6 @@ impl NativeWindow for Window {
         // Idempotent and after every drain, which keeps the window a function of the viewer's
         // state rather than of the order events arrived in (ADR 0244 finding 5).
         self.repaint();
-        self.owe_what_moved();
     }
 
     fn prepare(&mut self) {

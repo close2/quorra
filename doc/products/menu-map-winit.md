@@ -17,18 +17,6 @@ The headings and names are those of the other maps, and the keys those of [Windo
 How the state is said: **there**; **there elsewhere** (in another menu, or by a key only); **missing in this window only** (another window of ours has it);
 **missing, though beneath it is there** (the program can do it, no window offers it); **missing beneath** (nothing in the program does it). A dot is a line between groups. For the confined window: *not in this window* means its key answers so.
 
-## How much of it is there
-
-For `quorra`:
-
-| | entries |
-|---|---|
-| there | 6 |
-| there elsewhere | 48 |
-| missing in this window only | 2 |
-| missing, though beneath it is there | 31 |
-| missing beneath | 55 |
-
 ## The list of commands
 
 A letter alone keeps the meaning it has today (ADR 10756); the column *key* names the system's own chord, or where it has none the one most programs share, *key today* what works now. Where both stand, both will work.
@@ -103,7 +91,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 |---|---|---|---|---|---|---|
 | Zoom In |  | Ctrl++ | there elsewhere: by its key only | by its key | + |  |
 | Zoom Out |  | Ctrl+− | there elsewhere: by its key only | by its key | − |  |
-| Actual Size |  | Ctrl+1 | missing in every window; beneath it is there | missing |  |  |
+| Actual Size |  | Ctrl+1 | there | missing |  |  |
 | Fit Page |  | Ctrl+0 | there elsewhere: by its key only | by its key | 0 |  |
 | Fit Width |  | Ctrl+2 | there, in the list of sizes | missing |  |  |
 | Fit Fields |  |  | missing in this window only: it says that its fields fit already | not in this window | W |  |
@@ -122,6 +110,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Tool Bar |  |  | there, by *Find a Command…* | missing |  | ADR 11297 |
 | Tools ▸ | Large with Words; Small in One Row; Fold the Tools Away | Ctrl+F1 folds | not in this window: it has the small form alone | missing |  | ADR 11297 |
 | Signature Layer |  |  | there | dimmed with its reason |  | ADR 11102, 11427 |
+| Show Hidden Notices |  |  | there | dimmed with its reason |  | ADR 11528 |
 | · | | | | | | |
 | Print Preview Aids ▸ | Simulate the Separations; Page Boundary Guidelines; Substitute for Missing Fonts |  | there elsewhere: two by key; the substitute is missing in this window only | not in this window | Shift+S; B |  |
 | Stop Drawing |  | Esc | there elsewhere: by its key only | by its key | Esc while the bar warns |  |
@@ -143,7 +132,6 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Follow the Link |  |  | there elsewhere: in Find a Command and the menu of a right click | there elsewhere: in Find a Command |  | 11212 |
 | Next Field |  | Tab | there elsewhere: by its key only | by its key | Tab |  |
 | Previous Field |  | Shift+Tab | there elsewhere: by its key only | by its key | Shift+Tab |  |
-| Next Comment |  |  | missing beneath | missing |  | ADR 10832 |
 | Next Change |  | F8 | missing beneath | missing |  | ADR 10950 |
 
 ### Comment
@@ -151,7 +139,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | entry | opens | key | ours today | confined | key today | described in |
 |---|---|---|---|---|---|---|
 | Highlight |  | H | there elsewhere: by its key only | by its key | H; in Edit |  |
-| Underline |  | U | missing in every window; beneath it is there | missing |  | ADR 10829 |
+| Underline |  | U | there | missing |  | ADR 10829 |
 | Wavy Underline |  | J | there, in the list and by the right button | not in this window | J; in Comment | ADR 10829, 11355 |
 | Strike Out |  | K | there elsewhere: by its key only | by its key | K; in Edit |  |
 | Suggest Changes |  |  | missing beneath | missing |  | ADR 10829 |
@@ -165,6 +153,8 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | · | | | | | | |
 | Reply |  |  | there, in the list and by the right button | not in this window | in Comment | ADR 10832, 11354 |
 | Done |  |  | there, in the list and by the right button | not in this window | in Comment | ADR 10832, 11356 |
+| Next Comment |  |  | there | missing |  | ADR 10832, 11489 |
+| Previous Comment |  |  | there | missing |  | ADR 10832, 11489 |
 | Mark As ▸ | Accepted; Rejected; Cancelled; Undecided; Ticked; Not Ticked |  | there, in the list and by the right button | not in this window | in Comment | ADR 11356 |
 | My Tools |  |  | missing beneath | missing |  | ADR 10831 |
 | Save My Comments… |  |  | missing beneath | missing |  | ADR 10959 |
@@ -215,6 +205,9 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | · | | | | | | |
 | Is This Signed? |  |  | there | dimmed with its reason |  | ADR 11107, 11428, 10900, 10903 |
 | Show the Signed Version |  | Shift+O | there elsewhere: by its key only | not in this window | Shift+O, in Document | ADR 10906 |
+| Show the Signed Page | | held: V | there | dimmed with its reason | | ADR 11509 |
+| Next Change After Signing | | D | there | dimmed with its reason | | ADR 11508 |
+| Previous Change After Signing | | Shift+D | there | dimmed with its reason | | ADR 11508 |
 | Ask the Issuers ▸ | Fetch the Trusted Lists; Fetch the Revocation Status; Save What Was Fetched |  | there elsewhere: by its key only | not in this window | Shift+T; Shift+R; Ctrl+Shift+R; in Document | ADR 10912, 10914 |
 | Copy the Full Report |  |  | missing; beneath only partly | missing |  | ADR 10916 |
 

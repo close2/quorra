@@ -99,6 +99,8 @@ rustix = { workspace = true, features = ["fs"] }
 windows-sandbox.workspace = true
 
 [dev-dependencies]
+# The signer of the documents `pdf-difference`'s tests make, which the strip's tests show changed.
+ed25519-dalek.workspace = true
 # `tests/audio_in_use.rs`, the instrument that measures the sound path in use (ADR 3441): a named
 # pipe made, opened without waiting and shrunk to one page, which is the stand-in device's buffer.
 # Safe functions of the sandbox's own `rustix`; the `fs` and `pipe` modules are what it adds.

@@ -8,7 +8,7 @@
 
 use std::path::Path;
 
-use viewer_core::Purpose;
+use viewer_core::{Command, Printing, Purpose};
 use viewer_host::message_line::{Reply, Subject, about};
 
 use crate::app::App;
@@ -135,7 +135,13 @@ impl App {
                 return false;
             }
             Some(copy) => viewer_host::saving::copied(&copy.place, bytes),
-            None => viewer_host::saving::saved(&path, bytes),
+            None => {
+                let said = viewer_host::saving::saved(&path, bytes);
+                if said.is_ok() {
+                    self.ask_of_the_saved(document, || Ok(bytes.into()));
+                }
+                said
+            }
         };
         self.said_of_a_save(said)
     }
@@ -184,6 +190,9 @@ impl App {
                 self.raise(about::landed(&landed));
                 viewer_host::tell!("{}", landed.sentence());
                 self.say_what_is_still_there(document);
+                self.ask_of_the_saved(document, || {
+                    viewer_host::saving::with_an_update(&original, update)
+                });
                 true
             }
             Err(refusal) => self.said_of_a_save(Err(refusal)),
@@ -244,6 +253,20 @@ impl App {
         true
     }
 
+    /// Whether a print on `sheet` has to wait, because the document is not what was signed any more: then
+    /// the line says so, and an answer prints it or shows what was signed (ADR 11491).
+    pub(crate) fn is_not_what_was_signed(&mut self, sheet: viewer_core::Sheet) -> bool {
+        if self.presenting.full_screen() {
+            return false;
+        }
+        let front = self.documents.focused();
+        let Some(question) = self.on_paper.asks(&self.viewer, front, sheet) else {
+            return false;
+        };
+        self.raise(question);
+        true
+    }
+
     /// The person answered a line that asks something.
     pub(crate) fn replied(&mut self, reply: Reply) {
         let front = self.documents.focused();
@@ -251,7 +274,7 @@ impl App {
             Reply::SaveTo(to) => {
                 self.save_goes(to);
                 if self.save_held_for.take() == Some(front) {
-                    self.dispatch(viewer_core::Command::Save);
+                    self.dispatch(Command::Save);
                 }
             }
             Reply::EarlierTextKnown => {
@@ -260,6 +283,12 @@ impl App {
                 self.keep_setting(viewer_host::kept_settings::Value::EarlierText(false));
             }
             Reply::ShowSigned(place) => self.show_as_signed(place),
+            Reply::PrintAsItIs => {
+                self.messages.withdraw(Some(front), Subject::OnPaper);
+                if let Some(sheet) = self.on_paper.goes_as_it_is(front) {
+                    self.dispatch(Command::Print(Printing::Start(sheet)));
+                }
+            }
             Reply::StopCleanCopy => {
                 self.cleaner.stop();
             }
@@ -273,6 +302,14 @@ impl App {
                 self.messages.withdraw(Some(front), Subject::CleanCopy);
                 if let Some(path) = self.cleaner.new_file_of(front) {
                     self.open_one(path);
+                }
+            }
+            Reply::CopyTheCommand => {
+                let source = self.path_of(front);
+                let line = source.and_then(|source| self.cleaner.command_of(front, &source));
+                if let Some(line) = line {
+                    self.raise(about::command_copied(&line));
+                    self.put_on_the_clipboard(line);
                 }
             }
             Reply::RememberFiles(on) => self.remember_files(on),

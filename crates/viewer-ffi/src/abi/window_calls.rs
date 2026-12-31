@@ -510,6 +510,20 @@ pub unsafe extern "C" fn quorra_window_interval(window: *const Window) -> i32 {
         .map_or(-1, |millis| i32::try_from(millis).unwrap_or(i32::MAX))
 }
 
+/// A key was let go, or the window lost the keyboard: what a key does while it is held ends.
+///
+/// # Safety
+///
+/// See the module documentation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_window_let_go(window: *mut Window) -> c_int {
+    let Some(window) = window.as_mut() else {
+        return Status::NullArgument.code();
+    };
+    window.let_go();
+    Status::Ok.code()
+}
+
 /// A key, as a `QUORRA_KEY_*`, with Shift and the platform's command modifier: acted on as every
 /// window acts on it, and `*act` the `QUORRA_ACT_*` that only the caller's window can do —
 /// `QUORRA_ACT_NOTHING` where the window did all of it. `*by` is a scroll's distance, where it is
@@ -924,6 +938,33 @@ pub unsafe extern "C" fn quorra_window_answer_question(
     };
     match window.answer_question(question, proceed) {
         Ok(()) => Status::Ok.code(),
+        Err(status) => status.code(),
+    }
+}
+
+/// The button `QUORRA_QUESTION_LABEL_INSTEAD` names was pressed under the `QUORRA_OWED_QUESTION`
+/// numbered `question`. `act` is what the caller does next, a `QUORRA_ACT_*` (ADR 11520).
+/// `QUORRA_NO_ANSWER` where that question is not waiting; `QUORRA_WRONG_KIND` for one without it.
+///
+/// # Safety
+///
+/// See the module documentation. `act` is null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_window_answer_question_instead(
+    window: *mut Window,
+    question: u64,
+    act: *mut u32,
+) -> c_int {
+    let Some(window) = window.as_mut() else {
+        return Status::NullArgument.code();
+    };
+    match window.answer_question_instead(question) {
+        Ok(next) => {
+            if let Some(act) = act.as_mut() {
+                *act = next.code();
+            }
+            Status::Ok.code()
+        }
         Err(status) => status.code(),
     }
 }

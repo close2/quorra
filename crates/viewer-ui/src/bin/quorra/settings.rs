@@ -207,6 +207,15 @@ impl App {
     pub(crate) fn trust_was_read(&mut self, read: viewer_host::trusted_list_fetch::Refreshed) {
         if read.trusting == self.trusting {
             self.dispatch(Command::Trust(read.trust));
+            let document = self.documents.focused();
+            let name = self.documents.label_of(document);
+            viewer_host::issuers::signatures_anew(
+                &mut self.messages,
+                &self.signatures.changes,
+                &self.viewer,
+                document,
+                &name,
+            );
         } else if self.refresher.interval().is_none() {
             self.read_whom_to_believe();
         }

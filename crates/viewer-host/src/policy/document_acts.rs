@@ -234,8 +234,15 @@ pub enum Entering {
 
 /// Table 29's `FullScreen` at `level`.
 #[must_use]
-pub fn entering_full_screen(level: FullScreen) -> Entering {
+pub fn entering_full_screen(level: FullScreen, signed: impl Fn() -> bool) -> Entering {
     match level {
+        FullScreen::Warn | FullScreen::Enter if signed() => Entering::Stay(
+            "this document asks to open full screen (ISO 32000-2 Table 29's /PageMode \
+             FullScreen); it opens in the window, because it is signed and full screen hides the \
+             line that says whether the signature can be relied on — p presents full screen when \
+             you choose"
+                .to_owned(),
+        ),
         FullScreen::Refuse => Entering::Stay(format!(
             "this document asks to open full screen (ISO 32000-2 Table 29's /PageMode \
              FullScreen); it opens in the window, because this reader is set so \
@@ -376,15 +383,15 @@ mod tests {
     /// The four levels of full screen, with the same shape.
     #[test]
     fn full_screen_at_each_level() {
-        let Entering::Stay(said) = entering_full_screen(FullScreen::Refuse) else {
+        let Entering::Stay(said) = entering_full_screen(FullScreen::Refuse, || false) else {
             panic!("refuse keeps the window");
         };
         assert!(said.contains("Table 29"), "{said}");
         assert!(matches!(
-            entering_full_screen(FullScreen::Ask),
+            entering_full_screen(FullScreen::Ask, || false),
             Entering::Ask(_)
         ));
-        let Entering::Enter(Some(said)) = entering_full_screen(FullScreen::Warn) else {
+        let Entering::Enter(Some(said)) = entering_full_screen(FullScreen::Warn, || false) else {
             panic!("warn enters and says so");
         };
         assert!(
@@ -392,8 +399,31 @@ mod tests {
             "{said}"
         );
         assert_eq!(
-            entering_full_screen(FullScreen::Enter),
+            entering_full_screen(FullScreen::Enter, || false),
             Entering::Enter(None)
         );
+    }
+    /// A signed document does not take the screen by its own wish (ADR 11490): the two levels that let
+    /// a document in keep it in the window, and a person who is asked still decides.
+    #[test]
+    fn a_signed_document_stays_in_the_window_unless_a_person_says_otherwise() {
+        for level in [FullScreen::Warn, FullScreen::Enter] {
+            let Entering::Stay(said) = entering_full_screen(level, || true) else {
+                panic!("{level:?} keeps a signed document in the window");
+            };
+            assert!(said.contains("it is signed"), "{said}");
+        }
+        assert!(matches!(
+            entering_full_screen(FullScreen::Ask, || true),
+            Entering::Ask(_)
+        ));
+    }
+
+    /// Whether a document is signed is not asked where the answer changes nothing.
+    #[test]
+    fn a_level_that_decides_alone_does_not_ask_whether_the_document_is_signed() {
+        for level in [FullScreen::Refuse, FullScreen::Ask] {
+            let _ = entering_full_screen(level, || panic!("asked at {level:?}"));
+        }
     }
 }

@@ -33,6 +33,8 @@ pub(crate) enum Asks {
     Files(Files),
     /// The place of *Save a Copy…*, or of one the worker makes (ADRs 11330, 11375).
     Copy(Option<Copying>),
+    /// The place of a document as it once was (ADR 11506).
+    Version,
 }
 
 /// The word in front of the box for each command.
@@ -42,9 +44,11 @@ const fn label(asks: &Asks) -> &'static str {
         Asks::Files(Files::AttachToPage) => "Attach to a page:",
         Asks::Files(Files::Detach) => "Remove the attached file:",
         Asks::Copy(None) => "Save a copy as:",
+        Asks::Version => "Save this version as:",
         Asks::Copy(Some(Copying::Clean(_))) => "Save a clean copy as:",
         Asks::Copy(Some(Copying::Locked(_))) => "Save a copy with a password as:",
         Asks::Copy(Some(Copying::Unlocked)) => "Save a copy without a password as:",
+        Asks::Copy(Some(Copying::Unsigned)) => "Save a copy without signatures as:",
         Asks::Copy(Some(Copying::BlackedOut)) => "Save the new file as:",
     }
 }
@@ -106,11 +110,17 @@ impl App {
     /// *Save a Copy…*: the line for its place, which starts beside the document and not on the
     /// document itself.
     pub(crate) fn ask_for_a_copy(&mut self, copying: Option<Copying>) {
+        let front = self.documents.focused();
         let (directory, name) = copying.as_ref().map_or_else(
-            || viewer_host::native_window::saves::copy_begins(&self.path),
+            || viewer_host::native_window::saves::copy_asks(&self.viewer, front, &self.path).1,
             |copying| copying.begins(&self.path),
         );
-        self.open_the_line(Asks::Copy(copying));
+        let is_a_version = copying.is_none() && self.viewer.as_it_was(front).is_some();
+        self.open_the_line(if is_a_version {
+            Asks::Version
+        } else {
+            Asks::Copy(copying)
+        });
         let beside =
             directory.map_or_else(|| name.clone().into(), |directory| directory.join(&name));
         self.filing.line.typed(&beside.to_string_lossy());
@@ -125,6 +135,13 @@ impl App {
                 "{} is there already; nothing was written",
                 place.display()
             )));
+            return;
+        }
+        // Nothing is made anew for a document as it once was: its bytes are the file.
+        if copying.is_none()
+            && let Some(bytes) = self.viewer.as_it_was(self.documents.focused())
+        {
+            self.said_of_a_save(viewer_host::saving::copied_whole(&place, &bytes));
             return;
         }
         self.copy_to = Some(viewer_host::clean::CopyTo {
@@ -167,6 +184,7 @@ impl App {
                     match files {
                         Asks::Files(files) => self.file(files, &typed),
                         Asks::Copy(copying) => self.save_a_copy(typed.into(), copying),
+                        Asks::Version => self.save_a_copy(typed.into(), None),
                     }
                 }
             }

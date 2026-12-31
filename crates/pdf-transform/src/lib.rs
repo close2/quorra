@@ -78,6 +78,7 @@ pub mod smaller;
 pub mod split;
 pub(crate) mod structure;
 pub mod tool;
+pub mod unsigned;
 pub mod update;
 pub mod weigh;
 
@@ -456,6 +457,7 @@ pub struct Policy {
     override_preference: Level,
     change_read_only: Level,
     switch_locked_layer: Level,
+    break_certification: Level,
 }
 
 impl Policy {
@@ -476,6 +478,7 @@ impl Policy {
             override_preference: level,
             change_read_only: level,
             switch_locked_layer: level,
+            break_certification: level,
         }
     }
 
@@ -496,6 +499,7 @@ impl Policy {
             Operation::OverridePreference => self.override_preference,
             Operation::ChangeReadOnly => self.change_read_only,
             Operation::SwitchLockedLayer => self.switch_locked_layer,
+            Operation::BreakCertification => self.break_certification,
         }
     }
 
@@ -516,6 +520,7 @@ impl Policy {
             Operation::OverridePreference => self.override_preference = level,
             Operation::ChangeReadOnly => self.change_read_only = level,
             Operation::SwitchLockedLayer => self.switch_locked_layer = level,
+            Operation::BreakCertification => self.break_certification = level,
         }
         self
     }

@@ -8,7 +8,7 @@
 use std::collections::VecDeque;
 use std::path::Path;
 
-use viewer_core::{Answer, Command, Event, Purpose, Query};
+use viewer_core::{Answer, Command, Event, Printing, Purpose, Query};
 use viewer_host::in_order::Behind;
 use viewer_host::message_line::room;
 
@@ -21,7 +21,12 @@ impl App {
     /// A queue rather than recursion, because reacting to an event may produce a command — a
     /// password supplied, a file read — and a chain of those is a loop rather than a stack.
     pub(crate) fn dispatch(&mut self, command: Command) {
-        if matches!(command, Command::Save) && (self.asks_about_the_marks() || self.asks_where()) {
+        let waits = match command {
+            Command::Save => self.asks_about_the_marks() || self.asks_where(),
+            Command::Print(Printing::Start(sheet)) => self.is_not_what_was_signed(sheet),
+            _ => false,
+        };
+        if waits {
             return;
         }
         self.pump(VecDeque::from([command]));
@@ -846,6 +851,10 @@ impl App {
             viewer_host::tell!("note: {left_out}");
         }
         let locations = locations.urls;
+        if matches!(sending, viewer_host::Sending::Refuse(_)) {
+            let nowhere = locations.is_empty();
+            self.raise(viewer_host::message_line::about::issuers_not_asked(nowhere));
+        }
         match sending {
             viewer_host::Sending::Send => self.start_revocation_fetch(document, locations, None),
             viewer_host::Sending::Warn(note) => {
@@ -881,6 +890,7 @@ impl App {
             locations.len(),
             locations.join(", ")
         );
+        let mut started = 0_usize;
         for (index, url) in locations.into_iter().enumerate() {
             let wake = self.waker.clone().map(|waker| -> Box<dyn Fn() + Send> {
                 Box::new(move || {
@@ -889,9 +899,15 @@ impl App {
                 })
             });
             let warned = if index == 0 { warned.cloned() } else { None };
-            if let Err(sentence) = self.submitter.fetch_revocation(document, url, warned, wake) {
-                viewer_host::tell!("note: {sentence}");
+            match self.submitter.fetch_revocation(document, url, warned, wake) {
+                Ok(()) => started = started.saturating_add(1),
+                Err(sentence) => viewer_host::tell!("note: {sentence}"),
             }
+        }
+        if started > 0 {
+            self.issuers.begun(document, started);
+            let asking = viewer_host::message_line::about::issuers_asked();
+            self.raise_about(document, asking);
         }
     }
 
@@ -1021,6 +1037,7 @@ impl App {
     /// Every server's answer that has arrived: imported, opened beside, or said (ADR 1291).
     pub(crate) fn take_the_answers(&mut self) {
         self.look_for_the_made_copy();
+        self.look_for_what_was_changed();
         // A conversion's thread wakes this loop the same way, and its report is said here
         // (ADR 1954).
         for arrived in self.converter.collect() {
@@ -1044,6 +1061,7 @@ impl App {
             // saying what was fetched (ADR 2624), and a submission that brought no form data ends
             // with the `postSubmit` events after the sentence saying how (ADR 2764).
             let follow_up = returned.follow_up();
+            let reached = self.issuers.heard(&returned);
             match returned.reply() {
                 viewer_host::submit::Reply::Import {
                     answers,
@@ -1072,6 +1090,18 @@ impl App {
             }
             if let Some(command) = follow_up {
                 self.dispatch(command);
+            }
+            if let Some(reached) = reached {
+                let name = self.documents.label_of(document);
+                viewer_host::issuers::say(
+                    &mut self.messages,
+                    &self.signatures.changes,
+                    &self.viewer,
+                    document,
+                    &name,
+                    reached,
+                );
+                self.redraw();
             }
         }
         // The trusted lists' refresh: what became of them said, then the policy read again handed
@@ -1190,7 +1220,10 @@ answers in two places"
             Event::Closed(document) if self.arrivals.is(document) => self.given_up(document),
             // Nor for an undo that passed no edit: this window's viewer holds its own log, so no edit
             // is kept beside it (ADR 10167).
-            Event::Closed(document) => self.messages.forget(document),
+            Event::Closed(document) => {
+                self.messages.forget(document);
+                self.signatures.changes.stop(document);
+            }
             Event::PassedNoEdit { .. } => {}
             Event::HeldInPlace { document, by } => {
                 let said = viewer_host::past::held(by, &self.viewer.past(document));
@@ -1489,7 +1522,12 @@ answers in two places"
                 if operation == pdf_model::restriction::Operation::Process {
                     self.arrivals.asked_about(document);
                 }
-                let words = viewer_host::asked(operation, &notes);
+                let words = if operation == pdf_model::restriction::Operation::BreakCertification {
+                    let facts = self.viewer.facts(document);
+                    viewer_host::message_line::about::before_a_certification_breaks(facts.as_ref())
+                } else {
+                    viewer_host::asked(operation, &notes)
+                };
                 self.put_a_question(
                     crate::app::Pending::Restricted {
                         document,
@@ -1736,6 +1774,9 @@ impl App {
         match key {
             Key::Named(NamedKey::Enter) => self.question_answered(true),
             Key::Named(NamedKey::Escape) => self.question_answered(false),
+            Key::Character(typed) if typed.eq_ignore_ascii_case("c") => {
+                self.question_answered_instead();
+            }
             // A key with no meaning here. Taken anyway, for the reason above.
             _ => {}
         }
@@ -1761,6 +1802,32 @@ impl App {
             return;
         }
         self.carry_out(about, proceed);
+    }
+
+    /// The third key of a question that has one: what it is about is left undone, and a copy without
+    /// signatures is to be worked on (ADR 11520).
+    fn question_answered_instead(&mut self) {
+        let asked = self
+            .asked
+            .take_if(|about| about.answers().instead.is_some());
+        let Some(crate::app::Pending::Restricted {
+            document, number, ..
+        }) = asked
+        else {
+            return;
+        };
+        self.question.answered();
+        self.redraw();
+        let leave = Command::Answer {
+            document,
+            proceed: false,
+        };
+        self.dispatch(leave.in_answer_to(number));
+        if self.documents.focused() == document {
+            self.ask_for_a_copy(Some(viewer_host::clean::Copying::Unsigned));
+        } else {
+            viewer_host::tell!("note: {}", viewer_host::asker::ASKER_GONE);
+        }
     }
 
     /// The answers a standing print held back, in the order they were given, once it has ended;
@@ -1896,7 +1963,7 @@ impl App {
                 } else {
                     viewer_host::tell!(
                         "note: revocation: not fetched — you answered \"{}\"",
-                        viewer_host::restriction::DO_NOT
+                        viewer_host::Subject::Revocation.answers().no
                     );
                 }
             }

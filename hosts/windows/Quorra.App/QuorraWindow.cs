@@ -32,7 +32,7 @@ internal readonly record struct Owed(uint Kind, string Text, ulong Document, uin
 /// <param name="Title">What is asked.</param>
 /// <param name="GoAhead">The button that does it.</param>
 /// <param name="DoNot">The button that leaves it undone.</param>
-internal sealed record QuestionLabels(string Title, string GoAhead, string DoNot);
+internal sealed record QuestionLabels(string Title, string GoAhead, string DoNot, string Instead);
 
 /// <summary>One picture the page area shows, its pixels QUORRA_FORMAT_RGBA8 with straight alpha.</summary>
 /// <param name="Width">The raster's width in pixels.</param>
@@ -200,22 +200,22 @@ internal sealed unsafe partial class QuorraSettings : IDisposable
         Library.Check("quorra_settings_show_pictures", Native.quorra_settings_show_pictures(handle, true));
 
     /// <summary>
-    /// One command-line word, read as quorra, quorra-gtk and quorra-qt read theirs: null where it
-    /// is now in force, and otherwise the sentence saying why it is not.
+    /// One command-line word and the one after it, read as quorra, quorra-gtk and quorra-qt read theirs:
+    /// how many of the two were taken, and the sentence saying why where that is none.
     /// </summary>
-    internal string? Take(string word)
+    internal (int Used, string? Refused) Take(string word, string? next)
     {
-        byte taken = 0;
-        int status = Native.quorra_settings_take(handle, word, &taken);
+        nuint used = 0;
+        int status = Native.quorra_settings_take_next(handle, word, next, &used);
         if (status == Native.QUORRA_WRONG_KIND)
         {
             nint settings = handle;
-            return Library.ReadText(
+            return (0, Library.ReadText(
                 "quorra_settings_refusal",
-                (into, cap, needed) => Native.quorra_settings_refusal(settings, into, cap, needed));
+                (into, cap, needed) => Native.quorra_settings_refusal(settings, into, cap, needed)));
         }
-        Library.Check("quorra_settings_take", status);
-        return taken != 0 ? null : $"{word}: not a word this window takes";
+        Library.Check("quorra_settings_take_next", status);
+        return ((int)used, used != 0 ? null : $"{word}: not a word this window takes");
     }
 
     /// <summary>The handle, for quorra_window_open_under, which takes a copy.</summary>
@@ -320,6 +320,9 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
     /// <summary>The window was hidden or shown again: a presentation parks while nobody can see it (ADR 2300).</summary>
     internal void Shown(bool shown) => Library.Check("quorra_window_shown", Native.quorra_window_shown(handle, shown));
 
+    /// <summary>A key was let go, or the page lost the keyboard: what a key does while it is held ends.</summary>
+    internal void LetGo() => Library.Check("quorra_window_let_go", Native.quorra_window_let_go(handle));
+
     /// <summary>A key, with Shift and the platform's command modifier; the QUORRA_ACT_* left for this window and the number it carries.</summary>
     internal uint Press(uint key, bool shift, bool command, out float by)
     {
@@ -409,6 +412,16 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
     internal void Answer(ulong question, bool proceed) =>
         Library.CheckStillThere("quorra_window_answer_question",
             Native.quorra_window_answer_question(handle, question, proceed));
+
+    /// <summary>The third button of the QUESTION record numbered <paramref name="question"/>. What is next
+    /// to do comes back, a QUORRA_ACT_*.</summary>
+    internal uint AnswerInstead(ulong question)
+    {
+        uint act = Native.QUORRA_ACT_NOTHING;
+        Library.CheckStillThere("quorra_window_answer_question_instead",
+            Native.quorra_window_answer_question_instead(handle, question, &act));
+        return act;
+    }
 
     /// <summary>The answer to an ARCHIVE record: a negative index is a chooser closed with nothing chosen.</summary>
     internal void Archive(int target, int profile) =>
@@ -533,7 +546,8 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
             labels = new QuestionLabels(
                 Label(Native.QUORRA_QUESTION_LABEL_TITLE),
                 Label(Native.QUORRA_QUESTION_LABEL_GO_AHEAD),
-                Label(Native.QUORRA_QUESTION_LABEL_DO_NOT));
+                Label(Native.QUORRA_QUESTION_LABEL_DO_NOT),
+                Label(Native.QUORRA_QUESTION_LABEL_INSTEAD));
         }
         uint changed = 0;
         var fresh = new List<bool>();

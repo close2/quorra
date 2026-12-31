@@ -128,7 +128,7 @@ impl ConfinedWindow {
         let standing = self.kept.standing();
         crate::host::annotating::choose_a_copy(
             self.window.upcast_ref(),
-            self.file.path(),
+            (saves::COPY_TITLE, saves::copy_begins(self.file.path())),
             move |chosen| {
                 later(&me, move |window| match chosen {
                     Ok(place) if window.kept.standing() == standing => {

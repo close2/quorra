@@ -43,6 +43,9 @@ pub enum Copying {
     Locked(NewLock),
     /// One that needs none, of a document that does.
     Unlocked,
+    /// One without signatures, to be worked on where whoever certified the document forbids a change
+    /// to it (ADR 11520): a clean copy with nothing ticked, under a name of its own.
+    Unsigned,
     /// One without what is under the marks ([`crate::blackout`]).
     BlackedOut,
 }
@@ -55,6 +58,7 @@ impl Copying {
             Self::Clean(_) => PLACE_TITLE,
             Self::Locked(_) => "Save this document with a password",
             Self::Unlocked => "Save this document without a password",
+            Self::Unsigned => "Save this document without its signatures",
             Self::BlackedOut => "Save a new file without what is marked",
         }
     }
@@ -71,6 +75,7 @@ impl Copying {
             Self::Clean(_) => ".clean.pdf",
             Self::Locked(_) => ".with-password.pdf",
             Self::Unlocked => ".without-password.pdf",
+            Self::Unsigned => "-unsigned.pdf",
             Self::BlackedOut => ".blacked-out.pdf",
         };
         let name = crate::saving::named_after(path, ending).unwrap_or_default();
@@ -100,7 +105,7 @@ pub struct Tick {
 
 /// The ticks, in the order they stand in: one for each part of [`Without`]. What this program cannot
 /// leave out yet has none (ADR 11330).
-pub const TICKS: [Tick; 3] = [
+pub const TICKS: [Tick; 4] = [
     Tick {
         label: "Without notes",
         sentence: "Comments, marks, drawings, stamps and text boxes on the pages are left out.",
@@ -108,6 +113,11 @@ pub const TICKS: [Tick; 3] = [
     Tick {
         label: "Without who and when",
         sentence: "The author, the programs and the dates are left out, those of the notes too.",
+    },
+    Tick {
+        label: "Without hidden layers",
+        sentence: "What is on layers that are off when the document is opened is left out, and cannot be \
+                   shown again.",
     },
     Tick {
         label: "Smaller pictures",
@@ -142,14 +152,14 @@ impl Choosing {
              what no reader shows, is not in it.",
         ];
         if self.signed {
-            about.push("Signatures will not hold: the copy has none.");
+            about.push(NO_SIGNATURES);
         }
         if self.password {
             about.push("The password stays: the copy opens with the same one.");
         }
         about.push(
-            "Layers that are hidden now stay in it, since a click may be meant to show them, and so do \
-             attached files.",
+            "Hidden layers stay in it where that is not ticked, since a click may be meant to show them. \
+             Attached files stay in it.",
         );
         about
     }
@@ -200,14 +210,19 @@ impl Choosing {
     /// What the copy leaves out, as ticked.
     #[must_use]
     pub const fn chosen(&self) -> Without {
-        let [notes, who_and_when, picture_dots] = self.ticked;
+        let [notes, who_and_when, hidden_layers, picture_dots] = self.ticked;
         Without {
             notes,
             who_and_when,
+            hidden_layers,
             picture_dots,
         }
     }
 }
+
+/// What is said of the signatures before a copy is made of a signed document (ADR 11519).
+pub(crate) const NO_SIGNATURES: &str = "The copy has no signatures: they hold only for the file they were made in. Their boxes on the pages are \
+     left out too, so that nothing in it looks signed.";
 
 /// Whether the document in front is signed, as far as is known without waiting for the check.
 #[must_use]
@@ -218,12 +233,17 @@ pub fn is_signed(viewer: &viewer_core::Viewer) -> bool {
     )
 }
 
-/// Takes away the lines that `saying`, [`landed`]'s, answers: that the copy is being made, and, where a new
+/// Takes away the lines that `saying`, [`landed`]'s of `copying`, answers: that the copy is being made, and, where a new
 /// file is there without what was marked, that nothing is removed yet. That one comes back with the next
 /// change to the marks, which the document still has.
-pub fn withdraw_the_answered(messages: &mut Messages, document: DocumentId, saying: &Saying) {
+pub fn withdraw_the_answered(
+    messages: &mut Messages,
+    document: DocumentId,
+    copying: &Copying,
+    saying: &Saying,
+) {
     messages.withdraw(Some(document), saying.subject);
-    if saying.offers(Reply::OpenTheNewFile) {
+    if *copying == Copying::BlackedOut && saying.offers(Reply::OpenTheNewFile) {
         messages.withdraw(Some(document), Subject::Marks);
     }
 }
@@ -266,14 +286,16 @@ mod tests {
         let nothing = Without::default();
         let notes = TICKS.iter().position(|tick| tick.label.contains("notes"));
         let who = TICKS.iter().position(|tick| tick.label.contains("who"));
+        let layers = TICKS.iter().position(|tick| tick.label.contains("layers"));
         let pictures = TICKS
             .iter()
             .position(|tick| tick.label.contains("pictures"));
-        let [Some(notes), Some(who), Some(pictures)] = [notes, who, pictures] else {
-            unreachable!("three ticks")
+        let [Some(notes), Some(who), Some(layers), Some(pictures)] = [notes, who, layers, pictures]
+        else {
+            unreachable!("four ticks")
         };
         assert_eq!(
-            [ticked(notes), ticked(who), ticked(pictures)],
+            [ticked(notes), ticked(who), ticked(layers), ticked(pictures)],
             [
                 Without {
                     notes: true,
@@ -281,6 +303,10 @@ mod tests {
                 },
                 Without {
                     who_and_when: true,
+                    ..nothing
+                },
+                Without {
+                    hidden_layers: true,
                     ..nothing
                 },
                 Without {
@@ -298,11 +324,11 @@ mod tests {
         let says = |choosing: Choosing, words: &str| {
             choosing.about().iter().any(|line| line.contains(words))
         };
-        assert!(says(Choosing::of(true, false), "Signatures will not hold"));
-        assert!(!says(Choosing::of(false, true), "Signatures"));
+        assert!(says(Choosing::of(true, false), "no signatures"));
+        assert!(!says(Choosing::of(false, true), "signatures"));
         assert!(says(Choosing::of(false, true), "password stays"));
         assert!(!says(Choosing::of(true, false), "password"));
-        assert!(says(Choosing::of(false, false), "hidden"));
+        assert!(says(Choosing::of(false, false), "Hidden layers stay"));
     }
 
     /// The place begins beside the document and not on it.

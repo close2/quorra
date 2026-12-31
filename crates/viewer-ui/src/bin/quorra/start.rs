@@ -2,16 +2,21 @@
 //! and the last documents under it.
 //!
 //! What it shows and what each press means is [`viewer_host::start`]'s. This window has no toolkit to ask
-//! for a file dialogue, so *Open…* is a name typed, as it is in the document's window.
+//! for a file dialogue, so *Open…* is a name typed, as it is in the document's window; a word that is no
+//! place searches the last documents instead. What the card says is published to an assistive technology as
+//! the document's window publishes its cards.
 
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use pdf_render::{Raster, RasterFormat};
+use viewer_accessibility::{Asked, Bridge, Part};
 use viewer_host::kept_settings::Keeper;
 use viewer_host::list_dialogue::{ListAnswer, ListAsked, ListRow, Role};
-use viewer_host::start::{FORGET_ALL, FORGET_ONE, LAST_FILES, LAST_TIME, Start, TITLE, lines};
+use viewer_host::start::{
+    DO_NOT_REMEMBER, FORGET_ALL, FORGET_ONE, LAST_FILES, LAST_TIME, NONE_FOUND, Start, TITLE, lines,
+};
 use viewer_ui::chrome::{Chrome, ListCard, ListPress};
 use viewer_ui::software::SoftwareSurface;
 use winit::application::ApplicationHandler;
@@ -25,6 +30,12 @@ const OPEN_A_FILE: &str = "Open a file";
 
 /// What stands over the line a name is typed in.
 const TYPE_OR_DROP: &str = "Type where it lies and press Enter, or drop it here.";
+
+/// What is said after it where there are last documents.
+const OR_SEARCH: &str = "A word of its name finds it among the files below.";
+
+/// What stands before the name that is typed.
+const FILE: &str = "File: ";
 
 /// What the button says.
 const OPEN: &str = "Open";
@@ -40,6 +51,7 @@ const BEHIND: u8 = 0xF0;
 pub(crate) fn without_a_document(keeper: Keeper, typed: &[OsString]) -> Result<(), String> {
     let start = Start::new(keeper);
     let event_loop = EventLoop::new().map_err(|error| error.to_string())?;
+    let waker = event_loop.create_proxy();
     let mut starting = Starting {
         chrome: Chrome::new()?,
         card: ListCard::default(),
@@ -48,6 +60,12 @@ pub(crate) fn without_a_document(keeper: Keeper, typed: &[OsString]) -> Result<(
         says: start.says().to_owned(),
         start,
         window: None,
+        spoken: Bridge::new(move || {
+            // A loop that has exited has nobody left to speak to.
+            let _ = waker.send_event(());
+        }),
+        attended: false,
+        said: None,
         cursor: (0.0, 0.0),
         held: ModifiersState::empty(),
         refused: None,
@@ -68,6 +86,7 @@ enum Row {
     /// The document in this row of [`Start::listed`].
     File(usize),
     ForgetAll,
+    DoNotRemember,
 }
 
 struct Starting {
@@ -81,6 +100,11 @@ struct Starting {
     /// What came of the last press.
     says: String,
     window: Option<(Arc<Window>, SoftwareSurface)>,
+    /// Where an assistive technology is told what the card says, whether one is there, and what it was
+    /// told last.
+    spoken: Bridge,
+    attended: bool,
+    said: Option<Asked>,
     cursor: (f32, f32),
     held: ModifiersState,
     /// Why there is no window.
@@ -88,7 +112,7 @@ struct Starting {
 }
 
 /// The rows of the card for `start`, and what each does.
-fn rows(start: &Start) -> Vec<(Row, ListRow)> {
+fn rows(start: &mut Start) -> Vec<(Row, ListRow)> {
     let plain = |row, title: &str| {
         let shown = ListRow {
             title: title.to_owned(),
@@ -99,27 +123,54 @@ fn rows(start: &Start) -> Vec<(Row, ListRow)> {
         (row, shown)
     };
     let files = start.listed().iter().enumerate().map(|(index, listed)| {
-        let [title, sentence] = lines(listed);
+        let [title, mut sentence] = lines(listed);
+        if listed.gone {
+            sentence.push_str(". Enter looks for it");
+        }
         let shown = ListRow {
             title,
             sentence,
-            role: if listed.gone {
-                Role::Gone
-            } else {
-                Role::Choice
-            },
+            role: Role::Choice,
             further: false,
         };
         (Row::File(index), shown)
     });
     let mut rows: Vec<_> = files.collect();
+    // What acts on the whole list stands beneath the whole list.
+    if !start.searched().is_empty() {
+        return rows;
+    }
     if start.has_a_last_time() {
         rows.push(plain(Row::LastTime, LAST_TIME));
     }
-    if !start.listed().is_empty() {
+    if start.has_a_list() {
         rows.push(plain(Row::ForgetAll, FORGET_ALL));
     }
+    if start.may_stop_remembering() {
+        rows.push(plain(Row::DoNotRemember, DO_NOT_REMEMBER));
+    }
     rows
+}
+
+/// What of `typed` is searched in the list: all of it, unless it is the beginning of a place.
+fn searched(typed: &str) -> &str {
+    let place = typed.starts_with('~') || typed.contains(std::path::is_separator);
+    if place { "" } else { typed.trim() }
+}
+
+/// `card` with the name typed on it as the entry it is, so that a letter typed is a change in that and not
+/// another card.
+fn with_an_entry(mut card: Asked, typed: &str) -> Asked {
+    for part in &mut card.parts {
+        if matches!(part, Part::Words(words) if words.starts_with(FILE)) {
+            *part = Part::Entry {
+                name: FILE.trim_end_matches([':', ' ']).to_owned(),
+                shows: typed.to_owned(),
+                password: false,
+            };
+        }
+    }
+    card
 }
 
 /// `typed` as a place on this machine, with the shell's `~/` for the person's own directory.
@@ -133,10 +184,17 @@ fn place(typed: &str, home: Option<&std::ffi::OsStr>) -> PathBuf {
 impl Starting {
     /// Puts the card up anew, from what is remembered and typed now.
     fn show(&mut self) {
-        let (does, shown): (Vec<_>, Vec<_>) = rows(&self.start).into_iter().unzip();
+        let (does, shown): (Vec<_>, Vec<_>) = rows(&mut self.start).into_iter().unzip();
         self.rows = does;
-        let mut about = vec![TYPE_OR_DROP.to_owned(), format!("File: {}|", self.path)];
+        let mut how = TYPE_OR_DROP.to_owned();
+        if self.start.shows_a_list() {
+            how = format!("{how} {OR_SEARCH}");
+        }
+        let mut about = vec![how, format!("{FILE}{}|", self.path)];
         about.extend((!self.says.is_empty()).then(|| self.says.clone()));
+        if self.start.shows_a_list() && self.start.listed().is_empty() {
+            about.push(NONE_FOUND.to_owned());
+        }
         about.extend((!shown.is_empty()).then(|| format!("{LAST_FILES}:")));
         self.card.show(ListAsked {
             title: OPEN_A_FILE.to_owned(),
@@ -146,6 +204,37 @@ impl Starting {
             rows: shown,
         });
         self.draw();
+        self.speak();
+    }
+
+    /// Tells whoever listens what the card says, once for each change of it.
+    fn speak(&mut self) {
+        let attended = self.spoken.attended();
+        if attended && !self.attended {
+            self.place();
+        }
+        self.attended = attended;
+        let Some(card) = self.card.aloud().filter(|_| attended) else {
+            return;
+        };
+        let card = with_an_entry(card, &self.path);
+        if self.said.as_ref() != Some(&card) {
+            self.spoken.ask(TITLE, &card);
+            self.said = Some(card);
+        }
+    }
+
+    /// Tells it where the window is.
+    fn place(&mut self) {
+        let Some((window, _)) = &self.window else {
+            return;
+        };
+        if let (Ok(outer), Ok(inner)) = (window.outer_position(), window.inner_position()) {
+            self.spoken.placed(
+                crate::access::extents(outer.into(), window.outer_size().into()),
+                crate::access::extents(inner.into(), window.inner_size().into()),
+            );
+        }
     }
 
     fn size(&self) -> (u32, u32, f32) {
@@ -201,17 +290,33 @@ impl Starting {
         }
     }
 
+    /// Whether what was typed is a word that found something in the list, and is no file itself.
+    fn found_in_the_list(&self) -> bool {
+        !self.start.searched().is_empty()
+            && !self.start.listed().is_empty()
+            && !std::path::Path::new(self.path.trim()).is_file()
+    }
+
     /// The card was answered. Whether the window is done.
     fn answered(&mut self, answer: &ListAnswer) -> bool {
         match (self.rows.get(answer.row).copied(), answer.other) {
             (Some(Row::File(row)), true) => self.says = self.start.forget(row),
-            (Some(Row::File(row)), false) => return self.start.choose(row),
+            (Some(Row::File(row)), false) => {
+                if let Some(sought) = self.start.sought(row) {
+                    self.says = format!("{} Type it, and press Enter.", sought.title);
+                    self.path = sought.folder.join("").display().to_string();
+                    self.start.search("");
+                } else {
+                    return self.start.choose(row);
+                }
+            }
             (Some(Row::LastTime), false) => {
                 self.start.open_last_time();
                 return true;
             }
             (Some(Row::ForgetAll), _) => self.says = self.start.forget_all(),
-            (Some(Row::LastTime), true) => {}
+            (Some(Row::DoNotRemember), false) => self.says = self.start.do_not_remember(),
+            (Some(Row::LastTime | Row::DoNotRemember), true) => {}
             (None, _) => NOTHING_TYPED.clone_into(&mut self.says),
         }
         false
@@ -223,15 +328,17 @@ impl Starting {
             ListPress::Nothing => false,
             ListPress::Moved => {
                 self.draw();
+                self.speak();
                 false
             }
             ListPress::Closed => true,
             ListPress::Chosen(answer) => {
-                let done = if self.path.trim().is_empty() || answer.other {
-                    self.answered(answer)
-                } else {
-                    self.open_what_was_typed()
-                };
+                let done =
+                    if self.path.trim().is_empty() || answer.other || self.found_in_the_list() {
+                        self.answered(answer)
+                    } else {
+                        self.open_what_was_typed()
+                    };
                 if !done {
                     self.show();
                 }
@@ -252,7 +359,9 @@ impl Starting {
                 let _last = self.path.pop();
             }
             // A name that was typed is what Enter is for, whichever row the keys stand on.
-            Key::Named(NamedKey::Enter) if !self.path.trim().is_empty() => {
+            Key::Named(NamedKey::Enter)
+                if !self.path.trim().is_empty() && !self.found_in_the_list() =>
+            {
                 let done = self.open_what_was_typed();
                 if !done {
                     self.show();
@@ -265,6 +374,7 @@ impl Starting {
             }
         }
         self.says.clear();
+        self.start.search(searched(&self.path));
         self.show();
         false
     }
@@ -300,6 +410,13 @@ impl ApplicationHandler for Starting {
         }
     }
 
+    /// An assistive technology has come, or gone, or asks for something. What it may ask of a card is where
+    /// the keys are, and a card says that itself.
+    fn user_event(&mut self, _event_loop: &ActiveEventLoop, (): ()) {
+        let _asked = self.spoken.requested();
+        self.speak();
+    }
+
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         let done = match event {
             WindowEvent::CloseRequested => true,
@@ -307,6 +424,14 @@ impl ApplicationHandler for Starting {
             | WindowEvent::Resized(_)
             | WindowEvent::ScaleFactorChanged { .. } => {
                 self.draw();
+                false
+            }
+            WindowEvent::Focused(active) => {
+                self.spoken.focused(active);
+                false
+            }
+            WindowEvent::Moved(_) => {
+                self.place();
                 false
             }
             WindowEvent::ModifiersChanged(held) => {
@@ -368,6 +493,36 @@ mod tests {
     /// With nothing remembered the card has no row, and says nothing of any.
     #[test]
     fn nothing_remembered_is_no_row() {
-        assert_eq!(rows(&Start::new(Keeper::default())), []);
+        assert_eq!(rows(&mut Start::new(Keeper::default())), []);
+    }
+
+    /// A word is searched in the list, and the beginning of a place is not.
+    #[test]
+    fn a_word_is_searched_and_a_place_is_not() {
+        assert_eq!(searched(" rent may"), "rent may");
+        for place in ["/home/a", "~/rent", "papers/rent.pdf"] {
+            assert_eq!(searched(place), "");
+        }
+    }
+
+    /// What is typed is told as the entry it is typed in, where the keys are.
+    #[test]
+    fn the_name_is_told_as_an_entry() {
+        let card = Asked {
+            title: OPEN_A_FILE.to_owned(),
+            parts: vec![
+                Part::Words(TYPE_OR_DROP.to_owned()),
+                Part::Words(format!("{FILE}rent|")),
+            ],
+        };
+        let told = with_an_entry(card, "rent");
+        assert_eq!(
+            told.parts.get(1),
+            Some(&Part::Entry {
+                name: "File".to_owned(),
+                shows: "rent".to_owned(),
+                password: false,
+            })
+        );
     }
 }

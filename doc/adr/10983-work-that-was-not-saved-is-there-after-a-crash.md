@@ -1,6 +1,7 @@
 # 10983 — Work that was not saved is there after a crash
 
 Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3461. Clauses: ISO 32000-2 §7.5.6. Keys in square brackets are rows of `doc/products/selling-features-sources.md`.
+Built by ADRs 11291 to 11293; what each leaves open stands in it.
 
 ## Context
 

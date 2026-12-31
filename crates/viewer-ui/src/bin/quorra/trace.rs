@@ -494,6 +494,8 @@ pub(crate) fn describe_command(command: &Command) -> String {
         }
         Command::OnDisk { document } => format!("{document:?} as it stands is on disk"),
         Command::Reopened { document, .. } => format!("{document:?} is open again"),
+        Command::AsSigned(None) => "show the document as it is".to_owned(),
+        Command::AsSigned(Some(signature)) => format!("show it as signature {signature} signed it"),
         Command::OpenSignedRevision { id, of, signature } => {
             format!("open {id:?} as signature {signature} of {of:?} signed it")
         }

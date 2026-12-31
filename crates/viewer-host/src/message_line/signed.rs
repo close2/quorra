@@ -13,9 +13,12 @@ use viewer_core::{
     Word,
 };
 
+use pdf_difference::{CannotSay, Grade, Report};
+
 use super::about::{named, saying};
 use super::told::{MONTHS, on_the_day};
 use super::{Act, Kind, Reply, Saying, Subject};
+use crate::signed_changes::words;
 
 /// The most names a sentence gives before it counts the others (ADR 10901 point 4).
 const NAMED: usize = 3;
@@ -38,7 +41,7 @@ pub(super) fn worst(signed: &[SignedBy]) -> Option<&SignedBy> {
 }
 
 /// Whose signature it is, as a sentence names them.
-fn who(by: &SignedBy) -> String {
+pub(super) fn who(by: &SignedBy) -> String {
     by.name
         .as_ref()
         .map_or_else(|| "the signer".to_owned(), named)
@@ -480,7 +483,7 @@ pub(crate) fn places(count: usize) -> Option<String> {
 
 /// What opens the document as `by` signed it, under a button that says `label`; nothing where the
 /// signature does not fit, since nobody can say then what was signed.
-fn show(label: &'static str, by: &SignedBy) -> Option<Act> {
+pub(super) fn show(label: &'static str, by: &SignedBy) -> Option<Act> {
     by.fits()
         .then(|| Act::reply(label, Reply::ShowSigned(by.place)))
 }
@@ -546,10 +549,13 @@ pub(crate) fn line(facts: &Facts) -> Option<Saying> {
     } else {
         "Details"
     }));
-    let acts = if baseline.is_some() {
-        [baseline, details]
-    } else {
-        [details, None]
+    let ask = worst
+        .gravest()
+        .filter(|finding| super::issuers::settles(*finding))
+        .and_then(|_| super::issuers::ask_now());
+    let acts = match baseline.or(ask) {
+        Some(first) => [Some(first), details],
+        None => [details, None],
     };
     let kind = if outcome == Outcome::Confirmed {
         Kind::CanBeDone
@@ -565,6 +571,155 @@ pub(crate) fn line(facts: &Facts) -> Option<Saying> {
     ))
 }
 
+/// The signatures that fit the file and are still in it.
+fn standing(signed: &[SignedBy]) -> Vec<&SignedBy> {
+    signed
+        .iter()
+        .filter(|by| by.fits() && !by.findings.contains(&Finding::TakenOut))
+        .collect()
+}
+
+/// Who certified the document, and what they allow.
+fn certifying<'a>(whole: &[&'a SignedBy]) -> Option<(&'a SignedBy, Allows)> {
+    whole
+        .iter()
+        .copied()
+        .find_map(|by| by.allows.map(|allows| (by, allows)))
+}
+
+/// The question before a change that whoever certified the document does not allow (ADR 11520). It names
+/// them where their signature has been checked and fits; until then nobody is named.
+pub(crate) fn before_a_certification_breaks(facts: Option<&Facts>) -> crate::Question {
+    let signed = facts.and_then(|facts| facts.signatures.as_deref());
+    let certified = signed.and_then(|signed| certifying(&standing(signed)));
+    let who = certified.map_or_else(
+        || "Whoever certified this document".to_owned(),
+        |(by, _)| sentence_start(&who(by)),
+    );
+    let allows = match certified.map(|(_, allows)| allows) {
+        Some(Allows::Nothing) => "allows no change to it",
+        Some(Allows::FillingIn) => "allows only filling in and signing",
+        Some(Allows::Comments) => "allows only filling in, signing and comments",
+        None => "does not allow this change",
+    };
+    let answers = crate::Subject::Certified.answers();
+    let instead = answers.instead.unwrap_or_default(); // not a repair: the question has its third answer.
+    crate::Question {
+        reasons: format!("{who} {allows}. If you go on, their certification breaks."),
+        choice: format!(
+            "\"{}\" makes your change, and you are not asked again in this document. \"{instead}\" asks \
+             where a new file goes that has none, and leaves this document and its signatures as they \
+             are. Whether you are asked at all is among the settings, under what documents forbid.",
+            answers.yes
+        ),
+    }
+}
+
+/// Said under *Details* where the pages were compared and no warning came of it.
+const COMPARED: &str = "Every page that something in the file could have changed was drawn as it was signed \
+                        and as it is, and the two were compared.";
+
+/// [`line()`] with what the comparison of the document with its signed versions found (ADR 11464).
+///
+/// Whether a signature holds comes first: where it does not, or where nobody can tell what it is for, no
+/// comparison has a side one could trust, and the line stays as it was. Everywhere else the sentence is
+/// what a person sees of the change, and that a signer is not confirmed is said behind it.
+pub(crate) fn line_compared(facts: &Facts, report: &Report) -> Option<Saying> {
+    let line = line(facts)?;
+    let Some(signed) = facts
+        .signatures
+        .as_deref()
+        .filter(|_| facts.shown_as_signed.is_none())
+    else {
+        return Some(line);
+    };
+    let Some((grade, found)) = words::line(report, signed) else {
+        return Some(line);
+    };
+    let worst = worst(signed)?;
+    let is_open = worst.gravest().is_some_and(|finding| {
+        finding.outcome() == Outcome::DoNotRely || finding.about() == FindingAbout::WhatWasSigned
+    });
+    if is_open || report.cannot_say() == CannotSay::TheDocument {
+        return Some(Saying {
+            longer: format!("{} {found}", line.longer),
+            ..line
+        });
+    }
+    let unknown: Vec<&SignedBy> = signed
+        .iter()
+        .filter(|by| {
+            by.findings
+                .iter()
+                .any(|finding| finding.about() == FindingAbout::WhoSigned)
+        })
+        .collect();
+    let mut sentence = found;
+    if let [only] = signed
+        && let Some(finding) = only
+            .gravest()
+            .filter(|finding| finding.about() == FindingAbout::WhoSigned)
+    {
+        sentence.push(' ');
+        sentence.push_str(&self::unknown(only, finding));
+    } else if unknown.len() == signed.len() {
+        sentence.push_str(" Who signed cannot be confirmed.");
+    } else if let Some(names) = people(&unknown) {
+        sentence.push_str(" Who signed as ");
+        sentence.push_str(&names);
+        sentence.push_str(" cannot be confirmed.");
+    }
+    if worst.outcome() == Outcome::Confirmed
+        && let Some(places) = places(facts.places_to_sign)
+    {
+        sentence.push(' ');
+        sentence.push_str(&places);
+    }
+    if grade != Grade::Loud {
+        return Some(Saying {
+            kind: if unknown.is_empty() {
+                Kind::CanBeDone
+            } else {
+                Kind::MayBeWrong
+            },
+            sentence,
+            longer: if unknown.is_empty() {
+                COMPARED.to_owned()
+            } else {
+                format!("{COMPARED} {}", line.longer)
+            },
+            ..line
+        });
+    }
+    let has_the_version = line
+        .acts
+        .iter()
+        .flatten()
+        .any(|act| matches!(act.does, super::ActDoes::Reply(Reply::ShowSigned(_))));
+    let acts = if has_the_version {
+        line.acts
+    } else {
+        let another = report
+            .changes()
+            .into_iter()
+            .filter(|change| change.grade == Grade::Loud)
+            .flat_map(|change| change.differs_from)
+            .filter_map(|place| signed.iter().find(|by| by.place == place && by.fits()))
+            .max_by_key(|by| by.place);
+        [
+            another.and_then(|by| show("Show What Was Signed", by)),
+            Some(Act::notices("Details")),
+            None,
+        ]
+    };
+    Some(Saying {
+        kind: Kind::MayBeWrong,
+        sentence,
+        acts,
+        ..line
+    })
+}
+
 /// What the first change to a signed document does to its signatures, said once (ADR 10926): nothing to
 /// what was signed, which §7.5.6 leaves in the file, and that everybody sees it. `None` where no signature
 /// fits the file, since there is none to spoil.
@@ -573,14 +728,8 @@ pub(crate) fn line(facts: &Facts) -> Option<Saying> {
 /// judged here**: the sentence is true of every change, and the check after saving judges the one made.
 pub(super) fn before_it_is_changed(facts: &Facts) -> Option<Saying> {
     let signed = facts.signatures.as_deref()?;
-    let whole: Vec<&SignedBy> = signed
-        .iter()
-        .filter(|by| by.fits() && !by.findings.contains(&Finding::TakenOut))
-        .collect();
-    let certified = whole
-        .iter()
-        .copied()
-        .find_map(|by| by.allows.map(|allows| (by, allows)));
+    let whole = standing(signed);
+    let certified = certifying(&whole);
     let stays = "What was signed stays in the file as it was, and your change is added behind it when you \
                  save. Whoever checks the signatures sees that something was changed after them.";
     if let Some((by, allows)) = certified {
@@ -648,14 +797,19 @@ fn as_signed(shown: &ShownAsSigned) -> Saying {
     if shown.holds {
         let on = shown.at.and_then(on_the_day);
         let on = on.map_or_else(String::new, |on| format!(", dated {on}"));
-        return saying(
+        let mut shown = saying(
             Subject::Signatures,
             Kind::CanBeDone,
             format!("This is what {who} signed{on}. It can be read and not changed."),
             "What was added to the file later is not shown here. The document as it is now stands in the \
              tab it was opened in. The name and the date are what the signature says.",
-            [Some(Act::notices("Details")), None],
+            [
+                Act::command("Print…", "Print…"),
+                Act::command("Save This Version…", "Save a Copy…"),
+            ],
         );
+        shown.acts[2] = Some(Act::notices("Details"));
+        return shown;
     }
     saying(
         Subject::Signatures,

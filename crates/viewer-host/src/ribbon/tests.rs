@@ -107,7 +107,7 @@ fn the_first_tab_is_for_reading() {
                 "Look",
                 "",
                 "",
-                "Signature Layer, Print Preview Aids ▸, Stop Drawing"
+                "Signature Layer, Show Hidden Notices, Print Preview Aids ▸, Stop Drawing"
             ),
             ("Find", "Find…", "Find Next, Find Previous", ""),
             (

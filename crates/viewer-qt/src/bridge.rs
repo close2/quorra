@@ -573,8 +573,10 @@ pub mod ffi {
         height: f32,
         /// The lines of its shape.
         picture: Vec<QtStroke>,
-        /// Whether its edge is dashed: no signature is there.
+        /// Whether its edge is dashed: no signature is there, or nobody can see what is.
         dashed: bool,
+        /// Whether it is a flag: what was changed, and no signature.
+        flag: bool,
         /// The upper line.
         heading: String,
         /// The lower line.
@@ -1421,6 +1423,22 @@ pub mod ffi {
         fn gone(self: &Starting, row: usize) -> bool;
         /// Whether the window before this one had documents that can be opened again.
         fn has_a_last_time(self: &Starting) -> bool;
+        /// Whether there is a list to be shown, whatever is searched in it.
+        fn shows_a_list(self: &Starting) -> bool;
+        /// Whether there is a list, shown or not.
+        fn has_a_list(self: &mut Starting) -> bool;
+        /// Whether a line to search in stands over the list.
+        fn is_long(self: &Starting) -> bool;
+        /// What was typed in that line.
+        fn search(self: &mut Starting, typed: &str);
+        /// What is searched.
+        fn searched(self: &Starting) -> String;
+        /// Whether the person may end the remembering here.
+        fn may_stop_remembering(self: &Starting) -> bool;
+        /// No more files are to be remembered: the sentence that says so.
+        fn do_not_remember(self: &mut Starting) -> String;
+        /// What the dialogue that looks for the document in `row` is called, and its folder.
+        fn sought(self: &Starting, row: usize) -> Vec<String>;
         /// The document in `row` was chosen; whether it is there to be opened.
         fn choose(self: &mut Starting, row: usize) -> bool;
         /// The file at `path` was chosen in the system's dialogue.
@@ -1504,6 +1522,8 @@ pub mod ffi {
         fn comments_look(self: &mut Host) -> bool;
         /// Whether to look again in a tenth of a second.
         fn comments_want_a_look(self: &Host) -> bool;
+        /// Whether the list was put up for a step from comment to comment, which leaves the keyboard alone.
+        fn comments_are_stepping(self: &Host) -> bool;
         /// It is no longer seen.
         fn comments_leave(self: &mut Host);
         /// The list as it stands; `whole`, for a list that begins again.
@@ -1564,6 +1584,8 @@ pub mod ffi {
         fn note_box_leave(self: &mut Host);
         /// The strip beside the page as it is now, for a light window or a `dark` one (ADR 11427).
         fn strip(self: &Host, dark: bool) -> QtStrip;
+        /// What of the strip is new and is to be said to a person who does not see it, once.
+        fn strip_news(self: &mut Host) -> String;
         /// What the signature layer draws over the page.
         fn over_the_page(self: &Host) -> QtOver;
         /// The plate of this place in the strip was pressed.
@@ -1642,6 +1664,10 @@ pub mod ffi {
         fn go_ahead(self: &Host) -> String;
         /// The other of the two, which is also what a dialogue closed without an answer sends.
         fn do_not(self: &Host) -> String;
+        /// A third button, which does something in place of it; empty for a question that has none.
+        fn instead(self: &Host) -> String;
+        /// That button was pressed.
+        fn answer_question_instead(self: &mut Host);
         /// What the person answered — `true` to let the operation go ahead this once.
         ///
         /// **A dialogue closed without an answer sends `false`**, which is what a closed dialogue
@@ -1782,6 +1808,8 @@ pub mod ffi {
             place: u8,
             position: u32,
         ) -> QtRibbonStep;
+        /// A key was let go, or the window lost the keyboard: what a key does while it is held ends.
+        fn let_go(self: &mut Host);
         /// Ctrl+F1 folds the groups away and brings them back.
         fn ribbon_fold(self: &mut Host) -> bool;
         /// Something else was pressed: letters, and groups over the page, are put away.

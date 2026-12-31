@@ -7,7 +7,7 @@
 #![expect(clippy::expect_used, reason = "made files and a fixed clock")]
 
 use viewer_core::{Command, DocumentId, Outcome, SignedBy, Viewer};
-use viewer_host::message_line::{ActDoes, Reply, Saying, Subject, about, told};
+use viewer_host::message_line::{ActDoes, Reply, Saying, Subject, about, on_paper, told};
 
 const DOCUMENT: DocumentId = DocumentId(1);
 /// 2026-12-28 12:00 UTC, three hours after the files were made.
@@ -293,6 +293,30 @@ fn a_cut_file_a_gap_and_a_short_range_are_three_things() {
     }
 }
 
+/// A print waits for a word where the page is no longer what was signed and what was signed can be shown;
+/// not where nothing came after, where only what is allowed did, and where nobody knows what was signed.
+#[test]
+fn a_print_waits_where_the_document_is_not_what_was_signed_any_more() {
+    let asked = |bytes| {
+        let facts = opened(bytes, Trusts::TheRoot)
+            .facts(DOCUMENT)
+            .expect("it is open");
+        on_paper::before_printing(&facts).map(|saying| saying.sentence)
+    };
+    assert_eq!(
+        asked(file!("05-valid-then-page-text-replaced.pdf")).as_deref(),
+        Some("Nothing is printed yet: this is not what Signer One signed any more.")
+    );
+    for unasked in [
+        file!("01-three-valid.pdf"),
+        file!("02-three-invalid.pdf"),
+        file!("06-certified-form-filled-then-approved.pdf"),
+        file!("17-empty-signature-field.pdf"),
+    ] {
+        assert_eq!(asked(unasked), None);
+    }
+}
+
 /// Only a signature that fits offers what was signed, and it is the one the sentence says is whole.
 #[test]
 fn what_was_signed_is_offered_only_where_it_is_known() {
@@ -541,8 +565,8 @@ fn a_clean_copy_of_a_signed_file_says_nothing_of_signatures() {
                 .all(|saying| !of_signatures.contains(&saying.subject))
         );
         assert_eq!(viewer.states_of(DOCUMENT), 1);
-        // The fields crossed and the signatures did not, though the page still shows their pictures.
-        assert!(facts.places_to_sign > 0);
+        // The fields went with their signatures and the boxes that showed them (ADR 11519).
+        assert_eq!(facts.places_to_sign, 0);
     }
 }
 

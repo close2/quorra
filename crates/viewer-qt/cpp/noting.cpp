@@ -292,6 +292,7 @@ QSize NoteBox::fitted(QSize room)
         if (tall > kTallest) {
             tall = reads_->widget()->layout()->heightForWidth(std::max(1, inner - bar));
         }
+        const int whole = tall;
         tall = std::clamp(tall, 1, kTallest);
         reads_->setFixedHeight(tall);
         // In a window too low for the whole, the part that is read gives way: it scrolls.
@@ -299,6 +300,10 @@ QSize NoteBox::fitted(QSize room)
         if (over > 0) {
             reads_->setFixedHeight(std::clamp(tall - over, std::min(tall, kLeast), tall));
         }
+        // Qt lays the box out once before it has its size, with a bar. That bar takes width, the words
+        // then need one line more, and so the bar would stay and hide the last line.
+        reads_->setVerticalScrollBarPolicy(reads_->minimumHeight() < whole ? Qt::ScrollBarAsNeeded
+                                                                           : Qt::ScrollBarAlwaysOff);
     }
     setFixedWidth(wide);
     const int tall = layout()->hasHeightForWidth() ? layout()->totalHeightForWidth(wide)

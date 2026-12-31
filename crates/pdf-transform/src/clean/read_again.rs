@@ -9,7 +9,7 @@ use pdf_syntax::Document;
 use pdf_syntax::object::{Dictionary, Object};
 use pdf_syntax::serialize::MAX_CLOSURE_DEPTH;
 
-use super::{Left, Without, traces};
+use super::{Left, Without, layers, traces};
 
 /// What a copy was found to hold.
 pub(super) struct Found {
@@ -63,6 +63,12 @@ pub(super) fn look(copy: &Document, without: Without) -> Found {
     }
     if without.notes && notes > 0 {
         left.push(Left::Notes(notes));
+    }
+    if without.hidden_layers {
+        let hidden = layers::still(copy);
+        if hidden > 0 {
+            left.push(Left::HiddenLayers(hidden));
+        }
     }
     if let Some(root) = copy.trailer().get("Root").and_then(Object::as_reference) {
         let still = traces::without(copy, root, without.who_and_when);

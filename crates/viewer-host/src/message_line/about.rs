@@ -38,11 +38,57 @@ pub fn document(facts: &Facts) -> Vec<Saying> {
     .collect()
 }
 
+/// How the signatures stand, alone of what [`document()`] says.
+#[must_use]
+pub fn signatures(facts: &Facts) -> Option<Saying> {
+    super::signed::line(facts)
+}
+
+pub use super::issuers::{
+    asking as issuers_asked, not_asked as issuers_not_asked, reached as issuers_reached,
+};
+
+/// `sentence` says that the document is looked at as somebody signed it (ADR 11509).
+pub(super) fn looked_at(sentence: &str) -> Saying {
+    saying(
+        Subject::Signatures,
+        Kind::CanBeDone,
+        sentence,
+        "",
+        [None, None],
+    )
+}
+
+/// The signatures are being checked, and that takes long (ADR 11528).
+#[must_use]
+pub fn checking() -> Saying {
+    saying(
+        Subject::Checking,
+        Kind::CanBeDone,
+        "Signed. Checking the signature…",
+        "Everything that was signed is read for it, and a large file takes a while. What comes of it is \
+         said in this place.",
+        [None, None],
+    )
+}
+
+/// The line on the signatures once the document was compared with what was signed (ADR 11464).
+#[must_use]
+pub fn compared(facts: &Facts, report: &pdf_difference::Report) -> Option<Saying> {
+    super::signed::line_compared(facts, report)
+}
+
 /// What the first change to a signed document does to its signatures (ADR 10926): raised where a document
 /// has unsaved changes and its signatures were checked, and said once.
 #[must_use]
 pub fn changed_after_signing(facts: &Facts) -> Option<Saying> {
     super::signed::before_it_is_changed(facts)
+}
+
+/// The question before a change that ends a certification (ADR 11520), of a document `facts` are known of.
+#[must_use]
+pub fn before_a_certification_breaks(facts: Option<&Facts>) -> crate::Question {
+    super::signed::before_a_certification_breaks(facts)
 }
 
 /// A saying of these parts.
@@ -625,6 +671,7 @@ const fn called(copying: &Copying) -> &'static str {
         Copying::Clean(_) => "clean copy",
         Copying::Locked(_) => "copy with a password",
         Copying::Unlocked => "copy without a password",
+        Copying::Unsigned => "copy without signatures",
         Copying::BlackedOut => "file without what is marked",
     }
 }
@@ -654,6 +701,28 @@ pub fn copy_stopped(copying: &Copying) -> Saying {
     )
 }
 
+/// `saying`, with the button that copies the command line for the same.
+fn with_the_command(mut saying: Saying) -> Saying {
+    if let Some(first) = saying.acts.first_mut() {
+        *first = Some(Act::reply("Copy as a Command", Reply::CopyTheCommand));
+    }
+    saying
+}
+
+/// The command line is on the clipboard: `line`, for whoever wants to see what it is (ADR 11522).
+#[must_use]
+pub fn command_copied(line: &str) -> Saying {
+    saying(
+        Subject::CleanCopy,
+        Kind::Done,
+        "The command is copied, without a password.",
+        format!(
+            "In a terminal it asks for the password, where nobody sees it typed. It takes the file as it is on the disk. It is: {line}"
+        ),
+        [None, None],
+    )
+}
+
 /// The copy is on the disk as `name` (ADRs 11330, 11375, 11452).
 #[must_use]
 pub fn copy_made(
@@ -663,7 +732,11 @@ pub fn copy_made(
     account: &pdf_transform::redact::Account,
 ) -> Saying {
     let done = |sentence: &str, longer: &str| {
-        let longer = format!("It is called {}. {longer}", said(name, NAME_BYTES));
+        let longer = format!(
+            "It is called {}. {longer}{}",
+            said(name, NAME_BYTES),
+            unsigned(made.signatures)
+        );
         saying(
             Subject::CleanCopy,
             Kind::Done,
@@ -674,16 +747,45 @@ pub fn copy_made(
     };
     match copying {
         Copying::Clean(_) => clean_copy(name, made),
-        Copying::Locked(_) => done(
+        Copying::Locked(_) => with_the_command(done(
             "The copy with a password is written, and opens only with it.",
             "It was opened again with the password, and refused without it. Nobody can open it without \
              the password. We cannot either. This document is as it was.",
-        ),
-        Copying::Unlocked => done(
+        )),
+        Copying::Unlocked => with_the_command(done(
             "The copy without a password is written. Anybody can open it.",
             "It was opened again without one. This document keeps its password.",
+        )),
+        Copying::Unsigned => {
+            let mut saying = done(
+                "The copy without signatures is written. You can change it as you like.",
+                "It has no earlier states either. This document and its signatures are as they were.",
+            );
+            let open = Act::reply("Open the Copy", Reply::OpenTheNewFile);
+            if let Some(first) = saying.acts.first_mut() {
+                *first = Some(open);
+            }
+            saying
+        }
+        Copying::BlackedOut => {
+            let mut saying = super::taken_out::done(name, account);
+            saying.longer.push_str(&unsigned(made.signatures));
+            saying
+        }
+    }
+}
+
+/// What is said of a copy that is without `many` signatures and their boxes (ADR 11519).
+fn unsigned(many: usize) -> String {
+    match many {
+        0 => String::new(),
+        1 => " The signature is not in it, and its box on the page is not either. This document keeps \
+              both."
+            .to_owned(),
+        many => format!(
+            " The {many} signatures are not in it, and their boxes on the pages are not either. This \
+             document keeps them all."
         ),
-        Copying::BlackedOut => super::taken_out::done(name, account),
     }
 }
 
@@ -697,6 +799,7 @@ fn clean_copy(name: &str, made: &crate::clean::Made) -> Saying {
         size(made.before)
     );
     let name = said(name, NAME_BYTES);
+    let signed = unsigned(made.signatures);
     let files = match made.files {
         0 => String::new(),
         1 => " One attached file is in it, as it was put there.".to_owned(),
@@ -708,7 +811,7 @@ fn clean_copy(name: &str, made: &crate::clean::Made) -> Saying {
             Kind::Done,
             format!("The clean copy is written: {sizes}."),
             format!(
-                "It is called {name}.{files} It was read again after it was written. It has no earlier \
+                "It is called {name}.{files}{signed} It was read again after it was written. It has no earlier \
                  state, nothing that no page leads to, and nothing of what you ticked. An attached \
                  file, a picture and the text itself were not searched for names."
             ),
@@ -720,7 +823,7 @@ fn clean_copy(name: &str, made: &crate::clean::Made) -> Saying {
         Kind::MayBeWrong,
         format!("The copy is written and is not clean: {sizes}."),
         format!(
-            "It is called {name}.{files} It was read again after it was written, and this is still in \
+            "It is called {name}.{files}{signed} It was read again after it was written, and this is still in \
              it: {}.",
             made.left.join("; ")
         ),

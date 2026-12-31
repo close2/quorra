@@ -6,7 +6,8 @@
 # 11272), the turned view (11273) and the side panel (11274), and the bar of a task (11323). Saving, What I
 # Changed and what was not saved (ADRs 11320 to 11322) are asked about on a document of their own, one window of
 # which is ended by its number with a change in it. A file somebody signed has the clean copy, the earlier
-# states and the menu over a signature asked of it (ADRs 11330, 11332 and 11388). Settings and What This Document May Do (ADRs
+# states and the menu over a signature asked of it, and one certified the question before a change (ADRs 11330,
+# 11332, 11388 and 11520). Settings and What This Document May Do (ADRs
 # 11346 and 11419) are asked about in every look, and once in two windows together. Every window but those the settings are about is
 # started as delivered, so that none depends on what an earlier one kept; the settings file of this account and
 # its lists of unsaved changes are put aside for those and put back (ADR 11275). The last files (ADRs 11442 to
@@ -271,6 +272,7 @@ public static void MenuKey() {
   keybd_event(0x5D, 0, 1, UIntPtr.Zero);
   keybd_event(0x5D, 0, 3, UIntPtr.Zero);
 }
+public static void Key(byte key, bool down) { keybd_event(key, 0, down ? 0u : 2u, UIntPtr.Zero); }
 // A finger down at a point for `rests` milliseconds, or the number of Windows' refusal.
 public static int Rest(int x, int y, int rests) {
   if (!InitializeTouchInjection(1, 3)) return Marshal.GetLastWin32Error();
@@ -1712,6 +1714,10 @@ try {
 $signed = Join-Path ([IO.Path]::GetTempPath()) 'quorra-signed-letter.pdf'
 Copy-Item (Join-Path $PSScriptRoot '../crates/pdf-signature/tests/fixtures/signed/16-valid-then-comment-added.pdf') $signed
 
+# A form whose signer allowed answers and signatures and nothing else, which is asked about before a change.
+$certified = Join-Path ([IO.Path]::GetTempPath()) 'quorra-certified-form.pdf'
+Copy-Item (Join-Path $PSScriptRoot '../crates/pdf-signature/tests/fixtures/signed/06-certified-form-filled-then-approved.pdf') $certified
+
 # The name in the window's own bar, waited for.
 function Get-Title([int]$process, [string]$wanted) {
   $deadline = (Get-Date).AddSeconds(20)
@@ -1724,8 +1730,8 @@ function Get-Title([int]$process, [string]$wanted) {
 }
 
 # What a document says of itself typed into its row, the page's field asked for, and what a signed file adds:
-# the ticks of a clean copy, its earlier states and the menu over its signature (ADRs 11312, 11330, 11332 and
-# 11388).
+# the ticks of a clean copy, its earlier states, the menu over its signature, and the question before a change
+# its signer does not allow (ADRs 11312, 11330, 11332, 11388 and 11520).
 function Show-Papers([string]$look) {
   $papers = Start-Window "`"$things`""
   $id = $papers.Id
@@ -1786,8 +1792,8 @@ function Show-Papers([string]$look) {
       $kinds = { $_.Kind -eq 'CheckBox' }
       $null = Wait-For $id $kinds
       $ticks = @(Read-Elements $id | Where-Object $kinds)
-      Verdict ($ticks.Count -eq 3 -and -not ($ticks | Where-Object { -not $_.Name -or -not $_.Help })) `
-        'a clean copy asks with three ticks, each with a name and a sentence' (($ticks | ForEach-Object Name) -join ', ')
+      Verdict ($ticks.Count -eq 4 -and -not ($ticks | Where-Object { -not $_.Name -or -not $_.Help })) `
+        'a clean copy asks with four ticks, each with a name and a sentence' (($ticks | ForEach-Object Name) -join ', ')
       Shoot "$look-clean-copy"
       Type-Keys '{ESC}'
     }
@@ -1862,6 +1868,37 @@ function Show-Papers([string]$look) {
       $said = Get-Text $id '*signed*'
       Verdict ($null -ne $said) 'with a line above it that says what is shown' "'$($said.Name)'"
       Shoot "$look-as-signed"
+    }
+  } finally {
+    if (-not $papers.HasExited) { Stop-Process -Id $id -Force }
+  }
+
+  $papers = Start-Window "`"$certified`""
+  $id = $papers.Id
+  try {
+    $null = Wait-For $id { $_.Kind -eq 'TabItem' -or $_.Name -like 'Tools: *' } 120
+    Set-Size $id $wide 760
+    Step "a certified document in $look" {
+      $button = { param($which) Wait-For $id { $_.Kind -eq 'Button' -and $_.Element.Current.AutomationId -eq $which } }
+      $retitle = {
+        Click-On (Get-Change $id 'Title:*')
+        $null = Wait-For $id { $_.Name -eq 'Title' -and $_.Kind -eq 'Edit' }
+        Type-Keys 'Another Name{ENTER}'
+      }
+      Run-Command $id 'about'
+      & $retitle
+      $names = foreach ($which in 'PrimaryButton', 'SecondaryButton', 'CloseButton') { (& $button $which).Name }
+      $wanted = 'Go On, Work on a Copy without Signatures, Leave It as It Is'
+      Verdict (($names -join ', ') -eq $wanted) 'a change its signer does not allow is asked about, with three answers' ($names -join ', ')
+      Shoot "$look-certified"
+      Type-Keys '{ESC}'
+      $title = Get-Change $id 'Title:*'
+      Verdict ($title.Name -notlike '*Another Name*') 'Escape leaves the document as it is' "'$($title.Name)'"
+      & $retitle
+      Press (& $button 'PrimaryButton')
+      $title = Get-Change $id 'Title:*Another Name*'
+      Verdict ($title.Name -like '*Another Name*') 'and Go On makes the change' "'$($title.Name)'"
+      Shoot "$look-certified-changed"
     }
   } finally {
     if (-not $papers.HasExited) { Stop-Process -Id $id -Force }
@@ -2080,12 +2117,41 @@ function Show-LastFiles([string]$look, [switch]$Whole) {
       (Get-Pattern $name $value).SetValue('Ada')
       Type-Keys '{ENTER}'
       Shoot "$look-files-settings"
-      $kept = @(Get-ChildItem (Join-Path $at 'quorra') -Filter 'settings*.txt' | ForEach-Object { Get-Content $_.FullName }) -join '; '
-      Verdict ($up -and $kept -match 'Ada') "Settings$dots is there without a document, and a change is kept" $kept
+      for ($try = 0; $try -lt 10; $try++) {
+        $kept = @(Get-ChildItem (Join-Path $at 'quorra') -Filter 'settings*.txt' | ForEach-Object { Get-Content $_.FullName }) -join '; '
+        if ($kept -match 'Ada') { break }
+        Start-Sleep -Milliseconds 500
+      }
+      # What stands in the field now tells a change that was lost from one that never came to it.
+      $has = Get-Setting $one.Id 'Name on your comments'
+      $has = if ($has) { (Get-Pattern $has $value).Current.Value }
+      Verdict ($up -and $kept -match 'Ada') "Settings$dots is there without a document, and a change is kept" "the field has '$has', the keyboard at $(Get-Focus); $kept"
       $null = Close-Dialogue $one.Id
       Press (Get-Button $one.Id 'Open What Was Open Last Time')
       $title = Get-Title $one.Id '*harbour.pdf*'
       Verdict ($title -like '*harbour.pdf*') 'what was open the last time opens in this window' "'$title'"
+      # Closing the only tab leads back to where one opens the next: the program begins again in a window
+      # and a process of its own (ADR 11488).
+      Wait-Paper $one.Id
+      Push-Paper $one.Id
+      $closed = Get-Date
+      Type-Keys '^w'
+      $next = $null
+      for ($try = 0; $try -lt 40 -and -not $next; $try++) {
+        Start-Sleep -Milliseconds 500
+        $next = Get-Process -Name $one.ProcessName -ErrorAction SilentlyContinue |
+          Where-Object { $_.Id -ne $one.Id -and $_.StartTime -ge $closed } | Select-Object -First 1
+      }
+      Wait-Until-Closed $one
+      if (-not $next) { throw 'no window came after the last tab was closed' }
+      $null = $next.Handle
+      $one = $next
+      $script:began += $one
+      $row = Wait-For $one.Id { $_.Kind -eq 'Button' -and $_.Name -eq 'harbour.pdf' } 60
+      $never = Get-Button $one.Id 'Do Not Remember Files'
+      Verdict ($null -ne $row -and $null -ne $never) 'closing the last tab leads back to the last files' "'$($row.Name)': $($row.Help); '$($never.Name)'"
+      Come-Forward $one.Id
+      Shoot "$look-files-back"
       Close-Window $one
       Wait-Until-Closed $one
     }
@@ -2174,7 +2240,7 @@ function Show-Signatures([string]$look) {
       Start-Sleep -Seconds 1
       $plates = Get-Plates $id
       $named = ($plates | ForEach-Object Name) -join ' | '
-      Verdict ($strip.Kind -eq 'Group' -and $strip.Name -eq 'Signatures on this document' -and $plates.Count -eq 2) `
+      Verdict ($strip.Kind -eq 'Group' -and $strip.Name -eq 'Signatures on this document, and what was changed after them' -and $plates.Count -eq 2) `
         'a strip beside the page has a plate for who signed and one for what only looks signed' "$($strip.Kind) '$($strip.Name)', $named"
       Verdict ($plates[0].Name -like '*Anna Berg*' -and $plates[1].Name -like '*Jonas Vale*is part of the page and no signature.') `
         'each says as a sentence what it is, from the top' $named
@@ -2245,7 +2311,179 @@ function Show-Signatures([string]$look) {
     if (-not $about.HasExited) { Stop-Process -Id $id -Force }
   }
 }
+# What was changed after somebody signed (ADRs 11463, 11464): the same file saved again with 900 where 100 was
+# signed. The comparison runs in a program of its own beside the window and comes when it comes.
+$changedSince = Join-Path $PSScriptRoot '..\crates\viewer-core\tests\fixtures\signature_marks\signed-then-changed.pdf'
+function Show-Changed([string]$look) {
+  $about = Start-Window "`"$((Resolve-Path $changedSince).Path)`""
+  $id = $about.Id
+  $isFlag = { $_.Name -like 'Not as signed. Page 1 is not what Anna Berg signed: the text is different here.*' }
+  try {
+    Step "the flag of a change in $look" {
+      Wait-Paper $id
+      Set-Size $id $wide 760
+      Come-Forward $id
+      $flag = Wait-For $id $isFlag 90
+      Start-Sleep -Seconds 1
+      $plates = Get-Plates $id
+      $named = ($plates | ForEach-Object Name) -join ' | '
+      Verdict ($null -ne $flag -and $flag.Kind -eq 'Button' -and $plates.Count -eq 3) `
+        'what was changed after signing has a flag beside the page, by itself' $named
+      $line = Get-Text $id '*not what Anna Berg signed*'
+      Verdict ($null -ne $line) 'and the line above the page says it' "'$($line.Name)'"
+      $inside = Test-Inside $id
+      Verdict $inside.Whole 'with all of it inside the window' $inside.Found
+      Shoot "$look-changed"
+    }
+    Step "the card of a change in $look" {
+      Press (Wait-For $id $isFlag)
+      $words = Get-Text $id '*Signed was:*100*Now:*900*'
+      Start-Sleep -Milliseconds 500
+      $focus = Get-Focus
+      Verdict ($null -ne $words) 'the card of a flag says what was signed and what is there now' "'$($words.Name)'"
+      Verdict ($focus -eq "Button 'Show What Was Signed'") 'and offers what was signed, with the keyboard on it' "the keyboard at $focus"
+      Shoot "$look-changed-card"
+      Type-Keys '{ESC}'
+      Verdict (Test-Gone $id 'NoteBox') 'and Escape closes it' "the keyboard at $(Get-Focus)"
+    }
+    Step "the page as signed, while V is held, in $look" {
+      Type-Keys 'd'
+      $words = Get-Text $id '*Signed was:*100*Now:*900*'
+      Verdict ($null -ne $words) 'D goes to the change and puts its card up' "'$($words.Name)'"
+      Type-Keys '{ESC}'
+      [void](Test-Gone $id 'NoteBox')
+      [Quorra.Hand]::Key(0x56, $true)
+      try {
+        $then = Get-Text $id 'This is what Anna Berg signed.*'
+        Start-Sleep -Seconds 1
+        $still = Read-Elements $id | Where-Object { $_.Name -like '*not what Anna Berg signed*' } | Select-Object -First 1
+        Shoot "$look-changed-as-signed"
+      } finally {
+        [Quorra.Hand]::Key(0x56, $false)
+      }
+      $now = Get-Text $id 'This is the document as it is now.'
+      $again = Get-Text $id '*not what Anna Berg signed*'
+      Verdict ($null -eq $still -and $null -ne $again) 'and the line above the page says so meanwhile, and what it said before afterwards' "'$($still.Name)', then '$($again.Name)'"
+      Verdict ($null -ne $then -and $null -ne $now) 'V shows what was signed for as long as it is held' "'$($then.Name)', '$($now.Name)'"
+      Shoot "$look-changed-as-it-is"
+    }
+    Step "the keyboard and the flag in $look" {
+      $came = $false
+      for ($press = 0; $press -lt 6 -and -not $came; $press++) {
+        Type-Keys '{F6}'
+        $came = (Get-Focus) -like "Button '*Anna Berg*"
+      }
+      for ($press = 0; $press -lt 3 -and (Get-Focus) -notlike "Button 'Not as signed.*"; $press++) { Type-Keys '{TAB}' }
+      $focus = Get-Focus
+      Verdict ($came -and $focus -like "Button 'Not as signed.*") 'F6 and Tab come to the flag' "the keyboard at $focus"
+    }
+  } finally {
+    if (-not $about.HasExited) { Stop-Process -Id $id -Force }
+  }
+}
+# What a line above the page asks (ADRs 11487, 11491, 11528, 11529). The issuer's addresses are names that
+# nobody has (RFC 6761's .test), so an answer never comes and nothing leaves this machine.
+$unasked = Join-Path $PSScriptRoot '..\crates\viewer-core\tests\fixtures\fetched_revocation'
+function Show-Asking([string]$look) {
+  $trust = Join-Path ([IO.Path]::GetTempPath()) 'quorra-trusted'
+  $null = New-Item -ItemType Directory -Force $trust
+  Copy-Item (Join-Path $unasked 'root.der') $trust
+  $about = Start-Window '--trust-anchors', "`"$trust`"", "`"$((Resolve-Path (Join-Path $unasked 'signed.pdf')).Path)`""
+  $id = $about.Id
+  try {
+    Step "the question to an issuer in $look" {
+      Wait-Paper $id
+      Set-Size $id $wide 760
+      Come-Forward $id
+      $ask = Get-Button $id 'Ask Now' 60
+      $line = Get-Text $id '*It was not asked whether the certificate of * was withdrawn.'
+      Verdict ($null -ne $ask -and $null -ne $line) 'the line on a signature offers to ask the issuer' "'$($line.Name)', '$($ask.Name)'"
+      Shoot "$look-issuer-line"
+      Press $ask
+      $no = Get-Button $id 'Do Not Ask'
+      $yes = Get-Button $id 'Ask the Issuer'
+      $says = Get-Text $id '*They do not get the document.*'
+      Verdict ($null -ne $no -and $null -ne $yes -and $null -ne $says) 'who is asked and what they learn is said first, and each button says what it does' "'$($yes.Name)', '$($no.Name)'"
+      Shoot "$look-issuer-asks"
+      Press $yes
+      $none = Get-Text $id '*could * be reached.' 60
+      $again = Get-Button $id 'Try Again'
+      Verdict ($null -ne $none -and $null -ne $again) 'a server that is not there is said, with Try Again' "'$($none.Name)', '$($again.Name)'"
+      Shoot "$look-issuer-not-reached"
+    }
+    Step "a line hidden and had back in $look" {
+      for ($line = 0; $line -lt 6; $line++) {
+        $hide = Read-Elements $id | Where-Object { $_.Kind -eq 'Button' -and $_.Name -eq 'Hide It' } | Select-Object -First 1
+        if (-not $hide) { break }
+        Press $hide
+        Start-Sleep -Milliseconds 700
+      }
+      $gone = Test-Gone $id 'MessageLine'
+      Push-Paper $id
+      Run-Command $id 'show hidden notices'
+      $back = Get-Text $id '*certificate of * was withdrawn*'
+      Verdict ($gone -and $null -ne $back) 'Show Hidden Notices brings a hidden line back' "gone: $gone, then '$($back.Name)'"
+      Shoot "$look-notices-back"
+    }
+  } finally {
+    if (-not $about.HasExited) { Stop-Process -Id $id -Force }
+    Remove-Item $trust -Recurse -ErrorAction SilentlyContinue
+  }
+  $about = Start-Window "`"$((Resolve-Path $changedSince).Path)`""
+  $id = $about.Id
+  try {
+    Step "the question before printing in $look" {
+      Wait-Paper $id
+      Set-Size $id 800 760
+      Come-Forward $id
+      # The comparison says it once the signature was checked; before that a print does not wait.
+      $null = Get-Text $id '*not what Anna Berg signed*' 90
+      Push-Paper $id
+      Type-Keys '^p'
+      $asks = Get-Text $id 'Nothing is printed yet: *Anna Berg*'
+      $show = Get-Button $id 'Show What Was Signed'
+      $print = Get-Button $id 'Print Anyway'
+      Verdict ($null -ne $asks -and $null -ne $show -and $null -ne $print) 'a print of what is no longer what was signed waits for a word' "'$($asks.Name)', '$($show.Name)', '$($print.Name)'"
+      $inside = Test-Inside $id
+      Verdict $inside.Whole 'and in a narrow window all of the question is inside it' $inside.Found
+      Shoot "$look-print-asks"
+      Press $show
+      $title = Get-Title $id '*as Anna Berg signed it*'
+      Shoot "$look-print-what-was-signed"
+      # What a narrow window's line offers stands behind one button.
+      Press (Get-Button $id 'What to Do' 30)
+      $offers = Get-Button $id "Print$dots" 30
+      $keep = Get-Button $id "Save This Version$dots"
+      Verdict ($null -ne $offers -and $null -ne $keep) 'what was signed is shown first, and offers to be printed and saved' "'$title', '$($offers.Name)', '$($keep.Name)'"
+      Shoot "$look-print-what-to-do"
+    }
+  } finally {
+    if (-not $about.HasExited) { Stop-Process -Id $id -Force }
+  }
+  $about = Start-Window "`"$commented`""
+  $id = $about.Id
+  try {
+    Step "from comment to comment in $look" {
+      Wait-Paper $id
+      Set-Size $id $wide 760
+      Come-Forward $id
+      Push-Paper $id
+      $went = @()
+      foreach ($command in 'next comment', 'next comment', 'previous comment') {
+        Run-Command $id $command
+        Start-Sleep -Seconds 1
+        $went += (Get-Marked $id | ForEach-Object Name) -join ', '
+      }
+      Verdict ($went[0] -like '*word 1' -and $went[1] -like '*word 2' -and $went[2] -like '*word 1') 'Next Comment and Previous Comment go through the list' ($went -join ' | ')
+      Shoot "$look-next-comment"
+    }
+  } finally {
+    if (-not $about.HasExited) { Stop-Process -Id $id -Force }
+  }
+}
+Show-Asking 'light'
 Show-Signatures 'light'
+Show-Changed 'light'
 
 # Places marked to be blacked out, what is said of them, and the removal into a new file, which is then opened
 # and looked through for the word that went (ADRs 11410 to 11412, 11449 to 11452 and 11495).
@@ -2563,6 +2801,8 @@ function Show-Look([string]$look) {
   Show-Comments $look
   Show-LastFiles $look
   Show-Signatures $look
+  Show-Changed $look
+  Show-Asking $look
   Show-BlackOut $look
   Show-Finds $look
 }

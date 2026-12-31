@@ -114,6 +114,7 @@ internal static partial class Native
     internal const uint QUORRA_RESTRICTED_READ_ONLY = 11;
 
     internal const uint QUORRA_RESTRICTED_LOCKED_LAYER = 12;
+    internal const uint QUORRA_RESTRICTED_CERTIFIED = 13;
 
     internal const uint QUORRA_ACCEPT_REVOCATION_MUST_BE_GOOD = 0;
     internal const uint QUORRA_ACCEPT_UNKNOWN_REVOCATION = 1;
@@ -244,7 +245,8 @@ internal static partial class Native
     internal const uint QUORRA_KEY_Q = 48;
     internal const uint QUORRA_KEY_N = 49;
     internal const uint QUORRA_KEY_J = 50;
-    internal const uint QUORRA_KEY_COUNT = 51;
+    internal const uint QUORRA_KEY_V = 51;
+    internal const uint QUORRA_KEY_COUNT = 52;
 
     internal const uint QUORRA_ACT_NOTHING = 0;
     internal const uint QUORRA_ACT_SAY = 1;
@@ -684,6 +686,7 @@ internal static partial class Native
     internal const uint QUORRA_SIGNATURE_STRIP_HEADING = 1;
     internal const uint QUORRA_SIGNATURE_STRIP_UNDER = 2;
     internal const uint QUORRA_SIGNATURE_STRIP_SENTENCE = 3;
+    internal const uint QUORRA_SIGNATURE_STRIP_NEWS = 4;
     internal const uint QUORRA_SIGNATURE_STRIP_LINES_EDGE = 0;
     internal const uint QUORRA_SIGNATURE_STRIP_LINES_SYMBOL = 1;
     internal const uint QUORRA_SIGNATURE_STRIP_LINES_OVER = 2;
@@ -759,6 +762,7 @@ internal static partial class Native
     internal const uint QUORRA_QUESTION_LABEL_TITLE = 0;
     internal const uint QUORRA_QUESTION_LABEL_GO_AHEAD = 1;
     internal const uint QUORRA_QUESTION_LABEL_DO_NOT = 2;
+    internal const uint QUORRA_QUESTION_LABEL_INSTEAD = 3;
     internal const uint QUORRA_READER_TRUST_ANCHORS = 0;
     internal const uint QUORRA_READER_REFERENCE_FILES = 1;
     internal const uint QUORRA_READER_NAME = 2;
@@ -833,6 +837,12 @@ internal static partial class Native
     internal const uint QUORRA_START_ROW_SENTENCE = 8;
     internal const uint QUORRA_START_ROW_PLACE = 9;
     internal const uint QUORRA_START_SAID = 10;
+    internal const uint QUORRA_START_DO_NOT_REMEMBER = 11;
+    internal const uint QUORRA_START_LOOK_FOR_IT = 12;
+    internal const uint QUORRA_START_LOOK_TITLE = 13;
+    internal const uint QUORRA_START_LOOK_FOLDER = 14;
+    internal const uint QUORRA_START_SEARCH = 15;
+    internal const uint QUORRA_START_NONE_FOUND = 16;
     internal const uint QUORRA_NOTICE_DOCUMENT = 0;
     internal const uint QUORRA_NOTICE_SENTENCE = 1;
     internal const uint QUORRA_NOTICE_WORDS = 2;

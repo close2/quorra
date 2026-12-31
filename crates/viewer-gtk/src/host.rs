@@ -820,6 +820,10 @@ impl NativeWindow for Host {
         }
     }
 
+    fn shows_the_strip(&self) -> bool {
+        true
+    }
+
     fn message_row(&self) -> u32 {
         self.row_of_the_line()
     }
@@ -918,6 +922,10 @@ impl NativeWindow for Host {
 
     fn put_the_question(&mut self, about: Asked, words: &viewer_host::Question) {
         Self::put_the_question(self, about, words);
+    }
+
+    fn choose_where(&mut self, copying: viewer_host::clean::Copying) {
+        self.choose_a_made_copy(copying);
     }
 
     fn close_unasked(&mut self, closing: viewer_host::unsaved::Closing) {

@@ -1,6 +1,7 @@
 # 10840 — The past is a list in plain words, and everything is in it
 
 Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3459. Clauses: ISO 32000-2 §7.5.6. Follows ADRs 0100, 0120 and 1787.
+Built by ADRs 11256 to 11258, 11280, 11281; what each leaves open stands in it.
 
 ## Context
 

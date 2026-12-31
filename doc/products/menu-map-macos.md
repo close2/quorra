@@ -20,16 +20,6 @@ The reasons are in ADRs [10750](../adr/10750-one-list-of-commands-and-each-syste
 How the state is said: **there**; **there elsewhere** (in another menu, or by a key only); **missing in this window only** (another window of ours has it);
 **missing, though beneath it is there** (the program can do it, no window offers it); **missing beneath** (nothing in the program does it). A dot is a line between groups.
 
-## How much of it is there
-
-| | entries |
-|---|---|
-| there | 0 |
-| there elsewhere | 51 |
-| missing in this window only | 2 |
-| missing, though beneath it is there | 31 |
-| missing beneath | 57 |
-
 ## The menus
 
 A letter alone keeps the meaning it has today (ADR 10756); the column *key* names the system's own chord, or where it has none the one most programs share, *key today* what works now. Where both stand, both will work. The column *confined* is `quorra-confined`.
@@ -58,11 +48,11 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Remembered Files ▸ | Remember Files; Forget This File; Forget All Files |  | missing in this window only | missing |  | ADR 11402 |
 | · | | | | | | |
 | Save |  | ⌘S | there elsewhere: by its key only | by its key | ⌘S; writes a new file beside the old | ADR 10842, 11288 |
-| Save a Copy… |  | ⇧⌘S | missing beneath | missing |  | ADR 10842, 11290 |
+| Save a Copy… |  | ⇧⌘S | missing in this window only | missing |  | ADR 10842, 11290 |
 | Save Goes ▸ | Into This File; Beside It |  | missing: the C interface offers no choice of it | missing |  | ADR 11288 |
-| Save a Clean Copy… |  |  | missing beneath | missing |  | ADR 10842, 11329, 11330 |
-| Save a Copy with a Password… |  |  | missing beneath | missing |  | ADR 10974, 11370, 11373, 11375 |
-| Save a Copy without a Password… |  |  | missing beneath | missing |  | ADR 10974, 11370, 11373, 11375 |
+| Save a Clean Copy… |  |  | missing in this window only | missing |  | ADR 10842, 11329, 11330 |
+| Save a Copy with a Password… |  |  | missing in this window only | missing |  | ADR 10974, 11370, 11373, 11375 |
+| Save a Copy without a Password… |  |  | missing in this window only | missing |  | ADR 10974, 11370, 11373, 11375 |
 | Export ▸ | Pages as Pictures…; Text as…; Tables…; Comments as a List… |  | missing in every window; beneath it is there (pictures: beneath; text, tables, list: nothing) | missing |  | ADR 10963, 10964, 10958 |
 | · | | | | | | |
 | Print… |  | ⌘P | there elsewhere: by its key only | by its key | ⌘P | ADR 11061, 11067 |
@@ -78,7 +68,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 |---|---|---|---|---|---|---|
 | Undo |  | ⌘Z | there elsewhere: by its key only | by its key | Z; does not say what | ADR 10840 |
 | Redo |  | ⇧⌘Z | there elsewhere: by its key only | by its key | Y | ADR 10840 |
-| What I Changed |  |  | missing beneath: a list in the panel | missing |  | ADR 10840 |
+| What I Changed |  |  | missing in this window only | missing |  | ADR 10840 |
 | · | | | | | | |
 | Cut |  | ⌘X | missing beneath | missing |  | ADR 10841 |
 | Copy |  | ⌘C | there elsewhere: by its key only | not in this window | ⌘C |  |
@@ -114,9 +104,9 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 |---|---|---|---|---|---|---|
 | Zoom In |  | ⌘+ | there elsewhere: by its key only | by its key | + |  |
 | Zoom Out |  | ⌘− | there elsewhere: by its key only | by its key | − |  |
-| Actual Size |  | ⌘0 | missing in every window; beneath it is there | missing |  |  |
+| Actual Size |  | ⌘0 | missing in this window only | missing |  |  |
 | Fit Page |  | ⌘9 | there elsewhere: by its key only | by its key | 0 |  |
-| Fit Width |  | ⌘2 | missing in every window; beneath it is there | missing |  |  |
+| Fit Width |  | ⌘2 | missing in this window only | missing |  |  |
 | Fit Fields |  |  | missing in this window only: it says that its fields fit already | not in this window | W |  |
 | · | | | | | | |
 | Page Layout ▸ | Single Page; Continuous; Two Pages; Two Pages, Continuous; Two Pages, Cover Alone; Two Pages, Cover Alone, Continuous; Right to Left; Next Page Layout |  | there elsewhere: by its key only | not in this window | L, one after the other |  |
@@ -130,9 +120,10 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Side Panel |  | ⌃⌘S | there elsewhere: by its key only | not in this window | O |  |
 | Panel ▸ | Contents, Pages, Comments, Finds, Signatures, Layers, Files, Read, Things, About |  | there elsewhere: by its key only | not in this window | tabs of the panel | ADR 10758 |
 | All Pages |  |  | missing beneath | missing |  | ADR 10822 |
-| Tool Bar |  |  | missing beneath | missing |  | ADR 10752 |
+| Tool Bar |  |  | missing in this window only | missing |  | ADR 10752 |
 | Tools ▸ | Large with Words; Small in One Row; Fold the Tools Away |  | missing in this window only: it has no tools | missing |  | ADR 11188 |
 | Signature Layer |  |  | there elsewhere: in *Find a Command…* | dimmed with its reason |  | ADR 11102, 11427 |
+| Show Hidden Notices |  |  | there elsewhere: in *Find a Command…* | dimmed with its reason |  | ADR 11528 |
 | · | | | | | | |
 | Print Preview Aids ▸ | Simulate the Separations; Page Boundary Guidelines; Substitute for Missing Fonts |  | there elsewhere: two by key; the substitute is missing in this window only | not in this window | Shift+S; B |  |
 | Stop Drawing |  | Esc | there elsewhere: by its key only | by its key | Esc while the bar warns |  |
@@ -154,7 +145,6 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Follow the Link |  |  | there elsewhere: in Find a Command and the menu of a right click | there elsewhere: in Find a Command |  | ADR 11212 |
 | Next Field |  | Tab | there elsewhere: by its key only | by its key | Tab |  |
 | Previous Field |  | ⇧Tab | there elsewhere: by its key only | by its key | Shift+Tab |  |
-| Next Comment |  |  | missing beneath | missing |  | ADR 10832 |
 | Next Change |  |  | missing beneath | missing |  | ADR 10950 |
 
 ### Comment
@@ -162,7 +152,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | entry | opens | key | ours today | confined | key today | described in |
 |---|---|---|---|---|---|---|
 | Highlight |  | H | there elsewhere: by its key only | by its key | H; in Edit |  |
-| Underline |  | U | missing in every window; beneath it is there | missing |  | ADR 10829 |
+| Underline |  | U | missing in this window only | missing |  | ADR 10829 |
 | Wavy Underline |  | J | there, in the list and by the right button | not in this window | J; in Comment | ADR 10829, 11355 |
 | Strike Out |  | K | there elsewhere: by its key only | by its key | K; in Edit |  |
 | Suggest Changes |  |  | missing beneath | missing |  | ADR 10829 |
@@ -176,6 +166,8 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | · | | | | | | |
 | Reply |  |  | there, in the list and by the right button | not in this window | in Comment | ADR 10832, 11354 |
 | Done |  |  | there, in the list and by the right button | not in this window | in Comment | ADR 10832, 11356 |
+| Next Comment |  |  | missing in this window only | missing |  | ADR 10832, 11489 |
+| Previous Comment |  |  | missing in this window only | missing |  | ADR 10832, 11489 |
 | Mark As ▸ | Accepted; Rejected; Cancelled; Undecided; Ticked; Not Ticked |  | there, in the list and by the right button | not in this window | in Comment | ADR 11356 |
 | My Tools |  |  | missing beneath | missing |  | ADR 10831 |
 | Save My Comments… |  |  | missing beneath | missing |  | ADR 10959 |
@@ -226,6 +218,9 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | · | | | | | | |
 | Is This Signed? |  |  | there elsewhere: in *Find a Command…* | dimmed with its reason |  | ADR 11107, 11428, 10900, 10903 |
 | Show the Signed Version |  | ⇧O | there elsewhere: by its key only | not in this window | Shift+O, in Document | ADR 10906 |
+| Show the Signed Page | | held: V | there | dimmed with its reason | | ADR 11509 |
+| Next Change After Signing | | D | there | dimmed with its reason | | ADR 11508 |
+| Previous Change After Signing | | ⇧D | there | dimmed with its reason | | ADR 11508 |
 | Ask the Issuers ▸ | Fetch the Trusted Lists; Fetch the Revocation Status; Save What Was Fetched |  | there elsewhere: by its key only | not in this window | Shift+T; Shift+R; ⇧⌘R; in Document | ADR 10912, 10914 |
 | Copy the Full Report |  |  | missing; beneath only partly | missing |  | ADR 10916 |
 
@@ -244,7 +239,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Attach a File… |  |  | there elsewhere: by its key only | not in this window | ⌘D; in Edit | ADR 10838 |
 | Remove an Attached File… |  |  | there elsewhere: by its key only | not in this window | ⌘Del; in Edit |  |
 | What Else Is in This File… |  |  | missing; beneath only partly | missing |  | ADR 10956 |
-| Earlier States… |  |  | missing beneath | missing |  | ADR 10842, 11071, 11332 |
+| Earlier States… |  |  | missing in this window only | missing |  | ADR 10842, 11071, 11332 |
 | Open as a Folder |  |  | missing in every window; beneath it is there | missing |  | ADR 11070 |
 | · | | | | | | |
 | What This Document May Do… | a row for each thing it forbids: As in Settings, Allow Anyway, Obey the Document, Ask Me, Allow with a Warning | R | there elsewhere: a card, by its key | by its key | R | ADR 10754 |
@@ -269,7 +264,7 @@ The system's search field first, then:
 |---|---|---|---|---|---|---|
 | Keys |  |  | missing beneath: a list of keys | missing |  | ADR 10756 |
 | Quorra Help |  |  | missing beneath | missing |  | ADR 10751 |
-| Notices |  |  | missing beneath: what the window has said | missing |  | ADR 10759 |
+| Notices |  |  | missing in this window only | missing |  | ADR 10759 |
 | Third-Party Notices |  |  | there, in the list of Alt+Q | not in this window | ? |  |
 
 ## The toolbar

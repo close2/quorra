@@ -45,7 +45,7 @@ impl Closing {
 }
 
 /// What is said where the answer keeps the document open.
-pub const STAYS: &str = "nothing was closed, and the changes are still here";
+pub const STAYS: &str = "Nothing was closed, and the changes are still here.";
 
 /// What is said of a close asked for again while [`question`] still waits for its answer.
 pub const ASKED: &str = "the question about the unsaved changes is still waiting for your answer";

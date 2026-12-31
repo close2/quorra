@@ -535,4 +535,9 @@ fn main() {
     // and a spinning loop would drain a battery for nothing.
     event_loop.set_control_flow(ControlFlow::Wait);
     event_loop.run_app(&mut app).expect("event loop failed");
+    drop(app);
+    if let Some(refused) = viewer_host::start::goes_back() {
+        viewer_host::say!("{refused}");
+        std::process::exit(2);
+    }
 }

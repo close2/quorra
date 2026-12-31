@@ -8,9 +8,13 @@
 //! - **always** what no reader shows: the earlier states, every object nothing leads to, §14.5's
 //!   private data of the programs that made the file, and §12.3.4's small pictures of the pages,
 //!   which are as old as the day they were made ([`traces`]);
+//! - **always** the signatures, with their boxes ([`crate::unsigned`]): none covers a file written
+//!   anew (§12.8.1);
 //! - ***without notes***: §12.5.6.2's markup annotations, with their replies and windows
 //!   ([`notes`]);
 //! - ***without who and when***: the author, the programs and the dates ([`traces`]);
+//! - ***without hidden layers***: what the document's own configuration hides, with its names
+//!   (`layers`);
 //! - ***smaller pictures***: [`crate::smaller::dots`]'s.
 //!
 //! What a producer wrote on a page crosses as it stands.
@@ -27,6 +31,7 @@
 //! ([`CopyEncryption::Carried`]), so both of its passwords open it. No other verb of this crate does
 //! that: a piece or a merge is another document, and this is the same one.
 
+pub(crate) mod layers;
 pub mod notes;
 pub mod read_again;
 pub mod traces;
@@ -57,11 +62,17 @@ pub struct CleanPlan {
 
 /// What a person ticks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is a tick of its own, and any of them goes with any other"
+)]
 pub struct Without {
     /// Notes, marks, drawings, stamps and text boxes put on the pages.
     pub notes: bool,
     /// The author, the programs and the dates.
     pub who_and_when: bool,
+    /// The layers that are hidden, with everything on them.
+    pub hidden_layers: bool,
     /// Dots of the pictures that no reader at a usual size sees.
     pub picture_dots: bool,
 }
@@ -79,6 +90,8 @@ pub struct Cleaned {
     pub after: u64,
     /// How many notes were left out.
     pub notes: usize,
+    /// How many hidden layers were left out.
+    pub layers: usize,
     /// How many signatures the copy no longer has.
     pub signatures: usize,
     /// How many files are inside the copy, each as it was put there.
@@ -96,6 +109,8 @@ pub enum Left {
     Loose(usize),
     /// So many notes.
     Notes(usize),
+    /// So many layers that nobody is shown.
+    HiddenLayers(usize),
     /// So many places still say who or when, or keep a program's private data.
     Traces(usize),
 }
@@ -110,6 +125,7 @@ impl Left {
                 format!("{many} piece(s) of the file that nothing shows any more")
             }
             Self::Notes(many) => format!("{many} note(s)"),
+            Self::HiddenLayers(many) => format!("{many} hidden layer(s)"),
             Self::Traces(many) => {
                 format!("{many} place(s) that say who made something, with what, or when")
             }
@@ -134,6 +150,9 @@ impl Cleaned {
         if self.notes > 0 {
             lines.push(format!("notes left out: {}", self.notes));
         }
+        if self.layers > 0 {
+            lines.push(format!("hidden layers left out: {}", self.layers));
+        }
         lines.extend(
             self.left
                 .iter()
@@ -152,6 +171,10 @@ impl Cleaned {
             ("bytes_before".to_owned(), Value::bytes(self.before)),
             ("bytes_after".to_owned(), Value::bytes(self.after)),
             ("notes_left_out".to_owned(), Value::count(self.notes)),
+            (
+                "hidden_layers_left_out".to_owned(),
+                Value::count(self.layers),
+            ),
             ("signatures_gone".to_owned(), Value::count(self.signatures)),
             ("files_inside".to_owned(), Value::count(self.files)),
             (
@@ -202,11 +225,15 @@ pub(crate) fn run(
     let unsigning = Unsigning::of(document);
     let mut unsigned = Changed::new();
     crate::optimize::without_the_security_store(document, root, &mut unsigned);
-    let mut standing = with(document, unsigned);
+    let mut standing = crate::unsigned::without(with(document, unsigned), root);
 
     let mut notes = 0;
     if plan.without.notes {
         (standing, notes) = notes::without(&standing)?;
+    }
+    let mut layers = 0;
+    if plan.without.hidden_layers {
+        (standing, layers) = layers::without(standing, root)?;
     }
     if plan.without.picture_dots {
         let made = Album::of(&standing, Streams::DEFAULT).make(PICTURES).edits;
@@ -248,7 +275,7 @@ pub(crate) fn run(
         })?;
     let found = read_again::look(&again, plan.without);
 
-    report.warnings.extend(crate::signatures::warnings(
+    report.warnings.extend(crate::unsigned::warnings(
         &unsigning,
         plan.source,
         "the clean copy",
@@ -265,6 +292,7 @@ pub(crate) fn run(
         before: u64::try_from(document.bytes().len()).unwrap_or(u64::MAX),
         after: u64::try_from(again.bytes().len()).unwrap_or(u64::MAX),
         notes,
+        layers,
         signatures: unsigning.signed().len(),
         files: found.files,
         left: found.left,

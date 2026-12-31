@@ -84,6 +84,13 @@ impl Host {
         self.answer_the_question(about, proceed);
     }
 
+    /// The third button was pressed, [`Self::instead`]'s.
+    pub(crate) fn answer_question_instead(&mut self) {
+        if let Some((about, _)) = self.question.take() {
+            self.answer_the_question_instead(about);
+        }
+    }
+
     /// The script's question's dialogue title, naming the document that asks (ADR 1628).
     pub(crate) fn script_question_title(&self) -> String {
         self.script_question
@@ -232,6 +239,12 @@ impl Host {
     /// What the button that lets the operation go ahead says.
     pub(crate) fn go_ahead(&self) -> String {
         self.question_subject().answers().yes.to_owned()
+    }
+
+    /// What a third button says; empty for a question that has none.
+    pub(crate) fn instead(&self) -> String {
+        let answers = self.question_subject().answers();
+        answers.instead.unwrap_or_default().to_owned() // not a repair: most questions have two answers.
     }
 
     /// What the button that leaves it undone says.

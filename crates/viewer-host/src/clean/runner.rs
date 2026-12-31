@@ -5,7 +5,7 @@
 //! A window whose worker is missing makes no clean copy and says so: this process parses the document
 //! already, but to read a copy again and call it clean is the worker's, and one place says it.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
@@ -42,6 +42,8 @@ pub struct Made {
     pub left: Vec<String>,
     /// How many files are inside it.
     pub files: usize,
+    /// How many signatures went, each with its box on the page (ADR 11519).
+    pub signatures: usize,
 }
 
 /// How a run ended.
@@ -65,8 +67,12 @@ pub struct Cleaner {
     sender: Sender<Finished>,
     receiver: Receiver<Finished>,
     running: Option<Canceller>,
-    /// The last file written without what was marked, for each document there is one of.
-    blacked_out: std::collections::HashMap<DocumentId, PathBuf>,
+    /// The last file written that a person goes on with, for each document there is one of: without what
+    /// was marked, or without signatures.
+    new_files: std::collections::HashMap<DocumentId, PathBuf>,
+    /// The words of the command line that makes the last copy with or without a password again, for each
+    /// document there is one of. No password is among them.
+    commands: std::collections::HashMap<DocumentId, (Vec<String>, PathBuf)>,
 }
 
 impl Default for Cleaner {
@@ -76,7 +82,8 @@ impl Default for Cleaner {
             sender,
             receiver,
             running: None,
-            blacked_out: std::collections::HashMap::new(),
+            new_files: std::collections::HashMap::new(),
+            commands: std::collections::HashMap::new(),
         }
     }
 }
@@ -157,17 +164,36 @@ impl Cleaner {
         if self.running.take().is_some_and(|stop| stop.is_cancelled()) {
             finished.made = Ok(None);
         }
-        if finished.copying == Copying::BlackedOut && matches!(finished.made, Ok(Some(_))) {
-            self.blacked_out
+        if matches!(finished.copying, Copying::BlackedOut | Copying::Unsigned)
+            && matches!(finished.made, Ok(Some(_)))
+        {
+            self.new_files
                 .insert(finished.document, finished.place.clone());
+        }
+        if let (Some(words), Ok(Some(_))) = (words_of(&finished.copying), &finished.made) {
+            self.commands
+                .insert(finished.document, (words, finished.place.clone()));
         }
         Some(finished)
     }
 
-    /// Where the file without what was marked in `document` was written: what *Open the New File* opens.
+    /// The command line that makes the last copy of `document` with or without a password again from
+    /// `source`, the file it was opened from (ADR 11522). It names no password: `quorra-transform` asks for
+    /// each it needs where it is typed unseen.
+    #[must_use]
+    pub fn command_of(&self, document: DocumentId, source: &Path) -> Option<String> {
+        let (words, place) = self.commands.get(&document)?;
+        let mut line = vec!["quorra-transform".to_owned()];
+        line.extend(words.iter().cloned());
+        line.extend([in_quotes(source), "-o".to_owned(), in_quotes(place)]);
+        Some(line.join(" "))
+    }
+
+    /// Where the file without what was marked in `document`, or without its signatures, was written: what
+    /// *Open the New File* and *Open the Copy* open.
     #[must_use]
     pub fn new_file_of(&self, document: DocumentId) -> Option<PathBuf> {
-        self.blacked_out.get(&document).cloned()
+        self.new_files.get(&document).cloned()
     }
 
     /// How long to wait before looking again, or `None` where nothing is being made.
@@ -181,6 +207,43 @@ impl Cleaner {
     }
 }
 
+/// The verb and the flags a person gives for `copying`, or `None` for a copy that has no command of its
+/// own to copy.
+fn words_of(copying: &Copying) -> Option<Vec<String>> {
+    match copying {
+        Copying::Locked(lock) => {
+            let mut words = vec!["protect".to_owned()];
+            if lock.second().is_some() {
+                words.push("--owner".to_owned());
+            }
+            words.extend(forbidding(lock));
+            Some(words)
+        }
+        Copying::Unlocked => Some(vec!["protect".to_owned(), "--none".to_owned()]),
+        Copying::Clean(_) | Copying::Unsigned | Copying::BlackedOut => None,
+    }
+}
+
+/// `path` as one word of a command line. A name on Windows has no quotation mark in it; elsewhere it may,
+/// and the word is ended, the mark given by itself, and the word begun again.
+fn in_quotes(path: &Path) -> String {
+    let path = path.to_string_lossy();
+    if cfg!(windows) {
+        format!("\"{path}\"")
+    } else {
+        format!("'{}'", path.replace('\'', "'\\''"))
+    }
+}
+
+/// The flag that names what a copy does not allow.
+fn forbidding(lock: &NewLock) -> Vec<String> {
+    if lock.withheld().is_empty() {
+        return Vec::new();
+    }
+    let words: Vec<_> = lock.withheld().iter().map(|held| held.word()).collect();
+    vec!["--forbid".to_owned(), words.join(",")]
+}
+
 /// The command line that asks for the copy, as `quorra-transform` reads it.
 ///
 /// No password is among its words: each is on a descriptor the window answers itself.
@@ -188,6 +251,7 @@ fn command_line(copying: &Copying, password: bool) -> Vec<String> {
     let mut arguments = match copying {
         Copying::Clean(without) => cleaning(*without),
         Copying::Locked(lock) => locking(lock),
+        Copying::Unsigned => cleaning(Without::default()),
         Copying::Unlocked => vec!["protect".to_owned(), "--none".to_owned()],
         Copying::BlackedOut => blacking_out(password),
     };
@@ -213,10 +277,7 @@ fn locking(lock: &NewLock) -> Vec<String> {
             SECOND_DESCRIPTOR.to_string(),
         ]);
     }
-    if !lock.withheld().is_empty() {
-        let words: Vec<_> = lock.withheld().iter().map(|held| held.word()).collect();
-        arguments.extend(["--forbid".to_owned(), words.join(",")]);
-    }
+    arguments.extend(forbidding(lock));
     arguments
 }
 
@@ -236,6 +297,7 @@ fn cleaning(without: Without) -> Vec<String> {
     for (ticked, flag) in [
         (without.notes, "--without-notes"),
         (without.who_and_when, "--without-who-and-when"),
+        (without.hidden_layers, "--without-hidden-layers"),
         (without.picture_dots, "--smaller-pictures"),
     ] {
         if ticked {
@@ -268,7 +330,7 @@ fn made(
             .map(|password| (FIRST_DESCRIPTOR, crate::password::copy(password)))
             .into_iter()
             .collect(),
-        Copying::Clean(_) | Copying::Unlocked => Vec::new(),
+        Copying::Clean(_) | Copying::Unlocked | Copying::Unsigned => Vec::new(),
     };
     let fences = Fences {
         password_list: None,
@@ -309,7 +371,9 @@ fn made(
     let lines = &served.said.lines;
     let account = match copying {
         Copying::BlackedOut => Account::read(lines.iter().map(String::as_str)),
-        Copying::Clean(_) | Copying::Locked(_) | Copying::Unlocked => Account::default(),
+        Copying::Clean(_) | Copying::Locked(_) | Copying::Unlocked | Copying::Unsigned => {
+            Account::default()
+        }
     };
     let Some(bytes) = copy else {
         let why = match &served.ended {
@@ -333,6 +397,7 @@ fn made(
             .first()
             .and_then(|many| many.trim().parse().ok())
             .unwrap_or(0),
+        signatures: pdf_transform::unsigned::left_out_in(lines.iter().map(String::as_str)),
     };
     (Ok(Some(made)), account)
 }

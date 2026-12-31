@@ -92,6 +92,7 @@ pub use scripts::{
 };
 pub use settings::{LanguageTag, NotALanguageTag};
 pub use work::Work;
+pub use writing::released_from_structure;
 
 /// When an interpretation reads §14.9's statements a structure element makes over its content:
 /// as it runs, or never, its readback left provisional ([`ViewState::set_structure_deferred`]).

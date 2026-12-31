@@ -34,6 +34,10 @@ pub(crate) fn start_words() -> Vec<String> {
         start::LAST_TIME,
         start::FORGET_ONE,
         start::FORGET_ALL,
+        start::DO_NOT_REMEMBER,
+        start::LOOK_FOR_IT,
+        start::SEARCH,
+        start::NONE_FOUND,
     ]
     .map(str::to_owned)
     .into()
@@ -56,6 +60,42 @@ impl Starting {
 
     pub(crate) fn has_a_last_time(&self) -> bool {
         self.start.has_a_last_time()
+    }
+
+    pub(crate) fn shows_a_list(&self) -> bool {
+        self.start.shows_a_list()
+    }
+
+    pub(crate) fn has_a_list(&mut self) -> bool {
+        self.start.has_a_list()
+    }
+
+    pub(crate) fn is_long(&self) -> bool {
+        self.start.is_long()
+    }
+
+    pub(crate) fn search(&mut self, typed: &str) {
+        self.start.search(typed);
+    }
+
+    pub(crate) fn searched(&self) -> String {
+        self.start.searched().to_owned()
+    }
+
+    pub(crate) fn may_stop_remembering(&self) -> bool {
+        self.start.may_stop_remembering()
+    }
+
+    pub(crate) fn do_not_remember(&mut self) -> String {
+        self.start.do_not_remember()
+    }
+
+    /// What the dialogue that looks for the document in `row` is called, and the folder it begins in;
+    /// nothing where that is not gone.
+    pub(crate) fn sought(&self, row: usize) -> Vec<String> {
+        self.start.sought(row).map_or_else(Vec::new, |sought| {
+            vec![sought.title, sought.folder.to_string_lossy().into_owned()]
+        })
     }
 
     pub(crate) fn choose(&mut self, row: usize) -> bool {

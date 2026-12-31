@@ -281,6 +281,9 @@ extern "C" {
  * quorra_set_group. quorra_panel_action's locked is set only where this level is
  * QUORRA_RESTRICT_ON (ADR 4008). */
 #define QUORRA_RESTRICTED_LOCKED_LAYER 12u
+/* A change that whoever certified the document does not allow (12.8.2.2's Table 257), asked beside the
+ * change's own operation and once in a document. Its default level is QUORRA_RESTRICT_ASK (ADR 11520). */
+#define QUORRA_RESTRICTED_CERTIFIED 13u
 
 /* §12.8.1's third question: what a reader does where the document's own §12.8.4 material settles
  * nothing about revocation. Nothing computes a clean answer out of an absent one either way — RFC
@@ -447,7 +450,8 @@ extern "C" {
 #define QUORRA_KEY_Q           48u
 #define QUORRA_KEY_N           49u
 #define QUORRA_KEY_J           50u
-#define QUORRA_KEY_COUNT 51u
+#define QUORRA_KEY_V           51u
+#define QUORRA_KEY_COUNT 52u
 
 /*
  * What is left for the window once quorra_key_press has acted: NOTHING (the events are the whole
@@ -2846,6 +2850,9 @@ int32_t quorra_window_shown(quorra_window *window, bool shown);
  * and effective chrome; the returned act still asks the caller for physical window placement. */
 int32_t quorra_window_press(quorra_window *window, uint32_t key, bool shift, bool command,
                             uint32_t *act, float *by);
+/* A key was let go, or the window lost the keyboard: what a key does for as long as it is held ends.
+ * Call it for every key of the page's; one that was not held is nothing. */
+int32_t quorra_window_let_go(quorra_window *window);
 /* The wheel or a scroll bar, in device pixels. QUORRA_NUMBER_OUT_OF_RANGE where not finite. */
 int32_t quorra_window_scroll(quorra_window *window, float dx, float dy);
 /* The wheel moved by (dx, dy) device pixels with the pointer at (x, y), device pixels of the
@@ -2912,6 +2919,12 @@ int32_t quorra_window_password(quorra_window *window, uint64_t document, const c
  * QUORRA_NO_ANSWER where that question is not waiting: a second answer to one question never
  * answers the next, which is owed once this one is answered (ADR 9741). */
 int32_t quorra_window_answer_question(quorra_window *window, uint64_t question, bool proceed);
+/* The button QUORRA_QUESTION_LABEL_INSTEAD names was pressed under that question: what it is about is
+ * left undone. `act`, which may be null, is what the caller does next, a QUORRA_ACT_*:
+ * QUORRA_ACT_SAVE_COPY for a copy without signatures, whose place is asked for as that act asks for one.
+ * QUORRA_NO_ANSWER where the question is not waiting, QUORRA_WRONG_KIND for one without the button
+ * (ADR 11520). */
+int32_t quorra_window_answer_question_instead(quorra_window *window, uint64_t question, uint32_t *act);
 /* The answer to a QUORRA_OWED_ARCHIVE: the target and the profile at these indices into
  * quorra_archive_target's list and quorra_archive_profile's, or either negative for a chooser
  * closed with nothing chosen. The window keeps the choice for its life and converts.
@@ -3053,10 +3066,12 @@ int32_t quorra_owed_question(const quorra_owed *owed, size_t index, uint64_t *qu
 /* What a QUESTION record's dialogue is called and what its two buttons say: a
  * QUORRA_QUESTION_LABEL_*. The record's text goes with these words, so a dialogue
  * shows them and none of its own (ADR 9793). QUORRA_WRONG_KIND for another record or a part that
- * is none of the three. */
+ * is none of these. */
 #define QUORRA_QUESTION_LABEL_TITLE    0u  /* what is asked: "Open this link?" */
 #define QUORRA_QUESTION_LABEL_GO_AHEAD 1u  /* the button of true: "Go ahead", or what it does */
 #define QUORRA_QUESTION_LABEL_DO_NOT   2u  /* the button of false, and a dialogue closed */
+#define QUORRA_QUESTION_LABEL_INSTEAD  3u  /* a third button, for quorra_window_answer_question_instead;
+                                            * empty where there is none (ADR 11520) */
 int32_t quorra_owed_question_label(const quorra_owed *owed, size_t index, uint32_t part, char *out,
                                    size_t cap, size_t *needed);
 /* An ARCHIVE record's starting target and profile, as indices into quorra_archive_target's and
@@ -3748,6 +3763,8 @@ int32_t quorra_window_open_note(quorra_window *window, uint32_t number, uint16_t
 #define QUORRA_SIGNATURE_STRIP_HEADING  1u /* the upper line of the plate at `index`, where there is room for words */
 #define QUORRA_SIGNATURE_STRIP_UNDER    2u /* the lower one, two lines tall at most */
 #define QUORRA_SIGNATURE_STRIP_SENTENCE 3u /* the whole of it: its tip, and what a screen reader says */
+#define QUORRA_SIGNATURE_STRIP_NEWS     4u /* what came to it, for a screen reader to say wherever the keyboard is: in the
+                                       * first read after it came and in no other, empty in the rest */
 #define QUORRA_SIGNATURE_STRIP_LINES_EDGE   0u /* a plate's edge, in logical pixels from the strip's left side and
                                            * the plate's top */
 #define QUORRA_SIGNATURE_STRIP_LINES_SYMBOL 1u /* the shape on a plate, in a square of one by one */
@@ -3775,7 +3792,7 @@ int32_t quorra_signature_strip_shade(const quorra_signature_strip *read, uint32_
 /* Where the plate at `index` stands, in logical pixels from the strip's top, and how many lines its shape has. */
 int32_t quorra_signature_strip_plate(const quorra_signature_strip *read, size_t index, float *top, float *height,
                                 size_t *lines);
-/* `part` is one of the four texts above. Two-call idiom. */
+/* `part` is one of the texts above. Two-call idiom. */
 int32_t quorra_signature_strip_text(const quorra_signature_strip *read, uint32_t part, size_t index, char *out,
                                size_t cap, size_t *needed);
 /* A line, `of` a QUORRA_SIGNATURE_STRIP_LINES_*: `index` is the plate, or the line over the page, and `line` the
@@ -4093,15 +4110,21 @@ int32_t quorra_settings_list_back(quorra_settings *settings, quorra_list *list, 
 #define QUORRA_START_LAST_FILES   3u  /* the heading over the files; empty without one */
 #define QUORRA_START_LAST_TIME    4u  /* the button for quorra_start_open_last_time; empty where nothing was */
 #define QUORRA_START_FORGET_ONE   5u  /* the button beside a file */
-#define QUORRA_START_FORGET_ALL   6u  /* the button for all of them; empty without one */
+#define QUORRA_START_FORGET_ALL   6u  /* the button for all of them; empty where none is kept */
 #define QUORRA_START_ROW          7u  /* a file's name */
 #define QUORRA_START_ROW_SENTENCE 8u  /* when it was opened, or that it is gone, and its folder */
 #define QUORRA_START_ROW_PLACE    9u  /* its whole path */
-#define QUORRA_START_SAID         10u /* the sentence about what was last forgotten */
+#define QUORRA_START_SAID         10u /* the sentence about what was last forgotten, or that nothing more is remembered */
+#define QUORRA_START_DO_NOT_REMEMBER 11u /* the button that ends the remembering; empty where there is none */
+#define QUORRA_START_LOOK_FOR_IT  12u /* the button of a file that is gone */
+#define QUORRA_START_LOOK_TITLE   13u /* what the chooser that looks for a row's file is called; empty for one that is there */
+#define QUORRA_START_LOOK_FOLDER  14u /* the folder that chooser begins in; empty by the same rule */
+#define QUORRA_START_SEARCH       15u /* the empty line that searches a long list; empty where the list is short */
+#define QUORRA_START_NONE_FOUND   16u /* what stands in the list's place while a search finds none */
 int32_t quorra_start_read(quorra_settings *settings, quorra_start **start);
 void quorra_start_free(quorra_start *start);
 size_t quorra_start_len(const quorra_start *start);
-/* Whether the file in `row` is gone: it can only be forgotten. */
+/* Whether the file in `row` is gone: it can be looked for, or forgotten. What is found is opened by its path. */
 int32_t quorra_start_gone(const quorra_start *start, size_t row, bool *gone);
 /* `part` is a QUORRA_START_*, and `row` is read for those that are a row's. Two-call idiom. */
 int32_t quorra_start_text(const quorra_start *start, uint32_t part, size_t row, char *out, size_t cap,
@@ -4110,6 +4133,12 @@ int32_t quorra_start_text(const quorra_start *start, uint32_t part, size_t row, 
  * list of a file takes it out there. */
 int32_t quorra_start_forget(quorra_start *start, size_t row);
 int32_t quorra_start_forget_all(quorra_start *start);
+/* No more files are remembered. What was remembered before is not listed any more and stays until
+ * quorra_start_forget_all, whose button therefore stands without a list too (ADR 11488). */
+int32_t quorra_start_do_not_remember(quorra_start *start);
+/* Only the files are listed that have every word of `typed` in their name or folder, in any letters; NULL and
+ * the empty text list all. The rows are other ones after it. */
+int32_t quorra_start_search(quorra_start *start, const char *typed);
 /* The window for the file in `row`, as quorra_window_open_under makes one: QUORRA_UNREADABLE where it cannot
  * be opened. */
 int32_t quorra_start_open(quorra_start *start, const quorra_settings *settings, size_t row,

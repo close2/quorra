@@ -17,7 +17,9 @@
 #include <QFont>
 #include <QHBoxLayout>
 #include <QIcon>
+#include <QKeyEvent>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMimeData>
 #include <QPushButton>
 #include <QScrollArea>
@@ -36,7 +38,19 @@ namespace quorra_qt {
 namespace {
 
 /// Where each of `start_words()` stands.
-enum Word : std::size_t { kTitle, kOpen, kDrop, kLastFiles, kLastTime, kForgetOne, kForgetAll };
+enum Word : std::size_t {
+    kTitle,
+    kOpen,
+    kDrop,
+    kLastFiles,
+    kLastTime,
+    kForgetOne,
+    kForgetAll,
+    kDoNotRemember,
+    kLookForIt,
+    kSearch,
+    kNoneFound
+};
 
 /// How wide the column is where the window is wider.
 constexpr int kColumn = 560;
@@ -145,6 +159,22 @@ protected:
         }
     }
 
+    /// Enter in the line that searches opens nothing, where a dialogue would press *Open…*, and Escape
+    /// empties it before it closes the window.
+    void keyPressEvent(QKeyEvent* event) override
+    {
+        if (search_ != nullptr && search_->hasFocus()) {
+            if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
+                return;
+            }
+            if (event->key() == Qt::Key_Escape && !search_->text().isEmpty()) {
+                search_->clear();
+                return;
+            }
+        }
+        QDialog::keyPressEvent(event);
+    }
+
 private:
     [[nodiscard]] QString word(Word which) const { return text(words_[which]); }
 
@@ -156,8 +186,13 @@ private:
 
     void chooseAFile()
     {
+        chooseAFile(word(kOpen), QString());
+    }
+
+    void chooseAFile(const QString& title, const QString& folder)
+    {
         const QString chosen = QFileDialog::getOpenFileName(
-            this, word(kOpen), QString(), QStringLiteral("PDF documents (*.pdf *.PDF);;All files (*)"));
+            this, title, folder, QStringLiteral("PDF documents (*.pdf *.PDF);;All files (*)"));
         if (chosen.isEmpty()) {
             return;
         }
@@ -169,22 +204,13 @@ private:
     void list()
     {
         delete listed_;
-        listed_ = nullptr;
-        const rust::Vec<rust::String> rows = start_.rows();
-        if (rows.empty()) {
-            return;
-        }
+        search_ = nullptr;
         listed_ = new QWidget(this);
         auto* down = new QVBoxLayout(listed_);
         down->setContentsMargins(0, 12, 0, 0);
         down->setSpacing(4);
-        auto* over = plainLabel(word(kLastFiles), listed_);
-        QFont bold = over->font();
-        bold.setBold(true);
-        over->setFont(bold);
-        down->addWidget(over);
-        for (std::size_t row = 0; row * 2 + 1 < rows.size(); ++row) {
-            down->addLayout(line(row, text(rows[row * 2]), text(rows[row * 2 + 1])));
+        if (start_.shows_a_list()) {
+            files(down);
         }
         down->addSpacing(8);
         if (start_.has_a_last_time()) {
@@ -195,21 +221,76 @@ private:
             });
             down->addWidget(again);
         }
-        auto* all = new QPushButton(word(kForgetAll), listed_);
-        all->setFlat(true);
-        connect(all, &QPushButton::clicked, this, [this] {
-            say(text(start_.forget_all()));
-            forgotten();
-        });
-        down->addWidget(all);
+        if (start_.has_a_list()) {
+            auto* all = new QPushButton(word(kForgetAll), listed_);
+            all->setFlat(true);
+            connect(all, &QPushButton::clicked, this, [this] {
+                say(text(start_.forget_all()));
+                forgotten();
+            });
+            down->addWidget(all);
+        }
+        if (start_.may_stop_remembering()) {
+            auto* stop = new QPushButton(word(kDoNotRemember), listed_);
+            stop->setFlat(true);
+            connect(stop, &QPushButton::clicked, this, [this] {
+                say(text(start_.do_not_remember()));
+                later();
+            });
+            down->addWidget(stop);
+        }
         remembered_->addWidget(listed_);
+    }
+
+    /// The heading, the line to search in where the list is long, and the list.
+    void files(QVBoxLayout* down)
+    {
+        auto* over = plainLabel(word(kLastFiles), listed_);
+        QFont bold = over->font();
+        bold.setBold(true);
+        over->setFont(bold);
+        down->addWidget(over);
+        if (start_.is_long()) {
+            search_ = new QLineEdit(text(start_.searched()), listed_);
+            search_->setPlaceholderText(word(kSearch));
+            search_->setAccessibleName(word(kSearch));
+            search_->setClearButtonEnabled(true);
+            connect(search_, &QLineEdit::textChanged, this, [this](const QString& typed) {
+                start_.search(str(typed.toUtf8()));
+                fill();
+            });
+            down->addWidget(search_);
+        }
+        rows_ = new QVBoxLayout;
+        rows_->setSpacing(4);
+        shown_ = nullptr;
+        down->addLayout(rows_);
+        fill();
+    }
+
+    /// The documents that are shown of the list.
+    void fill()
+    {
+        delete shown_;
+        shown_ = new QWidget(listed_);
+        auto* down = new QVBoxLayout(shown_);
+        down->setContentsMargins(0, 0, 0, 0);
+        down->setSpacing(4);
+        const rust::Vec<rust::String> rows = start_.rows();
+        for (std::size_t row = 0; row * 2 + 1 < rows.size(); ++row) {
+            down->addLayout(line(row, text(rows[row * 2]), text(rows[row * 2 + 1])));
+        }
+        if (rows.empty()) {
+            down->addWidget(wrapped(word(kNoneFound), shown_));
+        }
+        rows_->addWidget(shown_);
     }
 
     /// One document: a button as wide as the column that opens it, and one that forgets it.
     QHBoxLayout* line(std::size_t row, const QString& name, const QString& when)
     {
         auto* across = new QHBoxLayout;
-        auto* open = new QPushButton(listed_);
+        auto* open = new QPushButton(shown_);
         open->setFlat(true);
         open->setAccessibleName(name);
         open->setAccessibleDescription(when);
@@ -239,8 +320,20 @@ private:
                 later();
             }
         });
-        across->addWidget(open, 1);
-        auto* forget = new QToolButton(listed_);
+        auto* left = new QVBoxLayout;
+        left->addWidget(open);
+        if (start_.gone(row)) {
+            auto* look = new QPushButton(word(kLookForIt), shown_);
+            look->setAccessibleName(QStringLiteral("%1 %2").arg(word(kLookForIt), name));
+            connect(look, &QPushButton::clicked, this, [this, row] { lookFor(row); });
+            auto* under = new QHBoxLayout;
+            under->setContentsMargins(10, 0, 0, 6);
+            under->addWidget(look);
+            under->addStretch(1);
+            left->addLayout(under);
+        }
+        across->addLayout(left, 1);
+        auto* forget = new QToolButton(shown_);
         forget->setAutoRaise(true);
         forget->setIcon(QIcon::fromTheme(QStringLiteral("edit-delete-remove"),
                                          style()->standardIcon(QStyle::SP_TitleBarCloseButton)));
@@ -252,6 +345,15 @@ private:
         });
         across->addWidget(forget);
         return across;
+    }
+
+    /// What is found is opened, and is known again by its sum.
+    void lookFor(std::size_t row)
+    {
+        const rust::Vec<rust::String> sought = start_.sought(row);
+        if (sought.size() == 2) {
+            chooseAFile(text(sought[0]), text(sought[1]));
+        }
     }
 
     void forgotten()
@@ -273,6 +375,9 @@ private:
     QLabel* says_ = nullptr;
     QVBoxLayout* remembered_ = nullptr;
     QWidget* listed_ = nullptr;
+    QLineEdit* search_ = nullptr;
+    QVBoxLayout* rows_ = nullptr;
+    QWidget* shown_ = nullptr;
 };
 
 } // namespace

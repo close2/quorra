@@ -6421,12 +6421,15 @@ errands() {
     {
     LAUNCHED=a_window launch -; sleep 1.5
     shot errand-yesterday-before
-    begin; by_click $again; [ "$WINDOW" = quorra ] && by_click 125 396
+    begin; by_click $again; [ "$WINDOW" = quorra ] && by_click 125 418
     done_in yesterday-mouse 2 "$opened"
     }
     LAUNCHED=a_window launch -; sleep 1.5
     begin; [ "$WINDOW" = quorra ] || by_chord Tab
     by_chord Return; done_in yesterday-key 2 "$opened"
+    # Closing it leads back to the window without a document (ADR 11488), which says the usage again.
+    begin; by_chord ctrl+w; done_in back-to-the-files 1 '^usage: '
+    sleep 1.5; shot errand-back-to-the-files
     export XDG_CONFIG_HOME="$OUT/errands-config"
 
     launch "$FIXTURES/drive-signed.pdf"
@@ -6443,6 +6446,27 @@ errands() {
     begin_at drive-who-signed.pdf
     sleep 3
     begin; by_chord alt+q; by_typing "is this signed"; done_in who-signed-key 2 'a card is up: Is This Signed?'
+
+    # What was changed after the signature (ADR 11463): a click on the changed words opens its card, and by
+    # key the strip is reached, whose first flag is that change. The words stand where the window has them.
+    cp "$ROOT/crates/viewer-core/tests/fixtures/signature_marks/signed-then-changed.pdf" \
+        "$FIXTURES/drive-changed-since.pdf"
+    local words
+    case "$WINDOW" in
+        quorra)     words="600 172" ;;
+        quorra-gtk) words="600 182" ;;
+        quorra-qt)  words="600 195" ;;
+    esac
+    begin_at drive-changed-since.pdf
+    sleep 6
+    # shellcheck disable=SC2086 # a place is two words
+    { begin; by_click $words; done_in changed-since-mouse 1 'a card is up: Not as signed'; }
+    begin_at drive-changed-since.pdf
+    sleep 6
+    # `quorra`'s round has its row of tools first.
+    begin; [ "$WINDOW" = quorra ] && by_chord F6
+    by_chord F6; by_chord F6; by_chord Return
+    done_in changed-since-key 4 'a card is up: Not as signed'
 
     # The table's other half: what this program has no command for in a window.
     local gap
