@@ -53,6 +53,22 @@ fn presented(path: &std::path::Path) -> Rc<RefCell<Host>> {
     host
 }
 
+/// Turns the loop until the report on the document is in. It is made beside the window, and until it is in
+/// a line may still come: its row is kept whatever moves (ADR 11213).
+fn reported(host: &Rc<RefCell<Host>>) {
+    turn_until(host, "had its report", |host| {
+        let document = host.state.documents.focused();
+        host.state.viewer.report_is_made(document)
+    });
+}
+
+/// The number of the line in front.
+fn front(host: &Host) -> u64 {
+    let document = host.state.documents.focused();
+    let front = host.state.messages.front(document).expect("it stands");
+    front.message.number
+}
+
 /// Every label the line shows.
 fn shown(host: &Host) -> Vec<String> {
     host.ui.message.line().map_or_else(Vec::new, |line| {
@@ -105,23 +121,40 @@ fn a_damaged_file_says_so_in_a_row_that_was_kept_for_it() {
             line.height()
         );
     }
+    reported(&host);
     // *Hide It*: the page stays where it is until it moves anyway.
-    let front = {
-        let host = host.borrow();
+    let mut host = host.borrow_mut();
+    let number = front(&host);
+    host.hide_the_line(number);
+    assert!(host.ui.message.line().is_none());
+    assert!(host.ui.beside.margin_top() > 0);
+    host.dispatch(Command::Scroll { dx: 0.0, dy: 30.0 });
+    assert_eq!(host.ui.beside.margin_top(), 0);
+}
+
+/// A line hidden while the report is still being made leaves its row through a scroll, since the report may
+/// bring another; the first scroll after a report with nothing to say gives it back. The report is asked for
+/// in the turn of the loop that ends [`presented`] and is taken in by a later one, so none of this is a
+/// question of speed.
+#[gtk4::test]
+fn a_row_is_kept_while_the_report_is_made_and_goes_with_the_next_scroll() {
+    let host = presented(&document("reporting", "", true));
+    let row = {
+        let mut host = host.borrow_mut();
         let document = host.state.documents.focused();
-        host.state
-            .messages
-            .front(document)
-            .expect("it stands")
-            .message
-            .number
+        assert!(!host.state.viewer.report_is_made(document));
+        let number = front(&host);
+        host.hide_the_line(number);
+        host.dispatch(Command::Scroll { dx: 0.0, dy: 30.0 });
+        host.ui.beside.margin_top()
     };
-    host.borrow_mut().hide_the_line(front);
-    assert!(host.borrow().ui.message.line().is_none());
-    assert!(host.borrow().ui.beside.margin_top() > 0);
-    host.borrow_mut()
-        .dispatch(Command::Scroll { dx: 0.0, dy: 30.0 });
-    assert_eq!(host.borrow().ui.beside.margin_top(), 0);
+    assert!(row > 0, "a line may still come");
+    reported(&host);
+    let mut host = host.borrow_mut();
+    assert!(host.ui.message.line().is_none(), "none came");
+    assert_eq!(host.ui.beside.margin_top(), row, "nothing moved");
+    host.dispatch(Command::Scroll { dx: 0.0, dy: 30.0 });
+    assert_eq!(host.ui.beside.margin_top(), 0);
 }
 
 /// Another size of the window moves the page too: the row of a line that stands stays, and the row of one
@@ -148,13 +181,9 @@ fn another_size_gives_back_the_row_of_a_line_that_is_gone() {
         };
         grow();
         assert!(host.borrow().ui.beside.margin_top() > 0, "the line stands");
-        let front = {
-            let host = host.borrow();
-            let document = host.state.documents.focused();
-            let front = host.state.messages.front(document).expect("it stands");
-            front.message.number
-        };
-        host.borrow_mut().hide_the_line(front);
+        reported(&host);
+        let number = front(&host.borrow());
+        host.borrow_mut().hide_the_line(number);
         rest();
         assert!(host.borrow().ui.beside.margin_top() > 0, "nothing moved");
         grow();
@@ -177,13 +206,9 @@ fn the_page_takes_the_room_of_a_row_that_went_by_itself() {
         host.ui.message.line().is_some_and(|line| line.height() > 0)
     });
     rest();
-    let front = {
-        let host = host.borrow();
-        let document = host.state.documents.focused();
-        let front = host.state.messages.front(document).expect("it stands");
-        front.message.number
-    };
-    host.borrow_mut().hide_the_line(front);
+    reported(&host);
+    let number = front(&host.borrow());
+    host.borrow_mut().hide_the_line(number);
     rest();
     let window = host.borrow().ui.window.clone();
     window.set_default_size(window.width().saturating_add(60), window.height());

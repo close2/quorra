@@ -24,8 +24,8 @@ How does whoever looks after a machine say what its people begin with and what t
 6. **`--as-delivered` leaves out the person's file and not the organisation's.** Otherwise it would be the word that unlocks everything.
 7. **It is read before page one**, in the same step as the person's. Whether a document may ask something of the machine has to stand before the document is
    opened. Most machines have no such file, and there it costs one question to the system. Where there is one, the counted read of both
-   files stays inside the band taken of the person's alone (`settings_kinstructions`), because a line is read without being copied and a level without a list being built of all. `CLAUDE.md` names a single file before page one; whether this may be the
-   second is `doc/questions/Q2980`.
+   files stays inside the band taken of the person's alone (`settings_kinstructions`), because a line is read without being copied and a level without a list being built of all. `CLAUDE.md` names both files, under
+   one limit of size and one read for each; the owner agreed to the second (`doc/questions/A2980`).
 
 **On Windows** the policy branch of the registry is read into the same names (ADR [11537](11537-on-windows-an-organisation-s-settings-are-one-key-of-its-policies.md)).
 

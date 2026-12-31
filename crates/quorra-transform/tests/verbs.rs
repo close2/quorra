@@ -2452,6 +2452,60 @@ fn a_file_is_weighed_and_its_heavy_page_is_drawn_only_when_asked() {
     assert!(!dir.join("no.pdf").exists());
 }
 
+/// `optimize --paths shorten` says how many numbers lost digits and what that saved, `--what` says
+/// what it would give, and without the flag no number changes (ADR 11561, ADR 11562).
+#[test]
+fn numbers_of_paths_lose_digits_only_when_asked() {
+    let dir = scratch();
+    let mut drawn = String::new();
+    for at in 1..200_u32 {
+        let across = f64::from(at) * 0.700_123 + 1.0;
+        writeln!(drawn, "{across:.6} 3.123456 m {across:.6} 140.654321 l S").expect("a string");
+    }
+    let file = written(&[
+        "<</Type/Catalog/Pages 2 0 R>>".to_owned(),
+        "<</Type/Pages/Count 1/Kids[3 0 R]>>".to_owned(),
+        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 144 144]/Contents 4 0 R/Resources<<>>>>".to_owned(),
+        format!("<</Length {}>>\nstream\n{drawn}\nendstream", drawn.len()),
+    ]);
+    std::fs::write(dir.join("in.pdf"), file).expect("written");
+    let length = |name: &str| std::fs::metadata(dir.join(name)).expect("written").len();
+
+    let (code, _, said) = run(&dir, &["optimize", "in.pdf", "-o", "plain.pdf"]);
+    assert_eq!(code, 0, "{said}");
+    assert!(!said.contains("paths:"), "{said}");
+    let shorten = ["optimize", "in.pdf", "--paths", "shorten"];
+    let (code, _, said) = run(&dir, &[&shorten[..], &["-o", "short.pdf"]].concat());
+    assert_eq!(code, 0, "{said}");
+    assert!(
+        said.contains("paths: ") && said.contains("numbers of lines and areas have fewer digits"),
+        "{said}"
+    );
+    assert!(length("short.pdf") < length("plain.pdf"));
+    let (code, out, _) = run(
+        &dir,
+        &[&shorten[..], &["--report=json", "-o", "json.pdf"]].concat(),
+    );
+    assert_eq!(code, 0);
+    let report = String::from_utf8(out).expect("text");
+    assert!(report.contains("numbers_shortened"), "{report}");
+
+    let (code, out, _) = run(&dir, &["optimize", "in.pdf", "--what"]);
+    assert_eq!(code, 0);
+    let listing = String::from_utf8(out).expect("text");
+    assert!(listing.contains("--paths shorten"), "{listing}");
+
+    for refused in [
+        &["--paths", "round", "-o", "no.pdf"][..],
+        &["--paths", "shorten", "--what"],
+        &["--paths", "shorten", "--at-most", "1MB", "-o", "no.pdf"],
+    ] {
+        let words = [&["optimize", "in.pdf"][..], refused].concat();
+        assert_eq!(run(&dir, &words).0, 1, "{refused:?}");
+    }
+    assert!(!dir.join("no.pdf").exists());
+}
+
 /// Each file a repair can do nothing for has an answer of its own, in words, with its status.
 #[test]
 fn a_repair_answers_each_kind_of_file_it_cannot_mend_by_itself() {

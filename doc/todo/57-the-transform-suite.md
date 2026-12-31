@@ -96,8 +96,8 @@ paragraph "And a program can ask it for a *file* derived from a document".
   containing `:`"). The colon form is read only by `merge` (ADR 4132), so every other verb opens a
   name such as `scan:5` whole; a `merge` input whose own name ends in a colon and a range is still
   read as a path and a range, and the long form is what would name it. Not built.
-- **A foreign reading of a lossy output.** `optimize --images` (ADRs 2138, 2139, 11142) and `--at-most`
-  (ADR 11143) are built; the foreign readback (`tests/foreign_corpus.rs`) asserts bit-identical pages,
+- **A foreign reading of a lossy output.** `optimize --images` (ADRs 2138, 2139, 11142), `--paths shorten`
+  (ADR 11561) and `--at-most` (ADR 11143) are built; the foreign readback (`tests/foreign_corpus.rs`) asserts bit-identical pages,
   which a lossy output cannot meet. Its readback is qpdf's verdict and both readers drawing the page,
   which is not yet a lane of that walk.
 

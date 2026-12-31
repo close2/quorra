@@ -326,7 +326,9 @@ reader 991 ms a call (ADR 1597). Every grammar with a stated bound gets a seed t
 Drive step `38-located` presses `m` to enter measuring and then clicks; in one full drive `quorra`
 logged "measuring" and "measuring off" before the click — xdotool delivered the key twice — and the
 step read wrong, then worked on two reruns (round 1390). A step that toggles a mode waits for the
-window's own line that the mode is on before it acts. And over the confined wire a late answer rides
+window's own line that the mode is on before it acts. The second landing was not xdotool's: winit
+makes a press up for every key that is down as its window gets the keyboard, and the window took it
+for one (ADR 11573). And over the confined wire a late answer rides
 the worker's next frame (ADR 1553): the outline preparation's re-raised `PageChanged` for page one
 rode a page turn's answer, and a test that read the frame's first `PageChanged` read 0 where it
 expected 1, once in a hundred runs under tier 1's load (round 1388's merge). A test reads the event

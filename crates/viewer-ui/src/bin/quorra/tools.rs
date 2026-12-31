@@ -49,6 +49,19 @@ pub(crate) enum Strip {
     Bar,
 }
 
+/// How much of the strips a frame has, so that page one waits for none of it (ADR 11297).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Drawn {
+    /// Nothing, while the document is still opening: a ground with no page beneath it would be a
+    /// blank frame in front of page one, and would count as the first present, which the command
+    /// line's later documents and the accessibility tree wait for.
+    Nothing,
+    /// The ground alone, on the frame that brings page one or says why there is none.
+    Ground,
+    /// The tools, on every frame after it.
+    Tools,
+}
+
 /// What this window keeps of its tools between two frames.
 #[derive(Debug, Default)]
 pub(crate) struct ToolState {
@@ -178,6 +191,17 @@ impl App {
         }
     }
 
+    /// How much of the row and the bar the next frame has.
+    pub(crate) fn tools_drawn(&self) -> Drawn {
+        if self.launched {
+            Drawn::Tools
+        } else if self.opening.is_some() {
+            Drawn::Nothing
+        } else {
+            Drawn::Ground
+        }
+    }
+
     /// The row and the bar, in the order they are drawn.
     pub(crate) fn tools_list(
         &self,
@@ -187,9 +211,10 @@ impl App {
     ) -> Option<pdf_render::DisplayList> {
         let chrome = self.chrome.as_ref()?;
         let place = self.strip_place(strip)?;
-        // Page one waits for no button: its frame has the ground, and the next one the tools.
-        if !self.launched {
-            return Some(ToolStrip::ground(place, (width, height)));
+        match self.tools_drawn() {
+            Drawn::Nothing => return None,
+            Drawn::Ground => return Some(ToolStrip::ground(place, (width, height))),
+            Drawn::Tools => {}
         }
         let look = self.tools_look();
         Some(
