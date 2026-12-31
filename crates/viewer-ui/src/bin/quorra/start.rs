@@ -467,6 +467,9 @@ impl ApplicationHandler for Starting {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        if viewer_ui::winit_input::pressed_elsewhere(&event) {
+            return;
+        }
         let done = match event {
             WindowEvent::CloseRequested => true,
             WindowEvent::RedrawRequested
