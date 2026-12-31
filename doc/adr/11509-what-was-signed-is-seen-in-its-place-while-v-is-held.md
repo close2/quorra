@@ -19,7 +19,7 @@ Two versions side by side ask the eye to go to and fro. Two versions in one plac
 
 **Which version**: the last signature that is of another version than what one looks at, for the change one is at or last went to, and else for any change. It is the rule by which a card offers *Show What Was Signed*. A signature that does not fit its bytes is never chosen.
 
-**The strip stays, its lines go.** A strip that went would make the page wider, and the page would jump. The violet frame (ADR 11507) and a sentence say what one sees, and how to get back.
+**The strip stays, its lines go.** A strip that went would make the page wider, and the page would jump. The violet frame (ADR 11507) and the line above the page say what one sees, and how to get back. That line stands alone meanwhile, for what the others say, *this is not what Anna Berg signed* among them, is of the document as it is; they stand again as they stood once the key is let go.
 
 **The command *Show the Signed Page*** does the same without holding, until it is chosen again: for a person who cannot hold a key, and for a window without one. A window that loses the keyboard while V is held is told that it was let go, for the release goes to another window.
 

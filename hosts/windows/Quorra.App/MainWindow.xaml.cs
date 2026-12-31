@@ -285,17 +285,14 @@ public sealed partial class MainWindow : Window
         ShowRooms(false);
         double at = WindowRoom.Scale(WinRT.Interop.WindowNative.GetWindowHandle(this));
         WindowRoom.Take(AppWindow, at, settings.WindowSize());
-        if (stated.Refused is string refused)
-        {
-            Say(refused);
-            return;
-        }
         IReadOnlyList<string> paths = stated.Paths;
-        if (paths.Count == 0)
+        if (paths.Count == 0 || stated.Refused is not null)
         {
-            begunWith = arguments;
+            // No document is opened under fewer words than were stated: the person who reads why goes on
+            // from here (ADR 11530). A window begun anew would only refuse the same word again.
+            begunWith = stated.Refused is null ? arguments : null;
             ShowCommands();
-            Say("No document is open. Open… in the File menu opens one.");
+            Say(stated.Refused ?? "No document is open. Open… in the File menu opens one.");
             // The window first, and then what the disk has to say.
             DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => Guard("the last files", () =>
             {

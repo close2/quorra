@@ -400,6 +400,9 @@ pub struct Messages {
     checking: BTreeMap<DocumentId, (String, Option<Instant>)>,
     /// The lines a person hid that still hold and are said once only, for *Show Hidden Notices*.
     hidden: Vec<Message>,
+    /// While the document is looked at as somebody signed it, the line that says so, and whether it was put
+    /// away. It stands alone: what the others say is of the document as it is (ADR 11509).
+    looked: Option<(Message, bool)>,
     /// Whether the pointer or the keyboard is on the line, which keeps it.
     held: bool,
 }
@@ -573,9 +576,35 @@ impl Messages {
         self.expects(document) || self.front(document).is_some()
     }
 
+    /// `document` is shown as somebody signed it, and `sentence` says so in place of every other line until
+    /// [`Self::looked_enough`].
+    pub fn looks(&mut self, document: DocumentId, sentence: &str) {
+        self.numbered = self.numbered.saturating_add(1);
+        self.changes = self.changes.saturating_add(1);
+        let message = Message {
+            number: self.numbered,
+            saying: about::looked_at(&crate::plain::plain(sentence)),
+            document: Some(document),
+            goes: None,
+        };
+        self.looked = Some((message, false));
+    }
+
+    /// The document is shown as it is again: the lines stand as they stood.
+    pub fn looked_enough(&mut self) {
+        if self.looked.take().is_some() {
+            self.changes = self.changes.saturating_add(1);
+        }
+    }
+
     /// Everything that stands while `document` is in front, first line first.
     #[must_use]
     pub fn all(&self, document: DocumentId) -> Vec<&Message> {
+        if let Some((message, put_away)) = &self.looked
+            && message.document == Some(document)
+        {
+            return if *put_away { Vec::new() } else { vec![message] };
+        }
         let mut shown: Vec<&Message> = self
             .standing
             .iter()
@@ -612,6 +641,13 @@ impl Messages {
 
     /// *Hide It*, for the line of this number.
     pub fn hide(&mut self, number: u64) {
+        if let Some((message, put_away)) = &mut self.looked
+            && message.number == number
+        {
+            *put_away = true;
+            self.changes = self.changes.saturating_add(1);
+            return;
+        }
         let hidden = self
             .standing
             .iter()

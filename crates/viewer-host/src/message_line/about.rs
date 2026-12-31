@@ -48,6 +48,17 @@ pub use super::issuers::{
     asking as issuers_asked, not_asked as issuers_not_asked, reached as issuers_reached,
 };
 
+/// `sentence` says that the document is looked at as somebody signed it (ADR 11509).
+pub(super) fn looked_at(sentence: &str) -> Saying {
+    saying(
+        Subject::Signatures,
+        Kind::CanBeDone,
+        sentence,
+        "",
+        [None, None],
+    )
+}
+
 /// The signatures are being checked, and that takes long (ADR 11528).
 #[must_use]
 pub fn checking() -> Saying {
