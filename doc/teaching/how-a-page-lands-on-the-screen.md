@@ -60,7 +60,7 @@ flowchart TD
     RAS["render-raster over raster/: the window's lane<br/>crates/render-raster, raster/crates/raster-gpu<br/>ADR 0697"]
     GPU["render-gpu: the comparison backend<br/>crates/render-gpu"]
     COMP["compositing: groups, blend modes, soft masks<br/>stage 6: clause 11.3, 11.4<br/>ADR 0026, ADR 0047"]
-    WIN["a window presents the frame<br/>stage 7: crates/viewer-core, crates/viewer-host, crates/viewer-ui, crates/viewer-device<br/>ADR 0391, ADR 0116"]
+    WIN["a window presents the frame<br/>stage 7: crates/viewer-core, crates/viewer-seat, crates/viewer-host, crates/viewer-ui, crates/viewer-device<br/>ADR 0391, ADR 0116"]
 
     FILE -->|objects| PAGE
     PAGE -->|"its /Contents parts, read a window at a time, + the page's transform"| LIST
@@ -657,7 +657,9 @@ processor on a thread of the host, over the same immutable document (`crates/vie
 ADRs 11535, 11536).
 
 1. A person scrolls, zooms or turns the view; the host sends `Command::…` to
-   `crates/viewer-core/src/viewer.rs::handle` (a method of `Viewer`). Layout (Table 29's `/PageLayout`, or the
+   `crates/viewer-core/src/viewer.rs::handle` (a method of `Viewer`). A window does not hold that `Viewer`: it
+   holds a `Seat` (`crates/viewer-seat/src/lib.rs`, ADR 11565), which has a method for each of the viewer's a window
+   uses, those named below among them, and which alone knows that the document is read in this process. Layout (Table 29's `/PageLayout`, or the
    reader's own where the document states none, ADR 11241) decides which pages are on screen (`crates/viewer-core/src/layout.rs`), and
    `crates/viewer-core/src/viewer/layout.rs` (`interpret_arranged`, `schedule`) reads those pages
    and asks for their renders. A page is built in one place, `crates/viewer-core/src/open/pages.rs`,
@@ -762,7 +764,7 @@ ADRs 11535, 11536).
 ```mermaid
 sequenceDiagram
     participant H as host toolkit<br/>viewer-gtk, viewer-qt, viewer-ui
-    participant V as Viewer<br/>viewer-core/src/viewer.rs
+    participant V as the window's Seat, and its Viewer<br/>viewer-seat/src/lib.rs, viewer-core/src/viewer.rs
     participant M as interpret<br/>pdf-model/src/content.rs
     participant R as rasteriser<br/>render-cpu or render-raster
     participant S as screen
@@ -778,7 +780,7 @@ sequenceDiagram
     H->>S: present on the display's clock
 ```
 
-**Maintenance note.** Depends on: `crates/viewer-core/src/viewer.rs`,
+**Maintenance note.** Depends on: `crates/viewer-core/src/viewer.rs`, `crates/viewer-seat/src/lib.rs`,
 `crates/viewer-core/src/command.rs`, `crates/viewer-core/src/event.rs`,
 `crates/viewer-core/src/layout.rs`, `crates/viewer-core/src/open.rs`, `crates/viewer-core/src/open/pages.rs`,
 `crates/viewer-core/src/viewer/layout.rs`, `crates/viewer-core/src/viewer/opening.rs`,
@@ -791,7 +793,7 @@ sequenceDiagram
 `crates/viewer-ui/src/bin/quorra/dispatch.rs`,
 `crates/viewer-confined/src/lib.rs`, `crates/viewer-confined/src/protocol.rs` with `crates/viewer-confined/src/protocol/`,
 `doc/ui-boundary.md`, ADR 2256, ADR 0116, ADR 0391, ADR 0461, ADR 0607,
-ADR 1831, ADR 1855, ADR 1892, ADR 2070, ADR 1986, ADR 3285, ADR 8365, ADR 11214, ADR 11241, ADR 11248, ADR 11264, ADR 11283, ADR 11509, ADR 11535 and ADR 11536, `crates/viewer-core/src/step_place.rs`, `crates/viewer-core/src/viewer/looking.rs`. Redraw it when a host stops answering a `Rendered` it answered, when the render thread's
+ADR 1831, ADR 1855, ADR 1892, ADR 2070, ADR 1986, ADR 3285, ADR 8365, ADR 11214, ADR 11241, ADR 11248, ADR 11264, ADR 11283, ADR 11509, ADR 11535, ADR 11536 and ADR 11565, `crates/viewer-core/src/step_place.rs`, `crates/viewer-core/src/viewer/looking.rs`. Redraw it when a `Seat` gains a second side, when a host stops answering a `Rendered` it answered, when the render thread's
 duties move, or when `Command` or `Event` gain a variant on the path from `NeedsRender` to a
 present. This is the stage that changed most often, and the one to check first.
 

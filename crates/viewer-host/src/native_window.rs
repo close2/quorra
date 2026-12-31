@@ -5109,7 +5109,7 @@ pub trait NativeWindow {
     ///
     /// `viewer_core::Command::Open` under the name [`crate::Arrivals`] reserved, so the core hands
     /// the document every answer this reader has given exactly as it did the first
-    /// (`Seat::adopt`, ADR 1263); the tab is added when `Event::Opened` names it.
+    /// (`Viewer::adopt`, ADR 1263); the tab is added when `Event::Opened` names it.
     fn open_the_next(&mut self) {
         // A print job is the document in front's, and an open focuses what it opens: the
         // arrival waits, and the host opens it once [`Self::finish_the_print`] ends the job
