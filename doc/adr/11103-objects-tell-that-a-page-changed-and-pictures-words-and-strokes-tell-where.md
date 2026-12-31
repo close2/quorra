@@ -1,6 +1,7 @@
 # 11103 — Objects tell that a page changed; pictures, words and strokes tell where
 
 Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3464. Clauses: ISO 32000-2 §7.5.6, §12.8.1, §12.8.2.2.
+Built by ADRs 11394 to 11399, 11435 to 11438; what each leaves open stands in it.
 
 Takes the place of ADR 10905, point 3.
 

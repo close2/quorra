@@ -1,6 +1,7 @@
 # 10829 — Words are marked, noted, answered and corrected without leaving the text
 
 Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3459. Clauses: ISO 32000-2 §12.5.6.2, §12.5.6.3, §12.5.6.4, §12.5.6.10, §12.5.6.11, §12.5.6.14.
+Built by ADRs 11354 to 11356; what each leaves open stands in it.
 
 ## Context
 

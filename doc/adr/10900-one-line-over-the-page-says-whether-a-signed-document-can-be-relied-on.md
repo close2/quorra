@@ -1,6 +1,7 @@
 # 10900 — One line over the page says whether a signed document can be relied on
 
 Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3460. Clauses: ISO 32000-2 §12.8.1.
+Built by ADRs 11213, 11272, 11337 to 11339; what each leaves open stands in it.
 
 ## Context
 
