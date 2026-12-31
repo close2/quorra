@@ -48,7 +48,7 @@ pub enum Lock {
     Removed,
 }
 
-/// Who can open a copy, as [`run`] found when it opened it again.
+/// Who can open a copy, as the run found when it opened it again.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OpensFor {
     /// Anybody.

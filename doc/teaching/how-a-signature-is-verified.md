@@ -240,7 +240,8 @@ DER-encoded CMS binary data object containing the signature." Reading one is rea
 ASN.1, so this stage is mostly about bounds.
 
 1. **One ASN.1 reader, in the tree, bounded.** `crates/pdf-pki/src/der.rs` is X.690's
-   tag-length-value reader and the tree's only ASN.1. It allocates nothing — every accessor hands
+   tag-length-value reader and the tree's only ASN.1; `der.rs::tlv` beside it writes the few values
+   this tree makes itself. Reading allocates nothing — every accessor hands
    back a sub-slice of the caller's buffer — and every loop is bounded by something that is not the
    file's own arithmetic: `MAX_DEPTH` for nesting, `MAX_VALUE` for the whole input, four octets for
    a length, one octet for an identifier — X.690 clause 8.1.2.4's high-tag-number form, which no
@@ -328,7 +329,7 @@ flowchart TD
 `crates/pdf-signature/src/ed448.rs`, `crates/pdf-pki/src/ec/brainpool_p512.rs`,
 `crates/viewer-core/src/notes.rs` (`verdicts`), ADR 0215, ADR 0229, ADR 0532, ADR 1385, ADR 1386,
 ADR 3157, ADR 6117 and ADR 9130. Redraw it when the order of `authenticity_of`'s steps changes, when a family or a curve
-is added, or when `der.rs` starts allocating.
+is added, or when reading with `der.rs` starts allocating.
 
 ## Stage 3 — the certification path, revocation and the instant (`pdf-signature`, `viewer-core`)
 

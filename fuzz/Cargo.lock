@@ -2010,6 +2010,7 @@ dependencies = [
  "pdf-font",
  "pdf-jpx-write",
  "pdf-model",
+ "pdf-pki",
  "pdf-render",
  "pdf-sandbox",
  "pdf-signature",

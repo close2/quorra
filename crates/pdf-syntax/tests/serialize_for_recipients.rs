@@ -18,6 +18,7 @@
 )]
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::path::Path;
 
 use pdf_pki::enveloped::sealing::{SealError, Unservable};
@@ -87,14 +88,15 @@ fn source() -> Document {
     let mut out = String::from("%PDF-1.7\n");
     let mut table = String::new();
     for (number, body) in (1..).zip(bodies) {
-        table.push_str(&format!("{:010} 00000 n \n", out.len()));
-        out.push_str(&format!("{number} 0 obj\n{body}\nendobj\n"));
+        let _ = writeln!(table, "{:010} 00000 n ", out.len());
+        let _ = write!(out, "{number} 0 obj\n{body}\nendobj\n");
     }
     let at = out.len();
-    out.push_str(&format!(
+    let _ = write!(
+        out,
         "xref\n0 7\n0000000000 65535 f \n{table}trailer\n<< /Size 7 /Root 1 0 R \
          /ID [<0102> <0304>] >>\nstartxref\n{at}\n%%EOF\n"
-    ));
+    );
     Document::open(out.into_bytes()).expect("the fixture opens")
 }
 
@@ -211,11 +213,11 @@ fn each_person_opens_the_file_and_nobody_else_does() {
         }
         assert!(matches!(
             Document::open_with_recipient(file.clone(), Limits::DEFAULT, &key_of("emil")),
-            Err(SyntaxError::RecipientRequired { .. })
+            Err(SyntaxError::RecipientRequired)
         ));
         assert!(matches!(
             Document::open(file.clone()),
-            Err(SyntaxError::RecipientRequired { .. })
+            Err(SyntaxError::RecipientRequired)
         ));
         says_what_the_source_says(
             &Document::open_with_recipient(file, Limits::DEFAULT, &recipients.as_made())
@@ -397,7 +399,7 @@ fn a_copy_is_for_the_people_it_is_made_for_and_no_longer_for_the_last_ones() {
     let second = copy(&first, &for_ben);
     assert!(matches!(
         Document::open_with_recipient(second.clone(), Limits::DEFAULT, &key_of("anna")),
-        Err(SyntaxError::RecipientRequired { .. })
+        Err(SyntaxError::RecipientRequired)
     ));
     let second = Document::open_with_recipient(second, Limits::DEFAULT, &key_of("ben"))
         .expect("ben opens it");

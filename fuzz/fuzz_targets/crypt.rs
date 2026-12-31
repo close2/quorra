@@ -1,4 +1,5 @@
-//! Fuzzes ISO 32000-2 §7.6's standard security handler.
+//! Fuzzes ISO 32000-2 §7.6's security handlers: the standard one, by password, and §7.6.5's
+//! public-key one, by the key of a test certificate.
 //!
 //! The `document` target reaches this code too, but only when random bytes happen to form
 //! a trailer with an `/Encrypt` naming a dictionary — which is close to never. This one
@@ -21,9 +22,28 @@
 //!   the password, the running hash and the 48-byte user key, once per round.
 
 #![no_main]
+#![expect(
+    clippy::expect_used,
+    reason = "a test key that does not read is a target that fuzzes nothing, and has to fail"
+)]
+
+use std::sync::OnceLock;
 
 use libfuzzer_sys::fuzz_target;
-use pdf_syntax::{Document, Limits};
+use pdf_syntax::{Document, Limits, RecipientKey};
+
+/// `pdf-pki`'s generated P-256 recipient, whom a seed's recipient lists name: an elliptic-curve key,
+/// because it opens a list many times faster than an RSA one, which `enveloped` has beside it.
+fn recipient() -> &'static RecipientKey {
+    static KEY: OnceLock<RecipientKey> = OnceLock::new();
+    KEY.get_or_init(|| {
+        RecipientKey::new(
+            include_bytes!("../../crates/pdf-pki/tests/envelopes/kari/p256.cert.der").to_vec(),
+            include_bytes!("../../crates/pdf-pki/tests/envelopes/kari/p256.p8.der"),
+        )
+        .expect("the test key and its certificate go together")
+    })
+}
 
 /// Wraps the fuzzer's bytes as the body of an encryption dictionary.
 ///
@@ -66,10 +86,12 @@ fuzz_target!(|data: &[u8]| {
     // Both of §7.6.4.1's password attempts: the default user password every reader tries
     // first, and a supplied one, which is the only way the `SASLprep` and PDFDocEncoding
     // paths are reached.
-    for password in ["", "fuzz"] {
-        let Ok(document) = Document::open_with_password(bytes.clone(), limits, password) else {
-            continue;
-        };
+    let opened = [
+        Document::open_with_password(bytes.clone(), limits, ""),
+        Document::open_with_password(bytes.clone(), limits, "fuzz"),
+        Document::open_with_recipient(bytes, limits, recipient()),
+    ];
+    for document in opened.into_iter().flatten() {
         let _ = document.permissions();
 
         // Decrypting is where the object key and the cipher run. Reaching the page also

@@ -656,7 +656,7 @@ cd fuzz && cargo +nightly fuzz run to_unicode    -- -max_total_time=600 -timeout
   # one-byte code and every two-byte code the input spells looked up, no code's text longer than
   # the stream. Seeded by `fuzz/seeds.sh` with the fonts' `/ToUnicode` streams, found from the
   # reference since their own dictionaries name nothing (review 2366, Z01; ADR 7775).
-cd fuzz && cargo +nightly fuzz run crypt         -- -runs=50000 -rss_limit_mb=4096 -timeout=60   # §7.6's algorithms
+cd fuzz && cargo +nightly fuzz run crypt         -- -runs=50000 -rss_limit_mb=4096 -timeout=60   # §7.6's algorithms, and §7.6.5's under a test key
 cd fuzz && cargo +nightly fuzz run variable_text -- -runs=50000   # §12.7.4.3's /DA and layout
 cd fuzz && cargo +nightly fuzz run rich_text     -- -max_total_time=600 -rss_limit_mb=2048 -timeout=20   # rich text
   # (Table 228, Table 177, XFA 3.3's grammar): the XHTML before the input's first NUL and the CSS after, as a rich text field's

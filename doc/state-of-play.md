@@ -517,6 +517,10 @@ and opens it with the password and without one before the line says it is done. 
 and every command of the suite asks a person at a terminal for a password and never a script (`terminal-password`). Not in the confined windows; behind the C interface
 only the copy without one.
 
+**A copy for certain people is made at the command line** (ADRs 11543 to 11546): `quorra-transform protect --for` takes the certificates people handed over, RSA or elliptic
+curve, with what each may not do, and writes the copy whole under §7.6.5 with AES of 256 bits. Each opens it with their own key and nobody else does. Whoever cannot be served is
+refused by name; the report names who can open it. `pdf_transform::protect::people`, `pdf_syntax::serialize::Recipients`, `pdf_pki::enveloped::sealing`. No window offers it yet.
+
 ***Earlier States…* lists the ends of the file's updates**, each with its day where the document says one and what the save did, and opens
 one in a tab of its own to be read (ADR 11332). `pdf_syntax::Document::ends`, `viewer_core::Viewer::earlier_states`. Not in the confined
 windows and not behind the C interface, where the row is dimmed and says so.

@@ -169,7 +169,8 @@ answer to a licence question, and it is the rule rather than an accident.
   of them only the issuer and serial number RFC 5652 section 6.2.1 names a recipient by. Nor are the
   elliptic-curve fixtures (`crates/pdf-pki/tests/envelopes/kari/`, and `key-agreement-s5.pdf` and
   `ec-p256.*.der` beside the witnesses, ADR 2821): their keys and certificates are this tree's own,
-  generated with the envelopes by the round's own script.
+  generated with the envelopes by the round's own script. Nor are the people of `crates/pdf-pki/tests/people/`,
+  who do not exist: `make.sh` there draws their keys and writes their certificates (ADR 11544).
 
 **`openpreserve/format-corpus`** carries no licence GitHub detects; its `README.md` says "[a]ll
 items are CC0 licenced **unless otherwise stated**", and per-file `.md` sidecars are where such a

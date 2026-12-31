@@ -19,7 +19,7 @@
 //! # The numbers of the clauses
 //!
 //! They are those of the printed standard. Errata Collection 3's Issue #196 gives Table 24 a heading
-//! of its own, and what is printed as §7.6.5.3 is §7.6.5.4 there.
+//! of its own, and what is printed as §7.6.5.3 is 7.6.5.4 there.
 
 use std::io::Write;
 use std::sync::Arc;

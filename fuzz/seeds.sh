@@ -130,8 +130,14 @@ seed() {
             | python3 "$here/seed_page.py" "$t" "$root/$t" - > /dev/null
         ;;
     # One object out of a document each, in the framing each target reads.
-    xmp | cmap | ccitt | crypt | variable_text)
+    xmp | cmap | ccitt | variable_text)
         documents | python3 "$here/seed_streams.py" "$t" "$root/$t" -
+        ;;
+    # And, for the public-key handler, the dictionary of a copy `quorra-transform protect` wrote for
+    # `enveloped`'s two test certificates, of which this target holds the elliptic-curve one's key.
+    crypt)
+        documents | python3 "$here/seed_streams.py" "$t" "$root/$t" -
+        cp --update=none "$tree"/crates/pdf-syntax/tests/public_key_witnesses/written.encrypt "$root/$t/"
         ;;
     # Every font target takes, beside the programs a corpus holds, the ones written to cost out of
     # all proportion to their size, which no corpus does (`seed_hostile_fonts.py`).
@@ -426,8 +432,14 @@ open(sys.argv[1] + "/legislation", "wb").write(bytes.fromhex("3014301206060400" 
             | python3 "$here/seed_x509.py" "$root/$t" -
         ;;
     # §7.6.5's recipient lists: the one `EnvelopedData` each script-written public-key fixture
-    # states as a hexadecimal string, and the reader's keys the witness tests hand over.
+    # states as a hexadecimal string, the two lists of the copy `crypt` is seeded with, and the
+    # reader's keys the witness tests hand over.
     enveloped)
+        python3 -I -c 'import re, sys
+data = open(sys.argv[1], "rb").read()
+for at, found in enumerate(re.findall(rb"<([0-9A-F]{64,})>", data)):
+    open(f"{sys.argv[2]}/written-{at}", "wb").write(bytes.fromhex(found.decode()))' \
+            "$tree"/crates/pdf-syntax/tests/public_key_witnesses/written.encrypt "$root/$t"
         for pdf in "$tree"/crates/pdf-syntax/tests/public_key_witnesses/*.pdf; do
             python3 -I -c 'import re, sys
 data = open(sys.argv[1], "rb").read()
