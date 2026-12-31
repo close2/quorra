@@ -80,21 +80,33 @@ impl SubFilter {
 /// sections 6.2.1 and 6.2.2; ADR 2821). Both are read here once, so that a key that cannot be used
 /// is refused when it is handed over rather than when a document is opened with it. The key never
 /// appears in a `Debug` output.
-pub struct RecipientKey {
-    /// The certificate's DER, read again when matching because a parsed certificate borrows it.
-    certificate: Vec<u8>,
-    /// The private key, as `pdf_pki::key` holds one of either family.
-    key: PrivateKey,
+pub struct RecipientKey(Held);
+
+/// What a [`RecipientKey`] opens a document by.
+enum Held {
+    /// A person's certificate and private key.
+    Person {
+        /// The certificate's DER, read again when matching because a parsed certificate borrows it.
+        certificate: Vec<u8>,
+        /// The private key, as `pdf_pki::key` holds one of either family.
+        key: PrivateKey,
+    },
+    /// What the recipient lists envelope, held by the program that has just written them and by
+    /// nobody else ([`crate::serialize::Recipients::as_made`]).
+    Made([u8; 24]),
 }
 
 impl std::fmt::Debug for RecipientKey {
     /// The key's width and the certificate's length; the key itself is the reader's secret.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("RecipientKey")
-            .field("certificate_bytes", &self.certificate.len())
-            .field("key", &self.key)
-            .finish()
+        match &self.0 {
+            Held::Person { certificate, key } => formatter
+                .debug_struct("RecipientKey")
+                .field("certificate_bytes", &certificate.len())
+                .field("key", key)
+                .finish(),
+            Held::Made(_) => formatter.write_str("RecipientKey(as made)"),
+        }
     }
 }
 
@@ -113,14 +125,12 @@ impl RecipientKey {
         let key = PrivateKey::from_der(private_key).map_err(|error| SyntaxError::RecipientKey {
             detail: format!("the private key does not read: {error}"),
         })?;
-        Ok(Self { certificate, key })
+        Ok(Self(Held::Person { certificate, key }))
     }
 
-    /// The certificate, parsed: [`Self::new`] already proved that it parses.
-    fn certificate(&self) -> SyntaxResult<x509::Certificate<'_>> {
-        x509::parse(&self.certificate).map_err(|error| SyntaxError::RecipientKey {
-            detail: format!("the certificate does not read as X.509: {error}"),
-        })
+    /// The key of a file this program has just written, by the byte array its lists envelope.
+    pub(crate) fn as_made(array: [u8; 24]) -> Self {
+        Self(Held::Made(array))
     }
 }
 
@@ -552,7 +562,14 @@ fn byte_strings(object: &Object, resolve: &dyn Fn(&Object) -> Object) -> Option<
 /// Table 23 and Table 27 both settle the order: "if a recipient appears in more than one list,
 /// the permissions used shall be those in the first matching list".
 fn scan(lists: &[Arc<[u8]>], recipient: &RecipientKey) -> SyntaxResult<Vec<u8>> {
-    let certificate = recipient.certificate()?;
+    let (certificate, key) = match &recipient.0 {
+        Held::Person { certificate, key } => (certificate, key),
+        Held::Made(array) => return Ok(array.to_vec()),
+    };
+    // [`RecipientKey::new`] already proved that it parses.
+    let certificate = x509::parse(certificate).map_err(|error| SyntaxError::RecipientKey {
+        detail: format!("the certificate does not read as X.509: {error}"),
+    })?;
     let mut unreadable = 0usize;
     for list in lists {
         // A list that is not an `EnvelopedData` names nobody, so it cannot be the match; it is
@@ -565,7 +582,7 @@ fn scan(lists: &[Arc<[u8]>], recipient: &RecipientKey) -> SyntaxResult<Vec<u8>> 
             continue;
         }
         return envelope
-            .open(&certificate, &recipient.key)
+            .open(&certificate, key)
             .map_err(|error| match error {
                 EnvelopeError::Decryption | EnvelopeError::KeyKind(_) => {
                     SyntaxError::RecipientKey {
@@ -627,7 +644,7 @@ fn permissions(flags: u32, sub_filter: SubFilter) -> Permissions {
 /// >   where n is the bit length of the file encryption key.
 ///
 /// SHA-256 for the 256-bit key and SHA-1 otherwise, by the sentence above the list.
-pub(super) fn file_key(
+pub(crate) fn file_key(
     seed: &[u8],
     lists: &[Arc<[u8]>],
     metadata_plaintext: bool,

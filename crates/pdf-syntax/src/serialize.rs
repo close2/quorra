@@ -53,6 +53,8 @@
 //! [`serialize`] writes a plaintext file and [`serialize_encrypted`] writes §7.6.4's standard
 //! security handler at `/V` 5 and `/R` 6 — the one configuration §7.6.4.1 and Table 20 leave
 //! undeprecated — over a file encryption key and salts a caller-supplied [`Entropy`] provides.
+//! [`serialize_for_recipients`] writes §7.6.5's public-key handler over the same cipher: a file
+//! that opens for the holders of certain certificates.
 //!
 //! **Which of the two happens is asked, never inherited.** Every object handed over here is
 //! plaintext, because a [`Document`] decrypts on load, so a derivative of an encrypted source
@@ -62,11 +64,15 @@
 //! caller finds out that the question arises.
 
 mod closure;
+mod recipients;
 mod unsigning;
 
 pub use closure::{
     Edits, MAX_CLOSURE_DEPTH, Substitute, copy_closure, copy_closure_with, copy_references_of,
     in_output_numbering, place_edits,
+};
+pub use recipients::{
+    Granted, RecipientList, Recipients, RecipientsError, serialize_for_recipients,
 };
 pub use unsigning::{FormField, FormFields, MAX_FIELD_DEPTH, SignedField, Unsigning, form_fields};
 
@@ -1233,18 +1239,7 @@ impl<'e> Protected<'e> {
         // bits)". Read by nothing here — `key_length` is asked only for the revisions where `/V`
         // leaves the length open.
         filter.insert(Name::new(&b"Length"[..]), Object::Integer(32));
-        let mut filters = Dictionary::new();
-        filters.insert(
-            Name::new(crypt::STANDARD_CRYPT_FILTER),
-            Object::Dictionary(filter),
-        );
-        dictionary.insert(Name::new(&b"CF"[..]), Object::Dictionary(filters));
-        for entry in [&b"StmF"[..], &b"StrF"[..], &b"EFF"[..]] {
-            dictionary.insert(
-                Name::new(entry),
-                Object::Name(Name::new(crypt::STANDARD_CRYPT_FILTER)),
-            );
-        }
+        one_filter(&mut dictionary, crypt::STANDARD_CRYPT_FILTER, filter);
 
         dictionary.insert(Name::new(&b"O"[..]), string(&computed.owner));
         dictionary.insert(Name::new(&b"U"[..]), string(&computed.user));
@@ -1258,7 +1253,12 @@ impl<'e> Protected<'e> {
         );
 
         Ok(Self {
-            encryption: Encryption::for_output(computed.key, flags, protection.encrypt_metadata),
+            encryption: Encryption::for_output(
+                computed.key,
+                crypt::STANDARD_CRYPT_FILTER,
+                flags,
+                protection.encrypt_metadata,
+            ),
             dictionary,
             entropy,
             // Table 20 introduces `/V` 5 and Table 21 `/R` 6 at PDF 2.0.
@@ -1530,6 +1530,17 @@ impl<'e> Protected<'e> {
             .and_then(|catalog| catalog.get("Metadata"))
             .and_then(Object::as_reference)
             .is_some_and(|metadata| metadata.number == held.number)
+    }
+}
+
+/// States `filter` as the one crypt filter of `dictionary`, by `name`, over every string, every
+/// stream and every embedded file: Table 20's `/CF`, `/StmF`, `/StrF` and `/EFF`.
+fn one_filter(dictionary: &mut Dictionary, name: &'static [u8], filter: Dictionary) {
+    let mut filters = Dictionary::new();
+    filters.insert(Name::new(name), Object::Dictionary(filter));
+    dictionary.insert(Name::new(&b"CF"[..]), Object::Dictionary(filters));
+    for entry in [&b"StmF"[..], &b"StrF"[..], &b"EFF"[..]] {
+        dictionary.insert(Name::new(entry), Object::Name(Name::new(name)));
     }
 }
 

@@ -2659,3 +2659,67 @@ fn protect_puts_a_password_on_and_takes_it_off() {
     assert!(pdf_syntax::Document::open_with_password(copy.clone(), limits, SECOND).is_ok());
     assert!(pdf_syntax::Document::open(copy).is_err());
 }
+
+/// `protect --for`: a copy for people by the files they handed over, who can open it said by name,
+/// and what does not fit refused before anything is written.
+#[test]
+fn protect_makes_a_copy_for_certain_people() {
+    let dir = scratch();
+    std::fs::copy(committed("PDF20_AN001-BPC.pdf"), dir.join("in.pdf")).expect("a document");
+    let people = Path::new(env!("CARGO_MANIFEST_DIR")).join("../pdf-pki/tests/people");
+    for file in [
+        "anna.pem",
+        "ben.cer",
+        "carla.cer",
+        "carla.key.der",
+        "signs.cer",
+        "two-people.pem",
+    ] {
+        std::fs::copy(people.join(file), dir.join(file)).expect("a certificate");
+    }
+    for (arguments, expected, part) in [
+        (
+            "--for anna.pem --for ben.cer --forbid copy,change --for-me carla.cer -o a.pdf",
+            0,
+            "Only these people can open this copy",
+        ),
+        ("--for anna.pem -o b.pdf", 3, "You did not say that you are"),
+        ("--for-me carla.cer --report=json -o c.pdf", 0, "\"people\""),
+        ("--for signs.cer -o none.pdf", 2, "no copy can be made for"),
+        ("--for two-people.pem -o none.pdf", 2, "different people"),
+        ("--for carla.key.der -o none.pdf", 2, "private key"),
+        ("--for missing.cer -o none.pdf", 7, "missing.cer"),
+        ("--for anna.pem --none -o none.pdf", 1, "one of the two"),
+        ("--for anna.pem --owner -o none.pdf", 1, "--owner"),
+        (
+            "--forbid copy --for anna.pem -o none.pdf",
+            1,
+            "--forbid stands",
+        ),
+        (
+            "--for-me anna.pem --forbid copy -o none.pdf",
+            1,
+            "--forbid stands",
+        ),
+        ("--for anna.pem --for-me anna.pem -o anna.pem", 1, ""),
+    ] {
+        let (exit, said) = shell(&dir, &format!("\"$0\" protect in.pdf {arguments}"));
+        assert_eq!(exit, expected, "{arguments}: {said}");
+        assert!(said.contains(part), "{arguments}: {said}");
+    }
+    assert!(!dir.join("none.pdf").exists());
+    let (_, said) = shell(&dir, "\"$0\" render a.pdf --pages 1 --dpi 20 -o p.png");
+    assert!(said.contains("certificate"), "{said}");
+
+    let key = pdf_syntax::RecipientKey::new(
+        std::fs::read(people.join("ben.cer")).expect("ben's certificate"),
+        &std::fs::read(people.join("ben.key.der")).expect("ben's key"),
+    )
+    .expect("they go together");
+    let copy = std::fs::read(dir.join("a.pdf")).expect("the copy");
+    let opened =
+        pdf_syntax::Document::open_with_recipient(copy, pdf_syntax::Limits::default(), &key)
+            .expect("ben opens it");
+    let granted = opened.permissions().expect("it is encrypted");
+    assert!(granted.print && !granted.copy && !granted.modify && !granted.owner);
+}

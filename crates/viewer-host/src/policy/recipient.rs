@@ -10,9 +10,8 @@
 
 use std::path::Path;
 
+use pdf_pki::files::{base64, certificates};
 use viewer_core::RecipientSecret;
-
-use super::{base64, certificates_in};
 
 /// The word a person types to name the certificate that belongs to them, for §7.6.5.1's match.
 ///
@@ -155,7 +154,7 @@ fn read_pair(certificate: &Path, key: &Path) -> Result<RecipientSecret, Recipien
         })
     };
     let certificate_bytes = read(RECIPIENT_CERTIFICATE, certificate)?;
-    let mut found = certificates_in(&certificate_bytes);
+    let mut found = certificates(&certificate_bytes);
     let (Some(certificate_der), true) = (found.pop(), found.is_empty()) else {
         return Err(RecipientRefusal::NotOneCertificate {
             path: certificate.display().to_string(),
@@ -176,7 +175,7 @@ fn read_pair(certificate: &Path, key: &Path) -> Result<RecipientSecret, Recipien
 /// The private key one file holds, as DER: the file itself, or its one PEM private-key block.
 ///
 /// X.690's `SEQUENCE` tag `0x30` begins all three encodings, so a file starting with it is offered
-/// whole, for [`certificates_in`]'s reason: `pdf_pki::key` is what decides whether it is a key.
+/// whole, for [`certificates`]'s reason: `pdf_pki::key` is what decides whether it is a key.
 fn key_in(bytes: &[u8], path: &Path) -> Result<Vec<u8>, RecipientRefusal> {
     if bytes.first() == Some(&0x30) {
         return Ok(bytes.to_vec());

@@ -84,6 +84,8 @@ fn read_files(here: &mut Here, arguments: &Arguments) -> Vec<PathBuf> {
         "--password-file",
         "--encrypt-owner-file",
         "--encrypt-user-file",
+        "--for",
+        "--for-me",
     ] {
         named.extend(arguments.every(flag).into_iter().map(PathBuf::from));
     }

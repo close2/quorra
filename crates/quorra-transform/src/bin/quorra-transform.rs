@@ -35,6 +35,7 @@
 //! quorra-transform protect     in.pdf -o out.pdf
 //! quorra-transform protect     in.pdf --owner --forbid copy,change -o out.pdf
 //! quorra-transform protect     in.pdf --none -o out.pdf
+//! quorra-transform protect     in.pdf --for anna.cer --for ben.cer --forbid change --for-me me.cer -o out.pdf
 //! quorra-transform archive     in.pdf --to 4 -o out.pdf
 //! quorra-transform archive     in.pdf --to 2b --authorise image-smoothing -o out.pdf
 //! quorra-transform archive     in.pdf --to 2b --or-else-to 4 -o out.pdf
@@ -82,7 +83,8 @@ use pdf_transform::optimize_images::ImageRecompression;
 use pdf_transform::pages::{Angle, Edit, PagesPlan};
 use pdf_transform::passwords::PasswordList;
 use pdf_transform::pattern::Pattern;
-use pdf_transform::protect::{Lock, ProtectPlan, Withheld};
+use pdf_transform::protect::people::{Allowed, People, Person};
+use pdf_transform::protect::{Lock, OpensFor, ProtectPlan, Withheld};
 use pdf_transform::range::Selection;
 use pdf_transform::redact::{BlackOutPlan, OnRefusal, RedactPlan};
 use pdf_transform::render::{ImageFormat, RenderPlan, Sizing, parse_boundary};
@@ -310,6 +312,8 @@ const VALUED: &[&str] = &[
     "--encrypt-owner-file",
     "--encrypt-user-file",
     "--forbid",
+    "--for",
+    "--for-me",
     "--restrictions",
     "--report",
     "--max-pixels",
@@ -429,6 +433,8 @@ const KNOWN: &[&str] = &[
     "--none",
     "--owner",
     "--forbid",
+    "--for",
+    "--for-me",
     "--restrictions",
     "--report",
     "--max-pixels",
@@ -443,7 +449,8 @@ const KNOWN: &[&str] = &[
 /// The valued flags that may be given more than once and mean every value, in the order written.
 ///
 /// `--info` states one of §14.3.3's Table 349 keys each, `--font` one family each, `--authorise`
-/// one remedy each, and `pages`'s four edits compose in the order they were written. Every other
+/// one remedy each, `--for` one person each with the `--forbid` that follows it, and `pages`'s four
+/// edits compose in the order they were written. Every other
 /// valued flag takes one value, and a second is refused by name rather than read as the last one
 /// (2397-C17, ADR 4133): `--to 2b --to 4` names two targets, and choosing either is a guess at
 /// the person.
@@ -455,6 +462,8 @@ const REPEATABLE: &[&str] = &[
     "--rotate",
     "--move",
     "--insert",
+    "--for",
+    "--forbid",
 ];
 
 /// The one name a flag is counted under where it has two spellings.
@@ -535,7 +544,7 @@ fn options_of(verb: &str) -> Option<&'static [&'static str]> {
         ],
         "redact" => &["--black-out", "--image-samples", "--partial-output"],
         "repair" => &["--check", "--anyway"],
-        "protect" => &["--none", "--owner", "--forbid"],
+        "protect" => &["--none", "--owner", "--forbid", "--for", "--for-me"],
         "clean" => &[
             "--without-notes",
             "--without-who-and-when",
@@ -938,7 +947,7 @@ fn run(io: &mut dyn World, given: Vec<String>) -> Result<Exit, Failure> {
     print_pictures(io, &arguments, report)?;
     print_the_clean_copy(io, report);
     say_the_account(io, report);
-    print_the_password(io, report);
+    print_who_can_open_it(io, report);
     // A removed PDF/UA identification is a loss the output embodies, said where a warning is.
     for settled in &report.accessibility {
         if let Some(loss) = settled.settlement.loss() {
@@ -1521,11 +1530,7 @@ fn job(io: &mut dyn World, arguments: &Arguments, output: Option<&str>) -> Resul
         "protect" => Ok(Plan::Protect(ProtectPlan {
             source: 0,
             names: names("protect")?,
-            lock: if arguments.switch("--none") {
-                Lock::Removed
-            } else {
-                Lock::New
-            },
+            lock: lock(io, arguments)?,
         })),
         "clean" => Ok(Plan::Clean(CleanPlan {
             source: 0,
@@ -1549,6 +1554,86 @@ fn job(io: &mut dyn World, arguments: &Arguments, output: Option<&str>) -> Resul
         other => Err(Failure::Usage(format!("no such verb: {other:?}"))),
     };
     plan.map(Job::Seam)
+}
+
+/// `protect`: what opens the copy — nothing, certain people's keys, or a password.
+fn lock(io: &mut dyn World, arguments: &Arguments) -> Result<Lock, Failure> {
+    let people = !arguments.every("--for").is_empty() || arguments.value(&["--for-me"]).is_some();
+    let password = [
+        "--owner",
+        "--encrypt-owner-fd",
+        "--encrypt-owner-file",
+        "--encrypt-user-fd",
+        "--encrypt-user-file",
+    ]
+    .into_iter()
+    .find(|flag| arguments.switch(flag));
+    match (people, arguments.switch("--none"), password) {
+        (true, true, _) => Err(Failure::Usage(
+            "--none writes a copy that opens for anybody, and --for one that opens for certain \
+             people: give one of the two"
+                .to_owned(),
+        )),
+        (true, false, Some(flag)) => Err(Failure::Usage(format!(
+            "a copy for certain people has no password, so --for does not go with {flag}"
+        ))),
+        (true, false, None) => people_chosen(io, arguments).map(Lock::For),
+        (false, true, _) => Ok(Lock::Removed),
+        (false, false, _) => Ok(Lock::New),
+    }
+}
+
+/// The people of `--for` and `--for-me`, in the order they were written, each with what the
+/// `--forbid` after them keeps back.
+fn people_chosen(io: &mut dyn World, arguments: &Arguments) -> Result<People, Failure> {
+    let mut chosen: Vec<Allowed> = Vec::new();
+    // Whether the person last named may still be followed by a `--forbid`.
+    let mut open = false;
+    for (flag, value) in &arguments.flags {
+        let value = value.as_deref().unwrap_or_default();
+        match flag.as_str() {
+            "--for" | "--for-me" => {
+                let path = PathBuf::from(value);
+                let file = io
+                    .read(&path, Reading::Bytes)
+                    .map_err(|error| Failure::Unreadable(path.clone(), error))?;
+                let person = Person::read(&file)
+                    .map_err(|why| Refusal::Assembly(format!("{flag} {value}: {why}")))?;
+                chosen.push(Allowed {
+                    person,
+                    withheld: Vec::new(),
+                });
+                open = flag == "--for";
+            }
+            "--forbid" => {
+                let person = chosen.last_mut().filter(|_| open).ok_or_else(|| {
+                    Failure::Usage(
+                        "--forbid stands once after the --for of the person it is about; whoever \
+                         makes the copy, --for-me, may do everything"
+                            .to_owned(),
+                    )
+                })?;
+                person.withheld = withheld(value)?;
+                open = false;
+            }
+            _ => {}
+        }
+    }
+    Ok(People {
+        chosen,
+        mine: arguments.value(&["--for-me"]).is_some(),
+        now: std::time::SystemTime::now(),
+    })
+}
+
+/// What a `--forbid` keeps back.
+fn withheld(list: &str) -> Result<Vec<Withheld>, Failure> {
+    Withheld::read(list).map_err(|word| {
+        Failure::Usage(format!(
+            "--forbid takes {} with commas between them, not {word:?}",
+            Withheld::ALL.map(Withheld::word).join(", ")
+        ))
+    })
 }
 
 /// `render`: the size, the format and the box of each picture.
@@ -3471,7 +3556,7 @@ fn protection(
     let owner = handed_over(io, arguments, "--encrypt-owner-fd", "--encrypt-owner-file")?;
     let user = handed_over(io, arguments, "--encrypt-user-fd", "--encrypt-user-file")?;
     if let Job::Seam(Plan::Protect(plan)) = job {
-        return new_passwords(io, arguments, plan.lock, user, owner);
+        return new_passwords(io, arguments, &plan.lock, user, owner);
     }
     if owner.is_none() && user.is_none() {
         return Ok(None);
@@ -3513,13 +3598,26 @@ fn protection(
 fn new_passwords(
     io: &mut dyn World,
     arguments: &Arguments,
-    lock: Lock,
+    lock: &Lock,
     user: Option<Secret>,
     owner: Option<Secret>,
 ) -> Result<Option<Protect>, Failure> {
-    let forbidden = arguments.value(&["--forbid"]);
+    // [`lock`] refused a password beside the people, and read their `--forbid`s.
+    if matches!(lock, Lock::For(_)) {
+        return Ok(None);
+    }
+    let forbidden = match arguments.every("--forbid")[..] {
+        [] => None,
+        [forbidden] => Some(forbidden),
+        _ => {
+            return Err(Failure::Usage(
+                "--forbid is given more than once, and a copy with a password takes one list"
+                    .to_owned(),
+            ));
+        }
+    };
     let second = owner.is_some() || arguments.switch("--owner");
-    if lock == Lock::Removed {
+    if *lock == Lock::Removed {
         if user.is_some() || second || forbidden.is_some() {
             return Err(Failure::Usage(
                 "--none writes a copy without a password, so it takes no new one and forbids nothing"
@@ -3535,18 +3633,7 @@ fn new_passwords(
                 .to_owned(),
         ));
     }
-    let access = Withheld::access(
-        &forbidden
-            .map(Withheld::read)
-            .transpose()
-            .map_err(|word| {
-                Failure::Usage(format!(
-                    "--forbid takes {} with commas between them, not {word:?}",
-                    Withheld::ALL.map(Withheld::word).join(", ")
-                ))
-            })?
-            .unwrap_or_default(),
-    );
+    let access = Withheld::access(&forbidden.map(withheld).transpose()?.unwrap_or_default());
     let user_password = match user {
         Some(user) => user,
         None => chosen(
@@ -3660,20 +3747,47 @@ fn password_list_from(io: &mut dyn World, named: PathBuf) -> Result<PasswordList
 }
 
 /// What `protect` found when it opened its copy again.
-fn print_the_password(io: &mut dyn World, report: &Report) {
+fn print_who_can_open_it(io: &mut dyn World, report: &Report) {
     for output in &report.outputs {
-        if let pdf_transform::Origin::Protected { locked, .. } = &output.origin {
-            errln!(
+        let pdf_transform::Origin::Protected { opens_for, .. } = &output.origin else {
+            continue;
+        };
+        let name = &output.name;
+        match opens_for {
+            OpensFor::ThePassword => errln!(
                 io,
-                "{}: {}",
-                output.name,
-                if *locked {
-                    "opened again with the password, and not without it. Nobody can open this copy \
-                     without it. We cannot either."
-                } else {
-                    "opened again without a password. Anybody can open this copy."
+                "{name}: opened again with the password, and not without it. Nobody can open this \
+                 copy without it. We cannot either."
+            ),
+            OpensFor::Anybody => errln!(
+                io,
+                "{name}: opened again without a password. Anybody can open this copy."
+            ),
+            OpensFor::People(people) => {
+                errln!(
+                    io,
+                    "{name}: opened again, and not without a key. Only these people can open this \
+                     copy, each with the key that belongs to their certificate. We cannot either."
+                );
+                for Allowed { person, withheld } in people {
+                    let by = match person.made_out_by() {
+                        by if by == person.name() => "made out by nobody else".to_owned(),
+                        by => format!("made out by {by}"),
+                    };
+                    let asked = if withheld.is_empty() {
+                        "may do everything".to_owned()
+                    } else {
+                        let words: Vec<_> = withheld.iter().map(|one| one.word()).collect();
+                        format!("asked not to: {}", words.join(", "))
+                    };
+                    errln!(io, "  {} (certificate {by}): {asked}", person.name());
                 }
-            );
+                errln!(
+                    io,
+                    "Nobody has checked that a certificate belongs to the person it names. Be sure \
+                     that each came from them."
+                );
+            }
         }
     }
 }
@@ -3789,7 +3903,8 @@ verbs:
                                      it a refused page writes no file at all
   repair       a damaged document saved whole, and what was lost said   -o out.pdf | --check
   clean        one document without what it still says of its past   -o out.pdf
-  protect      a copy that opens only with a password, or one that needs none   -o out.pdf
+  protect      a copy that opens only with a password, or only for certain people, or one that
+               needs neither   -o out.pdf
   archive      one document converted to ISO 19005 (PDF/A)   --to <target> -o out.pdf
   attachments  embedded files (ISO 32000-2 §7.11.4), from the name tree, the catalog's
                /AF and every page's file attachment annotations
@@ -4006,6 +4121,13 @@ protect:
   --forbid <list>        what the first password alone does not allow: print, copy, change, fill,
                          with commas between; needs the second password. Every program decides for
                          itself whether it keeps to this, and many let the reader switch it off
+  --for <file>           a copy without a password, which only this person can open, with the key that
+                         belongs to the certificate in the file (.cer, .crt, .pem, .p7b); given again
+                         for each person more. They hand you the certificate; the key stays with them.
+                         A --forbid after it is for this person alone. Whose certificate it is nobody
+                         has checked, so be sure that it came from them
+  --for-me <file>        your own certificate, so that you can open the copy too. Without it the run
+                         warns that you may not be able to, and the exit status is 3
 
 archive:
   --to <target>            2b, 2u, 2a (ISO 19005-2), 4, 4f, 4e (ISO 19005-4). Required: which

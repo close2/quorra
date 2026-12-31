@@ -3253,7 +3253,7 @@ pub fn trust_anchors(
                 continue;
             }
         };
-        let found = certificates_in(&bytes);
+        let found = pdf_pki::files::certificates(&bytes);
         if found.is_empty() {
             refused.push(AnchorRefusal::NotACertificateFile { name });
             continue;
@@ -3459,81 +3459,6 @@ pub fn audience(
             .filter(|tag| !tag.is_empty())
             .map(ToOwned::to_owned),
     }
-}
-
-/// Every certificate one file holds, as DER: the file itself, or each PEM block in it.
-///
-/// X.690 clause 8.1.2's identifier octet for a constructed `SEQUENCE` is `0x30`, and RFC 5280
-/// section 4.1 makes a `Certificate` one — so a file starting with it is offered whole and read by
-/// `pdf_signature::x509`, which is the only thing here entitled to decide whether it is a
-/// certificate. Everything else is scanned for PEM's `-----BEGIN CERTIFICATE-----` boundaries (RFC
-/// 7468, which this tree does not hold — see [`base64`]).
-fn certificates_in(bytes: &[u8]) -> Vec<Vec<u8>> {
-    const BEGIN: &str = "-----BEGIN CERTIFICATE-----";
-    const END: &str = "-----END CERTIFICATE-----";
-    if bytes.first() == Some(&0x30) {
-        return vec![bytes.to_vec()];
-    }
-    let text = String::from_utf8_lossy(bytes);
-    let mut out = Vec::new();
-    let mut rest = text.as_ref();
-    while let Some(start) = rest.find(BEGIN) {
-        let after = start.saturating_add(BEGIN.len());
-        let Some(stop) = rest[after..].find(END) else {
-            break;
-        };
-        if let Some(der) = base64(&rest[after..after.saturating_add(stop)]) {
-            out.push(der);
-        }
-        rest = &rest[after.saturating_add(stop).saturating_add(END.len())..];
-    }
-    out
-}
-
-/// RFC 4648 section 4's alphabet, decoded, with whitespace skipped and anything else refusing.
-///
-/// Written here rather than taken from a package because it is thirty lines and the alternative is
-/// a dependency on the path that reads a stranger's file. RFC 7468 is what a PEM file's boundaries
-/// are defined by and this tree does not hold it, so the scan above is written to the shape the
-/// format has in practice — text before and between blocks is skipped, and a block whose base64
-/// this function refuses is one certificate lost rather than a file rejected.
-fn base64(text: &str) -> Option<Vec<u8>> {
-    let mut out = Vec::new();
-    let mut accumulator: u32 = 0;
-    let mut bits = 0_u32;
-    let mut padding = 0_usize;
-    for byte in text.bytes() {
-        let value = match byte {
-            b'A'..=b'Z' => u32::from(byte.wrapping_sub(b'A')),
-            b'a'..=b'z' => u32::from(byte.wrapping_sub(b'a')).saturating_add(26),
-            b'0'..=b'9' => u32::from(byte.wrapping_sub(b'0')).saturating_add(52),
-            b'+' => 62,
-            b'/' => 63,
-            b'=' => {
-                padding = padding.saturating_add(1);
-                continue;
-            }
-            b' ' | b'\t' | b'\r' | b'\n' => continue,
-            _ => return None,
-        };
-        if padding > 0 {
-            return None;
-        }
-        accumulator = (accumulator << 6) | value;
-        bits = bits.saturating_add(6);
-        if bits >= 8 {
-            bits = bits.saturating_sub(8);
-            #[expect(
-                clippy::cast_possible_truncation,
-                reason = "the shift leaves exactly the eight bits this takes"
-            )]
-            out.push((accumulator >> bits) as u8);
-        }
-    }
-    // The leftover bits must be the zero padding RFC 4648 section 3.5 requires, not data: a block
-    // whose final group carries bits nobody encoded is not base64 this reader will act on.
-    let mask = 1_u32.checked_shl(bits).unwrap_or(1).saturating_sub(1);
-    (bits == 0 || accumulator & mask == 0).then_some(out)
 }
 
 #[cfg(all(test, unix))]

@@ -14,7 +14,7 @@
 
 use super::Signature;
 use crate::cms::{self, SignedData};
-use crate::trust::names::{self, NamedAttribute};
+use crate::trust::names;
 use crate::x509::{self, Instant};
 
 /// Where a shown name comes from.
@@ -77,7 +77,7 @@ impl Signature {
     fn certified_name(&self) -> Option<String> {
         let encoded = self.signer_certificate()?;
         let certificate = x509::parse(&encoded).ok()?;
-        name_in(&names::attributes_of(certificate.subject).ok()?)
+        names::called(certificate.subject)
     }
 }
 
@@ -87,65 +87,4 @@ pub(crate) fn signing_time(cms: &SignedData<'_>) -> Option<Instant> {
         .filter(|attribute| attribute.signed)
         .and_then(|attribute| attribute.first.as_ref())
         .and_then(x509::read_time)
-}
-
-/// The one name a person would be called by, out of a subject's attributes (X.520): its common
-/// name; else the pseudonym, or the given name and surname, a certificate may state in its place
-/// (RFC 3739 section 3.1.2); else the organisation. A choice, since no clause ranks them.
-fn name_in(subject: &[NamedAttribute]) -> Option<String> {
-    let stated = |kind: &str| {
-        subject
-            .iter()
-            .filter(|attribute| attribute.kind == kind)
-            .filter_map(|attribute| attribute.text.as_deref())
-            .find(|text| !text.trim().is_empty())
-    };
-    let given = || match (stated("2.5.4.42"), stated("2.5.4.4")) {
-        (Some(given), Some(surname)) => Some(format!("{given} {surname}")),
-        (one, other) => one.or(other).map(str::to_owned),
-    };
-    stated("2.5.4.3")
-        .or_else(|| stated("2.5.4.65"))
-        .map(str::to_owned)
-        .or_else(given)
-        .or_else(|| stated("2.5.4.10").map(str::to_owned))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{NamedAttribute, name_in};
-
-    fn subject(attributes: &[(&str, &str)]) -> Vec<NamedAttribute> {
-        attributes
-            .iter()
-            .map(|(kind, text)| NamedAttribute {
-                kind: (*kind).to_owned(),
-                text: Some((*text).to_owned()),
-            })
-            .collect()
-    }
-
-    /// Which attribute is taken for the name, and that an empty one is none.
-    #[test]
-    fn a_subject_is_called_by_its_common_name_or_what_stands_in_its_place() {
-        let named = |attributes: &[(&str, &str)]| name_in(&subject(attributes));
-        assert_eq!(
-            named(&[("2.5.4.10", "Example Ltd"), ("2.5.4.3", "Anna Berg")]).as_deref(),
-            Some("Anna Berg")
-        );
-        assert_eq!(
-            named(&[("2.5.4.3", " "), ("2.5.4.65", "F4")]).as_deref(),
-            Some("F4")
-        );
-        assert_eq!(
-            named(&[("2.5.4.4", "Berg"), ("2.5.4.42", "Anna")]).as_deref(),
-            Some("Anna Berg")
-        );
-        assert_eq!(named(&[("2.5.4.4", "Berg")]).as_deref(), Some("Berg"));
-        assert_eq!(
-            named(&[("2.5.4.10", "Example Ltd")]).as_deref(),
-            Some("Example Ltd")
-        );
-        assert_eq!(named(&[("2.5.4.6", "AT")]), None);
-    }
 }

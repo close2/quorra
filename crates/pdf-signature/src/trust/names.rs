@@ -736,6 +736,38 @@ pub fn attributes_of(contents: &[u8]) -> Result<Vec<NamedAttribute>, Unreadable>
         .collect())
 }
 
+/// What the holder of a certificate is called, by its `subject` as [`attributes_of`] takes it, or
+/// whoever made it out, by its `issuer`; `None` where the name does not read or states none of the
+/// attributes below.
+///
+/// The one name a person would be called by, out of a name's attributes (X.520): its common
+/// name; else the pseudonym, or the given name and surname, a certificate may state in its place
+/// (RFC 3739 section 3.1.2); else the organisation. A choice, since no clause ranks them.
+#[must_use]
+pub fn called(name: &[u8]) -> Option<String> {
+    name_in(&attributes_of(name).ok()?)
+}
+
+/// [`called`], of the attributes read.
+fn name_in(subject: &[NamedAttribute]) -> Option<String> {
+    let stated = |kind: &str| {
+        subject
+            .iter()
+            .filter(|attribute| attribute.kind == kind)
+            .filter_map(|attribute| attribute.text.as_deref())
+            .find(|text| !text.trim().is_empty())
+    };
+    let given = || match (stated("2.5.4.42"), stated("2.5.4.4")) {
+        (Some(given), Some(surname)) => Some(format!("{given} {surname}")),
+        (one, other) => one.or(other).map(str::to_owned),
+    };
+    stated("2.5.4.3")
+        .or_else(|| stated("2.5.4.65"))
+        .map(str::to_owned)
+        .or_else(given)
+        .or_else(|| stated("2.5.4.10").map(str::to_owned))
+}
+
 /// Section 7.1's comparison of two attribute values held as text, after RFC 4518's preparation
 /// (`string_prep`); identical text matches whatever it holds, and text the preparation fails on
 /// is [`Match::Undecided`], RFC 4518 section 2's "Undefined".

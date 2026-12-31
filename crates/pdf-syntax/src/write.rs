@@ -986,6 +986,10 @@ pub enum CopyEncryption<'a> {
     /// [`crate::serialize::serialize_encrypted`] writes it (ADR 1161): Algorithms 8, 9 and 10
     /// over these passwords, whichever handler the source had or none.
     Revision6(crate::Protection<'a>),
+    /// §7.6.5's public-key handler at `/V` 5 with `AESV3`, written as
+    /// [`crate::serialize::serialize_for_recipients`] writes it: the copy opens for the people of
+    /// these lists, whichever handler the source had or none (ADR 11543).
+    Recipients(&'a crate::serialize::Recipients),
     /// No encryption, whatever the source had: the copy opens for anybody (ADR 11370).
     Removed,
 }
@@ -996,6 +1000,7 @@ impl std::fmt::Debug for CopyEncryption<'_> {
         formatter.write_str(match self {
             Self::Carried => "Carried",
             Self::Revision6(_) => "Revision6",
+            Self::Recipients(_) => "Recipients",
             Self::Removed => "Removed",
         })
     }
@@ -1045,7 +1050,9 @@ pub struct FreshCopy {
 /// with the passwords given, the file encryption key, salts and vectors drawn from `entropy`
 /// (ADR 4331). Nothing of the source's handler crosses: a stream's §7.4.10 `/Crypt` stage, which
 /// names one of the source's crypt filters, is dropped and the stream takes the copy's `/StmF`
-/// ([`crate::serialize::carried_stream_dictionary`]).
+/// ([`crate::serialize::carried_stream_dictionary`]). **Under [`CopyEncryption::Recipients`]** the
+/// same holds of §7.6.5's handler: its key and its lists are the ones given, and nothing of the
+/// source's crosses.
 ///
 /// Every producer stream crosses as the bytes the source holds after decryption, still encoded by
 /// whatever filter its producer chose, and a §7.4.10 `/Crypt` stage that names one of the source's
@@ -1207,35 +1214,22 @@ fn copy_of(
     let version = document
         .version()
         .unwrap_or(crate::Version { major: 1, minor: 7 });
-    let mut bytes = Vec::new();
-    let written = match encryption {
-        CopyEncryption::Revision6(protection) => {
-            let mut handler = Protected::new(&protection, entropy)?;
-            crate::serialize::write_file(
-                &assembly,
-                version,
-                options,
-                Some(&mut handler),
-                &mut bytes,
-            )?
+    let mut handler = match encryption {
+        CopyEncryption::Revision6(protection) => Some(Protected::new(&protection, entropy)?),
+        CopyEncryption::Recipients(recipients) => {
+            Some(Protected::for_recipients(recipients, entropy))
         }
         CopyEncryption::Carried if document.is_encrypted() => {
             let (encryption, dictionary) = document
                 .fresh_handler(&first)?
                 .ok_or(FreshCopyError::Handler)?;
-            let mut handler = Protected::carried(encryption, dictionary, entropy);
-            crate::serialize::write_file(
-                &assembly,
-                version,
-                options,
-                Some(&mut handler),
-                &mut bytes,
-            )?
+            Some(Protected::carried(encryption, dictionary, entropy))
         }
-        CopyEncryption::Carried | CopyEncryption::Removed => {
-            crate::serialize::write_file(&assembly, version, options, None, &mut bytes)?
-        }
+        CopyEncryption::Carried | CopyEncryption::Removed => None,
     };
+    let mut bytes = Vec::new();
+    let written =
+        crate::serialize::write_file(&assembly, version, options, handler.as_mut(), &mut bytes)?;
     Ok(FreshCopy {
         bytes,
         written,

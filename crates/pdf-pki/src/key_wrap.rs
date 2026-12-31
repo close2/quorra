@@ -1,5 +1,5 @@
 //! RFC 3394's AES key unwrap and RFC 3217's Triple-DES one: how a key-agreement recipient's
-//! content-encryption key arrives.
+//! content-encryption key arrives, and RFC 3394's wrap, how this program sends one.
 //!
 //! RFC 5652 section 6.2.2's `encryptedKey` "is the result of encrypting the content-encryption key
 //! in the pairwise key-encryption key", and RFC 5753 section 7.1.5 names the algorithms that do it
@@ -17,7 +17,7 @@
 //! [`unwrap_triple_des`] is its section 3.2, pinned by the section 3.4 example (ADR 2827).
 
 use aes::cipher::consts::U16;
-use aes::cipher::{BlockCipherDecrypt, InvalidLength, KeyInit};
+use aes::cipher::{BlockCipherDecrypt, BlockCipherEncrypt, InvalidLength, KeyInit};
 use aes::{Aes128, Aes192, Aes256, Block};
 use des::TdesEde3;
 use sha1::{Digest, Sha1};
@@ -137,6 +137,52 @@ fn unwrap_with<C: BlockCipherDecrypt<BlockSize = U16>>(
     Ok(registers.concat())
 }
 
+/// RFC 3394 section 2.2.1's wrap of `key_data` under the 256-bit AES key `kek`, with section
+/// 2.2.3.1's default initial value: what [`unwrap`] undoes.
+///
+/// One width, because a writer chooses: `id-aes256-wrap` is as strong as the 256-bit key it
+/// carries (ADR 11544).
+///
+/// # Errors
+///
+/// [`KeyWrapError::Length`] for key data that is not two or more whole 64-bit blocks.
+pub(crate) fn wrap_aes256(kek: &[u8; 32], key_data: &[u8]) -> Result<Vec<u8>, KeyWrapError> {
+    let (blocks, ragged) = key_data.as_chunks::<SEMIBLOCK>();
+    if blocks.len() < 2 || !ragged.is_empty() {
+        return Err(KeyWrapError::Length);
+    }
+    let cipher = Aes256::new(kek.into());
+    // "1) Initialize variables. Set A = IV, an initial value (see 2.2.3); For i = 1 to n R\[i] =
+    // P\[i]" — `check` is A and `registers` is R.
+    let mut check = DEFAULT_IV;
+    let mut registers: Vec<[u8; SEMIBLOCK]> = blocks.to_vec();
+    // "2) Calculate intermediate values. For j = 0 to 5, For i=1 to n: B = AES(K, A | R\[i]);
+    // A = MSB(64, B) ^ t where t = (n*j)+i; R\[i] = LSB(64, B)" — `step` is t, which counts the
+    // rounds from one.
+    let mut step = 0u64;
+    for _ in 0..6 {
+        for register in &mut registers {
+            step = step.saturating_add(1);
+            let mut block = Block::default();
+            let (high, low) = block.split_at_mut(SEMIBLOCK);
+            high.copy_from_slice(&check);
+            low.copy_from_slice(register);
+            cipher.encrypt_block(&mut block);
+            let (high, low) = block.split_at(SEMIBLOCK);
+            for (out, (octet, step_octet)) in
+                check.iter_mut().zip(high.iter().zip(step.to_be_bytes()))
+            {
+                *out = octet ^ step_octet;
+            }
+            register.copy_from_slice(low);
+        }
+    }
+    // "3) Output the results. Set C\[0] = A; For i = 1 to n C\[i] = R\[i]".
+    let mut out = check.to_vec();
+    out.extend(registers.as_flattened());
+    Ok(out)
+}
+
 /// RFC 3217 section 3.2's "IV of 0x4adda22c79e82105", the outer CBC pass's.
 const TRIPLE_DES_IV: [u8; 8] = [0x4A, 0xDD, 0xA2, 0x2C, 0x79, 0xE8, 0x21, 0x05];
 
@@ -230,7 +276,7 @@ mod tests {
         reason = "test code: offsets into the RFC's own vectors, of a known size"
     )]
 
-    use super::{KeyWrapError, unwrap, unwrap_triple_des};
+    use super::{KeyWrapError, unwrap, unwrap_triple_des, wrap_aes256};
 
     fn hex(text: &str) -> Vec<u8> {
         (0..text.len())
@@ -278,6 +324,30 @@ mod tests {
                 kek_octets * 8
             );
         }
+    }
+
+    /// The three of section 4's vectors under a 256-bit KEK (4.3, 4.5 and 4.6), the other way: each
+    /// "Key Data" wrapped is its "Ciphertext". Section 2: n "be at least two", so one block or a
+    /// ragged key is refused.
+    #[test]
+    fn rfc_3394_section_4_s_256_bit_vectors_wrap_to_their_ciphertext() {
+        let kek: [u8; 32] = hex(KEK_256).try_into().unwrap();
+        let data = hex(KEY_DATA);
+        for (octets, ciphertext) in [
+            (16, "64E8C3F9CE0F5BA263E9777905818A2A93C8191E7D6E8AE7"),
+            (
+                24,
+                "A8F9BC1612C68B3FF6E6F4FBE30E71E4769C8B80A32CB8958CD5D17D6B254DA1",
+            ),
+            (
+                32,
+                "28C9F404C4B810F4CBCCB35CFB87F8263F5786E2D80ED326CBC7F0E71A99F43BFB988B9B7A02DD21",
+            ),
+        ] {
+            assert_eq!(wrap_aes256(&kek, &data[..octets]), Ok(hex(ciphertext)));
+        }
+        assert_eq!(wrap_aes256(&kek, &data[..8]), Err(KeyWrapError::Length));
+        assert_eq!(wrap_aes256(&kek, &data[..31]), Err(KeyWrapError::Length));
     }
 
     /// Section 2.2.3.1: "If unwrapping produces A\[0] any other value, then the unwrap must

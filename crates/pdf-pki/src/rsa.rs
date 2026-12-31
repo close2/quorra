@@ -30,7 +30,7 @@
 
 use crate::bigint::{Integer, MAX_BITS, Modulus, modpow, significant_bits};
 use crate::der::{DerError, INTEGER, OCTET_STRING, Reader, SEQUENCE, Value};
-use crate::x509::RSA_ENCRYPTION;
+use crate::x509::{RSA_ENCRYPTION, RsaPublicKey};
 
 /// The widest modulus this module decrypts under, in bits: [`crate::bigint::MAX_BITS`].
 ///
@@ -58,6 +58,16 @@ pub enum RsaError {
     /// RFC 8017 section 7.2.2's one error, for every failure after the key was read.
     #[error("decryption error")]
     Decryption,
+    /// A public key nothing can be encrypted under: its modulus is even or wider than
+    /// [`MAX_MODULUS_BITS`], or its exponent is not one RFC 8017 section 3.1 admits.
+    #[error("the RSA public key is unusable or wider than {MAX_MODULUS_BITS} bits")]
+    PublicKey,
+    /// RFC 8017 section 7.2.1 step 1: the modulus has no room for the message.
+    #[error("message too long")]
+    MessageTooLong,
+    /// The source of unpredictable octets refused, or gave none.
+    #[error("no unpredictable octets were to be had for the padding")]
+    Random,
 }
 
 impl From<DerError> for RsaError {
@@ -199,6 +209,80 @@ impl PrivateKey {
         }
         Ok(modpow(representative, &self.exponent, &self.modulus))
     }
+}
+
+/// RFC 8017 section 7.2.1, `RSAES-PKCS1-V1_5-ENCRYPT ((n, e), M)`: what [`PrivateKey::decrypt`]
+/// undoes, for a sender who has the recipient's public key.
+///
+/// `random` fills a slice with unpredictable octets and answers whether it could; `PS` is drawn
+/// from it.
+///
+/// # Errors
+///
+/// [`RsaError::PublicKey`] for a key that is none: a modulus that is even or past
+/// [`crate::bigint::MAX_BITS`], or a public exponent that RFC 8017 section 3.1 does not admit. [`RsaError::MessageTooLong`] for step 1, where the modulus has no
+/// room for the message, and [`RsaError::Random`] where `random` refuses.
+pub fn encrypt(
+    key: &RsaPublicKey<'_>,
+    message: &[u8],
+    random: &mut dyn FnMut(&mut [u8]) -> bool,
+) -> Result<Vec<u8>, RsaError> {
+    let (modulus, exponent) = usable(key).ok_or(RsaError::PublicKey)?;
+    let k = modulus.value.bits().div_ceil(8);
+    // Step 1: "If mLen > k - 11, output 'message too long' and stop."
+    let padding = k
+        .checked_sub(message.len())
+        .and_then(|room| room.checked_sub(3))
+        .filter(|&octets| octets >= 8)
+        .ok_or(RsaError::MessageTooLong)?;
+    // Step 2: `EM = 0x00 || 0x02 || PS || 0x00 || M`, where PS consists of "pseudo-randomly
+    // generated nonzero octets".
+    let mut encoded = vec![0x00, 0x02];
+    encoded.extend(nonzero(padding, random)?);
+    encoded.push(0x00);
+    encoded.extend_from_slice(message);
+    // Step 3: OS2IP, RSAEP (section 5.1.1: `c = m^e mod n`), I2OSP.
+    let representative = Integer::from_be_bytes(&encoded).ok_or(RsaError::MessageTooLong)?;
+    Ok(modpow(&representative, &exponent, &modulus).be_bytes(k))
+}
+
+/// Whether a message of `octets` can be encrypted under `key`: what [`encrypt`] asks of the key.
+#[must_use]
+pub fn takes(key: &RsaPublicKey<'_>, octets: usize) -> bool {
+    usable(key).is_some_and(|(modulus, _)| {
+        octets
+            .checked_add(11)
+            .is_some_and(|needed| needed <= modulus.value.bits().div_ceil(8))
+    })
+}
+
+/// The pair `(n, e)` where it is a public key: RFC 8017 section 3.1's odd modulus, and "an integer
+/// between 3 and n - 1" that is odd, as one coprime to an even number has to be.
+fn usable(key: &RsaPublicKey<'_>) -> Option<(Modulus, Integer)> {
+    let modulus = Integer::from_be_bytes(key.modulus)
+        .as_ref()
+        .and_then(Modulus::new)?;
+    let odd = key.exponent.last().is_some_and(|octet| octet & 1 == 1);
+    let exponent = Integer::from_be_bytes(key.exponent)
+        .filter(|exponent| odd && exponent.bits() >= 2 && exponent.less_than(&modulus.value))?;
+    Some((modulus, exponent))
+}
+
+/// `length` unpredictable octets, none of them zero: what is zero is drawn again.
+fn nonzero(length: usize, random: &mut dyn FnMut(&mut [u8]) -> bool) -> Result<Vec<u8>, RsaError> {
+    let mut out = Vec::with_capacity(length);
+    // One draw in 256 is lost, so a source that gives nothing but zeros after this many is broken.
+    for _ in 0..64 {
+        let mut drawn = vec![0u8; length.saturating_sub(out.len())];
+        if !random(&mut drawn) {
+            return Err(RsaError::Random);
+        }
+        out.extend(drawn.into_iter().filter(|&octet| octet != 0));
+        if out.len() == length {
+            return Ok(out);
+        }
+    }
+    Err(RsaError::Random)
 }
 
 /// RFC 8017 section 7.2.2 step 3: `EM = 0x00 || 0x02 || PS || 0x00 || M`, `PS` at least eight

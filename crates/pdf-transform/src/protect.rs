@@ -1,5 +1,5 @@
-//! `protect` — one document written whole under a password somebody chose, or without one (ADRs
-//! 10974, 11063, 11370).
+//! `protect` — one document written whole under a password somebody chose, for certain people alone,
+//! or without either (ADRs 10974, 11063, 11370, 11543).
 //!
 //! The copy holds what the document leads to and nothing of its earlier states, since the writer is
 //! the clean copy's ([`standing_copy`]); nothing else of it changes. Under a password it is encrypted
@@ -10,7 +10,8 @@
 //!
 //! With the password, which has to open it, and without, which must not; a copy without a password has
 //! to open for anybody. A person who sends a file under a password they cannot open it with, or under
-//! none, learns it from somebody else, so `run` asks the file and not the writer.
+//! none, learns it from somebody else, so `run` asks the file and not the writer. Of a copy for certain
+//! people it asks what can be asked without their keys, which nobody but them has ([`people`]).
 
 use pdf_model::{Pages, pdfua};
 use pdf_syntax::object::Dictionary;
@@ -19,34 +20,52 @@ use pdf_syntax::write::{CopyEncryption, standing_copy};
 use pdf_syntax::{Document, SyntaxError};
 
 use crate::pattern::Pattern;
-use crate::{Budget, Origin, Protect, Refusal, Report, Sinks};
+use crate::{Budget, Origin, Protect, Refusal, Report, Sinks, Warning};
 
-/// A copy under another password, or under none.
+pub mod people;
+
+use people::{Allowed, People};
+
+/// A copy under another password, for certain people, or under none.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProtectPlan {
     /// Which source.
     pub source: usize,
     /// How the copy is named.
     pub names: Pattern,
-    /// Which of the two it is.
+    /// Which of the three it is.
     pub lock: Lock,
 }
 
-/// Whether the copy has a password.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What opens the copy.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Lock {
     /// The one that is given beside the plan ([`crate::apply_protected`]).
     New,
+    /// The key of any of these people, and no password (ISO 32000-2 §7.6.5).
+    For(People),
     /// None. The document has one, or was locked in another way, and the copy opens for anybody.
     Removed,
+}
+
+/// Who can open a copy, as [`run`] found when it opened it again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpensFor {
+    /// Anybody.
+    Anybody,
+    /// Whoever has its password.
+    ThePassword,
+    /// These people, and nobody else.
+    People(Vec<Allowed>),
 }
 
 /// Writes the copy.
 ///
 /// # Errors
 ///
-/// [`Refusal::Assembly`] where the two do not fit — a password with [`Lock::Removed`], none with
-/// [`Lock::New`], a document that has none to take off — and where the copy cannot be made or does not
+/// [`Refusal::Assembly`] where the two do not fit — a password with [`Lock::Removed`] or
+/// [`Lock::For`], none with [`Lock::New`], a document that has none to take off — where somebody the
+/// copy is for could not open it, and where the copy cannot be made or does not
 /// open as it has to; [`Refusal::Reconstructed`] where only this reader's recovery reads the document;
 /// [`Refusal::Sink`] where it cannot be written.
 pub(crate) fn run(
@@ -58,7 +77,8 @@ pub(crate) fn run(
     report: &mut Report,
 ) -> Result<(), Refusal> {
     let refused = |why: &str| Refusal::Assembly(why.to_owned());
-    let encryption = match (plan.lock, protect) {
+    let mut sealed = None;
+    let encryption = match (&plan.lock, protect) {
         (Lock::New, Some(protect)) => {
             usable(protect).map_err(refused)?;
             CopyEncryption::Revision6(protect.stated())
@@ -70,7 +90,10 @@ pub(crate) fn run(
                 "this document has no password, so none can be taken off",
             ));
         }
-        (Lock::Removed, Some(_)) => {
+        (Lock::For(people), None) => {
+            CopyEncryption::Recipients(sealed.insert(people.sealed().map_err(Refusal::Assembly)?))
+        }
+        (Lock::Removed | Lock::For(_), Some(_)) => {
             return Err(refused("a copy without a password was given one"));
         }
     };
@@ -96,7 +119,10 @@ pub(crate) fn run(
     )
     .map_err(|error| Refusal::Assembly(error.to_string()))?;
 
-    let again = opened_as_it_has_to(&copy.bytes, protect, budget)?;
+    let again = match (&plan.lock, &sealed) {
+        (Lock::For(people), Some(sealed)) => people::opened(&copy.bytes, people, sealed, budget)?,
+        _ => opened_as_it_has_to(&copy.bytes, protect, budget)?,
+    };
     let pages = Pages::new(&again).len();
     if pages != Pages::new(document).len() {
         return Err(refused(
@@ -108,11 +134,24 @@ pub(crate) fn run(
         plan.source,
         "the copy",
     ));
+    let opens_for = match &plan.lock {
+        Lock::New => OpensFor::ThePassword,
+        Lock::Removed => OpensFor::Anybody,
+        Lock::For(people) => {
+            let worth_knowing = people.beware().into_iter().map(|detail| Warning {
+                source: plan.source,
+                page: None,
+                detail,
+            });
+            report.warnings.extend(worth_knowing);
+            OpensFor::People(people.each())
+        }
+    };
     let settlement = pdfua::carried(&standing);
     let origin = Origin::Protected {
         source: plan.source,
         pages,
-        locked: protect.is_some(),
+        opens_for,
     };
     let output = crate::repair::write(&plan.names, &again, origin, sinks)?;
     report.settled(plan.source, &output.name, settlement);
@@ -139,7 +178,8 @@ fn usable(protect: &Protect) -> Result<(), &'static str> {
 /// What is said where a password was typed twice and not the same twice.
 pub const DIFFERENT: &str = "The two are not the same.";
 
-/// What a copy asks of whoever opens it with the first password, where it has a second.
+/// What a copy asks of whoever opens it with the first password, where it has a second, or of one of
+/// the people it is for.
 ///
 /// ISO 32000-2 §7.6.4.2's Table 22 has seven bits; these are the four things a person means by them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -185,7 +225,7 @@ impl Withheld {
             .collect()
     }
 
-    /// What is left to whoever opens the copy with the first password.
+    /// What is left to whoever opens the copy, of whom these are asked.
     #[must_use]
     pub fn access(withheld: &[Self]) -> pdf_syntax::Access {
         let leaves = |one: Self| !withheld.contains(&one);
@@ -241,6 +281,13 @@ pub fn beware(password: &str) -> Option<&'static str> {
     )
 }
 
+/// The refusal of a copy that is not as it has to be.
+fn not_so(what: &str) -> Refusal {
+    Refusal::Assembly(format!(
+        "the copy was made and {what}, so it was not written"
+    ))
+}
+
 /// The copy, read again: it opens with each password it has, and with none only where it has none.
 fn opened_as_it_has_to(
     bytes: &[u8],
@@ -249,11 +296,6 @@ fn opened_as_it_has_to(
 ) -> Result<Document, Refusal> {
     let open =
         |password: &str| Document::open_with_password(bytes.to_vec(), budget.limits, password);
-    let not_so = |what: &str| {
-        Refusal::Assembly(format!(
-            "the copy was made and {what}, so it was not written"
-        ))
-    };
     let nobody = open("");
     let Some(protect) = protect else {
         let copy = nobody.map_err(|error| not_so(&format!("does not open again ({error})")))?;

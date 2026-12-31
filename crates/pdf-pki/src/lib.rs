@@ -27,6 +27,10 @@
 //! key-agreement recipient uses; and [`key_wrap`], RFC 3394's AES key unwrap and RFC 3217's
 //! Triple-DES one, which carry a key-agreement recipient's content-encryption key.
 //!
+//! [`enveloped::sealing`] is the other direction of the same: it writes an envelope for the holders of
+//! certificates, out of the public halves of the primitives above. [`files`] finds the certificate in
+//! the file somebody handed on.
+//!
 //! Everything here reads bytes somebody else handed it, under `#![forbid(unsafe_code)]`,
 //! allocating nothing a length in the input sizes beyond the input itself.
 
@@ -37,6 +41,7 @@ pub mod bigint;
 pub mod der;
 pub mod ec;
 pub mod enveloped;
+pub mod files;
 pub mod key;
 pub mod key_wrap;
 pub mod rsa;

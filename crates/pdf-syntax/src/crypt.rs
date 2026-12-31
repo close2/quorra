@@ -92,6 +92,7 @@ use crate::object::{Dictionary, Name, Object, ObjectId};
 mod public_key;
 
 pub use public_key::RecipientKey;
+pub(crate) use public_key::file_key as recipients_file_key;
 
 /// The padding string of §7.6.4.3.2 step (a), reproduced from the clause.
 ///
@@ -914,9 +915,17 @@ impl Encryption {
     /// the owner "full (owner) access", and whoever is writing the file is the party choosing
     /// what it grants. The flags are carried so that this handler answers the same questions the
     /// reading one does rather than holding a default nobody chose.
-    pub(crate) fn for_output(key: [u8; 32], flags: i32, encrypt_metadata: bool) -> Self {
+    ///
+    /// `filter` is the one name in the output's `/CF`, which §7.6.4.1 has differ between the two
+    /// kinds of handler and says nothing is to be read from.
+    pub(crate) fn for_output(
+        key: [u8; 32],
+        filter: &'static [u8],
+        flags: i32,
+        encrypt_metadata: bool,
+    ) -> Self {
         let mut filters = BTreeMap::new();
-        filters.insert(Name::new(STANDARD_CRYPT_FILTER), Method::AesV3);
+        filters.insert(Name::new(filter), Method::AesV3);
         Self {
             key: key.to_vec(),
             withheld: None,

@@ -1551,8 +1551,9 @@ pub enum Saving<'e> {
     /// The same update as the bytes it appends alone, for a caller whose host holds the file and
     /// copies it there ([`Written::onto`], ADR 10158).
     Section,
-    /// A whole copy, encrypted afresh under the document's own handler (ADR 4219) or at revision 6
-    /// under new passwords (ADR 4331), as `encryption` says.
+    /// A whole copy, encrypted afresh under the document's own handler (ADR 4219), at revision 6
+    /// under new passwords (ADR 4331) or for the holders of certain certificates (ADR 11543), as
+    /// `encryption` says.
     FreshCopy {
         /// Which handler the copy is encrypted under ([`pdf_syntax::write::fresh_copy`]).
         encryption: pdf_syntax::write::CopyEncryption<'e>,
@@ -1575,6 +1576,10 @@ impl std::fmt::Debug for Saving<'_> {
                 encryption: pdf_syntax::write::CopyEncryption::Revision6(_),
                 ..
             } => "FreshCopy(revision 6)",
+            Self::FreshCopy {
+                encryption: pdf_syntax::write::CopyEncryption::Recipients(_),
+                ..
+            } => "FreshCopy(recipients)",
             Self::FreshCopy {
                 encryption: pdf_syntax::write::CopyEncryption::Removed,
                 ..

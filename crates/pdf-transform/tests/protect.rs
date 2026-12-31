@@ -1,14 +1,21 @@
-//! `protect` — a copy under a password, and a copy without one (ADR 11370).
+//! `protect` — a copy under a password, a copy for certain people, and a copy that is neither (ADRs
+//! 11370, 11543).
 
 #![expect(
     clippy::expect_used,
     reason = "test code: a fixture that cannot be built must fail loudly"
 )]
 
+mod support;
+
+use std::path::Path;
+use std::time::{Duration, UNIX_EPOCH};
+
 use pdf_model::Pages;
 use pdf_model::restriction::{Level, Operation};
-use pdf_syntax::{Access, Document, Limits, Secret, SyntaxError};
-use pdf_transform::protect::{Lock, ProtectPlan, SAME, beware, why_not};
+use pdf_syntax::{Access, Document, Limits, RecipientKey, Secret, SyntaxError};
+use pdf_transform::protect::people::{Allowed, NotAPerson, People, Person};
+use pdf_transform::protect::{Lock, OpensFor, ProtectPlan, SAME, Withheld, beware, why_not};
 use pdf_transform::{
     Budget, MemorySinks, Origin, Plan, Policy, Protect, Refusal, Source, apply_protected,
 };
@@ -122,7 +129,7 @@ fn a_password_is_put_on_and_taken_off() {
     assert!(matches!(
         report.outputs.first().map(|output| &output.origin),
         Some(Origin::Protected {
-            locked: false,
+            opens_for: OpensFor::Anybody,
             pages: 1,
             ..
         })
@@ -238,4 +245,206 @@ fn passwords_of_every_kind_open_their_copies() {
         let copy = locked(letter("", ""), &protection(password, "", Access::ALL));
         assert!(open(&copy, password).is_ok());
     }
+}
+
+/// One file of `crates/pdf-pki/tests/people`, who do not exist.
+fn handed_over(file: &str) -> Vec<u8> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../pdf-pki/tests/people")
+        .join(file);
+    std::fs::read(path).expect("the file is there")
+}
+
+/// The people of these files, each with what is kept back from them, on a day in 2027.
+fn people(chosen: &[(&str, &[Withheld])], mine: bool) -> People {
+    let chosen = chosen.iter().map(|(file, withheld)| Allowed {
+        person: Person::read(&handed_over(file)).expect("a person"),
+        withheld: withheld.to_vec(),
+    });
+    People {
+        chosen: chosen.collect(),
+        mine,
+        now: UNIX_EPOCH
+            .checked_add(Duration::from_hours(500_000))
+            .expect("a day in 2027"),
+    }
+}
+
+/// `copy`, opened with the key of `name`.
+fn open_as(copy: &[u8], name: &str) -> Result<Document, SyntaxError> {
+    let key = RecipientKey::new(
+        handed_over(&format!("{name}.cer")),
+        &handed_over(&format!("{name}.key.der")),
+    )
+    .expect("a key and its certificate");
+    Document::open_with_recipient(copy.to_vec(), Limits::DEFAULT, &key)
+}
+
+/// A copy for certain people opens for each of them with their own key and for nobody else, shows
+/// the same picture of every page, and the report names who they are and what each may do.
+#[test]
+fn a_copy_for_certain_people_opens_for_them_alone() {
+    let read = |name: &str| {
+        std::fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../doc")
+                .join(name),
+        )
+        .expect("a document of the tree")
+    };
+    for source in [letter("", ""), read("PDF20_AN001-BPC.pdf")] {
+        let before = Document::open(source.clone()).expect("it opens");
+        let count = Pages::new(&before).len();
+        let people = people(
+            &[
+                ("anna-and-authority.p7b", &[]),
+                ("ben.cer", &[Withheld::Copy]),
+                ("carla.cer", &[Withheld::Copy]),
+                // Again, which changes nothing.
+                ("anna.pem", &[]),
+            ],
+            true,
+        );
+        let (copy, report) = asked(
+            &Source::new(source),
+            Lock::For(people.clone()),
+            None,
+            Policy::default(),
+        )
+        .expect("the copy is made");
+        assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+        for (name, copying) in [("anna", true), ("ben", false), ("carla", false)] {
+            let opened = open_as(&copy, name).expect("it is for them");
+            assert_eq!(opened.permissions().expect("encrypted").copy, copying);
+            assert_eq!(Pages::new(&opened).len(), count);
+            for page in 0..count {
+                let (was, is) = (
+                    support::oracle_of(&before, page),
+                    support::oracle_of(&opened, page),
+                );
+                assert!(was == is, "{name}: page {page} looks different");
+            }
+        }
+        for stranger in ["dora", "emil"] {
+            assert!(matches!(
+                open_as(&copy, stranger),
+                Err(SyntaxError::RecipientRequired)
+            ));
+        }
+        assert!(matches!(
+            open(&copy, ""),
+            Err(SyntaxError::RecipientRequired)
+        ));
+        let Some(Origin::Protected {
+            opens_for: OpensFor::People(named),
+            ..
+        }) = report.outputs.first().map(|output| &output.origin)
+        else {
+            panic!("{:?}", report.outputs);
+        };
+        let named: Vec<_> = named
+            .iter()
+            .map(|one| (one.person.name(), one.withheld.len()))
+            .collect();
+        assert_eq!(named.len(), 3, "{named:?}");
+        assert!(
+            named
+                .iter()
+                .any(|(name, _)| name.contains("M\u{fc}\u{df}ig"))
+        );
+        let json = report.to_json().render();
+        assert!(
+            json.contains("\"forbidden\"") && json.contains("\"copy\""),
+            "{json}"
+        );
+    }
+}
+
+/// What a person should know before they send the copy is said, and the copy is made.
+#[test]
+fn what_is_worth_knowing_of_the_people_is_said() {
+    let (_, report) = asked(
+        &Source::new(letter("", "")),
+        Lock::For(people(
+            &[("past.cer", &[]), ("future.cer", &[]), ("short.cer", &[])],
+            false,
+        )),
+        None,
+        Policy::default(),
+    )
+    .expect("the copy is made");
+    let said: Vec<_> = report
+        .warnings
+        .iter()
+        .map(|warning| warning.detail.as_str())
+        .collect();
+    assert_eq!(said.len(), 4, "{said:#?}");
+    for (sentence, part) in said.iter().zip([
+        "You did not say that you are one of the people",
+        "ran out on 20",
+        "holds only from 2",
+        "short, with 1024 bits",
+    ]) {
+        assert!(sentence.contains(part), "{sentence}");
+    }
+}
+
+/// Nobody is left out silently: whoever could not open the copy is refused by name.
+#[test]
+fn a_person_no_copy_can_be_made_for_is_refused_by_name() {
+    for file in [
+        "signs.cer",
+        "web.cer",
+        "agrees.cer",
+        "edwards.cer",
+        "curve.cer",
+        "condition.cer",
+    ] {
+        let why = Person::read(&handed_over(file)).expect_err("nothing can be encrypted for it");
+        assert!(
+            matches!(&why, NotAPerson::Unservable { name, .. } if why.to_string().contains(name.as_str())),
+            "{file}: {why}"
+        );
+    }
+    for file in ["two-people.pem", "anna.key.der", "make.sh"] {
+        assert!(matches!(
+            Person::read(&handed_over(file)),
+            Err(NotAPerson::File(_))
+        ));
+    }
+    let refused = |people: People, protect: Option<&Protect>| {
+        asked(
+            &Source::new(letter("", "")),
+            Lock::For(people),
+            protect,
+            Policy::default(),
+        )
+        .expect_err("no copy is made")
+        .to_string()
+    };
+    assert!(refused(people(&[], true), None).contains("nobody was chosen"));
+    let twice = people(&[("anna.cer", &[]), ("anna.cer", &[Withheld::Print])], true);
+    assert!(refused(twice, None).contains("named twice"));
+    let password = protection("lantern", "", Access::ALL);
+    assert!(refused(people(&[("anna.cer", &[])], true), Some(&password)).contains("password"));
+}
+
+/// For certain people instead of under a password, what the document asks is asked as ever.
+#[test]
+fn a_document_that_asks_not_to_be_changed_is_asked_about_here_too() {
+    let access = Access {
+        modify: false,
+        ..Access::ALL
+    };
+    let copy = locked(letter("", ""), &protection("lantern", "keeper", access));
+    let source = Source::with_password(copy, Secret::from("lantern".to_owned()));
+    let with = |level| {
+        let policy = Policy::default().with(Operation::Modify, level);
+        let lock = Lock::For(people(&[("anna.cer", &[])], true));
+        asked(&source, lock, None, policy)
+    };
+    assert!(matches!(with(Level::On), Err(Refusal::Restricted { .. })));
+    let (copy, _) = with(Level::Off).expect("the reader's own choice");
+    assert!(open_as(&copy, "anna").is_ok());
+    assert!(open(&copy, "lantern").is_err());
 }

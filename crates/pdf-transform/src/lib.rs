@@ -1689,14 +1689,15 @@ pub enum Origin {
         /// What went, what the copy still says, and both sizes.
         account: Box<clean::Cleaned>,
     },
-    /// One document under a new password or under none — `protect`'s output, opened again.
+    /// One document under a new password, for certain people or under neither — `protect`'s output,
+    /// opened again.
     Protected {
         /// Which source.
         source: usize,
         /// How many pages it holds.
         pages: usize,
-        /// Whether it has a password.
-        locked: bool,
+        /// Who can open it.
+        opens_for: protect::OpensFor,
     },
     /// One document converted to a part and level of ISO 19005 — `archive`'s output.
     ///
@@ -2121,13 +2122,23 @@ impl Origin {
             Self::Protected {
                 source,
                 pages,
-                locked,
-            } => vec![
-                ("kind".to_owned(), Value::text("protected")),
-                ("source".to_owned(), Value::count(*source)),
-                ("pages".to_owned(), Value::count(*pages)),
-                ("password".to_owned(), Value::Bool(*locked)),
-            ],
+                opens_for,
+            } => {
+                let mut fields = vec![
+                    ("kind".to_owned(), Value::text("protected")),
+                    ("source".to_owned(), Value::count(*source)),
+                    ("pages".to_owned(), Value::count(*pages)),
+                    (
+                        "password".to_owned(),
+                        Value::Bool(*opens_for == protect::OpensFor::ThePassword),
+                    ),
+                ];
+                if let protect::OpensFor::People(people) = opens_for {
+                    let people = people.iter().map(protect::people::Allowed::as_json);
+                    fields.push(("people".to_owned(), Value::Array(people.collect())));
+                }
+                fields
+            }
             Self::Cleaned {
                 source,
                 pages,

@@ -30,6 +30,9 @@ pdf-model.workspace = true
 # §12.8 was extracted from `pdf-model` into its own crate in the thousandth session (ADR 1020);
 # this crate reads signatures, so it names it directly.
 pdf-signature.workspace = true
+# The certificate of a person a copy is made for, read out of the file it was handed over in and asked
+# whether anything can be encrypted for it, before the copy is begun (`protect/people.rs`, ADR 11545).
+pdf-pki.workspace = true
 pdf-render.workspace = true
 pdf-syntax.workspace = true
 render-cpu.workspace = true

@@ -95,6 +95,9 @@ pub enum EcError {
     /// the string names the scheme the key is restricted to.
     #[error("the private key is restricted to {0}")]
     Restricted(&'static str),
+    /// The source of unpredictable octets a new key is drawn from refused, or gave none.
+    #[error("no unpredictable octets were to be had for a new key")]
+    Random,
 }
 
 /// The scheme RFC 5480 section 2.1.2's algorithm identifier restricts a key to, if any: "The
@@ -271,6 +274,49 @@ impl PrivateKey {
         })
     }
 
+    /// A key made for one agreement and kept by nobody: the ephemeral half of RFC 5753 section 3.1's
+    /// ephemeral-static Diffie-Hellman, on the recipient's curve.
+    ///
+    /// `random` fills a slice with unpredictable octets and answers whether it could. SEC 1 section
+    /// 3.2.1 selects an integer from 1 to n - 1 at random: octets of the order's width are drawn, and
+    /// drawn again where they are no such integer, which favours none.
+    ///
+    /// # Errors
+    ///
+    /// [`EcError::Random`] where `random` refuses, or gives no such integer in many tries.
+    pub fn ephemeral(
+        curve: EcCurve,
+        random: &mut dyn FnMut(&mut [u8]) -> bool,
+    ) -> Result<Self, EcError> {
+        let scalar = match curve {
+            EcCurve::P256 => Scalar::P256(drawn(random)?),
+            EcCurve::P384 => Scalar::P384(drawn(random)?),
+            EcCurve::P521 => Scalar::P521(drawn(random)?),
+            EcCurve::BrainpoolP256r1 => Scalar::BrainpoolP256r1(drawn(random)?),
+            EcCurve::BrainpoolP384r1 => Scalar::BrainpoolP384r1(drawn(random)?),
+            EcCurve::BrainpoolP512r1 => Scalar::BrainpoolP512r1(drawn(random)?),
+        };
+        Ok(Self {
+            curve,
+            scalar,
+            restriction: Restriction::DiffieHellman,
+        })
+    }
+
+    /// The public point `d · G`, in SEC 1 section 2.3.3's uncompressed encoding: the one RFC 5753
+    /// section 7.2 says implementations "MUST support".
+    #[must_use]
+    pub fn public_point(&self) -> Vec<u8> {
+        match &self.scalar {
+            Scalar::P256(secret) => point_of(secret),
+            Scalar::P384(secret) => point_of(secret),
+            Scalar::P521(secret) => point_of(secret),
+            Scalar::BrainpoolP256r1(secret) => point_of(secret),
+            Scalar::BrainpoolP384r1(secret) => point_of(secret),
+            Scalar::BrainpoolP512r1(secret) => point_of(secret),
+        }
+    }
+
     /// The curve the key is on.
     #[must_use]
     pub fn curve(&self) -> EcCurve {
@@ -378,6 +424,69 @@ fn secret<C: CurveArithmetic>(octets: &[u8]) -> Result<SecretKey<C>, EcError> {
     // `from_bytes` refuses zero and every value not below the order. Its error is a unit struct,
     // so `Scalar` is the whole of what it says; the pattern stops compiling if it ever says more.
     SecretKey::<C>::from_bytes(&bytes).map_err(|p256::elliptic_curve::Error| EcError::Scalar)
+}
+
+/// A scalar of the curve, drawn from `random`.
+fn drawn<C: CurveArithmetic>(
+    random: &mut dyn FnMut(&mut [u8]) -> bool,
+) -> Result<SecretKey<C>, EcError> {
+    use p256::elliptic_curve::bigint::BitOps as _;
+    // P-521's order is 521 bits in 66 octets: the seven bits above it are cleared, or a draw in 128
+    // would be of use.
+    let spare = C::ORDER.as_ref().bits().wrapping_neg() % 8;
+    // Of the six orders brainpoolP256r1's is the least part of its width, two thirds, so a source
+    // that gives none in this many draws is broken.
+    for _ in 0..256 {
+        let mut bytes = FieldBytes::<C>::default();
+        if !random(&mut bytes) {
+            return Err(EcError::Random);
+        }
+        if let Some(first) = bytes.first_mut() {
+            *first &= 0xFF >> spare;
+        }
+        if let Ok(secret) = SecretKey::<C>::from_bytes(&bytes) {
+            return Ok(secret);
+        }
+    }
+    Err(EcError::Random)
+}
+
+/// Whether `point` is SEC 1 section 2.3.3's encoding of a point on `curve` other than the identity,
+/// in one of the forms RFC 5753 section 7.2 admits: a key that can be agreed with.
+#[must_use]
+pub fn is_on_curve(curve: EcCurve, point: &[u8]) -> bool {
+    fn decodes<C>(point: &[u8]) -> bool
+    where
+        C: CurveArithmetic,
+        AffinePoint<C>: FromSec1Point<C> + ToSec1Point<C>,
+        FieldBytesSize<C>: ModulusSize,
+    {
+        PublicKey::<C>::from_sec1_bytes(point).is_ok()
+    }
+    point.first().is_some_and(|form| POINT_FORMS.contains(form))
+        && match curve {
+            EcCurve::P256 => decodes::<p256::NistP256>(point),
+            EcCurve::P384 => decodes::<p384::NistP384>(point),
+            EcCurve::P521 => decodes::<p521::NistP521>(point),
+            EcCurve::BrainpoolP256r1 => decodes::<bp256::BrainpoolP256r1>(point),
+            EcCurve::BrainpoolP384r1 => decodes::<bp384::BrainpoolP384r1>(point),
+            EcCurve::BrainpoolP512r1 => decodes::<brainpool_p512::BrainpoolP512r1>(point),
+        }
+}
+
+/// A secret's public point, uncompressed, once the curve is a type.
+fn point_of<C>(secret: &SecretKey<C>) -> Vec<u8>
+where
+    C: CurveArithmetic,
+    AffinePoint<C>: FromSec1Point<C> + ToSec1Point<C>,
+    FieldBytesSize<C>: ModulusSize,
+{
+    secret
+        .public_key()
+        .as_affine()
+        .to_sec1_point(false)
+        .as_bytes()
+        .to_vec()
 }
 
 /// The primitive, once the curve is a type: one function rather than five copies.

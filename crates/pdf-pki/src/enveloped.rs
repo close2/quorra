@@ -808,6 +808,7 @@ pub(crate) fn dotted(oid: &[u8]) -> String {
 }
 
 pub mod agreement;
+pub mod sealing;
 
 pub use agreement::{KeyAgreement, Originator, RecipientEncryptedKey};
 

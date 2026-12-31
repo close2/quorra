@@ -35,6 +35,8 @@ render-cpu.workspace = true
 # `Acceptance`, and for a signature policy's published copy, which `policy` fetches at the reader's
 # level and checks against the digest the signer signed — no signature is read here (ADRs 1039,
 # 1076, 1728).
+# The files certificates are handed on in, which it reads for the person who names one.
+pdf-pki.workspace = true
 pdf-signature.workspace = true
 # Every refusal in this crate is a typed error, as everywhere else in the tree.
 thiserror.workspace = true

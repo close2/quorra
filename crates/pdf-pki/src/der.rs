@@ -834,6 +834,26 @@ fn end_of_contents(bytes: &[u8], depth: u8) -> Result<usize, DerError> {
     }
 }
 
+/// One DER value: `identifier`, X.690 clause 10.1's definite length in the fewest octets, and
+/// `contents`.
+pub(crate) fn tlv(identifier: u8, contents: &[u8]) -> Vec<u8> {
+    let mut out = vec![identifier];
+    let length = contents.len();
+    if length < 0x80 {
+        // Below 0x80, so it fits in the one octet of the short form.
+        out.push(u8::try_from(length).unwrap_or(0));
+    } else {
+        let octets = length.to_be_bytes();
+        let skip = octets.iter().take_while(|&&octet| octet == 0).count();
+        let significant = &octets[skip..];
+        // At most eight octets follow, so the count fits in the initial octet's seven bits.
+        out.push(0x80 | u8::try_from(significant.len()).unwrap_or(0));
+        out.extend_from_slice(significant);
+    }
+    out.extend_from_slice(contents);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::{

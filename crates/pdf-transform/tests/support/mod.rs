@@ -180,13 +180,17 @@ pub(crate) fn annotation_file_names(document: &Document) -> Vec<(usize, String)>
 /// The oracle backend's raster of one page at 150 dpi — the pipeline
 /// `crates/pdf-model/examples/render_at.rs` runs, stated here independently of the crate.
 pub(crate) fn oracle(bytes: &[u8], index: usize) -> pdf_render::Raster {
+    oracle_of(&Document::open(bytes.to_vec()).expect("a PDF"), index)
+}
+
+/// [`oracle`], of a document that is open.
+pub(crate) fn oracle_of(document: &Document, index: usize) -> pdf_render::Raster {
     use pdf_render::Rasterizer as _;
-    let document = Document::open(bytes.to_vec()).expect("a PDF");
-    let pages = pdf_model::Pages::new(&document);
+    let pages = pdf_model::Pages::new(document);
     let page = pages.get(index).expect("that page");
-    let view = pdf_model::view::ViewState::of(&document);
+    let view = pdf_model::view::ViewState::of(document);
     let interpretation = pdf_model::content::interpret_with_fonts(
-        &document,
+        document,
         &page,
         &view,
         &pdf_model::content::FontCache::new(),

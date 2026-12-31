@@ -233,3 +233,37 @@ fn an_encoding_that_runs_short_says_so() {
         Err(Unreadable::Der(DerError::Truncated))
     );
 }
+
+fn subject(attributes: &[(&str, &str)]) -> Vec<NamedAttribute> {
+    attributes
+        .iter()
+        .map(|(kind, text)| NamedAttribute {
+            kind: (*kind).to_owned(),
+            text: Some((*text).to_owned()),
+        })
+        .collect()
+}
+
+/// Which attribute is taken for the name, and that an empty one is none.
+#[test]
+fn a_subject_is_called_by_its_common_name_or_what_stands_in_its_place() {
+    let named = |attributes: &[(&str, &str)]| name_in(&subject(attributes));
+    assert_eq!(
+        named(&[("2.5.4.10", "Example Ltd"), ("2.5.4.3", "Anna Berg")]).as_deref(),
+        Some("Anna Berg")
+    );
+    assert_eq!(
+        named(&[("2.5.4.3", " "), ("2.5.4.65", "F4")]).as_deref(),
+        Some("F4")
+    );
+    assert_eq!(
+        named(&[("2.5.4.4", "Berg"), ("2.5.4.42", "Anna")]).as_deref(),
+        Some("Anna Berg")
+    );
+    assert_eq!(named(&[("2.5.4.4", "Berg")]).as_deref(), Some("Berg"));
+    assert_eq!(
+        named(&[("2.5.4.10", "Example Ltd")]).as_deref(),
+        Some("Example Ltd")
+    );
+    assert_eq!(named(&[("2.5.4.6", "AT")]), None);
+}

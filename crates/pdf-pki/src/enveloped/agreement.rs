@@ -26,7 +26,7 @@ use sha1::Sha1;
 use sha2::{Digest, Sha224, Sha256, Sha384, Sha512};
 
 use super::{EnvelopeError, RecipientIdentifier, dotted, expect, octets, recipient_identifier};
-use crate::der::{OCTET_STRING, SEQUENCE, Value};
+use crate::der::{OCTET_STRING, SEQUENCE, Value, tlv};
 use crate::ec;
 use crate::key_wrap;
 use crate::x509::{self, EcCurve, PublicKey};
@@ -40,13 +40,13 @@ const COFACTOR_SHA1: &[u8] =
 const STD_SHA224: &[u8] =
     const_oid::db::rfc5753::DH_SINGLE_PASS_STD_DH_SHA_224_KDF_SCHEME.as_bytes();
 /// `dhSinglePass-stdDH-sha256kdf-scheme`, `{ secg-scheme 11 1 }`.
-const STD_SHA256: &[u8] =
+pub(super) const STD_SHA256: &[u8] =
     const_oid::db::rfc5753::DH_SINGLE_PASS_STD_DH_SHA_256_KDF_SCHEME.as_bytes();
 /// `dhSinglePass-stdDH-sha384kdf-scheme`, `{ secg-scheme 11 2 }`.
-const STD_SHA384: &[u8] =
+pub(super) const STD_SHA384: &[u8] =
     const_oid::db::rfc5753::DH_SINGLE_PASS_STD_DH_SHA_384_KDF_SCHEME.as_bytes();
 /// `dhSinglePass-stdDH-sha512kdf-scheme`, `{ secg-scheme 11 3 }`.
-const STD_SHA512: &[u8] =
+pub(super) const STD_SHA512: &[u8] =
     const_oid::db::rfc5753::DH_SINGLE_PASS_STD_DH_SHA_512_KDF_SCHEME.as_bytes();
 /// `dhSinglePass-cofactorDH-sha224kdf-scheme`, `{ secg-scheme 14 0 }`.
 const COFACTOR_SHA224: &[u8] =
@@ -82,7 +82,7 @@ pub const ID_AES256_WRAP: &[u8] = const_oid::db::rfc5911::ID_AES_256_WRAP.as_byt
 
 /// RFC 5480 section 2.1.1's `id-ecPublicKey`, which RFC 5753 section 3.1.1 requires of the
 /// `originatorKey`'s algorithm.
-const ID_EC_PUBLIC_KEY: &[u8] = const_oid::db::rfc5912::ID_EC_PUBLIC_KEY.as_bytes();
+pub(super) const ID_EC_PUBLIC_KEY: &[u8] = const_oid::db::rfc5912::ID_EC_PUBLIC_KEY.as_bytes();
 
 /// The sender's public key, by section 6.2.2's three alternatives: "Implementations MUST support
 /// all three alternatives for specifying the sender's public key."
@@ -639,26 +639,6 @@ const OBJECT_IDENTIFIER: u8 = crate::der::OBJECT_IDENTIFIER;
 const CONTEXT_0: u8 = 0xA0;
 /// A constructed context-specific `[2]`.
 const CONTEXT_2: u8 = 0xA2;
-
-/// One DER value: `identifier`, X.690 clause 10.1's definite length in the fewest octets, and
-/// `contents`.
-fn tlv(identifier: u8, contents: &[u8]) -> Vec<u8> {
-    let mut out = vec![identifier];
-    let length = contents.len();
-    if length < 0x80 {
-        // Below 0x80, so it fits in the one octet of the short form.
-        out.push(u8::try_from(length).unwrap_or(0));
-    } else {
-        let octets = length.to_be_bytes();
-        let skip = octets.iter().take_while(|&&octet| octet == 0).count();
-        let significant = &octets[skip..];
-        // At most eight octets follow, so the count fits in the initial octet's seven bits.
-        out.push(0x80 | u8::try_from(significant.len()).unwrap_or(0));
-        out.extend_from_slice(significant);
-    }
-    out.extend_from_slice(contents);
-    out
-}
 
 /// SEC 1 section 3.6.1's ANSI X9.63 key derivation: `keydatalen` octets of
 /// `K1 || K2 || ...`, where `Ki = Hash(Z || Counter || SharedInfo)` and `Counter` is "a 4 octet,
