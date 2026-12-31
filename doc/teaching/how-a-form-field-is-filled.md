@@ -225,7 +225,8 @@ There are two shapes of window, and the difference is who draws the field.
   Enter (ADR 11354), the frame of *Black Out…* put on the page, moved, sized and kept while that tool is in the hand
   (`crates/viewer-ui/src/bin/quorra/blackout.rs`, ADR 11410) — and then the key table
   for all four hosts (ADR 2092), in which a few keys are each system's own and Alt has rows of its own
-  (ADR 11148). Which `winit` key is which of the table's is
+  (ADR 11148). One key means something when it is let go too: V, which shows the page as it was signed while it is
+  held, and which a field takes as a letter before the table is asked (ADR 11509). Which `winit` key is which of the table's is
   `crates/viewer-ui/src/winit_input.rs::stated`, one translation for both `winit` windows. The
   confined window offers the key to the field the same way over its boundary
   (`crates/viewer-ui/src/bin/quorra-confined/typing.rs`, ADR 0713), reading the field's value back
@@ -336,7 +337,7 @@ flowchart TD
 `crates/viewer-ui/src/bin/quorra/window.rs`, `crates/viewer-ui/src/bin/quorra/commands.rs`, `crates/viewer-ui/src/bin/quorra/context_menu.rs`, `crates/viewer-ui/src/winit_input.rs`,
 `crates/viewer-ui/src/bin/quorra-confined/typing.rs`, `crates/viewer-gtk/src/controls.rs`, `crates/viewer-qt/src/host/forms.rs`,
 `crates/viewer-qt/cpp/window.cpp`, `crates/viewer-core/src/command.rs`, ADR 0244, ADR 0245,
-ADR 0526, ADR 0713, ADR 1216, ADR 1592, ADR 2092, ADR 2756, ADR 3041, ADR 9086, ADR 9326, ADR 9440, ADR 9520, ADR 9603, ADR 9606, ADR 9750, ADR 9752, ADR 10053, ADR 10262, ADR 10370, ADR 10371, ADR 10374, ADR 11148, ADR 11166, ADR 11188, ADR 11212, ADR 11213, ADR 11250, ADR 11251, ADR 11282, ADR 11293, ADR 11297, ADR 11314, ADR 11354, ADR 11355, ADR 11379, ADR 11410 and ADR 11427, `crates/viewer-ui/src/bin/quorra/noting.rs`, `crates/viewer-ui/src/bin/quorra/blackout.rs`, `crates/viewer-ui/src/bin/quorra/signatures.rs`, `crates/viewer-host/src/kept_edits.rs`, `crates/viewer-ui/src/bin/quorra/message_line.rs`, `crates/viewer-ui/src/bin/quorra/tools.rs`, `crates/viewer-host/src/card_keys.rs`, `crates/viewer-host/src/in_order.rs`, `crates/viewer-ui/src/bin/quorra/app.rs`, and `crates/viewer-ui/src/bin/quorra/typing/keys.rs`,
+ADR 0526, ADR 0713, ADR 1216, ADR 1592, ADR 2092, ADR 2756, ADR 3041, ADR 9086, ADR 9326, ADR 9440, ADR 9520, ADR 9603, ADR 9606, ADR 9750, ADR 9752, ADR 10053, ADR 10262, ADR 10370, ADR 10371, ADR 10374, ADR 11148, ADR 11166, ADR 11188, ADR 11212, ADR 11213, ADR 11250, ADR 11251, ADR 11282, ADR 11293, ADR 11297, ADR 11314, ADR 11354, ADR 11355, ADR 11379, ADR 11410, ADR 11427 and ADR 11509, `crates/viewer-ui/src/bin/quorra/noting.rs`, `crates/viewer-ui/src/bin/quorra/blackout.rs`, `crates/viewer-ui/src/bin/quorra/signatures.rs`, `crates/viewer-host/src/kept_edits.rs`, `crates/viewer-ui/src/bin/quorra/message_line.rs`, `crates/viewer-ui/src/bin/quorra/tools.rs`, `crates/viewer-host/src/card_keys.rs`, `crates/viewer-host/src/in_order.rs`, `crates/viewer-ui/src/bin/quorra/app.rs`, and `crates/viewer-ui/src/bin/quorra/typing/keys.rs`,
 `crates/viewer-ui/src/bin/quorra/typing/obscured.rs`, `crates/pdf-model/src/tab_order.rs` and
 `crates/viewer-core/src/viewer/editing.rs`. Redraw it when a host stops sending whole values, when
 `quorra` places a toolkit control, when a field starts taking Tab, when Tab stops crossing pages, when a new host joins — the .NET host of
@@ -355,7 +356,8 @@ and where is it kept?
 1. **It asks whether the edit may happen.** First, a tab that shows a signature's signed revision,
    or the file as it was before a save (ADR 11332), is read-only, and `crates/viewer-core/src/viewer/signed_revision.rs::read_only` refuses an edit
    there before anything else: it is not a restriction the document asserts, so no level lifts it
-   — the view is the file as it was then (ADR 3992). The same view declines a form reset or
+   — the view is the file as it was then (ADR 3992). A document that is only looked at as it was signed, while V is
+   held, is put back to its present state first and takes the edit there (`crates/viewer-core/src/viewer/looking.rs`, ADR 11509). The same view declines a form reset or
    an import out loud, refuses a submission's answer and runs no script, so no path changes a value
    there (`crates/viewer-core/src/interact.rs::unchanging`, ADR 8183). Then the reader's policy, which is
    asked of two restrictions. A document can restrict filling in a form — Table 22's bit 9,
@@ -470,7 +472,7 @@ sequenceDiagram
 `crates/viewer-core/src/open/edits.rs`, `crates/pdf-model/src/view/annotations.rs`,
 `crates/pdf-model/src/view/scripts.rs`, `crates/pdf-model/src/view/scripts/commit.rs`,
 `crates/pdf-model/src/view/scripts/calculation.rs`, ADR 0065, ADR 0197, ADR 0212, ADR 1579,
-ADR 1592, ADR 1787, ADR 2756, ADR 2816, ADR 2980, ADR 3992, ADR 4007, ADR 7590, ADR 7654, ADR 9199, ADR 9527, ADR 10051, ADR 10052, ADR 11256, ADR 11257 and ADR 11284, `crates/pdf-model/src/view/looks.rs` and `crates/viewer-core/src/open/past.rs`. Redraw it when `Edit::SetField` gains or loses a field, when the restriction
+ADR 1592, ADR 1787, ADR 2756, ADR 2816, ADR 2980, ADR 3992, ADR 4007, ADR 7590, ADR 7654, ADR 9199, ADR 9527, ADR 10051, ADR 10052, ADR 11256, ADR 11257, ADR 11284 and ADR 11509, `crates/viewer-core/src/viewer/looking.rs`, `crates/pdf-model/src/view/looks.rs` and `crates/viewer-core/src/open/past.rs`. Redraw it when `Edit::SetField` gains or loses a field, when the restriction
 question moves, when the log stops being replayed by an undo, or when the commit stops being an entry
 of its own.
 
@@ -689,7 +691,8 @@ wrote?
 
 `Command::Save` reaches `crates/viewer-core/src/viewer/editing.rs::save`. A tab showing a
 signature's signed revision, or the file as it was before a save, refuses the save first, as it refused
-the edit in stage 3, whatever the level (ADRs 3992, 11332). Then every field still holding typing is committed, the focus staying where
+the edit in stage 3, whatever the level (ADRs 3992, 11332); *Save a Copy…* there writes the bytes shown, exactly and
+with nothing appended (`crates/viewer-host/src/saving.rs::copied_whole`, ADR 11506). Then every field still holding typing is committed, the focus staying where
 it is, so that what the save's scripts read and what it writes is the committed value
 (`editing.rs::commit_every_typing`, ADR 7935). Then `before_save` runs Table 200's `/WS` document script and an XFA form's
 `preSave`, so that whatever they write into a field is in the update; a `preSave` that declines the
@@ -844,7 +847,7 @@ flowchart TD
 `crates/viewer-host/src/native_window/saves.rs`, `crates/viewer-core/src/viewer/signed_revision.rs`,
 `crates/pdf-model/src/view/script_model.rs`, `crates/pdf-model/src/restriction.rs`,
 `crates/pdf-model/src/view/writing/template_widgets.rs`, ADR 0100, ADR 1159, ADR 2396, ADR 2763, ADR 3953,
-ADR 3954, ADR 3992, ADR 4021, ADR 4031, ADR 6110, ADR 6157, ADR 6205, ADR 8245, ADR 8325, ADR 8415, ADR 9527, ADR 9568, ADR 10082, ADR 10158, ADR 10226, ADR 4219, ADR 10241, ADR 10374, ADR 11172, ADR 11213, ADR 11288, ADR 11289, ADR 11290, ADR 11314, ADR 11320, ADR 11332, ADR 11411, ADR 11451, `crates/viewer-host/src/blackout.rs`, `crates/viewer-host/src/blackout/taking_out.rs`, `crates/pdf-model/src/view/information.rs`, `crates/viewer-host/src/message_line/about.rs` and `crates/pdf-model/src/view.rs`. Redraw it when a save stops being an incremental update, when the appearance stops being
+ADR 3954, ADR 3992, ADR 4021, ADR 4031, ADR 6110, ADR 6157, ADR 6205, ADR 8245, ADR 8325, ADR 8415, ADR 9527, ADR 9568, ADR 10082, ADR 10158, ADR 10226, ADR 4219, ADR 10241, ADR 10374, ADR 11172, ADR 11213, ADR 11288, ADR 11289, ADR 11290, ADR 11314, ADR 11320, ADR 11332, ADR 11411, ADR 11451, ADR 11506, `crates/viewer-host/src/blackout.rs`, `crates/viewer-host/src/blackout/taking_out.rs`, `crates/pdf-model/src/view/information.rs`, `crates/viewer-host/src/message_line/about.rs` and `crates/pdf-model/src/view.rs`. Redraw it when a save stops being an incremental update, when the appearance stops being
 written as a new object beside the value, when the document scripts around a save move, or when a host's writing of
 `Event::Appended` changes.
 
