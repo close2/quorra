@@ -23,6 +23,7 @@
 //! ADR 1180.
 
 mod losses;
+pub mod on_paper;
 mod sheet_drawing;
 
 pub use losses::{

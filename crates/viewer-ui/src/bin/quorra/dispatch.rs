@@ -8,7 +8,7 @@
 use std::collections::VecDeque;
 use std::path::Path;
 
-use viewer_core::{Answer, Command, Event, Purpose, Query};
+use viewer_core::{Answer, Command, Event, Printing, Purpose, Query};
 use viewer_host::in_order::Behind;
 use viewer_host::message_line::room;
 
@@ -21,7 +21,12 @@ impl App {
     /// A queue rather than recursion, because reacting to an event may produce a command — a
     /// password supplied, a file read — and a chain of those is a loop rather than a stack.
     pub(crate) fn dispatch(&mut self, command: Command) {
-        if matches!(command, Command::Save) && self.asks_where() {
+        let waits = match command {
+            Command::Save => self.asks_where(),
+            Command::Print(Printing::Start(sheet)) => self.is_not_what_was_signed(sheet),
+            _ => false,
+        };
+        if waits {
             return;
         }
         self.pump(VecDeque::from([command]));

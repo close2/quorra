@@ -382,6 +382,8 @@ pub struct WindowState {
     /// The file a save was asked for of while the person is asked which language they type in, or
     /// where saves go: the answer saves that one and no other (ADRs 9993, 11288).
     pub save_held_for: Option<crate::asker::Asker>,
+    /// Prints that wait for a word, and the documents printed as they are whatever was signed (ADR 11491).
+    pub on_paper: crate::printing::on_paper::OnPaper,
     /// The page rasteriser, on a thread of its own.
     ///
     /// [`crate::Drawing`] is the whole arrangement; what is a toolkit's is the timer that asks it
@@ -795,6 +797,7 @@ impl WindowState {
             shelf: None,
             files: crate::remembered::Files::default(),
             save_held_for: None,
+            on_paper: crate::printing::on_paper::OnPaper::default(),
             // No thread yet, and none until a page needs one: `CLAUDE.md` section 2's rule that
             // nothing page one does not need happens before page one.
             drawing: crate::Drawing::new(),
@@ -4542,7 +4545,7 @@ pub trait NativeWindow {
     /// told that it is already up. Every window's loop runs it before each command (ADR 5125).
     fn typing_ahead(&mut self, command: &Command) -> crate::typing::Ahead {
         use crate::typing::{Ahead, Step};
-        if saves::asks_where(self, command) {
+        if saves::asks_where(self, command) || saves::is_not_what_was_signed(self, command) {
             return Ahead::Held;
         }
         let state = self.state_mut();
@@ -4602,6 +4605,7 @@ pub trait NativeWindow {
                 self.keep(crate::kept_settings::Value::EarlierText(false));
             }
             Reply::ShowSigned(place) => self.show_as_signed(place),
+            Reply::PrintAsItIs => saves::print_as_it_is(self),
             Reply::StopCleanCopy => clean_copies::stop(self),
             Reply::PutBack => unsaved_changes::wanted_back(self),
             Reply::ThrowAway => unsaved_changes::thrown_away(self),

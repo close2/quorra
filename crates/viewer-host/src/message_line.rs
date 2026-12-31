@@ -29,6 +29,7 @@ use crate::saving::SaveTo;
 pub mod about;
 mod issuers;
 pub mod kept;
+pub mod on_paper;
 pub mod room;
 pub(crate) mod signed;
 pub mod told;
@@ -92,6 +93,8 @@ pub enum Subject {
     SlowPage,
     /// Where a save is to go, which nobody has said yet.
     WhereToSave,
+    /// Whether a document that was changed after it was signed goes to paper as it is.
+    OnPaper,
     /// Changes of an earlier sitting that no file holds.
     LeftUnsaved,
     /// A file that did not open.
@@ -157,6 +160,7 @@ impl Subject {
             self,
             Self::SlowPage
                 | Self::WhereToSave
+                | Self::OnPaper
                 | Self::LeftUnsaved
                 | Self::NotKept
                 | Self::SavedBeside
@@ -209,6 +213,8 @@ pub enum Reply {
     /// The document opens as it was signed, beside the one in front, by the signature at this place
     /// ([`viewer_core::SignedBy::place`]).
     ShowSigned(usize),
+    /// The document is printed as it is now, though that is not what was signed (ADR 11491).
+    PrintAsItIs,
     /// What is changed in this document is kept against a crash although it has a password (ADR
     /// 11292).
     KeepAnyway,

@@ -1,9 +1,9 @@
 //! Where a save of a document goes, and what is said of it: ADRs 11288 to 11290 for the windows on
-//! [`NativeWindow`].
+//! [`NativeWindow`]; and what is asked before one goes to paper (ADR 11491).
 
 use std::path::PathBuf;
 
-use viewer_core::{Appended, Command, DocumentId, SaveNumber};
+use viewer_core::{Appended, Command, DocumentId, Printing, SaveNumber};
 
 use super::NativeWindow;
 use crate::kept_settings::Value;
@@ -32,6 +32,39 @@ pub(super) fn asks_where(window: &mut (impl NativeWindow + ?Sized), command: &Co
     state.save_held_for = Some(state.asker(front));
     window.raise(Some(front), about::where_to_save());
     true
+}
+
+/// Whether `command` begins a print that has to wait, because the document is not what was signed any
+/// more: then the line says so, and an answer prints it or shows what was signed (ADR 11491).
+///
+/// Full screen has no line, and a window without one nothing to ask with.
+pub(super) fn is_not_what_was_signed(
+    window: &mut (impl NativeWindow + ?Sized),
+    command: &Command,
+) -> bool {
+    let Command::Print(Printing::Start(sheet)) = command else {
+        return false;
+    };
+    if window.message_row() == 0 || window.state().presenting.full_screen() {
+        return false;
+    }
+    let state = window.state_mut();
+    let front = state.documents.focused();
+    let Some(question) = state.on_paper.asks(&state.viewer, front, *sheet) else {
+        return false;
+    };
+    window.raise(Some(front), question);
+    true
+}
+
+/// The person said that the document is printed as it is: the print that waited is begun.
+pub(super) fn print_as_it_is(window: &mut (impl NativeWindow + ?Sized)) {
+    let state = window.state_mut();
+    let front = state.documents.focused();
+    state.messages.withdraw(Some(front), Subject::OnPaper);
+    if let Some(sheet) = state.on_paper.goes_as_it_is(front) {
+        window.dispatch(Command::Print(Printing::Start(sheet)));
+    }
 }
 
 /// The person said where saves go: kept, and the save that asked is made.

@@ -265,3 +265,57 @@ fn a_question_a_second_print_withdraws_has_no_answer() {
     drop(window);
     std::fs::remove_file(path).expect("remove fixture");
 }
+
+/// A document changed after it was signed goes to paper only on a person's word, asked once in the line
+/// over the page; the answer makes the print that waited, and the next print is not asked about (ADR 11491).
+#[test]
+fn a_print_of_what_is_not_what_was_signed_waits_for_a_word_and_is_asked_about_once() {
+    use viewer_host::message_line::{ActDoes, Reply, Subject};
+
+    let path = Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../pdf-signature/tests/fixtures/signed/05-valid-then-page-text-replaced.pdf"
+    ));
+    let mut window = Window::open(path, None, viewer_host::policy::Words::default()).expect("open");
+    window.message_measured(48);
+    window.resize(400, 400, 1.0).expect("resize");
+    window.dispatch(Command::Report);
+    let front = window.state.documents.focused();
+    let began = Instant::now();
+    while window
+        .state
+        .viewer
+        .facts(front)
+        .is_none_or(|facts| facts.signatures.is_none())
+        || window.state.anticipated.is_some()
+        || window.interval().is_some()
+    {
+        assert!(began.elapsed().as_secs() < 120, "nothing was checked");
+        window.tick();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    window.presented();
+    drop(window.take_owed());
+
+    print(&mut window);
+    assert!(!printed(&owed(&mut window)), "it waits");
+    let (number, act) = window
+        .messages()
+        .iter()
+        .find(|message| message.saying.subject == Subject::OnPaper)
+        .and_then(|message| {
+            let as_it_is = |act: &Option<viewer_host::message_line::Act>| {
+                act.is_some_and(|act| act.does == ActDoes::Reply(Reply::PrintAsItIs))
+            };
+            let at = message.saying.acts.iter().position(as_it_is)?;
+            Some((message.number, at))
+        })
+        .expect("the question and its answer");
+    let _ = window.message_act(number, act);
+    assert!(printed(&owed(&mut window)), "the print that waited");
+
+    window.dispatch(Command::Print(Printing::Finish));
+    drop(window.take_owed());
+    print(&mut window);
+    assert!(printed(&owed(&mut window)), "asked once");
+}

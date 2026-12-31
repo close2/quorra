@@ -390,6 +390,8 @@ pub(crate) struct App {
     pub(crate) keeping: viewer_host::keeping::Keeping,
     /// The document a save was asked of while the person is asked where saves go (ADR 11288).
     pub(crate) save_held_for: Option<viewer_core::DocumentId>,
+    /// Prints that wait for a word, and the documents printed as they are whatever was signed (ADR 11491).
+    pub(crate) on_paper: viewer_host::printing::on_paper::OnPaper,
     /// Where the next save of this document goes, a place the person chose for a copy.
     pub(crate) copy_to: Option<viewer_host::clean::CopyTo>,
     /// The clean copy being made (ADR 11330).
@@ -1224,6 +1226,7 @@ impl App {
             filing: crate::filing::Filing::default(),
             keeping: viewer_host::keeping::Keeping::default(),
             save_held_for: None,
+            on_paper: viewer_host::printing::on_paper::OnPaper::default(),
             copy_to: None,
             cleaner: viewer_host::clean::Cleaner::default(),
             list_card: viewer_ui::chrome::ListCard::default(),
