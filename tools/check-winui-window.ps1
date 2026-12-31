@@ -2780,6 +2780,16 @@ function Show-Rules([string]$look) {
       $printing = Get-Setting $one.Id 'Printing'
       Verdict ($printing.Kind -eq 'ComboBox') "a document's own restriction stays the reader's to set" "$($printing.Kind) '$($printing.Name)'"
       $links.Element.SetFocus()
+      Start-Sleep -Milliseconds 700
+      # On the screen, between its value and what comes next, which stands under the rows and is always there.
+      $next = Get-Button $one.Id 'As Delivered'
+      $of = $links.Element.Current.BoundingRectangle
+      $said = $why.Element.Current.BoundingRectangle
+      $foot = $next.Element.Current.BoundingRectangle
+      Verdict (-not $why.Element.Current.IsOffscreen -and -not $said.IsEmpty -and $said.Height -gt 8 -and
+        $said.Top -ge $of.Bottom - 2 -and $said.Bottom -le $foot.Top + 1) `
+        'with the keyboard on the row the sentence is in sight, between its value and what comes next' `
+        "the value to $($of.Bottom), the sentence from $($said.Top) to $($said.Bottom), As Delivered from $($foot.Top), out of sight: $($why.Element.Current.IsOffscreen)"
       Shoot "$look-rules"
       $null = Close-Dialogue $one.Id
       Close-Window $one
