@@ -4,8 +4,10 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Quorra.Interop;
 
@@ -59,6 +61,19 @@ internal sealed unsafe class Starting : IDisposable
     {
         Library.Check("quorra_start_do_not_remember", Native.quorra_start_do_not_remember(start));
         return Words(Native.QUORRA_START_SAID);
+    }
+
+    /// <summary>The small picture of the first page of the file in the row, or null where there is none.</summary>
+    internal Thumbnail? Picture(int row)
+    {
+        nint taken = 0;
+        int status = Native.quorra_start_picture(start, checked((nuint)row), &taken);
+        if (status == Native.QUORRA_NO_ANSWER)
+        {
+            return null;
+        }
+        Library.Check("quorra_start_picture", status);
+        return QuorraWindow.Taken(taken);
     }
 
     /// <summary>The words of <paramref name="part"/>, a QUORRA_START_*.</summary>
@@ -129,6 +144,8 @@ internal sealed class StartPage
 {
     // The widest the list becomes, and the room around it.
     private const double Widest = 640;
+    // The room of a small picture, which has twice as many pixels.
+    private const double PictureWide = 54, PictureHigh = 72;
 
     private readonly Grid room;
     private readonly PageArea area;
@@ -140,6 +157,8 @@ internal sealed class StartPage
     private readonly Action<string> forgotten;
     private Button? large;
     private Starting? starting;
+    // The rooms of the small pictures, by the file's row; others after a search.
+    private List<Border> rooms = new();
 
     /// <param name="openOne">Open…, with the system's dialogue.</param>
     /// <param name="open">Takes the window a press here opened; null where it could not be.</param>
@@ -166,6 +185,7 @@ internal sealed class StartPage
         starting?.Dispose();
         starting = settings() is QuorraSettings read ? Starting.Read(read) : null;
         room.Children.Clear();
+        rooms = new();
         large = null;
         if (starting is not Starting shown)
         {
@@ -215,6 +235,33 @@ internal sealed class StartPage
         });
         room.Visibility = Visibility.Visible;
         area.IsTabStop = false;
+    }
+
+    // The small pictures, each in a turn of the loop that has nothing else to do: the page stands without them.
+    private void Pictures(Starting shown, List<Border> into, int row)
+    {
+        if (row >= into.Count)
+        {
+            return;
+        }
+        room.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => guard("the picture of a file", () =>
+        {
+            if (!ReferenceEquals(shown, starting) || !ReferenceEquals(into, rooms))
+            {
+                return;
+            }
+            if (shown.Picture(row) is Thumbnail picture)
+            {
+                into[row].Child = new Image
+                {
+                    Source = WindowPanels.Bitmap(picture),
+                    MaxWidth = PictureWide,
+                    MaxHeight = PictureHigh,
+                };
+                AutomationProperties.SetAccessibilityView(into[row].Child, AccessibilityView.Raw);
+            }
+            Pictures(shown, into, row + 1);
+        }));
     }
 
     /// <summary>A document is there: the page's area is the page's again.</summary>
@@ -275,6 +322,7 @@ internal sealed class StartPage
     private void Fill(Starting shown, StackPanel rows)
     {
         rows.Children.Clear();
+        rooms = new();
         string forget = shown.Words(Native.QUORRA_START_FORGET_ONE);
         for (int at = 0; at < shown.Files.Count; at++)
         {
@@ -284,6 +332,7 @@ internal sealed class StartPage
         {
             rows.Children.Add(Sentence(shown.Words(Native.QUORRA_START_NONE_FOUND), HorizontalAlignment.Left));
         }
+        Pictures(shown, rooms, 0);
     }
 
     private Grid Row(Starting shown, int at, string forget)
@@ -297,10 +346,21 @@ internal sealed class StartPage
             TextWrapping = TextWrapping.Wrap,
         });
         words.Children.Add(Sentence(file.Sentence, HorizontalAlignment.Left));
+        words.VerticalAlignment = VerticalAlignment.Center;
+        var page = new FontIcon { Glyph = "\uE8A5", FontSize = 28, Opacity = 0.6 };
+        AutomationProperties.SetAccessibilityView(page, AccessibilityView.Raw);
+        var picture = new Border { Width = PictureWide, Height = PictureHigh, Child = page };
+        rooms.Add(picture);
+        var across = new Grid { ColumnSpacing = 12 };
+        across.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        across.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        across.Children.Add(picture);
+        Grid.SetColumn(words, 1);
+        across.Children.Add(words);
         // One that is gone opens nothing, and its sentence says why.
         var name = new Button
         {
-            Content = words,
+            Content = across,
             Style = look("StartFile"),
             IsEnabled = !file.Gone,
         };

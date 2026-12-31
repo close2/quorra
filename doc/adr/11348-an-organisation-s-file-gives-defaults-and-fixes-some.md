@@ -27,7 +27,7 @@ How does whoever looks after a machine say what its people begin with and what t
    files stays inside the band taken of the person's alone (`settings_kinstructions`), because a line is read without being copied and a level without a list being built of all. `CLAUDE.md` names a single file before page one; whether this may be the
    second is `doc/questions/Q2980`.
 
-**On Windows** the policy branch of the registry is to be read into the same names (ADR 10988); nothing is read there yet.
+**On Windows** the policy branch of the registry is read into the same names (ADR [11537](11537-on-windows-an-organisation-s-settings-are-one-key-of-its-policies.md)).
 
 ## Not chosen
 

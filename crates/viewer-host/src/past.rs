@@ -436,6 +436,8 @@ pub struct Change {
     pub saved: bool,
     /// Whether the document has it.
     pub stands: Stands,
+    /// Whether a window has a small picture of its place beside it ([`crate::step_pictures`]).
+    pub pictured: bool,
 }
 
 /// One line of *What I Changed*.
@@ -450,7 +452,8 @@ pub struct Line {
     pub what: String,
     /// Where, as the second: *"Page 4"*.
     pub place: Option<String>,
-    /// The page a click on the line goes to, zero-based.
+    /// The page a click on the line goes to, zero-based; nothing where it is on none, or on one that is
+    /// not in the document any more.
     pub page: Option<usize>,
     /// Whether it is the point of a save, which is drawn as one and takes no click.
     pub saved: bool,
@@ -464,6 +467,10 @@ pub struct Line {
     /// where there is nothing to take out.
     pub rests: Option<String>,
 }
+
+/// What a line says of a page the document has not got any more, for which it has no picture either: in
+/// words, so that everybody is told.
+const GONE: &str = ", no longer in the document";
 
 /// Everything done to `document`, the newest first.
 #[must_use]
@@ -484,8 +491,16 @@ pub fn worded(past: &[PastEntry]) -> Vec<Line> {
                 deed: entry.step.deed.clone(),
                 pages: Vec::new(),
             }),
-            place: pages_called(&entry.step.pages).map(|pages| capital(&pages)),
-            page: entry.step.pages.first().map(|page| page.index),
+            place: pages_called(&entry.step.pages).map(|pages| {
+                let gone = if entry.page_gone { GONE } else { "" };
+                format!("{}{gone}", capital(&pages))
+            }),
+            page: entry
+                .step
+                .pages
+                .first()
+                .filter(|_| !entry.page_gone)
+                .map(|page| page.index),
             saved: entry.step.deed == Deed::Saved,
             stands: match (entry.taken_back, entry.taken_out) {
                 (true, _) => Stands::TakenBack,
@@ -564,6 +579,7 @@ pub fn rows(lines: &[Line]) -> Vec<PanelRow> {
                 at: line.at,
                 saved: line.saved,
                 stands: line.stands,
+                pictured: line.page.is_some(),
             }),
             children: under,
             ..PanelRow::item(line.what.clone())
@@ -575,6 +591,7 @@ pub fn rows(lines: &[Line]) -> Vec<PanelRow> {
             at: opened,
             saved: false,
             stands: Stands::Done,
+            pictured: false,
         }),
         ..PanelRow::item("The Document as Opened".to_owned())
     };

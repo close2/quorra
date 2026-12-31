@@ -4,6 +4,7 @@
 //! changes [`Open::view`] and never the file.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use pdf_syntax::ObjectId;
 
@@ -351,6 +352,46 @@ impl Open {
     pub(crate) fn replay(&mut self) {
         self.past_moved();
         self.keep_looks(false);
+        self.play();
+        // Everything the replay moved is what the log and `beside` say already.
+        let _ = self.view.take_moved_fields();
+        let _ = self.view.take_looks();
+        // An undo may have taken an added page away, the one being read among them.
+        self.recount();
+        self.page_index = self.page_index.min(self.page_count.saturating_sub(1));
+        // And what a full field did not take was said when it was entered.
+        let _ = self.view.take_left_out();
+        // Of what is read, the pages this reaches go ([`Self::stale`] asks the state which).
+        self.stale();
+    }
+
+    /// What `reads` finds in the document as it was after the log's first `entries`, which then is again
+    /// as it was: no page is read anew, and nothing says that anything was done.
+    ///
+    /// It costs what an undo's replay costs, and nothing where the document stands there.
+    pub(crate) fn as_it_was_after<T>(
+        &mut self,
+        entries: usize,
+        reads: impl FnOnce(&Self) -> T,
+    ) -> T {
+        if entries == self.cursor {
+            return reads(self);
+        }
+        let then = self.view.clone();
+        let now = std::mem::replace(&mut self.view, then);
+        let (document, stood) = (Arc::clone(&self.document), self.stood.clone());
+        let (cursor, pages, act) = (self.cursor, self.page_count, self.beside.act);
+        self.cursor = entries.min(self.log.len());
+        self.play();
+        self.recount();
+        let read = reads(self);
+        (self.view, self.document, self.stood) = (now, document, stood);
+        (self.cursor, self.page_count, self.beside.act) = (cursor, pages, act);
+        read
+    }
+
+    /// [`Self::replay`]'s passage over the log: the view, the document it stands in and nothing else.
+    fn play(&mut self) {
         let log = std::mem::take(&mut self.log);
         self.go_on_with(REPLAYED);
         self.view.clear_all_fields();
@@ -386,16 +427,6 @@ impl Open {
             self.look_beside(after, false);
         }
         self.log = log;
-        // Everything the replay moved is what the log and `beside` say already.
-        let _ = self.view.take_moved_fields();
-        let _ = self.view.take_looks();
-        // An undo may have taken an added page away, the one being read among them.
-        self.recount();
-        self.page_index = self.page_index.min(self.page_count.saturating_sub(1));
-        // And what a full field did not take was said when it was entered.
-        let _ = self.view.take_left_out();
-        // Of what is read, the pages this reaches go ([`Self::stale`] asks the state which).
-        self.stale();
     }
 
     /// One deed done to several comments. One that refuses it is passed over: an answer taken away with
@@ -534,6 +565,15 @@ impl Open {
         } else {
             self.keep_looks(false);
         }
+    }
+
+    /// The act that made the last of the log's first `entries`.
+    pub(super) fn made_by(&self, entries: usize) -> u64 {
+        entries
+            .checked_sub(1)
+            .and_then(|last| self.beside.acts.get(last))
+            .copied()
+            .unwrap_or(REPLAYED)
     }
 
     /// Whether `act` made the entry the cursor stands behind.
@@ -980,7 +1020,7 @@ impl Open {
     /// [`Self::commit_field`]'s reason: the view holds them now, so the entry is logged without
     /// being applied a second time. The field values it stated are no part of what the entry
     /// applies, so they are kept beside it.
-    pub(crate) fn log_import(&mut self, data: std::sync::Arc<pdf_model::forms_data::FormsData>) {
+    pub(crate) fn log_import(&mut self, data: Arc<pdf_model::forms_data::FormsData>) {
         let moved = self.view.take_moved_fields();
         let looks = self.view.take_looks();
         let done = Done::Import { data };

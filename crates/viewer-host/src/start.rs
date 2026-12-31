@@ -19,6 +19,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::kept_settings::{Keeper, Name, Value};
 use crate::remembered::{self, Files, Listed, Place, Remember};
+use crate::step_pictures::Small;
 
 /// What the window is called until it has a document.
 pub const TITLE: &str = "Quorra";
@@ -224,6 +225,7 @@ impl Start {
     pub fn do_not_remember(&mut self) -> String {
         self.remember = Remember::Off;
         self.search.clear();
+        self.files.ends();
         let trouble = self.keeper.keep_or_say(Value::RememberFiles(Remember::Off));
         self.read();
         if let Some(trouble) = trouble {
@@ -260,6 +262,14 @@ impl Start {
     #[must_use]
     pub fn listed(&self) -> &[Listed] {
         &self.listed
+    }
+
+    /// The small picture of the first page of the document in `row`, where one is kept: one small file read,
+    /// which a window asks for once it stands, a row at a time. None for a document that is gone.
+    #[must_use]
+    pub fn picture(&self, row: usize) -> Option<Small> {
+        let row = self.listed.get(row).filter(|row| !row.gone)?;
+        self.files.picture_of(&row.path)
     }
 
     /// Whether the window before this one had documents that are still there.

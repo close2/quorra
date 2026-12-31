@@ -780,10 +780,12 @@ impl Open {
                 .any(|save| save.on_disk && save.at == after)
                 .then(|| PastEntry {
                     at: lines.after(after),
+                    made: self.made_by(after),
                     step: Step {
                         deed: Deed::Saved,
                         pages: Vec::new(),
                     },
+                    page_gone: false,
                     taken_back: after > self.cursor,
                     taken_out: false,
                     held_by: Some(HeldBy::NoChange),
@@ -796,6 +798,12 @@ impl Open {
             };
             past.push(PastEntry {
                 at: lines.after(line.end),
+                made: self.made_by(line.end),
+                // Pages come behind the others and go from there.
+                page_gone: step
+                    .pages
+                    .first()
+                    .is_some_and(|page| page.index >= self.page_count),
                 step,
                 taken_back: line.start >= self.cursor,
                 taken_out: lines.is_out(line),
@@ -833,12 +841,12 @@ impl Open {
         }
     }
 
-    /// Where the entry named `at` was made: its page, and the point of it in default user space
-    /// where one is known. Nothing for an entry on no page and for a moment that names none.
+    /// Where the entry named `at` was made: its page, and what it takes of it in default user space
+    /// where that is known, a rectangle that has no size for a point. Nothing for an entry on no page and for a moment that names none.
     ///
     /// Asked of the document as it stands, so a thing moved since is found where it is now, and one
     /// taken away where the file has it.
-    pub(crate) fn where_was(&self, at: Moment) -> Option<(usize, Option<(f32, f32)>)> {
+    pub(crate) fn where_was(&self, at: Moment) -> Option<(usize, Option<[f32; 4]>)> {
         let lines = self.lines();
         let line = lines
             .ranges
@@ -859,29 +867,29 @@ impl Open {
                     .copied()
             })
         };
-        let point = self.log.get(line.clone())?.iter().rev().find_map(|entry| {
+        let place = self.log.get(line.clone())?.iter().rev().find_map(|entry| {
             Some(match entry {
                 Done::Markup { pages, .. } => {
                     let (_, quads) = pages.iter().find(|(on, _)| Some(*on) == page.id)?;
-                    let [x0, y0, .., x3, y3] = *quads.first()?;
-                    (x0.midpoint(x3), y0.midpoint(y3))
+                    let [x0, y0, x1, y1, x2, y2, x3, y3] = *quads.first()?;
+                    let (across, down) = ([x0, x1, x2, x3], [y0, y1, y2, y3]);
+                    let least = |all: [f32; 4]| all.into_iter().fold(f32::INFINITY, f32::min);
+                    let most = |all: [f32; 4]| all.into_iter().fold(f32::NEG_INFINITY, f32::max);
+                    [least(across), least(down), most(across), most(down)]
                 }
-                Done::FreeText { rect, .. } => middle(*rect),
-                Done::Note { at: [x, y], .. } => (*x, *y),
+                Done::FreeText { rect, .. } => *rect,
+                Done::Note { at: [x, y], .. } => [*x, *y, *x, *y],
                 Done::Attach { filing } => match &filing.home {
-                    pdf_model::view::FilingHome::Page { rect, .. } => middle(*rect),
+                    pdf_model::view::FilingHome::Page { rect, .. } => *rect,
                     pdf_model::view::FilingHome::Document => return None,
                 },
                 _ => match entry.target() {
                     Target::Field(field) => pdf_model::view::widgets_by_field_name(&self.document)
                         .widgets_of(field)?
                         .iter()
-                        .find_map(rect_of)
-                        .map(middle)?,
-                    Target::Annotation(annotation) => middle(rect_of(&annotation)?),
-                    Target::Annotations(annotations) => {
-                        middle(annotations.iter().find_map(rect_of)?)
-                    }
+                        .find_map(rect_of)?,
+                    Target::Annotation(annotation) => rect_of(&annotation)?,
+                    Target::Annotations(annotations) => annotations.iter().find_map(rect_of)?,
                     Target::File(_)
                     | Target::Information(_)
                     | Target::Nothing
@@ -889,7 +897,7 @@ impl Open {
                 },
             })
         });
-        Some((index, point))
+        Some((index, place))
     }
 
     /// Remembers that `save` holds the document as it is.
@@ -952,11 +960,6 @@ impl Moment {
             self.acts = self.acts.saturating_add(1);
         }
     }
-}
-
-/// The middle of a rectangle.
-const fn middle([left, bottom, right, top]: [f32; 4]) -> (f32, f32) {
-    (left.midpoint(right), bottom.midpoint(top))
 }
 
 /// The field's name out of what it was.

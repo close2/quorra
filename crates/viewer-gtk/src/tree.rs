@@ -29,6 +29,7 @@ use viewer_core::Moment;
 use viewer_host::c_text;
 use viewer_host::panel::{self, PanelRow, Picture, RowAction};
 use viewer_host::past::{Change, Stands};
+use viewer_host::step_pictures::{self, Small, StepPictures};
 
 /// A file's own preview picture, where this host has decoded one.
 ///
@@ -120,6 +121,119 @@ impl Switches {
     }
 }
 
+/// The small pictures beside the lines of *What I Changed* in one tree (ADR 11535): the room for each is
+/// built with its row, and the host fills it once it is drawn.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Steps(Rc<RefCell<Drawn>>);
+
+/// What [`Steps`] holds.
+#[derive(Debug, Default)]
+struct Drawn {
+    /// The pictures there are, with the samples each was made of.
+    textures: BTreeMap<Moment, (std::sync::Arc<Vec<u8>>, gdk::Paintable)>,
+    /// The rooms built for rows that came on to the screen.
+    built: Vec<(Moment, glib::WeakRef<gtk4::Picture>)>,
+}
+
+impl Steps {
+    /// The room for the picture of the line named `at`, with the picture where there is one.
+    fn room(&self, at: Moment) -> gtk4::Picture {
+        // What the sentence beside it says already, for a person who does not see it.
+        let room = gtk4::Picture::builder()
+            .accessible_role(gtk4::AccessibleRole::Presentation)
+            .build();
+        room.set_size_request(logical(step_pictures::WIDE), logical(step_pictures::HIGH));
+        room.set_valign(gtk4::Align::Center);
+        room.set_can_shrink(false);
+        let mut drawn = self.0.borrow_mut();
+        if let Some((_, texture)) = drawn.textures.get(&at) {
+            room.set_paintable(Some(texture));
+        }
+        // Rows scrolled away take their widgets with them.
+        drawn.built.retain(|(_, held)| held.upgrade().is_some());
+        drawn.built.push((at, room.downgrade()));
+        room
+    }
+
+    /// The lines whose room is within the part of `list` that is seen, from the top.
+    fn in_sight(&self, list: &gtk4::ListView) -> Vec<Moment> {
+        #[expect(clippy::cast_precision_loss, reason = "a list's height on a screen")]
+        let tall = list.height() as f32;
+        let mut seen: Vec<(f32, Moment)> = self
+            .0
+            .borrow()
+            .built
+            .iter()
+            .filter_map(|(at, room)| {
+                let room = room.upgrade().filter(WidgetExt::is_mapped)?;
+                let bounds = room.compute_bounds(list)?;
+                let within = bounds.y() + bounds.height() > 0.0 && bounds.y() < tall;
+                (within && bounds.height() > 0.0).then_some((bounds.y(), *at))
+            })
+            .collect();
+        seen.sort_by(|one, other| one.0.total_cmp(&other.0));
+        seen.into_iter().map(|(_, at)| at).collect()
+    }
+
+    /// Puts what `pictures` has now into the rooms on the screen, and keeps it for those to come.
+    fn show(&self, pictures: &StepPictures) {
+        let built = {
+            let mut drawn = self.0.borrow_mut();
+            let here: Vec<Moment> = drawn
+                .textures
+                .keys()
+                .copied()
+                .chain(drawn.built.iter().map(|(at, _)| *at))
+                .collect();
+            for at in here {
+                let Some(small) = pictures.picture(at) else {
+                    drawn.textures.remove(&at);
+                    continue;
+                };
+                let same = drawn
+                    .textures
+                    .get(&at)
+                    .is_some_and(|(of, _)| std::sync::Arc::ptr_eq(of, &small.rgba));
+                if !same && let Some(texture) = in_its_room(small) {
+                    let made_of = std::sync::Arc::clone(&small.rgba);
+                    drawn.textures.insert(at, (made_of, texture));
+                }
+            }
+            drawn.built.clone()
+        };
+        for (at, room) in built {
+            if let Some(room) = room.upgrade() {
+                let drawn = self.0.borrow();
+                room.set_paintable(drawn.textures.get(&at).map(|(_, texture)| texture));
+            }
+        }
+    }
+}
+
+/// A picture's side as GTK states one.
+fn logical(side: u32) -> i32 {
+    i32::try_from(side).unwrap_or(i32::MAX)
+}
+
+/// `small` as something that is as large as its room, whatever the pixels of the screen are.
+fn in_its_room(small: &Small) -> Option<gdk::Paintable> {
+    #[expect(clippy::cast_precision_loss, reason = "less than a hundred")]
+    let room = (step_pictures::WIDE as f32, step_pictures::HIGH as f32);
+    as_large_as(small, room)
+}
+
+/// `small`, `wide` and `high` in the units a window is laid out in.
+pub(crate) fn as_large_as(small: &Small, (wide, high): (f32, f32)) -> Option<gdk::Paintable> {
+    let texture = crate::page::thumbnail(&small.image())
+        .inspect_err(|error| {
+            viewer_host::say!("note: a small picture cannot be shown: {error}");
+        })
+        .ok()?;
+    let shot = gtk4::Snapshot::new();
+    shot.append_texture(&texture, &gtk4::graphene::Rect::new(0.0, 0.0, wide, high));
+    shot.to_paintable(Some(&gtk4::graphene::Size::new(wide, high)))
+}
+
 /// A tree on the screen, which follows a list of rows that has grown or changed without being built
 /// again: what a person opened, chose and scrolled to stays, and so does the keyboard (ADR 11280).
 #[derive(Debug, Clone)]
@@ -130,6 +244,8 @@ pub(crate) struct Kept {
     store: gio::ListStore,
     /// The list, inside its scrolled window.
     list: gtk4::ListView,
+    /// The pictures beside its lines.
+    steps: Steps,
 }
 
 /// The line of *What I Changed* a row is, or is beneath.
@@ -259,6 +375,25 @@ impl Kept {
         true
     }
 
+    /// The lines whose small picture a person would see now, from the top.
+    pub(crate) fn steps_in_sight(&self) -> Vec<Moment> {
+        self.steps.in_sight(&self.list)
+    }
+
+    /// The pictures there are by now beside their lines.
+    pub(crate) fn show_the_steps(&self, pictures: &StepPictures) {
+        self.steps.show(pictures);
+    }
+
+    /// Calls `moved` whenever other lines may have come into sight.
+    pub(crate) fn when_it_moves(&self, moved: impl Fn() + Clone + 'static) {
+        if let Some(down) = self.list.vadjustment() {
+            let scrolled = moved.clone();
+            down.connect_value_changed(move |_| scrolled());
+            down.connect_changed(move |_| moved());
+        }
+    }
+
     /// What the lines of *What I Changed* on the screen say.
     #[cfg(test)]
     pub(crate) fn lines(&self) -> Vec<String> {
@@ -327,6 +462,8 @@ pub(crate) fn tree(
     let act = Rc::clone(act);
     let pictures = Rc::clone(pictures);
     let switches = switches.clone();
+    let steps = Steps::default();
+    let rooms = steps.clone();
     let selection = gtk4::SingleSelection::new(Some(model));
     selection.set_autoselect(false);
     selection.set_can_unselect(true);
@@ -338,7 +475,7 @@ pub(crate) fn tree(
         let ground = within
             .upgrade()
             .map_or(LIGHT, |list| ground_under(list.color()));
-        bind(item, &act, &pictures, &switches, ground);
+        bind(item, &act, (&pictures, &rooms), &switches, ground);
     });
     list.set_factory(Some(&factory));
     crate::pages::by_enter(&list, move |list, position| {
@@ -382,6 +519,7 @@ pub(crate) fn tree(
         rows: rows.to_vec(),
         store: first,
         list,
+        steps,
     };
     (scroller.upcast(), kept)
 }
@@ -588,11 +726,38 @@ fn second_line(detail: &str, note: bool) -> gtk4::Label {
     second
 }
 
+/// The cells of a row, each beneath its heading.
+///
+/// Table 153's `/View D` asks for "all information in the Schema dictionary presented in a
+/// multi- column format", and `/View T` for a subset of the same fields. A `GtkGrid` of
+/// heading-and-value pairs is this toolkit's multi-column format; every other panel carries no
+/// cells at all and falls to the one detail line (ADR 1215).
+fn columns_of(row: &PanelRow) -> gtk4::Grid {
+    let columns = gtk4::Grid::new();
+    columns.set_column_spacing(12);
+    for (at, cell) in row.cells.iter().enumerate() {
+        let at = i32::try_from(at).unwrap_or(i32::MAX);
+        // Table 155's `/N` is "[t]he textual field name that shall be presented to the user",
+        // so the heading is the document's own word above the document's own value.
+        let heading = gtk4::Label::new(Some(&c_text::shown(&cell.heading)));
+        heading.set_xalign(0.0);
+        heading.set_ellipsize(pango::EllipsizeMode::End);
+        heading.add_css_class("dim-label");
+        heading.add_css_class("caption");
+        let value = gtk4::Label::new(Some(&c_text::shown(&cell.value)));
+        value.set_xalign(0.0);
+        value.set_ellipsize(pango::EllipsizeMode::End);
+        columns.attach(&heading, at, 0, 1, 1);
+        columns.attach(&value, at, 1, 1, 1);
+    }
+    columns
+}
+
 /// Builds the widgets for one row, which stands on `ground`, and wires what acting on it does.
 fn bind(
     item: &glib::Object,
     act: &Rc<dyn Fn(&RowAction)>,
-    pictures: &Previews,
+    (pictures, steps): (&Previews, &Steps),
     switches: &Switches,
     ground: [u8; 3],
 ) {
@@ -617,6 +782,9 @@ fn bind(
     // running theme's, because the clause states no artwork at all (ADRs 1215, 1251).
     if let Some(picture) = row.picture {
         line.append(&picture_for(&row, picture, pictures));
+    }
+    if let Some(change) = row.change.filter(|change| change.pictured) {
+        line.append(&steps.room(change.at));
     }
     if let RowAction::Toggle { group, on, locked } = row.action {
         line.append(&switch_for(group, on, locked, act, switches));
@@ -658,34 +826,16 @@ fn bind(
         line.set_tooltip_text(Some(&c_text::shown(&row.label)));
     }
     state_the_languages(&label, &row);
+    if row.change.is_some_and(|change| change.pictured) {
+        text.set_valign(gtk4::Align::Center);
+    }
     text.append(&label);
-    // Table 153's `/View D` asks for "all information in the Schema dictionary presented in a
-    // multi- column format", and `/View T` for a subset of the same fields. A `GtkGrid` of
-    // heading-and-value pairs is this toolkit's multi-column format; every other panel carries no
-    // cells at all and falls to the one detail line (ADR 1215).
     if row.cells.is_empty() {
         if let Some(detail) = row.detail.as_deref() {
             text.append(&second_line(detail, row.note));
         }
     } else {
-        let columns = gtk4::Grid::new();
-        columns.set_column_spacing(12);
-        for (at, cell) in row.cells.iter().enumerate() {
-            let at = i32::try_from(at).unwrap_or(i32::MAX);
-            // Table 155's `/N` is "[t]he textual field name that shall be presented to the user",
-            // so the heading is the document's own word above the document's own value.
-            let heading = gtk4::Label::new(Some(&c_text::shown(&cell.heading)));
-            heading.set_xalign(0.0);
-            heading.set_ellipsize(pango::EllipsizeMode::End);
-            heading.add_css_class("dim-label");
-            heading.add_css_class("caption");
-            let value = gtk4::Label::new(Some(&c_text::shown(&cell.value)));
-            value.set_xalign(0.0);
-            value.set_ellipsize(pango::EllipsizeMode::End);
-            columns.attach(&heading, at, 0, 1, 1);
-            columns.attach(&value, at, 1, 1, 1);
-        }
-        text.append(&columns);
+        text.append(&columns_of(&row));
     }
     line.append(&text);
 

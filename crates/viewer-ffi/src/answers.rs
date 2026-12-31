@@ -126,6 +126,16 @@ impl Miniature {
         }
     }
 
+    /// A picture this program drew itself, which no clause binds.
+    #[must_use]
+    pub fn of(image: pdf_render::Image) -> Self {
+        Self {
+            image: four_bytes(image),
+            permitted_colour_space: true,
+            permitted_subtype: true,
+        }
+    }
+
     /// The picture's size, how many bytes [`Self::copy`] writes, and the clause's two
     /// producer-side constraints.
     ///

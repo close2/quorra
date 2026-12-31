@@ -19,6 +19,7 @@
 //! A window hands in what it knows and says what it gets back: the windows on
 //! [`crate::native_window::NativeWindow`] and the one that draws itself use the same calls.
 
+pub mod pictures;
 mod store;
 
 #[cfg(test)]
@@ -31,9 +32,11 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use sha2::Digest as _;
-use viewer_core::DocumentId;
+use viewer_core::{DocumentId, Viewer};
 
 use crate::list_dialogue::{ListAsked, ListRow, Role};
+use crate::step_pictures::Small;
+use pictures::Painter;
 use store::{Change, WindowName};
 pub use store::{MOST, Sum};
 
@@ -175,6 +178,8 @@ struct Known {
     page: Option<usize>,
     /// Whether the page of an earlier sitting is offered.
     offered: bool,
+    /// Whether its small picture was asked for.
+    pictured: bool,
 }
 
 impl Known {
@@ -211,6 +216,7 @@ pub struct Files {
     /// Whether the question was put.
     asked: bool,
     writer: Option<Writer>,
+    painter: Option<Painter>,
     /// What went wrong and was not said yet.
     wrong: Option<String>,
     /// Whether anything was said to have gone wrong.
@@ -327,6 +333,7 @@ impl Files {
             first: None,
             page: None,
             offered: false,
+            pictured: false,
         };
         if self.writes(remember) {
             let opened = self.opened(&known);
@@ -394,8 +401,75 @@ impl Files {
         }
     }
 
+    /// Has the small picture drawn of each of `documents` that is in the list and has none of this sitting,
+    /// for [`crate::start`]. An encrypted one has none, and loses one it had.
+    pub fn picture(
+        &mut self,
+        viewer: &Viewer,
+        documents: impl IntoIterator<Item = DocumentId>,
+        remember: Remember,
+    ) {
+        let Some(at) = self.list(remember).map(Path::to_owned) else {
+            return;
+        };
+        for document in documents {
+            let Some(known) = self
+                .known
+                .get_mut(&document)
+                .filter(|known| !known.pictured)
+            else {
+                continue;
+            };
+            known.pictured = true;
+            let path = known.path.clone();
+            let Some(page) = viewer.first_page_of(document) else {
+                if let Err(error) = pictures::forget(&at, &path) {
+                    self.went_wrong(Some(format!(
+                        "the small picture of {} is still there: {error}",
+                        path.display()
+                    )));
+                }
+                continue;
+            };
+            if self.painter.is_none() {
+                match Painter::start(at.clone()) {
+                    Ok(painter) => self.painter = Some(painter),
+                    Err(error) => {
+                        self.went_wrong(Some(format!("no small picture is drawn: {error}")));
+                    }
+                }
+            }
+            if let Some(painter) = &mut self.painter {
+                painter.draw(path, page);
+            }
+        }
+    }
+
+    /// The person wants no files remembered: the list stays until they have it forgotten, and shows
+    /// nowhere; the pictures go now.
+    pub fn ends(&mut self) {
+        self.painter = None;
+        for known in self.known.values_mut() {
+            known.pictured = false;
+        }
+        if let Some(at) = &self.at
+            && let Err(error) = store::no_pictures(at)
+        {
+            self.went_wrong(Some(format!(
+                "the small pictures of the files you opened are still there: {error}"
+            )));
+        }
+    }
+
+    /// The small picture of the document at `path`, where one is kept.
+    #[must_use]
+    pub fn picture_of(&self, path: &Path) -> Option<Small> {
+        pictures::read(self.at.as_deref()?, path)
+    }
+
     /// The window closes: where each of its documents stands is on the disk when this returns.
     pub fn window_closed(&mut self) {
+        self.painter = None;
         self.settle();
     }
 
@@ -432,7 +506,8 @@ impl Files {
 
     /// The list, the last document opened first, as it stands on the disk now.
     pub fn listed(&mut self, remember: Remember) -> Vec<Listed> {
-        self.stands(remember)
+        let listed: Vec<Listed> = self
+            .stands(remember)
             .0
             .into_iter()
             .map(|entry| Listed {
@@ -440,7 +515,19 @@ impl Files {
                 path: entry.path,
                 at: entry.at,
             })
-            .collect()
+            .collect();
+        // A document that was thrown away leaves no picture of itself.
+        for row in listed.iter().filter(|row| row.gone) {
+            if let Some(at) = &self.at
+                && let Err(error) = pictures::forget(at, &row.path)
+            {
+                self.went_wrong(Some(format!(
+                    "the small picture of {} is still there: {error}",
+                    row.path.display()
+                )));
+            }
+        }
+        listed
     }
 
     /// The documents of the window before this one that are not open here, with the page of each. Those

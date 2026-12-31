@@ -1,6 +1,6 @@
 # 11280 — *What I Changed* stands under *About*, and each line holds what can be done to it
 
-Status: accepted, 2026-12-29. Builds points 3, 4 and 7 of ADR [10840](10840-the-past-is-a-list-in-plain-words-and-everything-is-in-it.md). Follows ADRs 10758, 11256, 11257 and 11258.
+Status: accepted, 2026-12-29; the picture it leaves out is built by ADR 11535. Builds points 3, 4 and 7 of ADR [10840](10840-the-past-is-a-list-in-plain-words-and-everything-is-in-it.md). Follows ADRs 10758, 11256, 11257 and 11258.
 Code: `crates/viewer-host/src/past.rs`, `crates/viewer-host/src/native_window.rs`, `crates/viewer-gtk/src/tree.rs`, `crates/viewer-qt/cpp/window.cpp`, `crates/viewer-ui/src/chrome.rs`.
 
 ## The question

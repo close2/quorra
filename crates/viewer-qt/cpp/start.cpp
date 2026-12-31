@@ -5,9 +5,11 @@
 #include "parts.h"
 #include "recent.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <functional>
 #include <utility>
+#include <vector>
 
 #include <QApplication>
 #include <QDialog>
@@ -17,10 +19,12 @@
 #include <QFont>
 #include <QHBoxLayout>
 #include <QIcon>
+#include <QImage>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMimeData>
+#include <QPixmap>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QShortcut>
@@ -95,6 +99,7 @@ public:
         whole->addWidget(scrolled);
         auto* page = new QWidget(scrolled);
         scrolled->setWidget(page);
+        page->installEventFilter(this);
         auto* across = new QHBoxLayout(page);
         across->setContentsMargins(24, 24, 24, 24);
         across->addStretch(1);
@@ -137,6 +142,16 @@ public:
     }
 
 protected:
+    /// The first drawing of what lies over all of the window: it stands, and the pictures may be read.
+    bool eventFilter(QObject* of, QEvent* event) override
+    {
+        if (event->type() == QEvent::Paint && !stands_) {
+            stands_ = true;
+            QTimer::singleShot(0, this, [this] { pictureOne(); });
+        }
+        return QDialog::eventFilter(of, event);
+    }
+
     void dragEnterEvent(QDragEnterEvent* event) override
     {
         if (event->mimeData()->hasUrls()) {
@@ -204,7 +219,10 @@ private:
     void list()
     {
         delete listed_;
+        listed_ = nullptr;
         search_ = nullptr;
+        rooms_.clear();
+        pictured_ = 0;
         listed_ = new QWidget(this);
         auto* down = new QVBoxLayout(listed_);
         down->setContentsMargins(0, 12, 0, 0);
@@ -242,6 +260,27 @@ private:
         remembered_->addWidget(listed_);
     }
 
+    /// Puts the next small picture there is into its room: one a turn of the loop, once the window stands.
+    void pictureOne()
+    {
+        if (pictured_ >= rooms_.size()) {
+            return;
+        }
+        QLabel* room = rooms_[pictured_];
+        const QtPage page = start_.picture(pictured_);
+        ++pictured_;
+        const std::size_t bytes = static_cast<std::size_t>(page.width) * page.height * 4;
+        if (page.width > 0 && page.height > 0 && page.pixels.size() == bytes) {
+            const QImage image(page.pixels.data(), static_cast<int>(page.width), static_cast<int>(page.height),
+                               static_cast<int>(page.width) * 4, QImage::Format_RGBA8888);
+            QPixmap picture = QPixmap::fromImage(image.copy());
+            picture.setDevicePixelRatio(std::max(static_cast<double>(page.width) / room->width(),
+                                                 static_cast<double>(page.height) / room->height()));
+            room->setPixmap(picture);
+        }
+        QTimer::singleShot(0, this, [this] { pictureOne(); });
+    }
+
     /// The heading, the line to search in where the list is long, and the list.
     void files(QVBoxLayout* down)
     {
@@ -272,6 +311,8 @@ private:
     void fill()
     {
         delete shown_;
+        rooms_.clear();
+        pictured_ = 0;
         shown_ = new QWidget(listed_);
         auto* down = new QVBoxLayout(shown_);
         down->setContentsMargins(0, 0, 0, 0);
@@ -284,6 +325,9 @@ private:
             down->addWidget(wrapped(word(kNoneFound), shown_));
         }
         rows_->addWidget(shown_);
+        if (stands_) {
+            QTimer::singleShot(0, this, [this] { pictureOne(); });
+        }
     }
 
     /// One document: a button as wide as the column that opens it, and one that forgets it.
@@ -296,9 +340,23 @@ private:
         open->setAccessibleDescription(when);
         open->setToolTip(plainTip(name));
         open->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
-        auto* down = new QVBoxLayout(open);
-        down->setContentsMargins(10, 6, 10, 6);
+        auto* beside = new QHBoxLayout(open);
+        beside->setContentsMargins(10, 6, 10, 6);
+        beside->setSpacing(10);
+        const auto extent = start_.picture_extent();
+        const QSize large(static_cast<int>(extent[0]), static_cast<int>(extent[1]));
+        auto* room = new QLabel(open);
+        room->setFixedSize(large);
+        room->setAlignment(Qt::AlignCenter);
+        room->setAttribute(Qt::WA_TransparentForMouseEvents);
+        room->setPixmap(QIcon::fromTheme(QStringLiteral("x-office-document"),
+                                         style()->standardIcon(QStyle::SP_FileIcon)).pixmap(32, 32));
+        beside->addWidget(room, 0, Qt::AlignVCenter);
+        rooms_.push_back(room);
+        auto* down = new QVBoxLayout;
         down->setSpacing(2);
+        down->addStretch(1);
+        beside->addLayout(down, 1);
         auto* title = wrapped(name, open);
         QFont bold = title->font();
         bold.setBold(true);
@@ -308,8 +366,9 @@ private:
             label->setAttribute(Qt::WA_TransparentForMouseEvents);
             down->addWidget(label);
         }
-        const int tall = down->heightForWidth(kColumn - 60);
-        open->setMinimumHeight(tall > 0 ? tall : down->sizeHint().height());
+        down->addStretch(1);
+        const int tall = beside->heightForWidth(kColumn - 60);
+        open->setMinimumHeight(tall > 0 ? tall : beside->sizeHint().height());
         if (start_.gone(row)) {
             open->setEnabled(false);
         }
@@ -375,6 +434,11 @@ private:
     QLabel* says_ = nullptr;
     QVBoxLayout* remembered_ = nullptr;
     QWidget* listed_ = nullptr;
+    /// The room of each document's small picture, and how many were looked for.
+    std::vector<QLabel*> rooms_;
+    std::size_t pictured_ = 0;
+    /// Whether the window was on the screen.
+    bool stands_ = false;
     QLineEdit* search_ = nullptr;
     QVBoxLayout* rows_ = nullptr;
     QWidget* shown_ = nullptr;

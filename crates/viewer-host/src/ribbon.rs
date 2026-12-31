@@ -67,11 +67,29 @@ pub struct Group {
 }
 
 impl Group {
-    /// The first thing of the group, whose picture stands for all of it where it is one button.
+    /// All its things, in the order they stand in.
+    fn all(&self) -> impl Iterator<Item = Place> {
+        let all = self.large.iter().chain(&self.small).chain(&self.behind);
+        all.copied()
+    }
+
+    /// The first thing of the group.
     #[must_use]
     pub fn first(&self) -> Option<Place> {
-        let all = self.large.iter().chain(&self.small).chain(&self.behind);
-        all.copied().next()
+        self.all().next()
+    }
+
+    /// Whose picture stands for all of it where it is one button: the first of its things that has one.
+    #[must_use]
+    pub fn pictured(&self) -> Option<&'static str> {
+        self.all().find_map(|place| {
+            let label = match place {
+                Place::Command(index) => ENTRIES[index].label,
+                Place::Menu(menu) => menu.label,
+                _ => return None,
+            };
+            crate::picture::picture(label).map(|_| label)
+        })
     }
 
     /// Everything in it, with a line between what is in sight and what is behind its name: a menu

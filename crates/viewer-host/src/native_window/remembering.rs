@@ -74,6 +74,7 @@ pub(super) fn first_page_is_up(window: &mut (impl NativeWindow + ?Sized)) {
     for tab in tabs {
         opened(window, tab);
     }
+    pictures(window.state_mut());
     say_what_went_wrong(window);
 }
 
@@ -90,9 +91,18 @@ pub(super) fn opened(window: &mut (impl NativeWindow + ?Sized), document: Docume
     let sum = sum_of(state, document);
     let remember = state.look.remember;
     state.files.arrived(document, &path, remember, sum);
+    pictures(state);
     if state.files.writes(remember) {
         window.on_the_desktop(OnTheDesktop::Opened(path));
     }
+}
+
+/// Has the small pictures drawn that the window without a document shows.
+fn pictures(state: &mut WindowState) {
+    let tabs = state.documents.iter().map(|(tab, _)| tab);
+    state
+        .files
+        .picture(&state.viewer, tabs, state.look.remember);
 }
 
 /// `document` shows `page`, from zero.
@@ -136,8 +146,11 @@ pub(super) fn stands(window: &mut (impl NativeWindow + ?Sized), remember: Rememb
         state.messages.withdraw(Some(tab), Subject::RememberFiles);
     }
     let open = if remember == Remember::On {
-        state.files.begins()
+        let open = state.files.begins();
+        pictures(state);
+        open
     } else {
+        state.files.ends();
         Vec::new()
     };
     for path in open {

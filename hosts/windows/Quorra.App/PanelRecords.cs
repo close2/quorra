@@ -18,7 +18,8 @@ internal sealed record PanelRow(string Title, string Detail, uint Depth, bool Ex
 /// <param name="Acts">The other half.</param>
 /// <param name="Stands">Its QUORRA_STANDS_*.</param>
 /// <param name="Saved">Whether it is the point of a save.</param>
-internal sealed record PastChange(uint Edits, uint Acts, uint Stands, bool Saved)
+/// <param name="Pictured">Whether it has room for a small picture of its place.</param>
+internal sealed record PastChange(uint Edits, uint Acts, uint Stands, bool Saved, bool Pictured)
 {
     /// <summary>Whether <paramref name="other"/> is about the same, however it stands.</summary>
     internal bool IsAbout(PastChange? other) =>
@@ -74,6 +75,30 @@ internal sealed unsafe partial class QuorraWindow
     internal void ChangesInSight(bool now) => Library.Check("quorra_window_changes_in_sight",
         Native.quorra_window_changes_in_sight(handle, now));
 
+    /// <summary>The lines of that list in sight, from the top. Whether another small picture is there than
+    /// was, and after how many milliseconds to say so again, 0 for not at all.</summary>
+    internal (bool Changed, uint Again) StepsInSight(IReadOnlyList<PastChange> lines, double scale)
+    {
+        uint[] edits = new uint[lines.Count], acts = new uint[lines.Count];
+        for (int at = 0; at < lines.Count; at++) (edits[at], acts[at]) = (lines[at].Edits, lines[at].Acts);
+        byte changed = 0;
+        uint again = 0;
+        fixed (uint* first = edits, second = acts)
+            Library.CheckStillThere("quorra_window_steps_in_sight", Native.quorra_window_steps_in_sight(handle,
+                first, second, (nuint)lines.Count, (float)scale, &changed, &again));
+        return (changed != 0, again);
+    }
+
+    /// <summary>The small picture beside one line, or null while there is none.</summary>
+    internal Thumbnail? StepPicture(PastChange line)
+    {
+        nint taken = 0;
+        int status = Native.quorra_window_step_picture(handle, line.Edits, line.Acts, &taken);
+        if (status == Native.QUORRA_NO_ANSWER) return null;
+        Library.Check("quorra_window_step_picture", status);
+        return Taken(taken);
+    }
+
     /// <summary>A row of that list acted on.</summary>
     internal void ActOnAChange(PanelRow row) => Library.Check("quorra_window_change",
         Native.quorra_window_change(handle, row.Kind, row.Change?.Edits ?? 0, row.Change?.Acts ?? 0));
@@ -104,7 +129,9 @@ internal sealed unsafe partial class QuorraWindow
         int status = Native.quorra_panel_change(panel, row, &edits, &acts, &stands, &saved);
         if (status == Native.QUORRA_NO_ANSWER) return null;
         Library.Check("quorra_panel_change", status);
-        return new PastChange(edits, acts, stands, saved != 0);
+        byte pictured = 0;
+        Library.Check("quorra_panel_pictured", Native.quorra_panel_pictured(panel, row, &pictured));
+        return new PastChange(edits, acts, stands, saved != 0, pictured != 0);
     }
 
     /// <summary>The rows of a list, each saying whether others stand beneath it.</summary>
@@ -196,6 +223,12 @@ internal sealed unsafe partial class QuorraWindow
         int status = Native.quorra_window_thumbnail_read(handle, checked((nuint)page), &taken);
         if (status == Native.QUORRA_NO_ANSWER) return null;
         Library.Check("quorra_window_thumbnail_read", status);
+        return Taken(taken);
+    }
+
+    // A small picture copied out of its handle, which is given back.
+    internal static Thumbnail Taken(nint taken)
+    {
         try
         {
             uint width = 0, height = 0, format = 0, departures = 0;

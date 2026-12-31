@@ -86,3 +86,43 @@ fn the_list_is_told_while_it_is_looked_at_and_worked_by_keys() {
     app.panel_key(Key::Enter);
     assert!(!app.panel.has_the_keyboard());
 }
+
+/// Each line in sight gets its small picture while the window is drawn, and the shut list asks for none
+/// (ADR 11535).
+#[test]
+fn the_lines_in_sight_get_their_pictures() {
+    let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Annots [4 0 R] >>";
+    let mut app = form(
+        "steps.pdf",
+        "4 0 R",
+        ("3 0 R", 1),
+        &[page, &format!("<< {TEXT} /T (a) /Rect [20 300 220 330] >>")],
+    );
+    press(&mut app, 120.0, 315.0);
+    type_in(&mut app, "x");
+    press(&mut app, 300.0, 50.0);
+    app.redraw();
+    app.fill_the_changes();
+    app.mind_the_steps_in(700, 1.0);
+    assert!(!app.steps.wants_a_look(), "the list is shut");
+
+    app.show_the_changes();
+    app.fill_the_changes();
+    let began = std::time::Instant::now();
+    app.mind_the_steps_in(700, 1.0);
+    while app.steps.wants_a_look() {
+        assert!(
+            began.elapsed() < std::time::Duration::from_mins(1),
+            "it comes to an end"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        app.mind_the_steps_in(700, 1.0);
+    }
+    let at = app.viewer.past(app.documents.focused())[0].at;
+    assert!(app.steps.picture(at).is_some());
+    assert_eq!(
+        app.steps.bytes() % (72 * 48 * 4),
+        0,
+        "it is the only line with a place"
+    );
+}

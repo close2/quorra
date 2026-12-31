@@ -6,6 +6,7 @@ using System.Linq;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
@@ -13,6 +14,7 @@ using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Quorra.Interop;
+using DispatcherQueueTimer = Microsoft.UI.Dispatching.DispatcherQueueTimer;
 
 namespace Quorra.App;
 
@@ -43,6 +45,10 @@ internal sealed class WindowPanels
     private bool changesInSight;
     // The same of the list of comments and the list of finds.
     private bool commentsInSight;
+    // Until the small pictures beside the lines of What I Changed are looked at again (ADR 11535).
+    private readonly DispatcherQueueTimer steps;
+    // How large the library draws one, and how soon one is looked for after the lines moved.
+    private const int StepWide = 72, StepHigh = 48, StepsSoon = 100;
     private bool findsInSight;
 
     internal WindowPanels(NavigationView navigation, ComboBox choice, ListView list, TextBlock empty,
@@ -62,6 +68,15 @@ internal sealed class WindowPanels
         // The keyboard's frame lies on the edges of a row, so what a row says keeps off them.
         list.ItemTemplate = (DataTemplate)XamlReader.Load(
             "<DataTemplate xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\"><StackPanel Padding=\"0,4\" /></DataTemplate>");
+        steps = list.DispatcherQueue.CreateTimer();
+        steps.IsRepeating = false;
+        steps.Tick += (_, _) => guard("the pictures of what was changed", LookAtTheSteps);
+        list.Loaded += (_, _) =>
+        {
+            if (CommentsPanel.Beneath<ScrollViewer>(list) is not ScrollViewer moves) return;
+            moves.ViewChanged -= Scrolled;
+            moves.ViewChanged += Scrolled;
+        };
         navigation.PaneOpened += (_, _) => guard("a panel opened", Refresh);
         navigation.RegisterPropertyChangedCallback(NavigationView.IsPaneOpenProperty, (_, _) => ShowInPane());
         ShowInPane();
@@ -105,6 +120,51 @@ internal sealed class WindowPanels
                     Says(row, PlaceOf(row), null);
             }
         };
+    }
+
+    private void Scrolled(object? sender, ScrollViewerViewChangedEventArgs e) => StepsIn(StepsSoon);
+
+    // The lines in sight are told of in a while, where the list is seen and they are not told of before.
+    private void StepsIn(uint milliseconds)
+    {
+        if (!changesInSight || steps.IsRunning) return;
+        steps.Interval = TimeSpan.FromMilliseconds(milliseconds);
+        steps.Start();
+    }
+
+    // Tells the library which lines are in sight, and shows the pictures that came since.
+    private void LookAtTheSteps()
+    {
+        if (!changesInSight || window() is not QuorraWindow open) return;
+        var seen = new List<PastChange>();
+        if (list.ItemsPanelRoot is ItemsStackPanel rows && rows.FirstVisibleIndex >= 0)
+        {
+            for (int at = rows.FirstVisibleIndex; at <= rows.LastVisibleIndex && at < visible.Count; at++)
+            {
+                if (visible[at].Change is { Pictured: true } line) seen.Add(line);
+            }
+        }
+        (bool changed, uint again) = open.StepsInSight(seen, list.XamlRoot?.RasterizationScale ?? 1);
+        if (changed)
+        {
+            foreach (PanelRow row in visible)
+            {
+                if (row.Change is { Pictured: true } line && list.ContainerFromItem(row) is ListViewItem item
+                    && CommentsPanel.Beneath<Image>(item) is Image room) Fill(room, open.StepPicture(line));
+            }
+        }
+        if (again > 0) StepsIn(again);
+    }
+
+    private static void Fill(Image room, Thumbnail? picture) => room.Source = picture is null ? null : Bitmap(picture);
+
+    internal static WriteableBitmap Bitmap(Thumbnail picture)
+    {
+        PageArea.ToPremultipliedBgra(picture.Pixels);
+        var bitmap = new WriteableBitmap(checked((int)picture.Width), checked((int)picture.Height));
+        picture.Pixels.CopyTo(bitmap.PixelBuffer);
+        bitmap.Invalidate();
+        return bitmap;
     }
 
     private int PlaceOf(PanelRow row) => rows.FindIndex(one => ReferenceEquals(one, row));
@@ -205,6 +265,8 @@ internal sealed class WindowPanels
         {
             changesInSight = now;
             open.ChangesInSight(now);
+            if (now) StepsIn(StepsSoon);
+            else steps.Stop();
         }
     }
 
@@ -428,11 +490,7 @@ internal sealed class WindowPanels
             content.Children.Add(Text(label));
             if (open.Thumbnail(page) is Thumbnail thumbnail)
             {
-                PageArea.ToPremultipliedBgra(thumbnail.Pixels);
-                var bitmap = new WriteableBitmap(checked((int)thumbnail.Width), checked((int)thumbnail.Height));
-                thumbnail.Pixels.CopyTo(bitmap.PixelBuffer);
-                bitmap.Invalidate();
-                content.Children.Add(new Image { Source = bitmap, MaxHeight = 180, MaxWidth = 220,
+                content.Children.Add(new Image { Source = Bitmap(thumbnail), MaxHeight = 180, MaxWidth = 220,
                     Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Left });
                 if (thumbnail.Departures != 0)
                     content.Children.Add(Text("The document's thumbnail does not meet its format constraints."));
@@ -487,6 +545,23 @@ internal sealed class WindowPanels
             Grid.SetColumn(detail, 1);
             Grid.SetRow(detail, 1);
             line.Children.Add(detail);
+        }
+        if (row.Change is { Pictured: true } pictured)
+        {
+            // Its room from the start, so that no line moves when it comes. The words beside it say it all to
+            // a screen reader.
+            var room = new Image { Width = StepWide, Height = StepHigh, VerticalAlignment = VerticalAlignment.Center };
+            AutomationProperties.SetAccessibilityView(room, AccessibilityView.Raw);
+            Fill(room, open.StepPicture(pictured));
+            line.ColumnDefinitions.Insert(1, new ColumnDefinition { Width = GridLength.Auto });
+            foreach (UIElement words in line.Children)
+            {
+                if (words is TextBlock text) Grid.SetColumn(text, 2);
+            }
+            Grid.SetColumn(room, 1);
+            if (row.Detail.Length > 0) Grid.SetRowSpan(room, 2);
+            line.Children.Add(room);
+            StepsIn(StepsSoon);
         }
         content.Children.Add(line);
     }

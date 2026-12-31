@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use viewer_host::remembered::pictures;
 use viewer_host::start::{self, Start};
 
 /// [`Start`], with what the desktop's own list is to be told of it (ADR 11406).
@@ -56,6 +57,16 @@ impl Starting {
 
     pub(crate) fn gone(&self, row: usize) -> bool {
         self.start.listed().get(row).is_none_or(|row| row.gone)
+    }
+
+    pub(crate) fn picture(&self, row: usize) -> crate::bridge::ffi::QtPage {
+        let picture = self.start.picture(row).map(|small| small.image());
+        crate::host::qt_page(String::new(), picture.as_ref())
+    }
+
+    #[expect(clippy::unused_self, reason = "the bridge asks what it is given")]
+    pub(crate) const fn picture_extent(&self) -> [u32; 2] {
+        [pictures::WIDE, pictures::HIGH]
     }
 
     pub(crate) fn has_a_last_time(&self) -> bool {

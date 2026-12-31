@@ -12,7 +12,8 @@
 # started as delivered, so that none depends on what an earlier one kept; the settings file of this account and
 # its lists of unsaved changes are put aside for those and put back (ADR 11275). The last files (ADRs 11442 to
 # 11444) are asked about in every look, in windows whose place for settings and lists is a folder of the check's own. So
-# is taking a word out of a document (ADR 11495), and the new file is opened and searched for it.
+# is taking a word out of a document (ADR 11495), and the new file is opened and searched for it. What an
+# organisation fixes (ADR 11537) is asked about with values of its own in the registry, which needs an administrator.
 #
 #   pwsh tools/check-winui-window.ps1 -Window <Quorra.App.exe> -Document <file.pdf> -Shots <directory>
 #
@@ -473,6 +474,28 @@ function Run-Command([int]$process, [string]$words) {
 # A row of the list What I Changed.
 function Get-Change([int]$process, [string]$called, [int]$seconds = 12) {
   Wait-For $process { $_.Name -like $called -and $_.Kind -eq 'ListItem' } $seconds
+}
+# How much of the grey line round the small picture of a row is on the screen, left of the row's words, waited
+# for: a picture is drawn once its row has been in sight for a moment.
+function Measure-StepPicture($row, [int]$seconds = 20) {
+  $deadline = (Get-Date).AddSeconds($seconds)
+  do {
+    Start-Sleep -Milliseconds 500
+    $at = $row.Element.Current.BoundingRectangle
+    $picture = [System.Drawing.Bitmap]::new([int]$at.Width, [int]$at.Height)
+    $drawing = [System.Drawing.Graphics]::FromImage($picture)
+    $drawing.CopyFromScreen([int]$at.Left, [int]$at.Top, 0, 0, $picture.Size)
+    $edge = 0
+    for ($x = 0; $x -lt $picture.Width; $x++) {
+      for ($y = 0; $y -lt $picture.Height; $y++) {
+        $one = $picture.GetPixel($x, $y)
+        if ($one.R -eq 0x80 -and $one.G -eq 0x80 -and $one.B -eq 0x80) { $edge++ }
+      }
+    }
+    $drawing.Dispose()
+    $picture.Dispose()
+  } while ($edge -lt 150 -and (Get-Date) -lt $deadline)
+  $edge
 }
 # A row that is out of sight has no place, so it is brought into sight first.
 function Click-On($one) {
@@ -1611,6 +1634,8 @@ try {
         'its second line begins beneath the first and ends inside the row' `
         "$(($says | ForEach-Object { "from $($_.Left) down to $($_.Bottom)" }) -join ', ') in a row down to $($row.Bottom)"
     }
+    $edge = Measure-StepPicture $line
+    Verdict ($edge -ge 150) 'a small picture of the place stands beside the line' "$edge pixels of the line round it"
     Shoot 'what-i-changed'
     $undo = Wait-For $id { $_.Name -eq 'Undo' -and $_.Kind -eq 'Button' }
     Verdict ($undo.Help -like 'Takes back:*Hedy*') 'Undo says what it will take back' "'$($undo.Help)'"
@@ -2080,6 +2105,22 @@ try {
   Remove-Item $open, $copy -ErrorAction SilentlyContinue
 }
 
+# Whether a picture is drawn in it. It says nothing to a screen reader, which is told the words beside it.
+function Test-Picture($one) {
+  $walks = [System.Windows.Automation.TreeWalker]::RawViewWalker
+  $left = [System.Collections.Generic.Stack[object]]::new()
+  $left.Push($one.Element)
+  while ($left.Count -gt 0) {
+    $child = $walks.GetFirstChild($left.Pop())
+    while ($null -ne $child) {
+      if ($child.Current.ClassName -eq 'Image') { return $true }
+      $left.Push($child)
+      $child = $walks.GetNextSibling($child)
+    }
+  }
+  $false
+}
+
 # The last files: the question once, the list, the place one stopped at, and a window without a document, which
 # lists them and shows the settings (ADRs 11402 to 11405 and 11442 to 11444). What is kept lies in a folder of this
 # function's own. `$Whole` asks for forgetting, a private window and the taskbar's list too, once.
@@ -2092,6 +2133,8 @@ function Show-LastFiles([string]$look, [switch]$Whole) {
   New-Document $first -Plain
   New-Document $second -Plain
   $list = Join-Path $at 'quorra\files.txt'
+  $pictures = Join-Path $at 'quorra\files.pictures'
+  function Measure-Pictures { @(Get-ChildItem $pictures -File -ErrorAction SilentlyContinue).Count }
   $script:began = @()
   # The list as the disk has it, once it says what is wanted, or after twelve seconds.
   function Read-List([string]$wanted) {
@@ -2131,6 +2174,9 @@ function Show-LastFiles([string]$look, [switch]$Whole) {
       Press (Get-Button $one.Id 'Remember')
       $has = Read-List '*harbour.pdf*'
       Verdict ($has -like '*harbour.pdf*') 'after a yes the file is written down' $has
+      $deadline = (Get-Date).AddSeconds(20)
+      while ((Measure-Pictures) -lt 1 -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
+      Verdict ((Measure-Pictures) -eq 1) 'and a small picture of its first page is kept beside it' "$(Measure-Pictures) in $pictures"
       Push-Paper $one.Id
       Run-Command $one.Id 'open recent'
       $row = Wait-For $one.Id { $_.Kind -eq 'ListItem' -and $_.Name -eq 'harbour.pdf' }
@@ -2175,6 +2221,9 @@ function Show-LastFiles([string]$look, [switch]$Whole) {
       Start-Sleep -Milliseconds 500
       $focus = Get-Focus
       Verdict ($focus -eq "Button 'Open$dots'") "the keyboard is on Open$dots" $focus
+      $deadline = (Get-Date).AddSeconds(12)
+      while (-not ($drawn = Test-Picture $row) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
+      Verdict $drawn 'the file has the small picture of its first page' "a picture in its row: $drawn"
       Shoot "$look-files-start"
       Send-Keys $one.Id '^,'
       $up = Wait-Dialogue $one.Id 'Settings'
@@ -2202,11 +2251,13 @@ function Show-LastFiles([string]$look, [switch]$Whole) {
       Wait-Paper $one.Id
       Push-Paper $one.Id
       $closed = Get-Date
+      # A process that has ended no longer says its name.
+      $program = $one.ProcessName
       Type-Keys '^w'
       $next = $null
       for ($try = 0; $try -lt 40 -and -not $next; $try++) {
         Start-Sleep -Milliseconds 500
-        $next = Get-Process -Name $one.ProcessName -ErrorAction SilentlyContinue |
+        $next = Get-Process -Name $program -ErrorAction SilentlyContinue |
           Where-Object { $_.Id -ne $one.Id -and $_.StartTime -ge $closed } | Select-Object -First 1
       }
       Wait-Until-Closed $one
@@ -2253,8 +2304,10 @@ function Show-LastFiles([string]$look, [switch]$Whole) {
         $said = Get-Text $one.Id 'lighthouse.pdf is forgotten.'
         $rows = @(Read-Elements $one.Id | Where-Object { $_.Kind -eq 'Button' -and $_.Name -like 'Forget This File: *' } | ForEach-Object Name)
         Verdict ($null -ne $said -and $rows.Count -eq 1) 'one that is forgotten leaves the list, which is said' "'$($said.Name)'; left: $($rows -join ', ')"
+        Verdict ((Measure-Pictures) -le 1) 'and its picture went with it' "$(Measure-Pictures) left"
         Press (Get-Button $one.Id 'Forget All Files')
         $said = Get-Text $one.Id 'All files are forgotten.'
+        Verdict (-not (Test-Path $pictures)) 'no picture is left after Forget All Files' "there: $(Test-Path $pictures)"
         Verdict ($null -ne $said -and -not (Test-Path $list)) 'Forget All Files takes the list away, file and all' "'$($said.Name)'; a list: $(Test-Path $list)"
         $taskbar = Test-Taskbar $false
         Verdict (-not $taskbar) 'and the taskbar names them no more' "named: $taskbar"
@@ -2396,7 +2449,8 @@ function Show-Changed([string]$look) {
       $named = ($plates | ForEach-Object Name) -join ' | '
       Verdict ($null -ne $flag -and $flag.Kind -eq 'Button' -and $plates.Count -eq 3) `
         'what was changed after signing has a flag beside the page, by itself' $named
-      $line = Get-Text $id '*not what Anna Berg signed*'
+      # The flag beside the page says these words too; the line alone begins with "This is".
+      $line = Get-Text $id 'This is not what Anna Berg signed*'
       Verdict ($null -ne $line) 'and the line above the page says it' "'$($line.Name)'"
       $inside = Test-Inside $id
       Verdict $inside.Whole 'with all of it inside the window' $inside.Found
@@ -2423,13 +2477,13 @@ function Show-Changed([string]$look) {
       try {
         $then = Get-Text $id 'This is what Anna Berg signed.*'
         Start-Sleep -Seconds 1
-        $still = Read-Elements $id | Where-Object { $_.Name -like '*not what Anna Berg signed*' } | Select-Object -First 1
+        $still = Read-Elements $id | Where-Object { $_.Name -like 'This is not what Anna Berg signed*' } | Select-Object -First 1
         Shoot "$look-changed-as-signed"
       } finally {
         [Quorra.Hand]::Key(0x56, $false)
       }
       $now = Get-Text $id 'This is the document as it is now.'
-      $again = Get-Text $id '*not what Anna Berg signed*'
+      $again = Get-Text $id 'This is not what Anna Berg signed*'
       Verdict ($null -eq $still -and $null -ne $again) 'and the line above the page says so meanwhile, and what it said before afterwards' "'$($still.Name)', then '$($again.Name)'"
       Verdict ($null -ne $then -and $null -ne $now) 'V shows what was signed for as long as it is held' "'$($then.Name)', '$($now.Name)'"
       Shoot "$look-changed-as-it-is"
@@ -2792,6 +2846,65 @@ function Show-Finds([string]$look) {
 }
 Show-Finds 'light'
 
+# What an organisation fixes on this machine (ADR 11537): its values stand in the registry only while this looks, and
+# a machine that has some of its own is left alone.
+$policy = 'HKLM:\SOFTWARE\Policies\Quorra'
+function Show-Rules([string]$look) {
+  if (Test-Path $policy) { Verdict $false "an organisation's rules in $look" 'this machine has some, so none were tried'; return }
+  # The window as the last line has to find it, whatever stopped the lines that started it.
+  $script:ruled = $null
+  try {
+    Step "an organisation's rules in $look" {
+      $null = New-Item $policy -Force
+      foreach ($line in @(
+          @('fixed links', 'refuse'), @('reason links', 'Ask the desk.'), @('page-layout', 'sideways'),
+          @('fixed restrictions.print', 'on'))) {
+        $null = New-ItemProperty $policy -Name $line[0] -Value $line[1] -PropertyType String
+      }
+      $one = Start-Window "`"$things`""
+      $script:ruled = $one
+      Wait-Paper $one.Id
+      Set-Size $one.Id $wide 760
+      Come-Forward $one.Id
+      $says = Wait-For $one.Id { $_.Name -like "*in your organisation's settings*page-layout*" }
+      Verdict ($null -ne $says) 'a value that says nothing is named, and the window opens all the same' "'$($says.Name)'"
+      Shoot "$look-rules-said"
+      Push-Paper $one.Id
+      Type-Keys '^,'
+      $null = Wait-Dialogue $one.Id 'Settings'
+      Open-Page $one.Id 'What a Document May Do'
+      $links = Get-Setting $one.Id 'Following links to the web'
+      $field = Get-Pattern $links $value
+      $why = Get-Text $one.Id 'Set by your organisation: Ask the desk.'
+      Verdict ($links.Kind -eq 'Edit' -and $field.Current.IsReadOnly -and $field.Current.Value -eq 'Refuse') `
+        'what the organisation fixed is shown and cannot be changed' "$($links.Kind) '$($field.Current.Value)', to be read only: $($field.Current.IsReadOnly)"
+      Verdict ($null -ne $why -and $links.Help -like 'Set by your organisation: Ask the desk.*') `
+        'who fixed it and why stands beneath the row, and is heard with it' "'$($why.Name)'; the row says '$($links.Help)'"
+      $printing = Get-Setting $one.Id 'Printing'
+      Verdict ($printing.Kind -eq 'ComboBox') "a document's own restriction stays the reader's to set" "$($printing.Kind) '$($printing.Name)'"
+      $links.Element.SetFocus()
+      Start-Sleep -Milliseconds 700
+      # On the screen, between its value and what comes next, which stands under the rows and is always there.
+      $next = Get-Button $one.Id 'As Delivered'
+      $of = $links.Element.Current.BoundingRectangle
+      $said = $why.Element.Current.BoundingRectangle
+      $foot = $next.Element.Current.BoundingRectangle
+      Verdict (-not $why.Element.Current.IsOffscreen -and -not $said.IsEmpty -and $said.Height -gt 8 -and
+        $said.Top -ge $of.Bottom - 2 -and $said.Bottom -le $foot.Top + 1) `
+        'with the keyboard on the row the sentence is in sight, between its value and what comes next' `
+        "the value to $($of.Bottom), the sentence from $($said.Top) to $($said.Bottom), As Delivered from $($foot.Top), out of sight: $($why.Element.Current.IsOffscreen)"
+      Shoot "$look-rules"
+      $null = Close-Dialogue $one.Id
+      Close-Window $one
+      Wait-Until-Closed $one
+    }
+  } finally {
+    Remove-Item $policy -Recurse -ErrorAction SilentlyContinue
+    if ($script:ruled -and -not $script:ruled.HasExited) { Stop-Process -Id $script:ruled.Id -Force }
+  }
+}
+Show-Rules 'light'
+
 # The looks a person can choose in Windows: photographs of the ribbon, its letters, the list, two menus
 # under the pointer and the row in each, and one line, since a look is judged by looking.
 function Show-Look([string]$look) {
@@ -2847,7 +2960,8 @@ function Show-Look([string]$look) {
       $null = Get-Button $id 'Into This File'
       Shoot "$look-save-asks"
       Run-Command $id 'what i changed'
-      $null = Get-Change $id '*Ada*'
+      $edge = Measure-StepPicture (Get-Change $id '*Ada*')
+      Verdict ($edge -ge 150) "a small picture stands beside a line in $look" "$edge pixels of the line round it"
       Shoot "$look-what-i-changed"
       Push $id 600 40
       Type-Keys '{F4}'
@@ -2873,6 +2987,7 @@ function Show-Look([string]$look) {
   Show-Asking $look
   Show-BlackOut $look
   Show-Finds $look
+  Show-Rules $look
 }
 
 # A setting changed for one look and put back, taken away again where there was none.

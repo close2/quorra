@@ -262,6 +262,7 @@ pub mod stamp;
 pub mod stand_in;
 pub mod start;
 pub mod status;
+pub mod step_pictures;
 pub mod submit;
 pub mod terminal;
 pub mod tools;

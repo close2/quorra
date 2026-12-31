@@ -10,6 +10,7 @@ use viewer_core::{Answer, Command, PageTarget, Query};
 use viewer_host::answering::NotYet;
 use viewer_host::native_window::NativeWindow as _;
 use viewer_host::panel::{self, RowAction, Tab};
+use viewer_host::step_pictures::{self, LOOK};
 use viewer_host::trace::Topic;
 
 use crate::{page, pages, tree};
@@ -130,6 +131,7 @@ impl Host {
         }
         let in_sight = self.the_changes_are_in_sight();
         self.state.owe_the_changes(in_sight);
+        self.look_at_the_steps_soon();
         let owed = self.state.take_the_panels_owed();
         if owed.len() == Tab::ALL.len() {
             self.build_panels();
@@ -156,6 +158,40 @@ impl Host {
             .slots
             .get(Tab::Document.index())
             .is_some_and(WidgetExt::is_mapped)
+    }
+
+    /// A look at the pictures beside what was changed, where it is seen: once the rows that just came have
+    /// been laid out, before which nobody knows which of them are in sight.
+    pub(super) fn look_at_the_steps_soon(&mut self) {
+        if self.steps_armed || self.changes.is_none() || !self.the_changes_are_in_sight() {
+            return;
+        }
+        self.steps_armed = true;
+        let me = self.me.clone();
+        glib::timeout_add_local_once(LOOK, move || with(&me, Self::look_at_the_steps));
+    }
+
+    fn look_at_the_steps(&mut self) {
+        self.steps_armed = false;
+        let Some(kept) = self
+            .changes
+            .as_ref()
+            .filter(|_| self.the_changes_are_in_sight())
+        else {
+            self.state.showing.steps.leave();
+            return;
+        };
+        let in_sight = kept.steps_in_sight();
+        #[expect(clippy::cast_precision_loss, reason = "a display's scale factor")]
+        let scale = self.ui.page_area.scale_factor() as f32;
+        if step_pictures::attend_in(self, in_sight, scale)
+            && let Some(kept) = &self.changes
+        {
+            kept.show_the_steps(&self.state.showing.steps);
+        }
+        if self.state.showing.steps.wants_a_look() {
+            self.look_at_the_steps_soon();
+        }
     }
 
     /// The *What I Changed* of the *Edit* menu: the panel at that list, with the keyboard on its newest
@@ -236,6 +272,14 @@ impl Host {
                         self.layer_switches = switches;
                     }
                     if tab == Tab::Document {
+                        let me = self.me.clone();
+                        kept.when_it_moves(move || {
+                            // From the loop: the list is laid out within something the host is doing.
+                            let me = me.clone();
+                            glib::idle_add_local_once(move || {
+                                with(&me, Self::look_at_the_steps_soon);
+                            });
+                        });
                         self.changes = Some(kept);
                     }
                 }

@@ -6,18 +6,19 @@
 //! place searches the last documents instead. What the card says is published to an assistive technology as
 //! the document's window publishes its cards.
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use pdf_render::{Raster, RasterFormat};
+use pdf_render::{Image, Raster, RasterFormat};
 use viewer_accessibility::{Asked, Bridge, Part};
 use viewer_host::kept_settings::Keeper;
 use viewer_host::list_dialogue::{ListAnswer, ListAsked, ListRow, Role};
 use viewer_host::start::{
     DO_NOT_REMEMBER, FORGET_ALL, FORGET_ONE, LAST_FILES, LAST_TIME, NONE_FOUND, Start, TITLE, lines,
 };
-use viewer_ui::chrome::{Chrome, ListCard, ListPress};
+use viewer_ui::chrome::{Chrome, ListCard, ListPress, Room};
 use viewer_ui::software::SoftwareSurface;
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, MouseButton, WindowEvent};
@@ -60,6 +61,8 @@ pub(crate) fn without_a_document(keeper: Keeper, typed: &[OsString]) -> Result<(
         says: start.says().to_owned(),
         start,
         window: None,
+        pictures: BTreeMap::new(),
+        stands: false,
         spoken: Bridge::new(move || {
             // A loop that has exited has nobody left to speak to.
             let _ = waker.send_event(());
@@ -100,6 +103,11 @@ struct Starting {
     /// What came of the last press.
     says: String,
     window: Option<(Arc<Window>, SoftwareSurface)>,
+    /// The small picture of each document that was listed since the window stood, by its place: a search
+    /// lists fewer of them and then all again, and reads none twice.
+    pictures: BTreeMap<PathBuf, Option<Image>>,
+    /// Whether the card was on the screen.
+    stands: bool,
     /// Where an assistive technology is told what the card says, whether one is there, and what it was
     /// told last.
     spoken: Bridge,
@@ -204,6 +212,41 @@ impl Starting {
             people: None,
             rows: shown,
         });
+        self.picture();
+        self.draw();
+    }
+
+    /// Puts the small pictures, or their rooms, before the documents' names.
+    fn picture(&mut self) {
+        let listed = self.start.listed();
+        let rooms = self.rows.iter().map(|row| match row {
+            Row::File(row) => Room::of(
+                listed
+                    .get(*row)
+                    .and_then(|row| self.pictures.get(&row.path).cloned())
+                    .flatten(),
+            ),
+            Row::LastTime | Row::ForgetAll | Row::DoNotRemember => Room::None,
+        });
+        self.card.picture(rooms.collect());
+    }
+
+    /// Reads the small pictures, once the card has been on the screen without them.
+    fn read_the_pictures(&mut self) {
+        if !self.stands {
+            return;
+        }
+        let before = self.pictures.len();
+        for (index, row) in self.start.listed().iter().enumerate() {
+            if !self.pictures.contains_key(&row.path) {
+                let picture = self.start.picture(index).map(|small| small.image());
+                self.pictures.insert(row.path.clone(), picture);
+            }
+        }
+        if self.pictures.len() == before {
+            return;
+        }
+        self.picture();
         self.draw();
         self.speak();
     }
@@ -270,6 +313,7 @@ impl Starting {
         if let Err(error) = surface.present(&behind, &[&card]) {
             viewer_host::tell!("note: {error}");
         }
+        self.stands = true;
     }
 
     /// The file typed, where one was. Whether the window is done.
@@ -409,6 +453,10 @@ impl ApplicationHandler for Starting {
                 event_loop.exit();
             }
         }
+    }
+
+    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
+        self.read_the_pictures();
     }
 
     /// An assistive technology has come, or gone, or asks for something. What it may ask of a card is where

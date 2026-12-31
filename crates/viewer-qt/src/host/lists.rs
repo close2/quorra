@@ -16,6 +16,21 @@ impl Host {
         self.ask_a_list(ListOf::EarlierStates);
     }
 
+    /// The commands that ask something before they do anything; any other does nothing here.
+    pub(super) fn ask_first(&mut self, act: viewer_host::WindowAct) {
+        use viewer_host::WindowAct;
+        match act {
+            WindowAct::SaveCopy => self.ask_for_a_copy(None),
+            WindowAct::CleanCopy => self.ask_a_list(self.clean_copy_of_the_front()),
+            WindowAct::LockedCopy => self.ask_for_a_lock(false),
+            WindowAct::UnlockedCopy => self.ask_for_a_lock(true),
+            WindowAct::CopyForPeople => self.ask_for_the_people(),
+            WindowAct::EarlierStates => self.ask_for_an_earlier_state(),
+            WindowAct::Remembered(wants) => self.ask_what_is_wanted(wants),
+            _ => {}
+        }
+    }
+
     /// *Save a Copy with a Password…*, or where `without` the one that leaves it out: nothing is asked
     /// where the document is not to be changed, which has then been said.
     pub(super) fn ask_for_a_lock(&mut self, without: bool) {

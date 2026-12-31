@@ -19,6 +19,7 @@ use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use super::pictures;
 use crate::left_unsaved::{put, slot};
 
 /// The most documents that are remembered. The oldest goes for a new one.
@@ -380,8 +381,15 @@ pub(super) fn change(path: &Path, changes: Vec<Change>) -> io::Result<()> {
     }
     let (mut list, _) = read(path);
     let before = list.clone();
+    let takes_away = changes
+        .iter()
+        .any(|change| matches!(change, Change::Opened { .. } | Change::Forgotten { .. }));
     for change in changes {
         list.takes(change);
+    }
+    // Before the list says so: a picture goes no later than its document. An opening finds one that was left.
+    if takes_away || list.0.len() < before.0.len() {
+        pictures::keep_only(path, &list)?;
     }
     if list == before {
         return Ok(());
@@ -393,21 +401,31 @@ pub(super) fn change(path: &Path, changes: Vec<Change>) -> io::Result<()> {
     put(path, &list.written())
 }
 
-/// Takes the file away, whole. Whether one was there.
+/// Takes the file away, whole, and the pictures before it.
 pub(super) fn remove(path: &Path) -> io::Result<()> {
-    if path.symlink_metadata().is_err() {
+    if path.symlink_metadata().is_err() && !pictures::any(path) {
         return Ok(());
     }
     let _held = hold(path)?;
+    pictures::forget_all(path)?;
     match std::fs::remove_file(path) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
         _ => Ok(()),
     }
 }
 
+/// Takes the pictures away and leaves the list.
+pub(super) fn no_pictures(path: &Path) -> io::Result<()> {
+    if !pictures::any(path) {
+        return Ok(());
+    }
+    let _held = hold(path)?;
+    pictures::forget_all(path)
+}
+
 /// The lock beside the file. It stays when the file goes: it says nothing, and one taken away while
 /// another window waits for it would let two write at once.
-fn hold(path: &Path) -> io::Result<File> {
+pub(super) fn hold(path: &Path) -> io::Result<File> {
     let lock = slot::for_its_owner(OpenOptions::new().create(true).truncate(false).write(true))
         .open(path.with_extension("lock"))?;
     let began = Instant::now();

@@ -76,7 +76,7 @@ pub use commands::{CommandCard, CommandPress};
 pub use comments::{CommentsPane, On, Seen};
 pub use context_menu::{ContextCard, ContextLine, ContextLineDoes, ContextPress};
 pub use finds::{FindPart, FindsPane, SeenFinds};
-pub use list::{ListCard, ListPress};
+pub use list::{ListCard, ListPress, Room};
 pub use message_line::{
     LINE_HEIGHT, LineButton, LineDoes, LinePlace, LineRow, MessageLine, ROOM_FOR_BUTTONS,
 };
@@ -1141,6 +1141,9 @@ struct Row {
     /// The line of *What I Changed* the row is, or is beneath. Its [`Self::detail`] stands under the
     /// label and not after it.
     line: Option<Moment>,
+    /// The place of that line as a small picture, left of the words: the room for it alone until it is
+    /// drawn.
+    step: Room,
     /// Whether the label is struck through.
     struck: bool,
     /// The line typed into in the place of [`Self::detail`].
@@ -1162,6 +1165,7 @@ impl Row {
             units: 1,
             image: None,
             line: None,
+            step: Room::None,
             struck: false,
             typed: None,
         }
@@ -1230,6 +1234,9 @@ fn changes_row(row: &viewer_host::PanelRow, beneath: Option<Moment>) -> Row {
     drawn
 }
 
+/// How tall a line with a small picture is, in row heights: the picture and a little room round it.
+const STEP_UNITS: usize = 3;
+
 /// What the sidebar shows, gathered by the host from three queries.
 ///
 /// Borrowed rather than owned, and passed on every call rather than kept: the sidebar holds only
@@ -1277,6 +1284,8 @@ pub struct Content<'a> {
     /// The rows of *What I Changed* ([`viewer_host::past::rows`]), which stand under what the document
     /// says about itself: none where nothing was done, and none while nobody looks (ADR 11280).
     pub changes: &'a [viewer_host::PanelRow],
+    /// The small pictures beside them, where the host has any.
+    pub steps: Option<&'a viewer_host::step_pictures::StepPictures>,
 }
 
 /// §12.3.5's collection as this panel needs it: the dictionary, and where the clause says to open.
@@ -1997,6 +2006,7 @@ impl Sidebar {
                 units: 1,
                 image: None,
                 line: None,
+                step: Room::None,
                 struck: false,
                 typed: None,
             });
@@ -2020,6 +2030,11 @@ impl Sidebar {
         self.about_rows(content, out);
         for row in content.changes {
             let mut drawn = changes_row(row, None);
+            if let Some(change) = row.change.filter(|change| change.pictured) {
+                let picture = content.steps.and_then(|steps| steps.picture(change.at));
+                drawn.step = Room::of(picture.map(viewer_host::step_pictures::Small::image));
+                drawn.units = STEP_UNITS;
+            }
             let open = drawn.line.is_some_and(|at| self.opened.contains(&at));
             if let Some(at) = drawn.line.filter(|_| !row.children.is_empty()) {
                 drawn.marker = Marker::Line { at, open };
@@ -2168,7 +2183,10 @@ impl Sidebar {
             let indent = (MARKER + INDENT * row.depth as f32) * scale;
             // A line of What I Changed has its name in its first line and its place in the second; a
             // miniature has its label in the last.
-            let foot = if row.line.is_some() {
+            let foot = if row.step != Room::None {
+                // The two lines at the middle of the picture.
+                top + (tall_row - 2.0 * row_height) * 0.5 + row_height
+            } else if row.line.is_some() {
                 top + row_height
             } else {
                 top + tall_row
@@ -2179,7 +2197,12 @@ impl Sidebar {
                 (indent - MARKER * 0.5 * scale, foot - row_height * 0.5),
                 scale,
             );
-            self.draw_words(&mut list, chrome, &row, (indent, foot), scale);
+            let words = if row.step == Room::None {
+                indent
+            } else {
+                draw_step(&mut list, &row.step, (indent, top, tall_row), scale)
+            };
+            self.draw_words(&mut list, chrome, &row, (words, foot), scale);
         }
 
         // The tab strip is drawn *last*, over its own background: a scrolled row's top half would
@@ -2486,6 +2509,40 @@ fn layer_rows(layers: &[Layer], depth: usize, out: &mut Listing) {
             }
         }
     }
+}
+
+/// Draws the small picture of a step at `left` in a row that begins at `top` and is `tall`, on whole
+/// pixels, for which it was drawn. Where the words beside it begin.
+fn draw_step(
+    list: &mut DisplayList,
+    room: &Room,
+    (left, top, tall): (f32, f32, f32),
+    scale: f32,
+) -> f32 {
+    #[expect(clippy::cast_precision_loss, reason = "less than a hundred")]
+    let (wide, high) = (
+        viewer_host::step_pictures::WIDE as f32 * scale,
+        viewer_host::step_pictures::HIGH as f32 * scale,
+    );
+    if let Room::Picture(image) = room {
+        let (x, y) = (left.round(), (top + (tall - high) * 0.5).round());
+        list.push(Command::Image {
+            image: image.clone().into(),
+            transform: Transform {
+                a: wide.round(),
+                b: 0.0,
+                c: 0.0,
+                d: -high.round(),
+                e: x,
+                f: y + high.round(),
+            },
+            alpha: 1.0,
+            clip: None,
+            mask: None,
+            blend: pdf_render::BlendMode::Normal,
+        });
+    }
+    left + wide + 8.0 * scale
 }
 
 /// A row's left-edge marker.

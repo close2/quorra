@@ -179,6 +179,25 @@ impl Sidebar {
         self.shown && matches!(self.tab, Tab::Document)
     }
 
+    /// The lines of *What I Changed* with a picture that a window `height` device pixels high shows, from
+    /// the top.
+    #[must_use]
+    pub fn steps_in_sight(&self, content: Content<'_>, height: u32, scale: f32) -> Vec<Moment> {
+        if !self.shows_the_changes() {
+            return Vec::new();
+        }
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "a window height in pixels, which is thousands and not billions"
+        )]
+        let shown = self.units_shown(height as f32, scale);
+        self.rows(content, shown)
+            .into_iter()
+            .filter(|listed| listed.row.step != super::Room::None)
+            .filter_map(|listed| listed.row.line)
+            .collect()
+    }
+
     /// Which line of *What I Changed* the keyboard is on, or beneath.
     #[must_use]
     pub fn line(&self, content: Content<'_>) -> Option<Moment> {

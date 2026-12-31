@@ -420,3 +420,182 @@ fn a_time_is_said_as_a_person_says_it() {
     // A clock that was set back.
     assert_eq!(how_long_ago(now + HOUR, now), "Less than an hour ago");
 }
+
+/// A page of 200 by 100 with a black square in its left half.
+fn document() -> Vec<u8> {
+    let marks = "0 0 100 100 re f";
+    format!(
+        "%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] \
+         /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 4 0 R \
+         /Resources << >> >>\nendobj\n4 0 obj\n<< /Length {} >>\nstream\n{marks}\nendstream\nendobj\ntrailer\n\
+         << /Size 5 /Root 1 0 R >>\n%%EOF\n",
+        marks.len()
+    )
+    .into_bytes()
+}
+
+fn shows(viewer: &mut viewer_core::Viewer, id: DocumentId, bytes: Vec<u8>) {
+    viewer
+        .handle(viewer_core::Command::Open {
+            id,
+            bytes: bytes.into(),
+            password: None,
+            fragment: None,
+        })
+        .for_each(drop);
+}
+
+/// Waits for the picture of the document at `path`.
+fn pictured(files: &Files, path: &Path) -> crate::step_pictures::Small {
+    let began = std::time::Instant::now();
+    loop {
+        if let Some(small) = files.picture_of(path) {
+            return small;
+        }
+        assert!(
+            began.elapsed() < std::time::Duration::from_mins(1),
+            "it comes"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+fn kept(here: &Directory) -> usize {
+    std::fs::read_dir(here.0.join("state/files.pictures")).map_or(0, Iterator::count)
+}
+
+/// A remembered document has its first page in small beside the list, for its owner alone, and forgetting
+/// the document takes it away.
+#[test]
+fn a_remembered_document_has_a_picture_until_it_is_forgotten() {
+    let here = Directory::new("pictures");
+    let (one, two) = (here.file("one.pdf"), here.file("two.pdf"));
+    let mut viewer = crate::loading::viewer((400, 400));
+    shows(&mut viewer, FRONT, document());
+    shows(&mut viewer, BEHIND, document());
+    for remember in [Remember::Ask, Remember::Off] {
+        let mut files = window(here.list());
+        files.seen(FRONT, &one, 0, remember, none);
+        files.picture(&viewer, [FRONT], remember);
+        assert!(files.painter.is_none(), "nobody said yes");
+    }
+
+    let mut files = window(here.list());
+    files.seen(FRONT, &one, 0, Remember::On, none);
+    files.seen(BEHIND, &two, 0, Remember::On, none);
+    files.settle();
+    files.picture(&viewer, [FRONT, BEHIND], Remember::On);
+    let small = pictured(&files, &one);
+    assert_eq!(
+        (small.width, small.height),
+        (108, 54),
+        "twice as wide as high"
+    );
+    let at = |x: usize, y: usize| small.rgba[(y * 108 + x) * 4];
+    assert!(
+        at(20, 27) < 10 && at(80, 27) > 245,
+        "the page, the right way round"
+    );
+    pictured(&files, &two);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let place = here.0.join("state/files.pictures");
+        let mode =
+            |path: &Path| std::fs::metadata(path).expect("there").permissions().mode() & 0o777;
+        assert_eq!(mode(&place), 0o700);
+        for one in std::fs::read_dir(&place).expect("it is there") {
+            assert_eq!(mode(&one.expect("a file").path()), 0o600);
+        }
+    }
+
+    files.forget(&one);
+    assert_eq!((files.picture_of(&one), kept(&here)), (None, 1));
+    std::fs::remove_file(&two).expect("thrown away");
+    assert_eq!(files.listed(Remember::On).len(), 1);
+    assert_eq!(kept(&here), 0, "a document that is gone leaves none");
+    files.forget_all();
+    assert!(!here.0.join("state/files.pictures").exists());
+}
+
+/// What is drawn for a document forgotten meanwhile, or once no files are to be remembered, is not kept.
+#[test]
+fn nothing_is_kept_after_a_no() {
+    let here = Directory::new("pictures-no");
+    let file = here.file("a.pdf");
+    let mut viewer = crate::loading::viewer((400, 400));
+    shows(&mut viewer, FRONT, document());
+    let mut files = window(here.list());
+    files.seen(FRONT, &file, 0, Remember::On, none);
+    files.settle();
+    files.picture(&viewer, [FRONT], Remember::On);
+    pictured(&files, &file);
+    files.ends();
+    assert_eq!(kept(&here), 0);
+    assert!(
+        here.list().exists(),
+        "the list is there until it is forgotten"
+    );
+
+    // Asked for again, and forgotten before it is drawn.
+    files.picture(&viewer, [FRONT], Remember::On);
+    files.forget(&file);
+    std::thread::sleep(std::time::Duration::from_millis(2_500));
+    assert_eq!(kept(&here), 0);
+}
+
+/// An encrypted document has no picture, and loses the one it had before it was encrypted.
+#[test]
+fn an_encrypted_document_leaves_no_picture() {
+    let here = Directory::new("pictures-locked");
+    let file = here.file("a.pdf");
+    let mut viewer = crate::loading::viewer((400, 400));
+    shows(&mut viewer, FRONT, document());
+    let mut files = window(here.list());
+    files.seen(FRONT, &file, 0, Remember::On, none);
+    files.settle();
+    files.picture(&viewer, [FRONT], Remember::On);
+    pictured(&files, &file);
+
+    let mut viewer = crate::loading::viewer((400, 400));
+    let locked = include_bytes!(
+        "../../../pdf-archive-convert/tests/a-file-per-rule/file-structure--no-encryption.pdf"
+    );
+    shows(&mut viewer, FRONT, locked.to_vec());
+    assert!(
+        viewer.page_of(FRONT).is_some(),
+        "it asks nobody for a password"
+    );
+    let mut files = window(here.list());
+    files.seen(FRONT, &file, 0, Remember::On, none);
+    files.settle();
+    files.picture(&viewer, [FRONT], Remember::On);
+    assert_eq!((files.picture_of(&file), kept(&here)), (None, 0));
+}
+
+/// A file that is no picture, or one larger than any, is none.
+#[test]
+fn a_broken_picture_is_none() {
+    let here = Directory::new("pictures-broken");
+    let file = here.file("a.pdf");
+    let mut viewer = crate::loading::viewer((400, 400));
+    shows(&mut viewer, FRONT, document());
+    let mut files = window(here.list());
+    files.seen(FRONT, &file, 0, Remember::On, none);
+    files.settle();
+    files.picture(&viewer, [FRONT], Remember::On);
+    pictured(&files, &file);
+    let place = std::fs::read_dir(here.0.join("state/files.pictures"))
+        .expect("it is there")
+        .next()
+        .expect("one")
+        .expect("a file")
+        .path();
+    let whole = std::fs::read(&place).expect("read");
+    let longer = [whole.as_slice(), &[0; 3]].concat();
+    let huge = [b"quorra-p".as_slice(), &[0xFF; 4], &[0; 300]].concat();
+    for broken in [&whole[..whole.len() - 1], &longer, &huge, &whole[..9], b""] {
+        std::fs::write(&place, broken).expect("written");
+        assert_eq!(files.picture_of(&file), None);
+    }
+}

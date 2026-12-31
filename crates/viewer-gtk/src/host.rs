@@ -574,6 +574,8 @@ pub struct Host {
     layer_switches: crate::tree::Switches,
     /// The tree of the panel that holds *What I Changed*, which follows that list (ADR 11280).
     changes: Option<crate::tree::Kept>,
+    /// Whether the pictures beside them are looked at again soon.
+    steps_armed: bool,
     /// The controls over the page, and which fields they are for.
     placed: Vec<Placed>,
     /// The file [`Self::placed`] were built for. A control holds what was
@@ -750,6 +752,7 @@ impl Host {
                 previews: Rc::new(RefCell::new(panel::Previews::new())),
                 layer_switches: crate::tree::Switches::default(),
                 changes: None,
+                steps_armed: false,
                 placed: Vec::new(),
                 placed_in: None,
                 list_granted: None,

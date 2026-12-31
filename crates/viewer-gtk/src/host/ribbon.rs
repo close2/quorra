@@ -381,7 +381,7 @@ fn one_button(group: &Group, me: &Weak<RefCell<Host>>) -> gtk4::MenuButton {
         &format!("{}\nOpens the rest of these tools.", group.name),
         &menu_of(&group.as_menu()),
     );
-    let label = group.first().and_then(name_of).unwrap_or(group.name);
+    let label = group.pictured().unwrap_or(group.name);
     button.set_child(Some(&tower(label, group.name)));
     button.set_always_show_arrow(true);
     button.set_valign(gtk4::Align::Start);

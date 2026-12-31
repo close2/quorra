@@ -1,6 +1,6 @@
 # 11402 — The last files are one small file, written after a yes and after page one
 
-Status: accepted, 2026-12-30. Builds ADR 10978 points 1, 3 and 4 in the Qt, GTK and own-drawn windows.
+Status: accepted, 2026-12-30. Builds ADR 10978 points 1, 3 and 4 in the Qt, GTK and own-drawn windows. The pictures: ADR [11536](11536-the-last-files-each-with-a-small-picture-of-its-first-page.md).
 Code: `viewer_host::remembered`, `viewer_host::native_window::remembering`, `viewer_host::kept_settings`.
 
 ## Decision

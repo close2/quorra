@@ -651,7 +651,10 @@ page group's handling (§11.4.7) moves.
 
 Interpretation and drawing are not called by the window directly. They sit behind a boundary that is
 a **vocabulary and not a trait** (ADR 0116, `doc/ui-boundary.md`): a host sends the viewer a
-`Command`, and the viewer answers with `Event`s.
+`Command`, and the viewer answers with `Event`s. Two small pictures go beside it, so that no page waits for them:
+that of a step in *What I Changed* and that of a remembered document's first page are read and drawn by the
+processor on a thread of the host, over the same immutable document (`crates/viewer-core/src/step_place.rs`,
+ADRs 11535, 11536).
 
 1. A person scrolls, zooms or turns the view; the host sends `Command::…` to
    `crates/viewer-core/src/viewer.rs::handle` (a method of `Viewer`). Layout (Table 29's `/PageLayout`, or the
@@ -788,7 +791,7 @@ sequenceDiagram
 `crates/viewer-ui/src/bin/quorra/dispatch.rs`,
 `crates/viewer-confined/src/lib.rs`, `crates/viewer-confined/src/protocol.rs` with `crates/viewer-confined/src/protocol/`,
 `doc/ui-boundary.md`, ADR 2256, ADR 0116, ADR 0391, ADR 0461, ADR 0607,
-ADR 1831, ADR 1855, ADR 1892, ADR 2070, ADR 1986, ADR 3285, ADR 8365, ADR 11214, ADR 11241, ADR 11248, ADR 11264, ADR 11283 and ADR 11509, `crates/viewer-core/src/viewer/looking.rs`. Redraw it when a host stops answering a `Rendered` it answered, when the render thread's
+ADR 1831, ADR 1855, ADR 1892, ADR 2070, ADR 1986, ADR 3285, ADR 8365, ADR 11214, ADR 11241, ADR 11248, ADR 11264, ADR 11283, ADR 11509, ADR 11535 and ADR 11536, `crates/viewer-core/src/step_place.rs`, `crates/viewer-core/src/viewer/looking.rs`. Redraw it when a host stops answering a `Rendered` it answered, when the render thread's
 duties move, or when `Command` or `Event` gain a variant on the path from `NeedsRender` to a
 present. This is the stage that changed most often, and the one to check first.
 

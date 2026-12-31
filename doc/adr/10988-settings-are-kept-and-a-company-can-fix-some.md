@@ -1,6 +1,6 @@
 # 10988 — Settings are kept, and a company can fix some
 
-Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3461. Keys in square brackets are rows of `doc/products/selling-features-sources.md`. Points 1 and 5 are built by [11240](11240-what-a-person-chose-is-kept-in-one-small-file.md).
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3461. Keys in square brackets are rows of `doc/products/selling-features-sources.md`. Points 1 and 5 are built by [11240](11240-what-a-person-chose-is-kept-in-one-small-file.md), points 2 to 4 by [11348](11348-an-organisation-s-file-gives-defaults-and-fixes-some.md) and, on Windows, [11537](11537-on-windows-an-organisation-s-settings-are-one-key-of-its-policies.md).
 
 ## Context
 

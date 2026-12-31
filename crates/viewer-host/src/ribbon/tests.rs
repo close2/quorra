@@ -433,3 +433,22 @@ fn a_long_name_stands_on_two_lines() {
         assert_eq!(in_two_lines(label), lines);
     }
 }
+
+/// A group that is one button shows a picture, also where its first tool stands with its words alone.
+#[test]
+fn every_group_has_a_picture() {
+    for task in tabs() {
+        for group in groups(task) {
+            assert!(
+                group.pictured().is_some(),
+                "{} in {}",
+                group.name,
+                task.title()
+            );
+        }
+    }
+    let look = groups(Task::Read)
+        .into_iter()
+        .find(|group| group.name == "Look");
+    assert_eq!(look.expect("there").pictured(), Some("Print Preview Aids"));
+}

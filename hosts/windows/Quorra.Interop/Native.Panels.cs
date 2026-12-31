@@ -79,6 +79,25 @@ internal static unsafe partial class Native
 
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial int quorra_panel_pictured(nint panel, nuint row, byte* pictured);
+
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial int quorra_window_steps_in_sight(
+        nint window,
+        uint* edits,
+        uint* acts,
+        nuint count,
+        float scale,
+        byte* changed,
+        uint* again);
+
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial int quorra_window_step_picture(nint window, uint edits, uint acts, nint* picture);
+
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     internal static partial int quorra_window_panel_act(nint window, nint panel, nuint row, string? typed);
 
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]

@@ -26,6 +26,10 @@ internal static unsafe partial class Native
 
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial int quorra_start_picture(nint start, nuint row, nint* picture);
+
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     internal static partial int quorra_start_text(nint start, uint part, nuint row, byte* @out, nuint cap, nuint* needed);
 
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]

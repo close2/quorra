@@ -387,6 +387,15 @@ impl ApplicationHandler for App {
             };
             event_loop.set_control_flow(flow);
         }
+        // And the pictures beside what was changed come as they are drawn.
+        if let Some(due) = self.look_at_the_steps() {
+            let flow = match event_loop.control_flow() {
+                ControlFlow::Poll => ControlFlow::Poll,
+                ControlFlow::Wait => ControlFlow::WaitUntil(due),
+                ControlFlow::WaitUntil(wake) => ControlFlow::WaitUntil(wake.min(due)),
+            };
+            event_loop.set_control_flow(flow);
+        }
         // And so do the finds, whose number stands in the bar.
         if let Some(due) = self.look_at_the_finds() {
             let flow = match event_loop.control_flow() {

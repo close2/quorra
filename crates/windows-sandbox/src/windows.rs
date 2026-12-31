@@ -140,12 +140,14 @@ use crate::CallError as Error;
 
 mod carried;
 mod console;
+mod policy;
 mod section;
 #[cfg(test)]
 mod started_together;
 
 pub use carried::{FileIdentity, Guard, Guarded, file_identity, stream_names};
 pub use console::QuietConsole;
+pub use policy::{Policy, PolicyValue, machine_policy};
 pub use section::{SharedSection, SharedView};
 
 /// `DisallowWin32kSystemCalls`, the policy's first bit.

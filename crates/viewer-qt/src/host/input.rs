@@ -311,6 +311,21 @@ impl Host {
         self.update.chrome = true;
     }
 
+    /// §12.5.6.6's annotation, where `text`, is authored by dragging a rectangle and then typing into it:
+    /// the drag is `viewer_host::Annotating`'s and the typing is Qt's own editor (ADR 4148). Otherwise an
+    /// annotation already on the page is held, moved, resized and deleted by the same gesture; the edits and
+    /// their restriction are the core's (ADR 8389).
+    fn turn_a_tool_on_or_off(&mut self, text: bool) {
+        let annotating = &mut self.state.showing.annotating;
+        let said = if text {
+            annotating.toggle_free_text()
+        } else {
+            annotating.toggle_arranging()
+        };
+        self.say(said);
+        self.update.chrome = true;
+    }
+
     /// The half of the key table that is a widget's rather than a message.
     ///
     /// Matched exhaustively and with no catch-all arm, which is `doc/ui-boundary.md`'s rule applied
@@ -349,14 +364,13 @@ impl Host {
             // A file command on its chord: the same dialogue its menu entry asks for, through the
             // same flag (ADR 8887).
             viewer_host::WindowAct::Files(files) => self.ask_for_files(files),
-            viewer_host::WindowAct::SaveCopy => self.ask_for_a_copy(None),
-            viewer_host::WindowAct::CleanCopy => self.ask_a_list(self.clean_copy_of_the_front()),
-            viewer_host::WindowAct::LockedCopy | viewer_host::WindowAct::UnlockedCopy => {
-                self.ask_for_a_lock(act == viewer_host::WindowAct::UnlockedCopy);
-            }
-            viewer_host::WindowAct::CopyForPeople => self.ask_for_the_people(),
-            viewer_host::WindowAct::EarlierStates => self.ask_for_an_earlier_state(),
-            viewer_host::WindowAct::Remembered(wants) => self.ask_what_is_wanted(wants),
+            viewer_host::WindowAct::SaveCopy
+            | viewer_host::WindowAct::CleanCopy
+            | viewer_host::WindowAct::LockedCopy
+            | viewer_host::WindowAct::UnlockedCopy
+            | viewer_host::WindowAct::CopyForPeople
+            | viewer_host::WindowAct::EarlierStates
+            | viewer_host::WindowAct::Remembered(_) => self.ask_first(act),
             viewer_host::WindowAct::Find => self.update.find_bar = true,
             viewer_host::WindowAct::FindAgain { backward } => self.find_again(backward),
             // Table 29's "any other window visible" is a *permission* and this is the reader's
@@ -412,20 +426,8 @@ impl Host {
             // What `w` sends depends on what this page's controls measured, so the command cannot
             // be built from the key alone. `viewer-gtk` answers the same way.
             viewer_host::WindowAct::FitControls => self.fit_the_controls(),
-            // §12.5.6.6's annotation is authored by dragging a rectangle and then typing into it:
-            // the drag is `viewer_host::Annotating`'s and the typing is Qt's own editor (ADR 4148).
-            viewer_host::WindowAct::FreeText => {
-                let said = self.state.showing.annotating.toggle_free_text();
-                self.say(said);
-                self.update.chrome = true;
-            }
-            // An annotation already on the page is held, moved, resized and deleted by
-            // `viewer_host::Annotating`'s gesture; the edits and their restriction are the core's
-            // (ADR 8389).
-            viewer_host::WindowAct::Arrange => {
-                let said = self.state.showing.annotating.toggle_arranging();
-                self.say(said);
-                self.update.chrome = true;
+            viewer_host::WindowAct::FreeText | viewer_host::WindowAct::Arrange => {
+                self.turn_a_tool_on_or_off(act == viewer_host::WindowAct::FreeText);
             }
             viewer_host::WindowAct::Note
             | viewer_host::WindowAct::InTheBox(_)

@@ -412,6 +412,7 @@ impl App {
         self.follow_what_is_said();
         self.offer_the_title();
         self.fill_the_changes();
+        self.mind_the_steps();
         self.fill_collection_previews();
         let (width, height) = {
             let state = self.state.as_ref()?;

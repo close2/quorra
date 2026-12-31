@@ -3135,6 +3135,19 @@ int32_t quorra_window_changes_in_sight(quorra_window *window, bool in_sight);
  * a row that is about no change. */
 int32_t quorra_panel_change(const quorra_panel *panel, size_t row, uint32_t *edits, uint32_t *acts,
                             uint32_t *stands, bool *saved);
+/* A SMALL PICTURE stands beside a line that has a place in the document: 72 by 48 logical pixels of the page
+ * as it was right after the thing was done (ADR 11535). `*pictured` says whether a row has room for one. */
+int32_t quorra_panel_pictured(const quorra_panel *panel, size_t row, bool *pictured);
+/* Which lines a person sees now, from the top, each the `edits` and `acts` quorra_panel_change gives, on a
+ * screen of `scale` pixels to a logical one. None is drawn before its line was named here, and one at a time,
+ * beside the caller. Called when the list is scrolled or built, and again after `*again` milliseconds where
+ * that is not 0. `*changed` says that another picture is there than was. */
+int32_t quorra_window_steps_in_sight(quorra_window *window, const uint32_t *edits, const uint32_t *acts,
+                                     size_t count, float scale, bool *changed, uint32_t *again);
+/* The picture of one line, read and freed as a page's quorra_thumbnail is. QUORRA_NO_ANSWER while there is
+ * none, and for a place that cannot be drawn. */
+int32_t quorra_window_step_picture(const quorra_window *window, uint32_t edits, uint32_t acts,
+                                   quorra_thumbnail **picture);
 /* A row of the list was acted on: its QUORRA_ROW_*, and what it is about, which QUORRA_ROW_COPY_CHANGES
  * reads nothing of. QUORRA_WRONG_KIND for a row of another list. */
 int32_t quorra_window_change(quorra_window *window, uint32_t kind, uint32_t edits, uint32_t acts);
@@ -4138,6 +4151,11 @@ void quorra_start_free(quorra_start *start);
 size_t quorra_start_len(const quorra_start *start);
 /* Whether the file in `row` is gone: it can be looked for, or forgotten. What is found is opened by its path. */
 int32_t quorra_start_gone(const quorra_start *start, size_t row, bool *gone);
+/* The small picture of a file's first page, read and freed as a page's quorra_thumbnail is: one small file of
+ * this program's own read from the disk, so a window asks once it stands without them, a row at a time (ADR
+ * 11536). Shown at half its pixels, no wider than 54 logical ones and no higher than 72. QUORRA_NO_ANSWER
+ * where there is none, as for an encrypted file and one that is gone. */
+int32_t quorra_start_picture(const quorra_start *start, size_t row, quorra_thumbnail **picture);
 /* `part` is a QUORRA_START_*, and `row` is read for those that are a row's. Two-call idiom. */
 int32_t quorra_start_text(const quorra_start *start, uint32_t part, size_t row, char *out, size_t cap,
                           size_t *needed);

@@ -343,7 +343,7 @@ says choosing them is a matter of policy (ADR 1039). **That sentence is this sta
 1. **The anchors are an input, and empty by default.** `crates/pdf-signature/src/trust.rs` holds
    no certificate list, reads no file, opens no socket and asks no clock (ADR 1039). A host reads a
    directory of certificates — named by `--trust-anchors`, in the settings or in an organisation's
-   file (ADRs 11347, 11348), read by `crates/viewer-host/src/policy.rs::trust_anchors` — and hands `viewer-core` a `TrustPolicy` by
+   file, on Windows its policies (ADRs 11347, 11348, 11537), read by `crates/viewer-host/src/policy.rs::trust_anchors` — and hands `viewer-core` a `TrustPolicy` by
    `Command::Trust`. Beside the anchors a host may hand over ETSI TS 119 612 trusted lists
    (`TrustPolicy::lists`, the window's `--trusted-lists`, ADR 2834), the second source of anchors.
    With neither, `verdicts` in `notes.rs` returns before the path is asked at all —
@@ -508,7 +508,7 @@ flowchart TD
 `crates/viewer-core/src/viewer/navigation.rs` (`revocation_material`),
 `crates/viewer-host/src/revocation_fetch.rs`,
 `crates/pdf-signature/src/verdict.rs` (`Anchored::listed`), ADR 1039, ADR 1067, ADR 1071, ADR 2724,
-ADR 2834, ADR 3939, ADR 4059, ADR 4160, ADR 4201, ADR 4247, ADR 6005, ADR 6006, ADR 6007, ADR 6008, ADR 6054, ADR 8366, ADR 8367, ADR 8629, ADR 8630, ADR 8782, ADR 9039, ADR 9198, ADR 9238, ADR 9335, ADR 9704, ADR 9705 and ADR 9706. Redraw
+ADR 2834, ADR 3939, ADR 4059, ADR 4160, ADR 4201, ADR 4247, ADR 6005, ADR 6006, ADR 6007, ADR 6008, ADR 6054, ADR 8366, ADR 8367, ADR 8629, ADR 8630, ADR 8782, ADR 9039, ADR 9198, ADR 9238, ADR 9335, ADR 9704, ADR 9705, ADR 9706 and ADR 11537. Redraw
 it when anything here opens a socket, when a default anchor set appears, when the store or its
 certificates start being read more than once per document, when the candidates stop being chosen
 by name before their bound or a cut search stops saying so, when name chaining stops being byte comparison, when the defaults the signer's path is

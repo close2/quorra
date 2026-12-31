@@ -586,6 +586,7 @@ void PanelModel::setRows(const rust::Vec<QtRow>& rows)
     beginResetModel();
     // Kept by file name, and another document's file, or another page's, may have the same one.
     previews_.clear();
+    steps_.clear();
     rows_.clear();
     nodes_.clear();
     nodeOfFlat_.clear();
@@ -743,6 +744,48 @@ bool PanelModel::isBeneath(int flat) const
         && rows_[static_cast<std::size_t>(flat)].beneath;
 }
 
+bool PanelModel::isPictured(int flat) const
+{
+    return flat >= 0 && static_cast<std::size_t>(flat) < rows_.size()
+        && rows_[static_cast<std::size_t>(flat)].pictured;
+}
+
+void PanelModel::stepsMoved()
+{
+    steps_.clear();
+    for (std::size_t flat = 0; flat < rows_.size(); ++flat) {
+        if (rows_[flat].pictured) {
+            const QModelIndex at = indexOfFlatRow(static_cast<int>(flat));
+            Q_EMIT dataChanged(at, at, {Qt::DecorationRole});
+        }
+    }
+}
+
+QPixmap PanelModel::stepFor(int flat) const
+{
+    const auto held = steps_.constFind(flat);
+    if (held != steps_.constEnd()) {
+        return held.value();
+    }
+    const auto extent = host_->step_extent();
+    const QtPage step = host_->step_picture(static_cast<std::size_t>(flat));
+    QPixmap picture;
+    if (step.width > 0
+        && rgbaFits("a picture of what was changed", step.width, step.height, step.pixels.size())) {
+        const QImage image(step.pixels.data(), static_cast<int>(step.width),
+                           static_cast<int>(step.height), static_cast<int>(step.width) * 4,
+                           QImage::Format_RGBA8888);
+        picture = QPixmap::fromImage(image.copy());
+        picture.setDevicePixelRatio(static_cast<double>(step.width) / extent[0]);
+    } else {
+        // The room for it, so that no line moves when it comes.
+        picture = QPixmap(static_cast<int>(extent[0]), static_cast<int>(extent[1]));
+        picture.fill(Qt::transparent);
+    }
+    steps_.insert(flat, picture);
+    return picture;
+}
+
 int PanelModel::flatRowOfKey(const QString& key) const
 {
     for (std::size_t flat = 0; flat < rows_.size() && !key.isEmpty(); ++flat) {
@@ -842,6 +885,13 @@ QVariant PanelModel::data(const QModelIndex& index, int role) const
     // three further layouts, which are built out of thumbnails and previews of the attachments
     // themselves. The icon's name is `viewer_host::panel::Icon::theme_name`'s and its picture is
     // the running theme's, because the clause states no artwork at all. ADRs 1215, 1251.
+    if (role == Qt::DecorationRole && index.column() == 0 && row.pictured && host_ != nullptr) {
+        // The same picture in a chosen row, which a style would lay its own colour over.
+        const QPixmap step = stepFor(flat);
+        QIcon icon(step);
+        icon.addPixmap(step, QIcon::Selected);
+        return icon;
+    }
     if (role == Qt::DecorationRole && index.column() == 0 && row.picture > 0) {
         if (row.picture == 1) {
             return QIcon::fromTheme(text(row.icon));
@@ -2125,6 +2175,17 @@ MainWindow::MainWindow(rust::Box<Host> host)
     }
 
     connect(tabs_, &QTabWidget::currentChanged, this, [this] { tellTheTab(); });
+    // The pictures beside what was changed, for the lines a person sees and no others (ADR 11535).
+    stepsTimer_ = new QTimer(this);
+    stepsTimer_->setSingleShot(true);
+    connect(stepsTimer_, &QTimer::timeout, this, &MainWindow::lookAtTheSteps);
+    QTreeView* changes = trees_[host_->changes_panel()];
+    // Its rows have no other picture.
+    const auto step = host_->step_extent();
+    changes->setIconSize(QSize(static_cast<int>(step[0]), static_cast<int>(step[1])));
+    connect(changes->verticalScrollBar(), &QScrollBar::valueChanged, this, &MainWindow::stepsSoon);
+    connect(changes, &QTreeView::expanded, this, &MainWindow::stepsSoon);
+    connect(changes, &QTreeView::collapsed, this, &MainWindow::stepsSoon);
 
     for (QWidget* list : panelLists()) {
         list->installEventFilter(this);
@@ -3704,6 +3765,7 @@ void MainWindow::applyUpdates()
     if (update.panels != 0) {
         rebuildPanels(update.panels);
     }
+    stepsSoon();
     // Taken whichever is done: a control that all of them are rebuilt with is not made again too.
     const rust::Vec<std::uint32_t> again = host_->controls_made_again();
     if (update.controls) {
@@ -4816,6 +4878,56 @@ void MainWindow::showFrame()
     }
 }
 
+// How often a picture that is waited for is looked for: `viewer_host::step_pictures::LOOK`. The first
+// look waits as long, by when the rows that just came have been laid out.
+constexpr int kStepsLook = 100;
+
+void MainWindow::stepsSoon()
+{
+    const std::size_t which = host_->changes_panel();
+    if (stepsTimer_ == nullptr || which >= trees_.size() || stepsTimer_->isActive()
+        || !trees_[which]->isVisible()) {
+        return;
+    }
+    stepsTimer_->start(kStepsLook);
+}
+
+void MainWindow::lookAtTheSteps()
+{
+    const std::size_t which = host_->changes_panel();
+    QTreeView* view = trees_[which];
+    if (busy_) {
+        stepsTimer_->start(kStepsLook);
+        return;
+    }
+    Busy guard(busy_);
+    if (!view->isVisible()) {
+        host_->steps_leave();
+        return;
+    }
+    const PanelModel* model = models_[which];
+    std::vector<std::uint32_t> rows;
+    const QRect seen = view->viewport()->rect();
+    for (QModelIndex at = view->indexAt(QPoint(1, 1)); at.isValid(); at = view->indexBelow(at)) {
+        if (!view->visualRect(at).intersects(seen)) {
+            break;
+        }
+        const int flat = model->flatRow(at);
+        if (model->isPictured(flat)) {
+            rows.push_back(static_cast<std::uint32_t>(flat));
+        }
+    }
+    const bool moved =
+        host_->steps_look(rust::Slice<const std::uint32_t>(rows.data(), rows.size()),
+                          static_cast<float>(view->devicePixelRatioF()));
+    if (moved) {
+        models_[which]->stepsMoved();
+    }
+    if (host_->steps_want_a_look()) {
+        stepsTimer_->start(kStepsLook);
+    }
+}
+
 MainWindow::LinesInView MainWindow::linesInView(std::size_t which) const
 {
     const PanelModel* model = models_[which];
@@ -4941,7 +5053,8 @@ void MainWindow::rebuildPanels(std::uint8_t asked)
             continue;
         }
         const rust::Vec<QtRow> rows = host_->rows(static_cast<unsigned char>(which));
-        if (which == static_cast<std::size_t>(filesPanel_)) {
+        if (which == static_cast<std::size_t>(filesPanel_)
+            || which == static_cast<std::size_t>(host_->changes_panel())) {
             models_[which]->setHost(host_.operator->());
         }
         // One panel asked for alone, with no more of it moved than its switches: the layers. Every

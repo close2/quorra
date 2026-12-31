@@ -128,7 +128,7 @@ fn a_print_job_refuses_a_length_no_array_can_have() {
     assert!(job.is_null());
 }
 
-/// The two calls of a window that take an array.
+/// The calls of a window that take an array.
 #[test]
 fn a_window_refuses_a_length_no_array_can_have() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -140,7 +140,8 @@ fn a_window_refuses_a_length_no_array_can_have() {
     // SAFETY: `path` is NUL-terminated and `window` writable.
     let opened = unsafe { abi::quorra_window_open(path.as_ptr(), null(), &raw mut window) };
     assert_eq!(opened, Status::Ok.code());
-    let (sizes, options) = ([0_i32; 4], [0_usize; 4]);
+    let (sizes, options, lines) = ([0_i32; 4], [0_usize; 4], [0_u32; 4]);
+    let (mut changed, mut again) = (false, 0_u32);
     // SAFETY: `window` is live; a refusal reads nothing through the arrays.
     let answers = unsafe {
         [
@@ -151,9 +152,18 @@ fn a_window_refuses_a_length_no_array_can_have() {
                 std::ptr::null_mut(),
             ),
             abi::quorra_window_set_field_options(window, NAME.as_ptr(), options.as_ptr(), NEVER),
+            abi::quorra_window_steps_in_sight(
+                window,
+                lines.as_ptr(),
+                lines.as_ptr(),
+                NEVER,
+                1.0,
+                &raw mut changed,
+                &raw mut again,
+            ),
         ]
     };
-    assert_eq!(answers, [Status::OutOfRange.code(); 2]);
+    assert_eq!(answers, [Status::OutOfRange.code(); 3]);
     // SAFETY: the window came from the call above and is freed once.
     unsafe { abi::quorra_window_free(window) };
 }

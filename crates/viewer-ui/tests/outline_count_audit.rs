@@ -67,6 +67,7 @@ fn content(outline: &Outline) -> Content<'_> {
         page_count: 0,
         pages: None,
         changes: &[],
+        steps: None,
     }
 }
 

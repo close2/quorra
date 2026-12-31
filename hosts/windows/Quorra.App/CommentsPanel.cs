@@ -610,7 +610,7 @@ internal sealed class CommentsPanel
         return at as T;
     }
 
-    private static T? Beneath<T>(DependencyObject from)
+    internal static T? Beneath<T>(DependencyObject from)
         where T : DependencyObject
     {
         for (int child = 0; child < VisualTreeHelper.GetChildrenCount(from); child++)

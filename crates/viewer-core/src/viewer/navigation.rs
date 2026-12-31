@@ -90,10 +90,11 @@ impl Viewer {
         if open.page_index != page {
             return;
         }
-        if let Some(place) = place
+        if let Some([left, bottom, right, top]) = place
             && let Some(object) = open.page(page)
         {
-            let place = pdf_model::content::page_space_at(&object, place.0, place.1);
+            let (x, y) = (left.midpoint(right), bottom.midpoint(top));
+            let place = pdf_model::content::page_space_at(&object, x, y);
             crate::layout::bring_to_middle(open, page, place, viewport, scale);
         }
         events.push(super::layout::damage(viewport));

@@ -10,6 +10,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Quorra.Interop;
 using Windows.System;
 
@@ -448,6 +449,10 @@ internal sealed class SettingsDialogue
         {
             control = WithAChooser(one);
         }
+        else if (row.Fixed.Length > 0)
+        {
+            control = Locked(one.Control);
+        }
         bool line = one.Control is TextBox && row.Is.Kind != Native.QUORRA_LISTED_NUMBER;
         bool beside = controlsBeside && !line;
         var grid = new Grid { ColumnSpacing = 24, RowSpacing = 6 };
@@ -480,7 +485,40 @@ internal sealed class SettingsDialogue
         Grid.SetRow(refused, 3);
         Grid.SetColumnSpan(refused, 2);
         grid.Children.Add(refused);
+        // The keyboard brings its control into sight and no more, which leaves what stands beneath it out: who
+        // fixed the row, or why something was not taken. So the row comes whole, once that is done.
+        one.Control.GotFocus += (_, _) => grid.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
+            () => guard("a row of the settings brought into sight",
+                () => grid.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false })));
         return grid;
+    }
+
+    // A value nobody changes here: words behind a lock, and no box to type in. It keeps the line beneath it
+    // while the keyboard is on it.
+    private static Grid Locked(Control value)
+    {
+        var none = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        foreach (string part in new[]
+        {
+            "TextControlBackground", "TextControlBackgroundPointerOver", "TextControlBackgroundFocused",
+            "TextControlBorderBrush", "TextControlBorderBrushPointerOver",
+        })
+        {
+            value.Resources[part] = none;
+        }
+        value.MinWidth = 0;
+        value.Padding = new Thickness(0, 5, 0, 6);
+        var closed = new FontIcon { Glyph = "\uE72E", FontSize = 16 };
+        AutomationProperties.SetAccessibilityView(closed, AccessibilityView.Raw);
+        // Beside each other so that a long value breaks into lines.
+        var both = new Grid { ColumnSpacing = 8 };
+        both.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        both.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        value.HorizontalAlignment = HorizontalAlignment.Left;
+        both.Children.Add(closed);
+        Grid.SetColumn(value, 1);
+        both.Children.Add(value);
+        return both;
     }
 
     private Control ControlOf(SettingRow row)

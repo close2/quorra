@@ -5,14 +5,17 @@
 //! is built and nothing is owed, whatever is edited.
 
 use std::borrow::Cow;
+use std::time::Duration;
 
 use viewer_core::{Command, Moment};
 use viewer_host::Tab;
 use viewer_host::native_window::NativeWindow as _;
 use viewer_host::past::Steps;
+use viewer_host::step_pictures;
 
 use super::Window;
 use crate::Status;
+use crate::answers::Miniature;
 use crate::kinds::RowKind;
 use crate::menu::{self, MenuTextKind};
 
@@ -21,8 +24,39 @@ impl Window {
     /// is, and the list is another one than it was built with, the panel is owed.
     pub fn changes_in_sight(&mut self, in_sight: bool) {
         self.shown.changes = in_sight;
+        if !in_sight {
+            self.state.showing.steps.leave();
+        }
         self.owe_the_panels();
         self.settle();
+    }
+
+    /// The caller sees the lines `in_sight`, from the top, on a screen of `scale` pixels to a logical one:
+    /// whether another picture is there than was, and after how long the caller is to say so again though
+    /// nothing moved (ADR 11535).
+    pub fn steps_in_sight(
+        &mut self,
+        in_sight: Vec<Moment>,
+        scale: f32,
+    ) -> (bool, Option<Duration>) {
+        let changed = self.shown.changes && step_pictures::attend_in(self, in_sight, scale);
+        let again = self.state.showing.steps.wants_a_look();
+        (changed, again.then_some(step_pictures::LOOK))
+    }
+
+    /// The small picture beside the line `at`.
+    ///
+    /// # Errors
+    ///
+    /// [`Status::NoAnswer`] while there is none, and where there will be none.
+    pub fn step_picture(&self, at: Moment) -> Result<Miniature, Status> {
+        let picture = self
+            .state
+            .showing
+            .steps
+            .picture(at)
+            .ok_or(Status::NoAnswer)?;
+        Ok(Miniature::of(picture.image()))
     }
 
     /// Has [`Self::owe_the_panels`] name the panel of the list where it is in sight and has moved.
