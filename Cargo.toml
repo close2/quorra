@@ -66,6 +66,8 @@ pdf-transform = { path = "crates/pdf-transform", version = "0.1.0" }
 pdf-vfs = { path = "crates/pdf-vfs", version = "0.1.0" }
 pdf-formcalc = { path = "crates/pdf-formcalc", version = "0.1.0" }
 pdf-script = { path = "crates/pdf-script", version = "0.1.0" }
+pdf-difference = { path = "crates/pdf-difference", version = "0.1.0" }
+pdf-difference-worker = { path = "crates/pdf-difference-worker", version = "0.1.0" }
 pdf-script-worker = { path = "crates/pdf-script-worker", version = "0.1.0" }
 pdf-media-worker = { path = "crates/pdf-media-worker", version = "0.1.0" }
 # The window's half only: the helper program and its `cpal` are behind the default feature a window

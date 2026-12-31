@@ -2,7 +2,9 @@
 //! viewer grants the one and writes the other, and this side runs, chooses and writes as the
 //! in-process window does (ADRs 5413, 5414, 5415).
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+
+use crate::scratch_dir::ScratchFile;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -21,7 +23,7 @@ mod keyed_on_no_id;
 
 /// The application note `doc/` ships, copied to a file of `name`'s own so that what is written
 /// beside it is this test's alone.
-fn the_application_note(name: &str) -> PathBuf {
+fn the_application_note(name: &str) -> ScratchFile {
     let note = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../doc/PDF20_AN001-BPC.pdf");
     written(
         name,
@@ -111,13 +113,13 @@ fn shift_a_chooses_and_the_grant_converts_beside_the_document() {
 /// The shipped worker cannot stand in: it converts the application note in well under a second, so
 /// a test that waits to see it running can miss the whole conversion between two turns of the
 /// loop, and did on CI (ADR 5485).
-fn a_worker_that_never_answers(test: &str) -> PathBuf {
+fn a_worker_that_never_answers(test: &str) -> ScratchFile {
     use std::os::unix::fs::PermissionsExt as _;
-    let directory =
-        std::env::temp_dir().join(format!("viewer-gtk-confined-{}-{test}", std::process::id()));
-    std::fs::create_dir_all(&directory).expect("a directory");
-    let program = directory.join("quorra-transform-worker");
-    std::fs::write(&program, "#!/bin/sh\nexec sleep 600\n").expect("the program");
+    let program = ScratchFile::holding(
+        &format!("viewer-gtk-confined-{test}"),
+        "quorra-transform-worker",
+        "#!/bin/sh\nexec sleep 600\n",
+    );
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("executable");
     program
 }
@@ -144,8 +146,9 @@ fn shift_escape_stops_the_conversion_and_nothing_is_written() {
     let mut confining = nothing_restricted();
     confining.reader.archive = Some(asked);
     let window = a_window_confined(&document, None, confining);
+    let worker = a_worker_that_never_answers("stopped");
     window.borrow_mut().converter =
-        viewer_host::archiving::Converter::with_worker(a_worker_that_never_answers("stopped"));
+        viewer_host::archiving::Converter::with_worker(worker.to_path_buf());
     super::filling::settled(&window);
     let strip = Rc::clone(&window.borrow().strip);
     assert!(strip.pressed(Key::A, ModifierType::SHIFT_MASK));

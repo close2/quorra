@@ -22,6 +22,8 @@
 mod gpu_lock;
 #[path = "../../../tools/conformance/test-support/gpu_lock_hook.rs"]
 mod gpu_lock_hook;
+#[path = "../../../tools/conformance/test-support/scratch_dir.rs"]
+mod scratch_dir;
 
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -155,12 +157,10 @@ fn waited(log: &Path, section: &str) -> Option<f64> {
 }
 
 fn scratch(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
-    let dir = std::env::temp_dir().join(format!("gpu-lock-{name}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("a scratch directory");
+    let dir = scratch_dir::ScratchDir::until_the_test_ends(&format!("gpu-lock-{name}"));
     let lock = dir.join("gpu.lock");
     std::fs::write(&lock, b"").expect("a lock file");
     let log = dir.join("holds.log");
-    drop(std::fs::remove_file(&log));
     (lock, log)
 }
 

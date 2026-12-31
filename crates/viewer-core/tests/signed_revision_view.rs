@@ -118,6 +118,37 @@ fn shown_text(viewer: &Viewer) -> String {
     pages.into_iter().map(|page| page.text).collect()
 }
 
+/// A signed file that goes on behind its signature is given to be compared, once its report was
+/// answered; its signed state is not, which ends where the signature does (ADR 11436).
+#[test]
+fn a_file_is_compared_where_something_stands_behind_a_signature() {
+    let mut viewer = Viewer::new(400, 400, 1.0);
+    let bytes = two_revisions();
+    viewer
+        .handle(Command::Open {
+            id: CURRENT,
+            bytes: bytes.clone().into(),
+            password: None,
+            fragment: None,
+        })
+        .for_each(drop);
+    assert!(viewer.file_to_compare(CURRENT).is_none(), "nothing before");
+    viewer.handle(Command::Report).for_each(drop);
+    let file = viewer.file_to_compare(CURRENT);
+    assert_eq!(file.map(|file| file.len()), Some(bytes.len()));
+
+    viewer
+        .handle(Command::OpenSignedRevision {
+            id: AS_SIGNED,
+            of: CURRENT,
+            signature: 0,
+        })
+        .for_each(drop);
+    viewer.handle(Command::Report).for_each(drop);
+    assert!(viewer.file_to_compare(AS_SIGNED).is_none());
+    assert!(viewer.file_to_compare(DocumentId(9)).is_none());
+}
+
 /// The signature is named, its revision opens as a document of its own drawn by the ordinary page
 /// path, and that page differs from the current revision's where the update changed it.
 #[test]

@@ -319,7 +319,7 @@ fn of_one(by: &SignedBy) -> String {
 }
 
 /// The names of `people`, up to [`NAMED`] of them and then a number; `None` where one has no name.
-fn people(people: &[&SignedBy]) -> Option<String> {
+pub(crate) fn people(people: &[&SignedBy]) -> Option<String> {
     let mut names: Vec<String> = Vec::new();
     for by in people {
         let name = by.name.as_ref().map(named)?;

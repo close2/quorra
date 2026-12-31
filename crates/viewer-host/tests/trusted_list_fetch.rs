@@ -23,6 +23,9 @@
               where `allow-panic-in-tests` does not reach"
 )]
 
+#[path = "../../../tools/conformance/test-support/scratch_dir.rs"]
+mod scratch_dir;
+
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
@@ -32,6 +35,7 @@ use pdf_signature::trusted_list::authentication::OJEU_LOTL_LOC_AT_PUBLICATION;
 use pdf_signature::trusted_list::authentication::{OJEU_LOTL_LOC, stored_name};
 use pdf_signature::trusted_list::refresh::Refresh;
 use pdf_signature::x509::Instant;
+use scratch_dir::ScratchDir;
 use viewer_host::trusted_list_fetch::{
     Refreshed, Refresher, Transport, fetch_trusted_lists, may_fetch_trusted_lists, persist,
     refresh_trusted_lists,
@@ -41,16 +45,9 @@ use viewer_host::{Sending, Submissions, Trusting};
 /// 2026-11-16T00:00:00Z.
 const NOW: i64 = 1_794_787_200;
 
-/// A directory of its own under the system's temporary directory, emptied first.
+/// A directory of this test's own, which goes when the test ends.
 fn directory(name: &str) -> PathBuf {
-    let directory = std::env::temp_dir().join(format!(
-        "viewer-host-trusted-list-fetch-{}-{name}",
-        std::process::id()
-    ));
-    // A directory left by an earlier run is the one thing to clear; its absence is the usual case.
-    let _ = std::fs::remove_dir_all(&directory);
-    std::fs::create_dir_all(&directory).expect("a temporary directory");
-    directory
+    ScratchDir::until_the_test_ends(&format!("viewer-host-trusted-list-fetch-{name}"))
 }
 
 /// The directory's files, by name, sorted.

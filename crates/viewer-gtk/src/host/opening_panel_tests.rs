@@ -1,7 +1,7 @@
 //! The panel the in-process window opens a document on (ADR 5333): `viewer_host::panel::Tab::at_opening`,
 //! the rule the confined window reads too (ADR 5317). Built on a display, under `Xvfb` in the gates.
 
-use std::path::PathBuf;
+use crate::scratch_dir::ScratchFile;
 
 use gtk4::prelude::*;
 use viewer_host::panel::Tab;
@@ -12,7 +12,7 @@ use super::print_losses_tests::written;
 
 /// One page of 300 by 200 points, a §12.3.3 outline of one item, and `catalog` written into the
 /// catalog — Table 29's `/PageMode`, §12.3.5's `/Collection`, or nothing.
-fn a_document(name: &str, catalog: &str) -> PathBuf {
+fn a_document(name: &str, catalog: &str) -> ScratchFile {
     let catalog = format!("<< /Type /Catalog /Pages 2 0 R /Outlines 4 0 R{catalog} >>");
     let bytes = written(&[
         &catalog,
@@ -21,12 +21,7 @@ fn a_document(name: &str, catalog: &str) -> PathBuf {
         "<< /Type /Outlines /First 5 0 R /Last 5 0 R /Count 1 >>",
         "<< /Title (Opening) /Parent 4 0 R /Dest [3 0 R /Fit] >>",
     ]);
-    let path = std::env::temp_dir().join(format!(
-        "viewer-gtk-opening-panel-{}-{name}.pdf",
-        std::process::id()
-    ));
-    std::fs::write(&path, bytes).expect("the temporary directory takes a test's document");
-    path
+    ScratchFile::holding("viewer-gtk-opening-panel", &format!("{name}.pdf"), bytes)
 }
 
 /// The panel the window is showing on `document` once it has opened, where it shows one.

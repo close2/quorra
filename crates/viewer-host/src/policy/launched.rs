@@ -331,11 +331,10 @@ pub fn hand_over_telling(path: &Path, told: &super::Told) -> Result<(), super::H
 mod tests {
     use super::{Launched, LaunchedDocuments, launched, launched_documents};
 
-    /// A file this crate's test writes into the target directory, with `bytes` and, on Unix,
+    /// A file this crate's test writes into a directory of its own, with `bytes` and, on Unix,
     /// `mode` as its permissions.
     fn written(name: &str, bytes: &[u8], mode: u32) -> std::path::PathBuf {
-        let directory = std::env::temp_dir().join(format!("launched-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).expect("a scratch directory");
+        let directory = crate::scratch_dir::ScratchDir::until_the_test_ends("launched");
         let path = directory.join(name);
         std::fs::write(&path, bytes).expect("the file is written");
         #[cfg(unix)]

@@ -40,14 +40,20 @@ fn three_pages() -> Vec<u8> {
 }
 
 /// The file the remote go-to names, written beside the document, and that document.
-fn a_pair(stem: &str) -> (std::path::PathBuf, std::path::PathBuf, String) {
+fn a_pair(
+    stem: &str,
+) -> (
+    crate::scratch_dir::ScratchFile,
+    crate::scratch_dir::ScratchFile,
+    String,
+) {
     let target = written(&format!("{stem}-target"), &three_pages());
     let name = target
         .file_name()
         .expect("a written file has a name")
         .to_string_lossy()
         .into_owned();
-    let from = written(stem, &a_link_to(&name));
+    let from = target.beside(&format!("{stem}.pdf"), a_link_to(&name));
     (from, target, name)
 }
 
@@ -99,7 +105,7 @@ fn a_remote_go_to_opens_the_named_file_through_this_side() {
     });
     assert_eq!(
         window.borrow().file.path(),
-        target,
+        &*target,
         "the tab names the file it shows"
     );
     let _ = std::fs::remove_file(&from);
@@ -132,7 +138,7 @@ fn a_link_beside_an_attached_file(name: &str) -> Vec<u8> {
 #[gtk4::test]
 fn an_answer_given_over_a_document_that_has_gone_is_no_answer_about_the_next() {
     let (_, target, name) = a_pair("asked-over");
-    let from = written("asked-over", &a_link_beside_an_attached_file(&name));
+    let from = target.beside("asked-over.pdf", a_link_beside_an_attached_file(&name));
     let (window, mut viewer) = both_sides(&from);
     window.borrow().window.close();
     let window = a_window_confined(
@@ -220,7 +226,11 @@ fn a_remote_go_to_refused_is_said_and_opens_nothing() {
         window.said.as_deref() == Some(why.as_str())
     });
     let window = window.borrow();
-    assert_eq!(window.file.path(), from, "the tab still names its own file");
+    assert_eq!(
+        window.file.path(),
+        &*from,
+        "the tab still names its own file"
+    );
     assert!(
         window.at.as_ref().is_some_and(|at| at.0 == 0 && at.2 == 1),
         "the worker's viewer is still on the document it was reading"
@@ -253,7 +263,7 @@ fn launch(stem: &str, bytes: &[u8], level: viewer_host::LaunchedDocuments) -> St
         .expect("a written file has a name")
         .to_string_lossy()
         .into_owned();
-    let from = written(stem, &a_launch_of(&name));
+    let from = target.beside(&format!("{stem}.pdf"), a_launch_of(&name));
     let (window, mut viewer) = both_sides(&from);
     window.borrow().window.close();
     let window = a_window_confined(
@@ -286,7 +296,7 @@ fn launch(stem: &str, bytes: &[u8], level: viewer_host::LaunchedDocuments) -> St
         let window = window.borrow();
         assert_eq!(
             window.file.path(),
-            from,
+            &*from,
             "a launched file that is not a PDF replaces nothing"
         );
     }
@@ -358,7 +368,7 @@ fn opened_with_ef(
     done: impl Fn(&crate::confined::ConfinedWindow) -> bool,
 ) -> (
     std::rc::Rc<std::cell::RefCell<crate::confined::ConfinedWindow>>,
-    std::path::PathBuf,
+    crate::scratch_dir::ScratchFile,
 ) {
     let extracted = format!("viewer-gtk-confined-{}-{stem}.txt", std::process::id());
     let path = written(stem, &super::panels::a_collection(&extracted));

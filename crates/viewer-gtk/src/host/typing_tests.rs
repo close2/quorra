@@ -20,7 +20,7 @@ pub(crate) mod typed_note;
 pub(crate) mod typing_question;
 
 /// A window over a fresh copy of the claiming document, a note typed into it.
-fn typed_into(test: &str) -> (Rc<RefCell<Host>>, std::path::PathBuf) {
+fn typed_into(test: &str) -> (Rc<RefCell<Host>>, crate::scratch_dir::ScratchFile) {
     let document = typing_question::claiming_document(test, &typed_note::part_1_file(""));
     let host = a_window_on(&document);
     typing_question::type_a_note(&mut *host.borrow_mut(), "Ein Hinweis");

@@ -205,8 +205,7 @@ fn a_dead_worker_leaves_a_restart_owed_at_the_readers_view() {
 /// A directory of its own for one test, holding the document and the file it names.
 fn beside(test: &str) -> PathBuf {
     let directory =
-        std::env::temp_dir().join(format!("quorra-confined-{}-{test}", std::process::id()));
-    std::fs::create_dir_all(&directory).expect("a scratch directory");
+        crate::scratch_dir::ScratchDir::until_the_test_ends(&format!("quorra-confined-{test}"));
     std::fs::write(directory.join("other.pdf"), b"%PDF-2.0\n").expect("the named file");
     directory
 }
