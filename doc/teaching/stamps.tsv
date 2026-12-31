@@ -320,10 +320,11 @@ how-a-page-lands-on-the-screen.md	Stage 2	crates/pdf-render/src/backend.rs	6e365
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-colour/src/colour	bce258aca3c0310c
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-colour/src/colour.rs	f3ef4db1cf7740be
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-font/src/loading/findings.rs	c80084da78e1db0c
-how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content	0ac3679f0e1c5cef
+how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content	baf1dd19b04bf637
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content.rs	31220d9be26434fa
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content/colour.rs	2f9f4ff7153f8e96
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content/colour_marks.rs	18ea85f76f08e942
+how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content/divide.rs	584f73f65f89fe96
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content/font.rs	e8482d4899951f43
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content/marked.rs	eb90dc9821d08b7a
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-model/src/content/path.rs	b682942e3cd99539

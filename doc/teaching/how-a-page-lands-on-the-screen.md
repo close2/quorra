@@ -270,6 +270,7 @@ This is where PDF's *meaning* lives. In `crates/pdf-model/src/content/`:
 | step | where | clause |
 |---|---|---|
 | the bytes arrive a window at a time, parts of `/Contents` chained | `crates/pdf-model/src/content/reader.rs::ContentReader` (`for_page`) | §7.8.2, Table 31 |
+| a long stream is held whole and read in pieces side by side, where it has places to cut it | `crates/pdf-model/src/content/divide.rs` (ADRs 1880, 1894, 11183, 11576) | §7.8.2 |
 | a keyword becomes an operator | `crates/pdf-model/src/content/reader.rs::Operator` (`Operator::of`) | Annex A |
 | the operator loop, one dispatch to one method per family of Table 50 | `crates/pdf-model/src/content/run.rs` (`Interpreter::run_from`, `Interpreter::run_operator`) | Annex A, §8.2 |
 | path construction and painting | `crates/pdf-model/src/content/path.rs` (`begin_subpath`, `end_path`) | §8.5 |
@@ -337,7 +338,7 @@ bound that cut a `/ToUnicode` is no repair, and the page names it as a limit rea
 
 ```mermaid
 flowchart TD
-    CONTENT["the page's /Contents parts, decoded a window at a time<br/>ContentReader::for_page, never assembled"]
+    CONTENT["the page's /Contents parts, decoded a window at a time<br/>ContentReader::for_page; a long stream that is divided is held whole"]
     READER["ContentReader<br/>pdf-model/src/content/reader.rs<br/>clause 7.8.2, ADR 0365"]
     OPERATOR["Operator::of<br/>pdf-model/src/content/reader.rs"]
     RUN["Interpreter::run_from, run_operator<br/>one method per operator family<br/>pdf-model/src/content/run.rs"]
@@ -363,7 +364,7 @@ flowchart TD
 ```
 
 **Maintenance note.** Depends on: `crates/pdf-model/src/content.rs`,
-`crates/pdf-model/src/content/reader.rs`, `crates/pdf-model/src/content/run.rs` with `run/`,
+`crates/pdf-model/src/content/reader.rs`, `crates/pdf-model/src/content/divide.rs`, `crates/pdf-model/src/content/run.rs` with `run/`,
 `crates/pdf-model/src/content/path.rs`, `crates/pdf-model/src/content/pattern.rs`,
 `crates/pdf-model/src/content/colour.rs`,
 `crates/pdf-model/src/content/colour_marks.rs`, `crates/pdf-model/src/content/marked.rs`,
