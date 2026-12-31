@@ -6344,7 +6344,7 @@ errands() {
     {
     LAUNCHED=a_window launch -; sleep 1.5
     shot errand-yesterday-before
-    begin; by_click $again; [ "$WINDOW" = quorra ] && by_click 125 396
+    begin; by_click $again; [ "$WINDOW" = quorra ] && by_click 125 418
     done_in yesterday-mouse 2 "$opened"
     }
     LAUNCHED=a_window launch -; sleep 1.5
