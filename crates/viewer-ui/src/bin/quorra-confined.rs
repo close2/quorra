@@ -576,6 +576,9 @@ impl ApplicationHandler<Woken> for Host {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        if viewer_ui::winit_input::pressed_elsewhere(&event) {
+            return;
+        }
         match event {
             WindowEvent::CloseRequested => self.leave(event_loop),
             WindowEvent::Resized(extent) => {

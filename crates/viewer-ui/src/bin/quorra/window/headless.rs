@@ -284,6 +284,25 @@ fn a_card_is_what_a_screen_reader_is_told_while_it_is_up() {
     assert_eq!(app.card_spoken, None);
 }
 
+/// **No frame goes up in front of page one for the row of tools** (ADR 11297): a document still
+/// opening has nothing drawn over it, the ground comes with the page, and the tools after it.
+#[test]
+fn the_row_of_tools_puts_no_frame_in_front_of_page_one() {
+    use crate::tools::Drawn;
+    let opening =
+        viewer_host::Loading::start(|| -> crate::Opened { panic!("no document is opened") });
+    let mut app = launched(
+        &temporary("a-row-and-no-page.pdf"),
+        viewer_host::ReaderWords::default().trusting(),
+        opening,
+    );
+    assert_eq!(app.tools_drawn(), Drawn::Nothing, "the document is opening");
+    app.take_the_opening();
+    assert_eq!(app.tools_drawn(), Drawn::Ground, "its answer is here");
+    app.launched = true;
+    assert_eq!(app.tools_drawn(), Drawn::Tools, "a frame has gone up");
+}
+
 /// **Who plays the window's sounds is the opening thread's answer**, taken in with its document
 /// (review 2309's P07, ADR 9352): `main` no longer looks for the sound helper in front of the open,
 /// so the window holds no answer until it joins that thread, and then holds the one it handed back

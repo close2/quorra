@@ -2472,7 +2472,7 @@ reader_words() {
     # The window's report on the signature is the witness, and it is waited for (ADR 1605).
     wait_for 10 said_since 0 "$VERIFIED"; shot 34-trust-anchors
     seen=$(grep -o 'that signature is locally valid: .* reaches an authority your own trust setting names' "$LOG" | head -1)
-    if [ -n "$seen" ] && [ "$(said '1 of 1 read as RFC 5280 certificates')" -gt 0 ]; then
+    if [ -n "$seen" ] && [ "$(said '1 of 1 could be read as certificates (RFC 5280)')" -gt 0 ]; then
         launch "$FIXTURES/drive-signed.pdf"; wait_for 10 said_since 0 "$VERIFIED"
         if [ "$(said 'It does not answer the third')" -gt 0 ] && [ "$(said 'that signature is locally valid')" -eq 0 ]; then
             verdict 34-trust-anchors works "$seen; and without the word, the third question unasked"
@@ -2677,7 +2677,7 @@ scripts_levels() {
     scripts_typed "$form" off; scripts_second; shot 40-scripts-off
     seen=$(scripts_saved "$form")
     if [ "$seen" = '12.5 7 None nothing' ] \
-            && [ "$(said 'Total: the field.s calculate script is a script this tier does not run')" -gt 0 ]; then
+            && [ "$(said 'Total: the field.s calculate script is not run (RFC 0008, ADR 1579: a script this tier does not run')" -gt 0 ]; then
         verdict 40-scripts-off works "nothing ran and the window said which script: saved $seen"
     else
         verdict 40-scripts-off wrong "saved ${seen:-nothing}; not-run sentence said $(said 'this tier does not run'): $LOG"
@@ -2959,7 +2959,7 @@ script_beep() {
     case "$WINDOW" in
         quorra-gtk) wanted='asked for the warning sound; GDK played its system sound' ;;
         quorra-qt) wanted='asked for the warning sound; Qt played its system sound' ;;
-        quorra) wanted='asked for the warning sound, and none was played: this window.s toolkit, winit' ;;
+        quorra) wanted='asked for the warning sound, and none was played: this window has no system sound to play' ;;
         *) wanted='' ;;
     esac
     launch "$FIXTURES/drive-beep.pdf" --scripts on
@@ -3134,7 +3134,7 @@ script_keys() {
 # scripts (ADR 1786): a selection a press made logs keyDown false and one the down arrow made logs
 # it true — each control the other's. The toolkits' press lands on a row of their own list, and the
 # arrow moves on from it; `quorra`'s press opens its drawn list, the arrow selects its first option
-# and a press on the second row picks that one.
+# and a press on the second row picks that one, Beta.
 list_arrows() {
     local step=73-list-arrows picked mark
     if [ ! -x "$BIN/pdf-script-worker" ]; then
@@ -3147,7 +3147,7 @@ list_arrows() {
     case "$WINDOW" in
         quorra-gtk) PICKED="556 558" ;;
         quorra-qt) PICKED="555 570" ;;
-        *) PICKED="230 494" ;;
+        *) PICKED="243 533" ;;
     esac
     asked PICKED "*" "Picked"
     # A toolkit's four rows are shorter than the field, so the last of them is at its middle: the press
@@ -3160,11 +3160,16 @@ list_arrows() {
     fi
     key Down; wait_for 10 said_since "$mark" 'keyDown true'
     if [ "$WINDOW" = quorra ]; then
-        click 140 578; wait_for 10 said_since "$mark" 'keyDown false'
+        # The list is drawn under the field, rows of 20.4 from 5 below its edge, and the field is 80
+        # points tall on a page that fits the window; it is asked for again, since the line above
+        # the page has its row only once there is something to say.
+        asked PICKED "*" "Picked"
+        click "${PICKED% *}" $((${PICKED#* } + 82)); wait_for 10 said_since "$mark" 'Beta keyDown false'
     fi
     shot "$step"
     picked=$(tail -n "+$((mark + 1))" "$LOG" | grep -o 'K [0-9]* [A-Za-z]* keyDown [a-z]*' | tr '\n' ';')
-    if said_since "$mark" ' keyDown true' && said_since "$mark" ' keyDown false'; then
+    if said_since "$mark" ' keyDown true' && said_since "$mark" ' keyDown false' \
+        && { [ "$WINDOW" != quorra ] || said_since "$mark" 'Beta keyDown false'; }; then
         verdict "$step" works "the list box's /K ran at a press and at the down arrow: $picked"
     else
         verdict "$step" wrong "the list box's /K lines: ${picked:-none}: $LOG"
@@ -3448,18 +3453,49 @@ note_window() {
     kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; APP=""
 }
 
-# A person types into a text note's own window (ADR 1726): §12.5.6.14's popup "shall be used for
-# editing the parent's text". drive-note-file.pdf's open window is drawn from its /RC, and a press
-# on the red word's first letters puts the caret there — at the glyph the window drew, on the
-# /Contents offset it is (ADR 1770) — and Right, Left, Left move it as in a plain note before "|"
-# goes in. Escape gives the keyboard back, and the saved file's /Contents is "A red word." with the
-# "|" at byte 1 to 4 — the witness a photograph cannot be: a caret left at the note's end puts it at
-# 9, and one at its start at 0. Every window says where the press put it; the toolkits' editors place
-# the press through their own text layouts. And the editor draws what the window drew (ADR 1782): the
-# red run is red while the note is typed into, and once "|" makes its characters /Contents' no
-# longer, the window and its editor are plain alike.
+# A press at X, Y on an open note window, and *Change* in the box that comes for it (ADR 11354): the
+# note's words are then in the box's editor, which has the keyboard. The button is asked for where
+# the window publishes it; the measured places are those of the two fixtures below. The keys after
+# it go where the keyboard is, never to a window named, as `by_typing` says.
+note_changed() { # X Y PHOTO: the box is photographed as PHOTO before its button is pressed
+    xdotool windowfocus --sync "$(main_window)" 2>/dev/null
+    xdotool mousemove "$1" "$2" click 1
+    sleep 1
+    case "$WINDOW" in
+        quorra-gtk) CHANGE="423 337" ;;
+        quorra-qt) CHANGE="415 338" ;;
+        *) CHANGE="313 318" ;;
+    esac
+    asked CHANGE "*" "Change"
+    shot "$3"
+    click $CHANGE
+}
+# note_kept: Ctrl and Enter keep the box's words, which is the one edit the box sends.
+note_kept() {
+    local mark
+    mark=$(lines)
+    xdotool key --delay 300 ctrl+Return
+    wait_for 10 said_since "$mark" 'SetNoteText'
+    kept=$(tail -n "+$((mark + 1))" "$LOG" | grep -c 'SetNoteText')
+}
+# note_contents FORM: the first annotation's /Contents in the file the window saved.
+note_contents() {
+    python3 - "${1%.pdf}.edited.pdf" <<'PY' 2>&1 | tail -1
+import sys, pikepdf
+p = pikepdf.open(sys.argv[1])
+print(str(p.pages[0].Annots[0].Contents))
+PY
+}
+
+# A person changes the words of a rich text note (ADRs 1726, 11354): §12.5.6.14's popup "shall be
+# used for editing the parent's text", and a press on it puts up the box that stands for it, in which
+# the words are read plain. drive-note-file.pdf's open window is drawn from its /RC with a red word,
+# so red before the press and none under the box is that box; Home, Right, Right, Left and "|" put the
+# "|" after the first letter only where each key moved the caret, and the keeping is one edit however
+# much was typed. The saved /Contents is "A| red word.", and the note shows no red once its /RC no
+# longer says what it says (ADR 1782).
 note_typed() {
-    local form="$OUT/$WINDOW-typed.pdf" box tall x y mark seen placed pressed typing
+    local form="$OUT/$WINDOW-typed.pdf" box tall x y seen shown pressed after kept=0
     cp "$FIXTURES/drive-note-file.pdf" "$form"; rm -f "${form%.pdf}.edited.pdf"
     launch "$form"; sleep 1; shot 64-note-typed
     box=$(box_of "$OUT/shots/$WINDOW/64-note-typed.png" "#ff0000")
@@ -3469,49 +3505,34 @@ note_typed() {
         kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; APP=""
         return
     fi
-    # The photograph is of the root window, so the press is placed there too: a sixteenth of the
-    # red run in from its left edge, which is on its "r" or its "e".
+    shown=$(coloured "$OUT/shots/$WINDOW/64-note-typed.png" "#ff0000")
+    # The photograph is of the root window, so the press is placed there too: on the red word.
     x=$(( ${box#* } + ${box% *} / 16 + 1 )); y=$(( ${tall#* } + ${tall% *} / 2 ))
-    mark=$(lines)
-    xdotool mousemove "$x" "$y" click 1
-    wait_for 10 said_since "$mark" 'typing into the text note'
-    placed=$(tail -n "+$((mark + 1))" "$LOG" | grep -o 'typing into the text note [0-9]* [0-9]* at [0-9]* of [0-9]*' | head -1)
-    sleep 0.5
-    shot 64-note-typed-pressed
+    note_changed "$x" "$y" 64-note-typed-pressed
     pressed=$(coloured "$OUT/shots/$WINDOW/64-note-typed-pressed.png" "#ff0000")
-    key Right Left Left
-    type_then 'SetNoteText' '|'
-    sleep 0.5
+    xdotool key --delay 300 Home Right Right Left
+    xdotool type --delay 300 '|'; sleep 0.5
     shot 64-note-typed-typing
-    typing=$(coloured "$OUT/shots/$WINDOW/64-note-typed-typing.png" "#ff0000")
-    key_then 'the keyboard is back on the page' Escape
+    note_kept
+    key Escape
     shot 64-note-typed-after
+    after=$(coloured "$OUT/shots/$WINDOW/64-note-typed-after.png" "#ff0000")
     click 690 850; key_then "$SAVED" ctrl+s
-    seen=$(python3 - "${form%.pdf}.edited.pdf" <<'PY' 2>&1 | tail -1
-import sys, pikepdf
-p = pikepdf.open(sys.argv[1])
-print(str(p.pages[0].Annots[0].Contents))
-PY
-)
-    local at=-1 rest
-    if [[ "$seen" == *"|"* ]]; then rest=${seen#*|}; at=$(( ${#seen} - ${#rest} - 1 )); fi
-    if [ "${seen/|/}" = 'A red word.' ] && [ "$at" -ge 1 ] && [ "$at" -le 4 ] \
-        && [[ "$placed" =~ at\ ([2-5])\ of\ 11$ ]] \
-        && [ "${pressed:-0}" -gt 40 ] && [ "${typing:-1}" -eq 0 ]; then
-        verdict 64-note-typed works "pressed at $x,$y ($placed); red pixels: $pressed typed into, $typing once plain; the saved /Contents: $seen"
+    seen=$(note_contents "$form")
+    if [ "$seen" = 'A| red word.' ] && [ "$kept" -eq 1 ] && [ "${shown:-0}" -gt 40 ] \
+        && [ "${pressed:-1}" -eq 0 ] && [ "${after:-1}" -eq 0 ]; then
+        verdict 64-note-typed works "pressed at $x,$y; red pixels: $shown in the note's window, $pressed under its box, $after once changed; one edit kept; the saved /Contents: $seen"
     else
-        verdict 64-note-typed wrong "pressed at $x,$y${placed:+ ($placed)}; red pixels: ${pressed:-?} typed into, ${typing:-?} once plain; the saved /Contents: ${seen:-nothing}: $LOG"
+        verdict 64-note-typed wrong "pressed at $x,$y; red pixels: ${shown:-?} in the note's window, ${pressed:-?} under its box, ${after:-?} once changed; edits kept: $kept; the saved /Contents: ${seen:-nothing}: $LOG"
     fi
     kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; APP=""
 }
 
-# A caret placed and moved inside a note's window (ADR 1739): a press in the window's text, then Home,
-# "A ", End, Left and "!" — so the saved /Contents is "A Plain words!." only where the keys moved the
-# caret inside the note rather than standing at its end. Every window says where the press put the
-# caret, which is before the note's end: `quorra` lays the note's lines out itself, GTK's label and
-# Qt's plain document say which character a point is on (ADR 1782).
+# A caret moved from one end of a note to the other (ADRs 1739, 11354): *Change* in a plain note's box,
+# then Home, "A ", End, Left and "!" — so the saved /Contents is "A Plain words!." only where the keys
+# moved the caret inside the words rather than standing at their end.
 note_caret() {
-    local form="$OUT/$WINDOW-caret.pdf" photo paper tall line x y mark seen placed
+    local form="$OUT/$WINDOW-caret.pdf" photo paper tall line x y seen kept=0
     cp "$FIXTURES/drive-note-plain.pdf" "$form"; rm -f "${form%.pdf}.edited.pdf"
     launch "$form"; sleep 1; shot 67-note-caret
     photo="$OUT/shots/$WINDOW/67-note-caret.png"
@@ -3536,25 +3557,18 @@ note_caret() {
         return
     fi
     x=$(( left + BASH_REMATCH[2] + 2 )); y=$(( top + BASH_REMATCH[3] + BASH_REMATCH[1] / 2 ))
-    mark=$(lines)
-    xdotool mousemove "$x" "$y" click 1
-    wait_for 10 said_since "$mark" 'typing into the text note'
-    placed=$(tail -n "+$((mark + 1))" "$LOG" | grep -o 'typing into the text note [0-9]* [0-9]* at [0-9]* of [0-9]*' | head -1)
-    sleep 0.5
-    key Home; type_then 'SetNoteText' 'A '; key End Left; type_then 'SetNoteText' '!'
+    note_changed "$x" "$y" 67-note-caret-pressed
+    xdotool key --delay 300 Home; xdotool type --delay 300 'A '
+    xdotool key --delay 300 End Left; xdotool type --delay 300 '!'; sleep 0.5
     shot 67-note-caret-typing
-    key_then 'the keyboard is back on the page' Escape
+    note_kept
+    key Escape
     click 690 850; key_then "$SAVED" ctrl+s
-    seen=$(python3 - "${form%.pdf}.edited.pdf" <<'PY' 2>&1 | tail -1
-import sys, pikepdf
-p = pikepdf.open(sys.argv[1])
-print(str(p.pages[0].Annots[0].Contents))
-PY
-)
-    if [ "$seen" = 'A Plain words!.' ] && [[ "$placed" =~ at\ ([0-9]+)\ of\ 12$ && ${BASH_REMATCH[1]} -lt 12 ]]; then
-        verdict 67-note-caret works "pressed at $x,$y${placed:+ ($placed)}; the saved /Contents: $seen"
+    seen=$(note_contents "$form")
+    if [ "$seen" = 'A Plain words!.' ] && [ "$kept" -eq 1 ]; then
+        verdict 67-note-caret works "pressed at $x,$y; one edit kept; the saved /Contents: $seen"
     else
-        verdict 67-note-caret wrong "pressed at $x,$y${placed:+ ($placed)}; the saved /Contents: ${seen:-nothing}: $LOG"
+        verdict 67-note-caret wrong "pressed at $x,$y; edits kept: $kept; the saved /Contents: ${seen:-nothing}: $LOG"
     fi
     kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; APP=""
 }
@@ -3609,7 +3623,7 @@ located_displayed() {
     launch "$FIXTURES/drive-displayed.pdf"; mark=$(lines)
     mode_on m "$MEASURING_ON" "$MEASURING_OFF"; click 700 550; shot 58-located-displayed
     seen=$(tail -n "+$((mark + 1))" "$LOG" | grep -o 'geospatial.*' | head -1)
-    if [[ "$seen" =~ displayed\ in\ /DCS\ as\ easting\ (4[2-9]|5[0-7])[0-9]{4}\.[0-9]{2}\ Meter,\ northing\ 5(2[0-9]|3[01])[0-9]{4}\.[0-9]{2}\ Meter ]]; then
+    if [[ "$seen" =~ in\ the\ map\'s\ own\ way\ of\ stating\ places\ easting\ (4[2-9]|5[0-7])[0-9]{4}\.[0-9]{2}\ Meter,\ northing\ 5(2[0-9]|3[01])[0-9]{4}\.[0-9]{2}\ Meter ]]; then
         verdict 58-located-displayed works "$seen"
     else
         verdict 58-located-displayed wrong "${seen:-nothing}: $LOG"
@@ -5657,7 +5671,7 @@ present_now() {
     local mark
     mark=$(lines)
     xdotool windowfocus --sync "$(main_window)" 2>/dev/null; xdotool key p
-    wait_for 5 said_since "$mark" "FullScreen page mode"
+    wait_for 5 said_since "$mark" "[Tt]his is shown on the whole screen"
 }
 # --- step 97: a presentation advances on the pump's tick: `p`, and §12.4.4.1's `/Dur 1` turns the
 # first two slides in about two seconds in every window (ADR 2300).
@@ -5853,7 +5867,8 @@ presentation_switched() {
 # 1429, 2225, 2308). A page of 300 by 200 points, drawn at the width of the page area as every window
 # opens a page, is three units wide for every two tall, so a page area fitted to it has that shape and
 # the windows' default size does not. The toolkits' geometry record names the page area itself
-# (`PDFVIEWER_ZOOM_PROBE`); `quorra` has no chrome around its pages, so its page area is its window.
+# (`PDFVIEWER_ZOOM_PROBE`); `quorra`'s is the extent it last told the core, which is its window less the
+# row of tools and the line above the page (ADR 11297).
 # The control states no /FitWindow and is read the same way: a shape it shares would be no witness.
 fit_fixture() { # FILE fit|-
     [ -s "$1" ] || python3 - "$1" "$2" <<'PY2'
@@ -5868,12 +5883,13 @@ pdf.save(sys.argv[1])
 PY2
 }
 # page_area: "WIDTH HEIGHT" of the page area in logical pixels, from the last geometry record the
-# window wrote, or from `quorra`'s window; "0 0" where there is none.
+# window wrote, or from the last `resize` `quorra` traced; "0 0" where there is none.
 page_area() {
     if [ "$WINDOW" = quorra ]; then
-        local WIDTH=0 HEIGHT=0
-        eval "$(xdotool getwindowgeometry --shell "$(main_window)" 2>/dev/null | grep -E '^(WIDTH|HEIGHT)=')"
-        echo "$WIDTH $HEIGHT"
+        local said
+        said=$(grep -o ' resize [0-9]*x[0-9]* at ' "$LOG" 2>/dev/null | tail -1 | grep -o '[0-9]*x[0-9]*')
+        said=${said:-0x0}
+        echo "${said/x/ }"
         return
     fi
     grep -o 'zoom-record {.*"kind":"geometry".*' "$LOG" 2>/dev/null | tail -1 | python3 -c '
