@@ -440,7 +440,7 @@ bring_up_anon_mib = none
 
 # The one read of settings before page one (`CLAUDE.md` principle 2's exception, ADRs 11240, 11348):
 # thousands of instructions this program executes to read a person's file in which every setting is changed,
-# 650 bytes, and an organisation's file of two lines, beyond a start that finds neither. The band was taken on
+# 680 bytes, and an organisation's file of two lines, beyond a start that finds neither. The band was taken on
 # 2026-12-29 of the person's file alone: 37.9, and six pairs of the same two children 37.2 to 38.2, where one
 # child of the twelve executed a thousand more, which is the test harness around the read. The same thousand
 # in the other child would read 39.2, so the band is 37.2 to 39.2 widened by one per cent, rounded outwards.
