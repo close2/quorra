@@ -55,6 +55,8 @@ mod a_box_and_a_question;
 mod about_the_document;
 #[path = "headless/blacking_out.rs"]
 mod blacking_out;
+#[path = "headless/certified.rs"]
+mod certified;
 #[path = "headless/closing.rs"]
 mod closing;
 #[path = "headless/context_menu.rs"]

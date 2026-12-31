@@ -45,6 +45,7 @@ const fn label(asks: &Asks) -> &'static str {
         Asks::Copy(Some(Copying::Clean(_))) => "Save a clean copy as:",
         Asks::Copy(Some(Copying::Locked(_))) => "Save a copy with a password as:",
         Asks::Copy(Some(Copying::Unlocked)) => "Save a copy without a password as:",
+        Asks::Copy(Some(Copying::Unsigned)) => "Save a copy without signatures as:",
         Asks::Copy(Some(Copying::BlackedOut)) => "Save the new file as:",
     }
 }

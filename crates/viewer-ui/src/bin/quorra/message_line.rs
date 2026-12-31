@@ -115,7 +115,9 @@ impl App {
         for saying in about::document(&facts) {
             self.raise(saying);
         }
+        // Whoever has gone on over a certification was told already, in the question.
         if self.dirty
+            && !self.viewer.went_on_over_a_certification(document)
             && let Some(saying) = about::changed_after_signing(&facts)
         {
             self.raise(saying);

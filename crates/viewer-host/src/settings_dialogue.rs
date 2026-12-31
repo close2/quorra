@@ -571,6 +571,10 @@ const fn restriction(operation: Operation) -> (&'static str, &'static str) {
             "Showing or hiding locked layers",
             "Layers its author has locked as they are.",
         ),
+        Operation::BreakCertification => (
+            "Changing what a certificate protects",
+            "A change that whoever certified it does not allow, and that ends their signature.",
+        ),
     }
 }
 

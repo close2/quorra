@@ -1584,6 +1584,10 @@ pub mod ffi {
         fn go_ahead(self: &Host) -> String;
         /// The other of the two, which is also what a dialogue closed without an answer sends.
         fn do_not(self: &Host) -> String;
+        /// A third button, which does something in place of it; empty for a question that has none.
+        fn instead(self: &Host) -> String;
+        /// That button was pressed.
+        fn answer_question_instead(self: &mut Host);
         /// What the person answered — `true` to let the operation go ahead this once.
         ///
         /// **A dialogue closed without an answer sends `false`**, which is what a closed dialogue

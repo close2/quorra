@@ -45,6 +45,12 @@ pub fn changed_after_signing(facts: &Facts) -> Option<Saying> {
     super::signed::before_it_is_changed(facts)
 }
 
+/// The question before a change that ends a certification (ADR 11520), of a document `facts` are known of.
+#[must_use]
+pub fn before_a_certification_breaks(facts: Option<&Facts>) -> crate::Question {
+    super::signed::before_a_certification_breaks(facts)
+}
+
 /// A saying of these parts.
 pub(super) fn saying(
     subject: Subject,
@@ -591,6 +597,7 @@ const fn called(copying: &Copying) -> &'static str {
         Copying::Clean(_) => "clean copy",
         Copying::Locked(_) => "copy with a password",
         Copying::Unlocked => "copy without a password",
+        Copying::Unsigned => "copy without signatures",
         Copying::BlackedOut => "file without what is marked",
     }
 }
@@ -653,6 +660,17 @@ pub fn copy_made(
             "The copy without a password is written. Anybody can open it.",
             "It was opened again without one. This document keeps its password.",
         ),
+        Copying::Unsigned => {
+            let mut saying = done(
+                "The copy without signatures is written. You can change it as you like.",
+                "It has no earlier states either. This document and its signatures are as they were.",
+            );
+            let open = Act::reply("Open the Copy", Reply::OpenTheNewFile);
+            if let Some(first) = saying.acts.first_mut() {
+                *first = Some(open);
+            }
+            saying
+        }
         Copying::BlackedOut => {
             let mut saying = super::taken_out::done(name, account);
             saying.longer.push_str(&unsigned(made.signatures));

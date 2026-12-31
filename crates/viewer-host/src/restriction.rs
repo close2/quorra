@@ -109,6 +109,8 @@ pub enum Subject {
     Close,
     /// A close over places marked to be blacked out in a file that is saved (ADR 11411).
     CloseWithMarks,
+    /// A change that somebody who certified the document does not allow (ADR 11520).
+    Certified,
 }
 
 impl Subject {
@@ -132,6 +134,7 @@ impl Subject {
             Self::Unconfined => "Convert in this process, unconfined?",
             Self::Close => "Close without saving?",
             Self::CloseWithMarks => "Close with nothing removed yet?",
+            Self::Certified => "Change a certified document?",
         }
     }
 
@@ -143,10 +146,17 @@ impl Subject {
             Self::Close => Answers {
                 yes: "Close Without Saving",
                 no: "Keep Open",
+                instead: None,
             },
             Self::CloseWithMarks => Answers {
                 yes: "Close Anyway",
                 no: "Keep Open",
+                instead: None,
+            },
+            Self::Certified => Answers {
+                yes: "Go On",
+                no: "Leave It as It Is",
+                instead: Some("Work on a Copy without Signatures"),
             },
             _ => Answers::GO_AHEAD_OR_NOT,
         }
@@ -157,7 +167,7 @@ impl Subject {
 /// dismissed rather than answered.
 pub const DO_NOT: &str = "Do not";
 
-/// What the two buttons under a question say, or the two keys of a card. A question about more than
+/// What the buttons under a question say, or the keys of a card: two, or three. A question about more than
 /// letting something go ahead names what each does (ADR 11126, sentence 4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Answers {
@@ -165,6 +175,9 @@ pub struct Answers {
     pub yes: &'static str,
     /// The no, which a question closed without an answer has too.
     pub no: &'static str,
+    /// What is done in its place, for a question that offers a third way; the operation it is about
+    /// is then left undone.
+    pub instead: Option<&'static str>,
 }
 
 impl Answers {
@@ -172,6 +185,7 @@ impl Answers {
     pub const GO_AHEAD_OR_NOT: Self = Self {
         yes: GO_AHEAD,
         no: DO_NOT,
+        instead: None,
     };
 }
 

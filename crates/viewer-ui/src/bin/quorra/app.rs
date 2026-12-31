@@ -238,6 +238,10 @@ impl Pending {
     pub(crate) const fn answers(&self) -> viewer_host::restriction::Answers {
         match self {
             Self::Close { subject, .. } => subject.answers(),
+            Self::Restricted {
+                operation: pdf_model::restriction::Operation::BreakCertification,
+                ..
+            } => viewer_host::Subject::Certified.answers(),
             _ => viewer_host::restriction::Answers::GO_AHEAD_OR_NOT,
         }
     }

@@ -120,7 +120,13 @@ public sealed partial class MainWindow : Window
         {
             AppWindow.TitleBar.PreferredTheme = TitleBarTheme.UseDefaultAppMode;
         }
-        dialogs = new WindowDialogs(() => Area.XamlRoot, Commit, Broke);
+        dialogs = new WindowDialogs(() => Area.XamlRoot, Commit, act =>
+        {
+            if (act != Native.QUORRA_ACT_NOTHING && window is QuorraWindow open)
+            {
+                WindowAct(open, act, 0);
+            }
+        }, Broke);
         PermissionsButton.Click += (_, _) =>
         {
             if (window is QuorraWindow open)

@@ -1489,7 +1489,12 @@ answers in two places"
                 if operation == pdf_model::restriction::Operation::Process {
                     self.arrivals.asked_about(document);
                 }
-                let words = viewer_host::asked(operation, &notes);
+                let words = if operation == pdf_model::restriction::Operation::BreakCertification {
+                    let facts = self.viewer.facts(document);
+                    viewer_host::message_line::about::before_a_certification_breaks(facts.as_ref())
+                } else {
+                    viewer_host::asked(operation, &notes)
+                };
                 self.put_a_question(
                     crate::app::Pending::Restricted {
                         document,
@@ -1736,6 +1741,9 @@ impl App {
         match key {
             Key::Named(NamedKey::Enter) => self.question_answered(true),
             Key::Named(NamedKey::Escape) => self.question_answered(false),
+            Key::Character(typed) if typed.eq_ignore_ascii_case("c") => {
+                self.question_answered_instead();
+            }
             // A key with no meaning here. Taken anyway, for the reason above.
             _ => {}
         }
@@ -1761,6 +1769,32 @@ impl App {
             return;
         }
         self.carry_out(about, proceed);
+    }
+
+    /// The third key of a question that has one: what it is about is left undone, and a copy without
+    /// signatures is to be worked on (ADR 11520).
+    fn question_answered_instead(&mut self) {
+        let asked = self
+            .asked
+            .take_if(|about| about.answers().instead.is_some());
+        let Some(crate::app::Pending::Restricted {
+            document, number, ..
+        }) = asked
+        else {
+            return;
+        };
+        self.question.answered();
+        self.redraw();
+        let leave = Command::Answer {
+            document,
+            proceed: false,
+        };
+        self.dispatch(leave.in_answer_to(number));
+        if self.documents.focused() == document {
+            self.ask_for_a_copy(Some(viewer_host::clean::Copying::Unsigned));
+        } else {
+            viewer_host::tell!("note: {}", viewer_host::asker::ASKER_GONE);
+        }
     }
 
     /// The answers a standing print held back, in the order they were given, once it has ended;

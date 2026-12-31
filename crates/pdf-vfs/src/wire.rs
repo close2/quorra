@@ -1051,6 +1051,7 @@ fn operation_code(operation: Operation) -> u8 {
         Operation::OverridePreference => 10,
         Operation::ChangeReadOnly => 11,
         Operation::SwitchLockedLayer => 12,
+        Operation::BreakCertification => 13,
     }
 }
 
@@ -1070,6 +1071,7 @@ fn operation_of(code: u8) -> Result<Operation, WireError> {
         10 => Ok(Operation::OverridePreference),
         11 => Ok(Operation::ChangeReadOnly),
         12 => Ok(Operation::SwitchLockedLayer),
+        13 => Ok(Operation::BreakCertification),
         value => Err(WireError::Unrecognised {
             what: "an operation",
             value,

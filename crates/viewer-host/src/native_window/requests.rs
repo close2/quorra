@@ -188,6 +188,10 @@ impl Asked {
     #[must_use]
     pub const fn subject(&self) -> crate::Subject {
         match self {
+            Self::Restricted {
+                operation: pdf_model::restriction::Operation::BreakCertification,
+                ..
+            } => crate::Subject::Certified,
             Self::Restricted { .. } => crate::Subject::Restricted,
             Self::Link { .. } => crate::Subject::Link,
             Self::Submit { .. } => crate::Subject::Submission,
@@ -445,6 +449,32 @@ fn restricted_answered<W: NativeWindow + ?Sized>(
     // arrives and the next may start.
     if !proceed && operation == pdf_model::restriction::Operation::Process {
         window.given_up(document);
+    }
+}
+
+/// The third answer, which one question has: the change whoever certified the document forbids is not
+/// made, and a copy without signatures is to be worked on (ADR 11520). For every other question it is a
+/// no.
+pub(super) fn answer_instead<W: NativeWindow + ?Sized>(window: &mut W, about: Asked) {
+    if about.subject().answers().instead.is_none() {
+        answer(window, about, false);
+        return;
+    }
+    let Asked::Restricted { asker, number, .. } = about else {
+        return;
+    };
+    let document = asker.document();
+    let leave = Command::Answer {
+        document,
+        proceed: false,
+    };
+    window.dispatch(leave.in_answer_to(number));
+    if window.state().pump.files().whereabouts(asker) == Whereabouts::Here
+        && window.state().documents.focused() == document
+    {
+        window.choose_where(crate::clean::Copying::Unsigned);
+    } else {
+        window.say(crate::asker::ASKER_GONE);
     }
 }
 

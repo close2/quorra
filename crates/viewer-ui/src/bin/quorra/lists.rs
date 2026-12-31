@@ -148,7 +148,12 @@ impl App {
             return;
         };
         let saying = clean::landed(&finished);
-        clean::withdraw_the_answered(&mut self.messages, finished.document, &saying);
+        clean::withdraw_the_answered(
+            &mut self.messages,
+            finished.document,
+            &finished.copying,
+            &saying,
+        );
         viewer_host::tell!(
             "note: {} {}",
             crate::said(&saying.sentence),

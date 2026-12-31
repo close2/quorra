@@ -689,6 +689,10 @@ pub enum RestrictedKind {
     /// §8.11.4.3's Table 99 `/Locked`: switching, from a layer panel, a group the configuration
     /// locks — `quorra_set_group` (ADR 4008).
     LockedLayer = 12,
+    /// §12.8.2.2's Table 257: a change that whoever certified the document does not allow, asked beside
+    /// the change's own operation and once in a document. Its default level is [`RestrictKind::Ask`]
+    /// (ADR 11520).
+    Certified = 13,
 }
 
 impl RestrictedKind {
@@ -709,6 +713,7 @@ impl RestrictedKind {
             10 => Self::Enforce,
             11 => Self::ReadOnly,
             12 => Self::LockedLayer,
+            13 => Self::Certified,
             _ => return None,
         })
     }
@@ -731,6 +736,7 @@ impl RestrictedKind {
             Self::Enforce => O::OverridePreference,
             Self::ReadOnly => O::ChangeReadOnly,
             Self::LockedLayer => O::SwitchLockedLayer,
+            Self::Certified => O::BreakCertification,
         }
     }
 }
@@ -2869,7 +2875,7 @@ pub enum PrintHeldKind {
     Each = 5,
 }
 
-/// One of a question's three labels, for `quorra_owed_question_label`: `QUORRA_QUESTION_LABEL_*`
+/// One of a question's labels, for `quorra_owed_question_label`: `QUORRA_QUESTION_LABEL_*`
 /// (ADR 9793).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u32)]
@@ -2880,6 +2886,9 @@ pub enum QuestionLabelKind {
     GoAhead = 1,
     /// The button that leaves it undone.
     DoNot = 2,
+    /// The button that does something else in its place; empty for a question that has none (ADR
+    /// 11520).
+    Instead = 3,
 }
 
 impl QuestionLabelKind {
@@ -2890,6 +2899,7 @@ impl QuestionLabelKind {
             0 => Self::Title,
             1 => Self::GoAhead,
             2 => Self::DoNot,
+            3 => Self::Instead,
             _ => return None,
         })
     }

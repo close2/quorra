@@ -1895,12 +1895,14 @@ pub struct RestrictionPolicy {
     override_preference: RestrictionLevel,
     change_read_only: RestrictionLevel,
     switch_locked_layer: RestrictionLevel,
+    break_certification: RestrictionLevel,
 }
 
 impl Default for RestrictionPolicy {
-    /// [`RestrictionLevel::Off`] for every operation but two: [`RestrictionLevel::Warn`] for
-    /// §12.2's `/Enforce` — the owner's default for it (`doc/questions/A834`, ADR 2840) — and
-    /// [`RestrictionLevel::On`] for a read-only field (`doc/questions/A1156`, ADR 4007).
+    /// [`RestrictionLevel::Off`] for every operation but three: [`RestrictionLevel::Warn`] for
+    /// §12.2's `/Enforce` — the owner's default for it (`doc/questions/A834`, ADR 2840) —
+    /// [`RestrictionLevel::On`] for a read-only field (`doc/questions/A1156`, ADR 4007), and
+    /// [`RestrictionLevel::Ask`] for a change that ends a certification (ADR 11520).
     fn default() -> Self {
         Self::uniform(RestrictionLevel::Off)
             .with(
@@ -1914,6 +1916,11 @@ impl Default for RestrictionPolicy {
                 pdf_model::restriction::Operation::ChangeReadOnly,
                 RestrictionLevel::On,
             )
+            // `ask` as delivered, since the change ends somebody's signature (ADRs 10926 and 11520).
+            .with(
+                pdf_model::restriction::Operation::BreakCertification,
+                RestrictionLevel::Ask,
+            )
     }
 }
 
@@ -1924,7 +1931,7 @@ impl RestrictionPolicy {
     /// The order is what the wire, the C ABI and a command line all enumerate in, so that the
     /// three cannot drift: a policy is one level per operation and this says which operations and
     /// in what sequence.
-    pub const OPERATIONS: [pdf_model::restriction::Operation; 13] =
+    pub const OPERATIONS: [pdf_model::restriction::Operation; 14] =
         pdf_model::restriction::Operation::ALL;
 
     /// The same level for every operation — the one value [`Command::Restrict`] used to carry.
@@ -1944,6 +1951,7 @@ impl RestrictionPolicy {
             override_preference: level,
             change_read_only: level,
             switch_locked_layer: level,
+            break_certification: level,
         }
     }
 
@@ -1965,6 +1973,7 @@ impl RestrictionPolicy {
             O::OverridePreference => self.override_preference,
             O::ChangeReadOnly => self.change_read_only,
             O::SwitchLockedLayer => self.switch_locked_layer,
+            O::BreakCertification => self.break_certification,
         }
     }
 
@@ -1990,6 +1999,7 @@ impl RestrictionPolicy {
             O::OverridePreference => self.override_preference = level,
             O::ChangeReadOnly => self.change_read_only = level,
             O::SwitchLockedLayer => self.switch_locked_layer = level,
+            O::BreakCertification => self.break_certification = level,
         }
         self
     }
@@ -2081,6 +2091,7 @@ pub struct RestrictionOverride {
     override_preference: Option<RestrictionLevel>,
     change_read_only: Option<RestrictionLevel>,
     switch_locked_layer: Option<RestrictionLevel>,
+    break_certification: Option<RestrictionLevel>,
 }
 
 impl RestrictionOverride {
@@ -2102,6 +2113,7 @@ impl RestrictionOverride {
         override_preference: None,
         change_read_only: None,
         switch_locked_layer: None,
+        break_certification: None,
     };
 
     /// The level this document departs to for one operation, if it departs at all.
@@ -2125,6 +2137,7 @@ impl RestrictionOverride {
             O::OverridePreference => self.override_preference,
             O::ChangeReadOnly => self.change_read_only,
             O::SwitchLockedLayer => self.switch_locked_layer,
+            O::BreakCertification => self.break_certification,
         }
     }
 
@@ -2151,6 +2164,7 @@ impl RestrictionOverride {
             O::OverridePreference => self.override_preference = level,
             O::ChangeReadOnly => self.change_read_only = level,
             O::SwitchLockedLayer => self.switch_locked_layer = level,
+            O::BreakCertification => self.break_certification = level,
         }
         self
     }

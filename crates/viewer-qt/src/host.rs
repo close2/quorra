@@ -694,6 +694,10 @@ impl NativeWindow for Host {
         Self::password_required(self, document);
     }
 
+    fn choose_where(&mut self, copying: viewer_host::clean::Copying) {
+        self.ask_for_a_copy(Some(copying));
+    }
+
     fn put_the_question(&mut self, about: Asked, words: &viewer_host::Question) {
         Self::put_the_question(self, about, words);
     }

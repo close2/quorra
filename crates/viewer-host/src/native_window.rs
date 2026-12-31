@@ -1386,7 +1386,9 @@ pub trait NativeWindow {
         for saying in crate::message_line::about::document(&facts) {
             self.raise(Some(document), saying);
         }
+        // Whoever has gone on over a certification was told already, in the question.
         if self.state().showing.dirty
+            && !self.state().viewer.went_on_over_a_certification(document)
             && let Some(saying) = crate::message_line::about::changed_after_signing(&facts)
         {
             self.raise(Some(document), saying);
@@ -1642,13 +1644,19 @@ pub trait NativeWindow {
         number: viewer_core::QuestionNumber,
     ) {
         let asker = self.state().asker(document);
+        let words = if operation == pdf_model::restriction::Operation::BreakCertification {
+            let facts = self.state().viewer.facts(document);
+            crate::message_line::about::before_a_certification_breaks(facts.as_ref())
+        } else {
+            crate::asked(operation, notes)
+        };
         self.ask(
             Asked::Restricted {
                 asker,
                 operation,
                 number,
             },
-            &crate::asked(operation, notes),
+            &words,
         );
     }
 
@@ -1764,6 +1772,16 @@ pub trait NativeWindow {
         // has been carried out (ADR 9741).
         crate::PresentationPump::put_up_what_was_held(self);
     }
+
+    /// What the person answered to it by its third button, [`crate::restriction::Answers::instead`].
+    fn answer_the_question_instead(&mut self, about: Asked) {
+        requests::answer_instead(self, about);
+        crate::PresentationPump::put_up_what_was_held(self);
+    }
+
+    /// Asks where the copy `copying` of the document in front goes, in this toolkit's dialogue for a
+    /// place, and has it made there.
+    fn choose_where(&mut self, copying: crate::clean::Copying);
 
     /// What the person answered to the question of `document`'s script that
     /// [`Self::ask_for_a_script`] put, sent to the script; another document's script's question,

@@ -43,6 +43,9 @@ pub enum Copying {
     Locked(NewLock),
     /// One that needs none, of a document that does.
     Unlocked,
+    /// One without signatures, to be worked on where whoever certified the document forbids a change
+    /// to it (ADR 11520): a clean copy with nothing ticked, under a name of its own.
+    Unsigned,
     /// One without what is under the marks ([`crate::blackout`]).
     BlackedOut,
 }
@@ -55,6 +58,7 @@ impl Copying {
             Self::Clean(_) => PLACE_TITLE,
             Self::Locked(_) => "Save this document with a password",
             Self::Unlocked => "Save this document without a password",
+            Self::Unsigned => "Save this document without its signatures",
             Self::BlackedOut => "Save a new file without what is marked",
         }
     }
@@ -71,6 +75,7 @@ impl Copying {
             Self::Clean(_) => ".clean.pdf",
             Self::Locked(_) => ".with-password.pdf",
             Self::Unlocked => ".without-password.pdf",
+            Self::Unsigned => "-unsigned.pdf",
             Self::BlackedOut => ".blacked-out.pdf",
         };
         let name = crate::saving::named_after(path, ending).unwrap_or_default();
@@ -222,12 +227,17 @@ pub fn is_signed(viewer: &viewer_core::Viewer) -> bool {
     )
 }
 
-/// Takes away the lines that `saying`, [`landed`]'s, answers: that the copy is being made, and, where a new
+/// Takes away the lines that `saying`, [`landed`]'s of `copying`, answers: that the copy is being made, and, where a new
 /// file is there without what was marked, that nothing is removed yet. That one comes back with the next
 /// change to the marks, which the document still has.
-pub fn withdraw_the_answered(messages: &mut Messages, document: DocumentId, saying: &Saying) {
+pub fn withdraw_the_answered(
+    messages: &mut Messages,
+    document: DocumentId,
+    copying: &Copying,
+    saying: &Saying,
+) {
     messages.withdraw(Some(document), saying.subject);
-    if saying.offers(Reply::OpenTheNewFile) {
+    if *copying == Copying::BlackedOut && saying.offers(Reply::OpenTheNewFile) {
         messages.withdraw(Some(document), Subject::Marks);
     }
 }

@@ -5782,6 +5782,11 @@ void MainWindow::askAQuestion()
     QPushButton* proceed =
         buttons->addButton(text(host_->go_ahead()), QDialogButtonBox::AcceptRole);
     buttons->addButton(text(host_->do_not()), QDialogButtonBox::RejectRole);
+    constexpr int kInstead = 2;
+    if (const QString instead = text(host_->instead()); !instead.isEmpty()) {
+        QPushButton* other = buttons->addButton(instead, QDialogButtonBox::ActionRole);
+        connect(other, &QPushButton::clicked, &dialog, [&dialog] { dialog.done(kInstead); });
+    }
     proceed->setDefault(true);
     proceed->setFocus();
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
@@ -5790,9 +5795,13 @@ void MainWindow::askAQuestion()
     // Closing the window without pressing anything rejects, so Escape and the close button are a
     // decline rather than silence — which is what the core, holding the operation, is waiting for.
     const PressedAt only(dialog);
-    const bool answered = dialog.exec() == QDialog::Accepted;
+    const int answered = dialog.exec();
     Busy guard(busy_);
-    host_->answer_question(answered);
+    if (answered == kInstead) {
+        host_->answer_question_instead();
+    } else {
+        host_->answer_question(answered == QDialog::Accepted);
+    }
     applyUpdates();
 }
 

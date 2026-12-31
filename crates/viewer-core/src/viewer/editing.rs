@@ -444,6 +444,12 @@ impl Viewer {
             Some(past) => stricter((operation, standing), past),
             None => (operation, standing),
         };
+        let broken = self.certified_standing(id, operation);
+        let over_a_certification = matches!(broken, Some((_, Standing::Ask(_))));
+        let (operation, standing) = match broken {
+            Some(broken) => stricter((operation, standing), broken),
+            None => (operation, standing),
+        };
         if let Standing::Refuse(refused) = standing {
             self.refused_turn(Some(&edit));
             events.push(refused);
@@ -510,7 +516,11 @@ impl Viewer {
             Standing::Ask(notes) => {
                 let field = done.typed_into().cloned();
                 let held = crate::open::Held::edit(done, turned);
-                if !ask(id, open, held, operation, notes, events) {
+                if ask(id, open, held, operation, notes, events) {
+                    if over_a_certification {
+                        open.certification = crate::open::Certification::Asked;
+                    }
+                } else {
                     open.refused_turn = field;
                 }
             }
@@ -616,6 +626,7 @@ impl Viewer {
         let Some(held) = open.asking.take() else {
             return;
         };
+        open.certification.answered(proceed);
         // §7.6.4.2's bit 12 is the one question whose `no` is an answer and not a cancellation:
         // Table 22 makes bit 3 the permission to print and bit 12 only the permission to print
         // faithfully, so declining there asks for the degraded job the cell describes rather than
@@ -942,6 +953,38 @@ impl Viewer {
             Operation::ChangeReadOnly,
             Self::worded(id, Operation::ChangeReadOnly, level.verdict(restrictions)),
         ))
+    }
+
+    /// Whether the person was asked before a change that ends a certification in `document`, and went
+    /// on (ADR 11520).
+    #[must_use]
+    pub fn went_on_over_a_certification(&self, document: DocumentId) -> bool {
+        self.documents
+            .get(&document)
+            .is_some_and(|open| open.certification == crate::open::Certification::GivenUp)
+    }
+
+    /// What the reader's level for [`pdf_model::restriction::Operation::BreakCertification`] says of an
+    /// edit by `operation`; `None` where no certifying signature forbids it, and where the person has
+    /// gone on over one in this document already, which is asked once (ADR 11520).
+    fn certified_standing(
+        &self,
+        id: DocumentId,
+        operation: pdf_model::restriction::Operation,
+    ) -> Option<(pdf_model::restriction::Operation, Standing)> {
+        use pdf_model::restriction::Operation;
+        let open = self.focused()?;
+        if open.certification == crate::open::Certification::GivenUp {
+            return None;
+        }
+        let restrictions = pdf_model::restriction::breaking(&open.document, operation);
+        if restrictions.is_empty() {
+            return None;
+        }
+        let asked = Operation::BreakCertification;
+        let level = self.restrictions.under(open.restrictions).level(asked);
+        let verdict = level.level().verdict(restrictions);
+        Some((asked, Self::worded(id, asked, verdict)))
     }
 
     /// What the reader's level for annotating says of a deletion or a move of `annotation`: what

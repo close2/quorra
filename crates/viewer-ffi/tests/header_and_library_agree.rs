@@ -204,7 +204,7 @@ fn every_entry_point_is_declared_once_in_the_header_and_nowhere_else() {
     let exported = exported_names();
     assert_eq!(
         exported.len(),
-        640,
+        641,
         "the count `unsafe_position.rs` also states"
     );
     let missing: Vec<&String> = exported.difference(&declared).collect();
@@ -560,6 +560,10 @@ fn the_argument_enumerations(expected: &mut BTreeMap<String, i64>) {
         (
             "QUORRA_RESTRICTED_LOCKED_LAYER",
             viewer_ffi::RestrictedKind::LockedLayer,
+        ),
+        (
+            "QUORRA_RESTRICTED_CERTIFIED",
+            viewer_ffi::RestrictedKind::Certified,
         ),
     ] {
         expected.insert(name.to_owned(), kind as i64);
@@ -1798,6 +1802,7 @@ fn the_print_job(expected: &mut BTreeMap<String, i64>) {
         ("TITLE", viewer_ffi::QuestionLabelKind::Title),
         ("GO_AHEAD", viewer_ffi::QuestionLabelKind::GoAhead),
         ("DO_NOT", viewer_ffi::QuestionLabelKind::DoNot),
+        ("INSTEAD", viewer_ffi::QuestionLabelKind::Instead),
     ] {
         expected.insert(format!("QUORRA_QUESTION_LABEL_{name}"), part as i64);
     }

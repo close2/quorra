@@ -207,7 +207,9 @@ fn a_window_with(
     };
     turn_until(&host, "placed the button", |host| placed(host).is_some());
     let control = placed(&host.borrow()).expect("the button was placed above");
-    let level = RestrictionPolicy::default().with(Operation::FillInForm, level);
+    let level = RestrictionPolicy::default()
+        .with(Operation::BreakCertification, RestrictionLevel::Off)
+        .with(Operation::FillInForm, level);
     host.borrow_mut()
         .state
         .viewer

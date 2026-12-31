@@ -20,6 +20,7 @@ internal sealed class WindowDialogs
 
     private readonly Func<XamlRoot?> root;
     private readonly Action<string, Action<QuorraWindow>> commit;
+    private readonly Action<uint> next;
     private readonly Action<string> broke;
     private readonly Queue<Pending> queue = new();
     private Pending? showing;
@@ -29,10 +30,12 @@ internal sealed class WindowDialogs
     // Done when what is up now has gone: another dialogue of this window is put up after it.
     private TaskCompletionSource rested = new();
 
-    internal WindowDialogs(Func<XamlRoot?> root, Action<string, Action<QuorraWindow>> commit, Action<string> broke)
+    internal WindowDialogs(Func<XamlRoot?> root, Action<string, Action<QuorraWindow>> commit, Action<uint> next,
+        Action<string> broke)
     {
         this.root = root;
         this.commit = commit;
+        this.next = next;
         this.broke = broke;
     }
 
@@ -165,7 +168,21 @@ internal sealed class WindowDialogs
                 card.Content = Text(record.Text);
                 card.PrimaryButtonText = labels.GoAhead;
                 card.CloseButtonText = labels.DoNot;
-                answer = (open, result) => open.Answer(record.Question, result == ContentDialogResult.Primary);
+                if (labels.Instead.Length > 0)
+                {
+                    card.SecondaryButtonText = labels.Instead;
+                }
+                answer = (open, result) =>
+                {
+                    if (result == ContentDialogResult.Secondary)
+                    {
+                        next(open.AnswerInstead(record.Question));
+                    }
+                    else
+                    {
+                        open.Answer(record.Question, result == ContentDialogResult.Primary);
+                    }
+                };
                 break;
             case Native.QUORRA_OWED_ARCHIVE:
                 ArchiveChoice choice = record.Archive ?? throw new QuorraException("an archive card has no choices");

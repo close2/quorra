@@ -53,6 +53,8 @@ mod arranging_tests;
 mod asker_tests;
 #[cfg(test)]
 mod blackout_tests;
+#[cfg(test)]
+mod certified_tests;
 mod changes;
 #[cfg(test)]
 mod changes_tests;
@@ -1069,6 +1071,35 @@ impl Window {
         Ok(())
     }
 
+    /// The answer to the question numbered `question` by the button [`crate::QuestionLabelKind::Instead`]
+    /// names. What the caller does next is handed back: [`ActKind::SaveCopy`] for the place of
+    /// the copy that button is about, as after a list that asks for one.
+    ///
+    /// # Errors
+    ///
+    /// [`Status::NoAnswer`] where no question of that number is waiting, and [`Status::WrongKind`] for
+    /// one without that button.
+    pub fn answer_question_instead(&mut self, question: u64) -> Result<ActKind, Status> {
+        let held = self.question.as_ref();
+        let (_, about) = held
+            .filter(|(number, _)| *number == question)
+            .ok_or(Status::NoAnswer)?;
+        if about.subject().answers().instead.is_none() {
+            return Err(Status::WrongKind);
+        }
+        let Some((_, about)) = self.question.take() else {
+            return Err(Status::NoAnswer);
+        };
+        self.copying = None;
+        NativeWindow::answer_the_question_instead(self, about);
+        self.settle();
+        Ok(if self.copying.is_some() {
+            ActKind::SaveCopy
+        } else {
+            ActKind::Nothing
+        })
+    }
+
     /// [`Self::answer_question`] for whichever question is waiting, for a test about what an answer
     /// does rather than about which question it is for.
     #[cfg(test)]
@@ -2065,6 +2096,11 @@ impl NativeWindow for Window {
         let number =
             self.owe_a_question((about.subject().title(), about.subject().answers()), text);
         self.question = Some((number, about));
+    }
+
+    /// Held for the caller's dialogue for a place, which it is told to put up.
+    fn choose_where(&mut self, copying: viewer_host::clean::Copying) {
+        self.copying = Some(copying);
     }
 
     /// One question at a time, as `viewer-qt`'s one dialogue holds it.

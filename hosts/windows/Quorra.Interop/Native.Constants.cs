@@ -114,6 +114,7 @@ internal static partial class Native
     internal const uint QUORRA_RESTRICTED_READ_ONLY = 11;
 
     internal const uint QUORRA_RESTRICTED_LOCKED_LAYER = 12;
+    internal const uint QUORRA_RESTRICTED_CERTIFIED = 13;
 
     internal const uint QUORRA_ACCEPT_REVOCATION_MUST_BE_GOOD = 0;
     internal const uint QUORRA_ACCEPT_UNKNOWN_REVOCATION = 1;
@@ -746,6 +747,7 @@ internal static partial class Native
     internal const uint QUORRA_QUESTION_LABEL_TITLE = 0;
     internal const uint QUORRA_QUESTION_LABEL_GO_AHEAD = 1;
     internal const uint QUORRA_QUESTION_LABEL_DO_NOT = 2;
+    internal const uint QUORRA_QUESTION_LABEL_INSTEAD = 3;
     internal const uint QUORRA_READER_TRUST_ANCHORS = 0;
     internal const uint QUORRA_READER_REFERENCE_FILES = 1;
     internal const uint QUORRA_READER_NAME = 2;

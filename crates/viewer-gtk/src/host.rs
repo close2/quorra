@@ -909,6 +909,10 @@ impl NativeWindow for Host {
         Self::put_the_question(self, about, words);
     }
 
+    fn choose_where(&mut self, copying: viewer_host::clean::Copying) {
+        self.choose_a_made_copy(copying);
+    }
+
     fn close_unasked(&mut self, closing: viewer_host::unsaved::Closing) {
         match closing {
             viewer_host::unsaved::Closing::Tab => self.close_the_front(),

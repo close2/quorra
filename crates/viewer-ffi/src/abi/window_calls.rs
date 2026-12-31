@@ -928,6 +928,33 @@ pub unsafe extern "C" fn quorra_window_answer_question(
     }
 }
 
+/// The button `QUORRA_QUESTION_LABEL_INSTEAD` names was pressed under the `QUORRA_OWED_QUESTION`
+/// numbered `question`. `act` is what the caller does next, a `QUORRA_ACT_*` (ADR 11520).
+/// `QUORRA_NO_ANSWER` where that question is not waiting; `QUORRA_WRONG_KIND` for one without it.
+///
+/// # Safety
+///
+/// See the module documentation. `act` is null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_window_answer_question_instead(
+    window: *mut Window,
+    question: u64,
+    act: *mut u32,
+) -> c_int {
+    let Some(window) = window.as_mut() else {
+        return Status::NullArgument.code();
+    };
+    match window.answer_question_instead(question) {
+        Ok(next) => {
+            if let Some(act) = act.as_mut() {
+                *act = next.code();
+            }
+            Status::Ok.code()
+        }
+        Err(status) => status.code(),
+    }
+}
+
 /// The answer to an `ARCHIVE` record: the target and the profile at these indices into
 /// [`quorra_archive_target`](super::quorra_archive_target)'s list and [`quorra_archive_profile`](super::quorra_archive_profile)'s, or — either negative — a
 /// chooser closed with nothing chosen, which is said. The window keeps the choice for its life

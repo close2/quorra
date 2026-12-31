@@ -142,7 +142,9 @@ fn a_window_at(name: &str, level: RestrictionLevel) -> (Host, std::path::PathBuf
     std::fs::write(&path, a_form()).expect("the document is written");
     let mut host = opened(&path);
     host.pump(Vec::new());
-    let level = RestrictionPolicy::default().with(Operation::FillInForm, level);
+    let level = RestrictionPolicy::default()
+        .with(Operation::BreakCertification, RestrictionLevel::Off)
+        .with(Operation::FillInForm, level);
     host.state
         .viewer
         .handle(Command::Restrict(RestrictionScope::Window(level)))

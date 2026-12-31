@@ -565,6 +565,50 @@ pub(crate) fn line(facts: &Facts) -> Option<Saying> {
     ))
 }
 
+/// The signatures that fit the file and are still in it.
+fn standing(signed: &[SignedBy]) -> Vec<&SignedBy> {
+    signed
+        .iter()
+        .filter(|by| by.fits() && !by.findings.contains(&Finding::TakenOut))
+        .collect()
+}
+
+/// Who certified the document, and what they allow.
+fn certifying<'a>(whole: &[&'a SignedBy]) -> Option<(&'a SignedBy, Allows)> {
+    whole
+        .iter()
+        .copied()
+        .find_map(|by| by.allows.map(|allows| (by, allows)))
+}
+
+/// The question before a change that whoever certified the document does not allow (ADR 11520). It names
+/// them where their signature has been checked and fits; until then nobody is named.
+pub(crate) fn before_a_certification_breaks(facts: Option<&Facts>) -> crate::Question {
+    let signed = facts.and_then(|facts| facts.signatures.as_deref());
+    let certified = signed.and_then(|signed| certifying(&standing(signed)));
+    let who = certified.map_or_else(
+        || "Whoever certified this document".to_owned(),
+        |(by, _)| sentence_start(&who(by)),
+    );
+    let allows = match certified.map(|(_, allows)| allows) {
+        Some(Allows::Nothing) => "allows no change to it",
+        Some(Allows::FillingIn) => "allows only filling in and signing",
+        Some(Allows::Comments) => "allows only filling in, signing and comments",
+        None => "does not allow this change",
+    };
+    let answers = crate::Subject::Certified.answers();
+    let instead = answers.instead.unwrap_or_default(); // not a repair: the question has its third answer.
+    crate::Question {
+        reasons: format!("{who} {allows}. If you go on, their certification breaks."),
+        choice: format!(
+            "\"{}\" makes your change, and you are not asked again in this document. \"{instead}\" asks \
+             where a new file goes that has none, and leaves this document and its signatures as they \
+             are. Whether you are asked at all is among the settings, under what documents forbid.",
+            answers.yes
+        ),
+    }
+}
+
 /// What the first change to a signed document does to its signatures, said once (ADR 10926): nothing to
 /// what was signed, which §7.5.6 leaves in the file, and that everybody sees it. `None` where no signature
 /// fits the file, since there is none to spoil.
@@ -573,14 +617,8 @@ pub(crate) fn line(facts: &Facts) -> Option<Saying> {
 /// judged here**: the sentence is true of every change, and the check after saving judges the one made.
 pub(super) fn before_it_is_changed(facts: &Facts) -> Option<Saying> {
     let signed = facts.signatures.as_deref()?;
-    let whole: Vec<&SignedBy> = signed
-        .iter()
-        .filter(|by| by.fits() && !by.findings.contains(&Finding::TakenOut))
-        .collect();
-    let certified = whole
-        .iter()
-        .copied()
-        .find_map(|by| by.allows.map(|allows| (by, allows)));
+    let whole = standing(signed);
+    let certified = certifying(&whole);
     let stays = "What was signed stays in the file as it was, and your change is added behind it when you \
                  save. Whoever checks the signatures sees that something was changed after them.";
     if let Some((by, allows)) = certified {

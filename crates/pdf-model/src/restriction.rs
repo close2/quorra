@@ -381,6 +381,16 @@ pub enum Operation {
     /// document's own actions are not the user interface and are not asked: §12.6.4.13's
     /// `SetOCGState` switches a locked group whatever the level. [`locked`] states it.
     SwitchLockedLayer,
+    /// Making a change a certifying signature does not allow, whatever the change is — §12.8.2.2's
+    /// Table 257:
+    ///
+    /// > No changes to the document shall be permitted; any change to the document shall invalidate
+    /// > the signature.
+    ///
+    /// Asked beside the change's own operation, as [`Self::ChangeReadOnly`] is, and at a level of its
+    /// own, since what is lost is somebody else's signature and not a wish of the document's maker:
+    /// `ask` as delivered (ADR 11520). [`breaking`] states it.
+    BreakCertification,
 }
 
 impl Operation {
@@ -405,6 +415,7 @@ impl Operation {
             Self::OverridePreference => "changing a viewer preference the document enforces",
             Self::ChangeReadOnly => "changing what the document marks read-only",
             Self::SwitchLockedLayer => "switching a layer the document locks",
+            Self::BreakCertification => "a change that breaks a certification",
         }
     }
 
@@ -413,7 +424,7 @@ impl Operation {
     /// The confined window's wire, the C ABI, the batch tool's wire and a restriction list all
     /// enumerate a policy in this order, so that they cannot drift: a policy is one level per
     /// operation, and this says which operations and in what sequence (ADR 1144).
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Extract,
         Self::Annotate,
         Self::FillInForm,
@@ -427,6 +438,7 @@ impl Operation {
         Self::OverridePreference,
         Self::ChangeReadOnly,
         Self::SwitchLockedLayer,
+        Self::BreakCertification,
     ];
 
     /// The word a person types for the operation, in every window and every tool that takes a
@@ -465,6 +477,7 @@ impl Operation {
             Self::ChangeReadOnly => "read-only",
             // Table 99's entry is `/Locked` and its subject a layer (ADR 4008).
             Self::SwitchLockedLayer => "locked-layer",
+            Self::BreakCertification => "certified",
         }
     }
 
@@ -513,7 +526,8 @@ impl Operation {
             | Self::Save
             | Self::OverridePreference
             | Self::ChangeReadOnly
-            | Self::SwitchLockedLayer => {
+            | Self::SwitchLockedLayer
+            | Self::BreakCertification => {
                 return None;
             }
         })
@@ -873,6 +887,19 @@ pub fn asserted_in_place(document: &Document, operation: Operation) -> Vec<Restr
     out
 }
 
+/// What the document's certification asserts against a change made by `operation`, in it — an edit of
+/// its pages among them, as [`asserted_in_place`] reads one — for a caller that asks
+/// [`Operation::BreakCertification`]'s level beside the operation's own (ADR 11520). Empty where the
+/// change is one Table 257 permits, or no change.
+#[must_use]
+pub fn breaking(document: &Document, operation: Operation) -> Vec<Restriction> {
+    match operation {
+        Operation::Assemble => certified(document, Operation::Modify),
+        change if certification_binds(change) => certified(document, change),
+        _ => Vec::new(),
+    }
+}
+
 /// Every restriction this document asserts against §12.7.8.3.3's pages, instantiated in it from
 /// page templates by an import.
 ///
@@ -1034,7 +1061,8 @@ const fn certification_binds(operation: Operation) -> bool {
         | Operation::Save
         | Operation::OverridePreference
         | Operation::ChangeReadOnly
-        | Operation::SwitchLockedLayer => false,
+        | Operation::SwitchLockedLayer
+        | Operation::BreakCertification => false,
         Operation::Modify | Operation::FillInForm | Operation::Annotate => true,
     }
 }
@@ -1086,7 +1114,8 @@ fn certification_permits(level: Modification, operation: Operation) -> bool {
         | Operation::Save
         | Operation::OverridePreference
         | Operation::ChangeReadOnly
-        | Operation::SwitchLockedLayer => true,
+        | Operation::SwitchLockedLayer
+        | Operation::BreakCertification => true,
         Operation::Modify => matches!(level, Modification::Unknown(_)),
         Operation::FillInForm | Operation::Annotate => match level {
             Modification::None => false,

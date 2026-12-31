@@ -541,8 +541,8 @@ fn a_clean_copy_of_a_signed_file_says_nothing_of_signatures() {
                 .all(|saying| !of_signatures.contains(&saying.subject))
         );
         assert_eq!(viewer.states_of(DOCUMENT), 1);
-        // The fields crossed and the signatures did not, though the page still shows their pictures.
-        assert!(facts.places_to_sign > 0);
+        // The fields went with their signatures and the boxes that showed them (ADR 11519).
+        assert_eq!(facts.places_to_sign, 0);
     }
 }
 

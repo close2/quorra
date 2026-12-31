@@ -83,14 +83,26 @@ impl Host {
     /// dialogue and taken by the first answer, so a window answered and then closed answers once.
     pub(super) fn put_the_question(&mut self, about: Asked, words: &viewer_host::Question) {
         let subject = about.subject();
-        let held = Cell::new(Some(about));
-        self.put_a_question(
-            (subject.title(), subject.answers()),
+        let held = Rc::new(Cell::new(Some(about)));
+        let (me, also, taken) = (self.me.clone(), self.me.clone(), Rc::clone(&held));
+        question_window_with(
+            &self.ui.window,
+            subject.title(),
             words,
-            Rc::new(move |host: &mut Self, proceed| {
-                if let Some(about) = held.take() {
-                    host.answer_the_question(about, proceed);
-                }
+            subject.answers(),
+            Rc::new(move |proceed| {
+                with(&me, |host| {
+                    if let Some(about) = held.take() {
+                        host.answer_the_question(about, proceed);
+                    }
+                });
+            }),
+            Rc::new(move || {
+                with(&also, |host| {
+                    if let Some(about) = taken.take() {
+                        host.answer_the_question_instead(about);
+                    }
+                });
             }),
         );
     }
@@ -369,6 +381,19 @@ pub(crate) fn question_window(
     answers: viewer_host::restriction::Answers,
     answer: Rc<dyn Fn(bool)>,
 ) {
+    let nothing: Rc<dyn Fn()> = Rc::new(|| {});
+    question_window_with(parent, title, words, answers, answer, nothing);
+}
+
+/// [`question_window`], where a question that has a third button hands it to `instead`.
+pub(crate) fn question_window_with(
+    parent: &impl IsA<gtk4::Window>,
+    title: &str,
+    words: &viewer_host::Question,
+    answers: viewer_host::restriction::Answers,
+    answer: Rc<dyn Fn(bool)>,
+    instead: Rc<dyn Fn()>,
+) {
     let dialog = gtk4::Window::new();
     dialog.set_title(Some(title));
     dialog.set_modal(true);
@@ -394,18 +419,28 @@ pub(crate) fn question_window(
     // `ask_for_a_password`'s reason: `GtkWindow::close` fires `close-request` synchronously,
     // so a flag the host set afterwards would still be false when the close handler read it.
     let answered = Rc::new(Cell::new(false));
-    for (label, proceed) in [(answers.no, false), (answers.yes, true)] {
+    let decided = |proceed: bool| -> Rc<dyn Fn()> {
+        let said = Rc::clone(&answer);
+        Rc::new(move || said(proceed))
+    };
+    for (label, does) in [
+        Some((answers.no, decided(false))),
+        answers.instead.map(|label| (label, instead)),
+        Some((answers.yes, decided(true))),
+    ]
+    .into_iter()
+    .flatten()
+    {
         let button = gtk4::Button::with_label(label);
-        if proceed {
+        if label == answers.yes {
             button.add_css_class("suggested-action");
         }
         let dialogue = dialog.clone();
         let done = Rc::clone(&answered);
-        let said = Rc::clone(&answer);
         button.connect_clicked(move |_| {
             done.set(true);
             dialogue.close();
-            said(proceed);
+            does();
         });
         buttons.append(&button);
     }

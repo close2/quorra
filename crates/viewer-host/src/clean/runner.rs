@@ -67,8 +67,9 @@ pub struct Cleaner {
     sender: Sender<Finished>,
     receiver: Receiver<Finished>,
     running: Option<Canceller>,
-    /// The last file written without what was marked, for each document there is one of.
-    blacked_out: std::collections::HashMap<DocumentId, PathBuf>,
+    /// The last file written that a person goes on with, for each document there is one of: without what
+    /// was marked, or without signatures.
+    new_files: std::collections::HashMap<DocumentId, PathBuf>,
 }
 
 impl Default for Cleaner {
@@ -78,7 +79,7 @@ impl Default for Cleaner {
             sender,
             receiver,
             running: None,
-            blacked_out: std::collections::HashMap::new(),
+            new_files: std::collections::HashMap::new(),
         }
     }
 }
@@ -159,17 +160,20 @@ impl Cleaner {
         if self.running.take().is_some_and(|stop| stop.is_cancelled()) {
             finished.made = Ok(None);
         }
-        if finished.copying == Copying::BlackedOut && matches!(finished.made, Ok(Some(_))) {
-            self.blacked_out
+        if matches!(finished.copying, Copying::BlackedOut | Copying::Unsigned)
+            && matches!(finished.made, Ok(Some(_)))
+        {
+            self.new_files
                 .insert(finished.document, finished.place.clone());
         }
         Some(finished)
     }
 
-    /// Where the file without what was marked in `document` was written: what *Open the New File* opens.
+    /// Where the file without what was marked in `document`, or without its signatures, was written: what
+    /// *Open the New File* and *Open the Copy* open.
     #[must_use]
     pub fn new_file_of(&self, document: DocumentId) -> Option<PathBuf> {
-        self.blacked_out.get(&document).cloned()
+        self.new_files.get(&document).cloned()
     }
 
     /// How long to wait before looking again, or `None` where nothing is being made.
@@ -190,6 +194,7 @@ fn command_line(copying: &Copying, password: bool) -> Vec<String> {
     let mut arguments = match copying {
         Copying::Clean(without) => cleaning(*without),
         Copying::Locked(lock) => locking(lock),
+        Copying::Unsigned => cleaning(Without::default()),
         Copying::Unlocked => vec!["protect".to_owned(), "--none".to_owned()],
         Copying::BlackedOut => blacking_out(password),
     };
@@ -270,7 +275,7 @@ fn made(
             .map(|password| (FIRST_DESCRIPTOR, crate::password::copy(password)))
             .into_iter()
             .collect(),
-        Copying::Clean(_) | Copying::Unlocked => Vec::new(),
+        Copying::Clean(_) | Copying::Unlocked | Copying::Unsigned => Vec::new(),
     };
     let fences = Fences {
         password_list: None,
@@ -311,7 +316,9 @@ fn made(
     let lines = &served.said.lines;
     let account = match copying {
         Copying::BlackedOut => Account::read(lines.iter().map(String::as_str)),
-        Copying::Clean(_) | Copying::Locked(_) | Copying::Unlocked => Account::default(),
+        Copying::Clean(_) | Copying::Locked(_) | Copying::Unlocked | Copying::Unsigned => {
+            Account::default()
+        }
     };
     let Some(bytes) = copy else {
         let why = match &served.ended {

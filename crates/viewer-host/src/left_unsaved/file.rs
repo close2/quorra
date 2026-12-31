@@ -12,7 +12,7 @@ const MAGIC: &[u8; 16] = b"quorra-unsaved\r\n";
 
 /// The number of this arrangement of bytes, the commands' own encoding included: a test holds that
 /// encoding, and whoever changes it gives this another number.
-pub const FORMAT: u32 = 1;
+pub const FORMAT: u32 = 2;
 
 /// The program that wrote it. An annotation is named by the number the program that placed it would give it,
 /// so another version's list is another list.

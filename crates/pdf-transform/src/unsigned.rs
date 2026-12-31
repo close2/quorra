@@ -284,7 +284,7 @@ impl<'a> Taking<'a> {
             return false;
         };
         let subtype = self.document.get_key(&at, "Subtype");
-        if !subtype.as_name().is_some_and(|name| *name == "Widget") {
+        if subtype.as_name().is_none_or(|name| *name != "Widget") {
             return false;
         }
         let (mut kind, mut signed) = (None, false);

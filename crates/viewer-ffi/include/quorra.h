@@ -281,6 +281,9 @@ extern "C" {
  * quorra_set_group. quorra_panel_action's locked is set only where this level is
  * QUORRA_RESTRICT_ON (ADR 4008). */
 #define QUORRA_RESTRICTED_LOCKED_LAYER 12u
+/* A change that whoever certified the document does not allow (12.8.2.2's Table 257), asked beside the
+ * change's own operation and once in a document. Its default level is QUORRA_RESTRICT_ASK (ADR 11520). */
+#define QUORRA_RESTRICTED_CERTIFIED 13u
 
 /* §12.8.1's third question: what a reader does where the document's own §12.8.4 material settles
  * nothing about revocation. Nothing computes a clean answer out of an absent one either way — RFC
@@ -2905,6 +2908,12 @@ int32_t quorra_window_password(quorra_window *window, uint64_t document, const c
  * QUORRA_NO_ANSWER where that question is not waiting: a second answer to one question never
  * answers the next, which is owed once this one is answered (ADR 9741). */
 int32_t quorra_window_answer_question(quorra_window *window, uint64_t question, bool proceed);
+/* The button QUORRA_QUESTION_LABEL_INSTEAD names was pressed under that question: what it is about is
+ * left undone. `act`, which may be null, is what the caller does next, a QUORRA_ACT_*:
+ * QUORRA_ACT_SAVE_COPY for a copy without signatures, whose place is asked for as that act asks for one.
+ * QUORRA_NO_ANSWER where the question is not waiting, QUORRA_WRONG_KIND for one without the button
+ * (ADR 11520). */
+int32_t quorra_window_answer_question_instead(quorra_window *window, uint64_t question, uint32_t *act);
 /* The answer to a QUORRA_OWED_ARCHIVE: the target and the profile at these indices into
  * quorra_archive_target's list and quorra_archive_profile's, or either negative for a chooser
  * closed with nothing chosen. The window keeps the choice for its life and converts.
@@ -3046,10 +3055,12 @@ int32_t quorra_owed_question(const quorra_owed *owed, size_t index, uint64_t *qu
 /* What a QUESTION record's dialogue is called and what its two buttons say: a
  * QUORRA_QUESTION_LABEL_*. The record's text goes with these words, so a dialogue
  * shows them and none of its own (ADR 9793). QUORRA_WRONG_KIND for another record or a part that
- * is none of the three. */
+ * is none of these. */
 #define QUORRA_QUESTION_LABEL_TITLE    0u  /* what is asked: "Open this link?" */
 #define QUORRA_QUESTION_LABEL_GO_AHEAD 1u  /* the button of true: "Go ahead", or what it does */
 #define QUORRA_QUESTION_LABEL_DO_NOT   2u  /* the button of false, and a dialogue closed */
+#define QUORRA_QUESTION_LABEL_INSTEAD  3u  /* a third button, for quorra_window_answer_question_instead;
+                                            * empty where there is none (ADR 11520) */
 int32_t quorra_owed_question_label(const quorra_owed *owed, size_t index, uint32_t part, char *out,
                                    size_t cap, size_t *needed);
 /* An ARCHIVE record's starting target and profile, as indices into quorra_archive_target's and

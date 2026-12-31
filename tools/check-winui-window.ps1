@@ -6,7 +6,8 @@
 # 11272), the turned view (11273) and the side panel (11274), and the bar of a task (11323). Saving, What I
 # Changed and what was not saved (ADRs 11320 to 11322) are asked about on a document of their own, one window of
 # which is ended by its number with a change in it. A file somebody signed has the clean copy, the earlier
-# states and the menu over a signature asked of it (ADRs 11330, 11332 and 11388). Settings and What This Document May Do (ADRs
+# states and the menu over a signature asked of it, and one certified the question before a change (ADRs 11330,
+# 11332, 11388 and 11520). Settings and What This Document May Do (ADRs
 # 11346 and 11419) are asked about in every look, and once in two windows together. Every window but those the settings are about is
 # started as delivered, so that none depends on what an earlier one kept; the settings file of this account and
 # its lists of unsaved changes are put aside for those and put back (ADR 11275). The last files (ADRs 11442 to
@@ -1715,6 +1716,10 @@ try {
 $signed = Join-Path ([IO.Path]::GetTempPath()) 'quorra-signed-letter.pdf'
 Copy-Item (Join-Path $PSScriptRoot '../crates/pdf-signature/tests/fixtures/signed/16-valid-then-comment-added.pdf') $signed
 
+# A form whose signer allowed answers and signatures and nothing else, which is asked about before a change.
+$certified = Join-Path ([IO.Path]::GetTempPath()) 'quorra-certified-form.pdf'
+Copy-Item (Join-Path $PSScriptRoot '../crates/pdf-signature/tests/fixtures/signed/06-certified-form-filled-then-approved.pdf') $certified
+
 # The name in the window's own bar, waited for.
 function Get-Title([int]$process, [string]$wanted) {
   $deadline = (Get-Date).AddSeconds(20)
@@ -1727,8 +1732,8 @@ function Get-Title([int]$process, [string]$wanted) {
 }
 
 # What a document says of itself typed into its row, the page's field asked for, and what a signed file adds:
-# the ticks of a clean copy, its earlier states and the menu over its signature (ADRs 11312, 11330, 11332 and
-# 11388).
+# the ticks of a clean copy, its earlier states, the menu over its signature, and the question before a change
+# its signer does not allow (ADRs 11312, 11330, 11332, 11388 and 11520).
 function Show-Papers([string]$look) {
   $papers = Start-Window "`"$things`""
   $id = $papers.Id
@@ -1865,6 +1870,37 @@ function Show-Papers([string]$look) {
       $said = Get-Text $id '*signed*'
       Verdict ($null -ne $said) 'with a line above it that says what is shown' "'$($said.Name)'"
       Shoot "$look-as-signed"
+    }
+  } finally {
+    if (-not $papers.HasExited) { Stop-Process -Id $id -Force }
+  }
+
+  $papers = Start-Window "`"$certified`""
+  $id = $papers.Id
+  try {
+    $null = Wait-For $id { $_.Kind -eq 'TabItem' -or $_.Name -like 'Tools: *' } 120
+    Set-Size $id $wide 760
+    Step "a certified document in $look" {
+      $button = { param($which) Wait-For $id { $_.Kind -eq 'Button' -and $_.Element.Current.AutomationId -eq $which } }
+      $retitle = {
+        Click-On (Get-Change $id 'Title:*')
+        $null = Wait-For $id { $_.Name -eq 'Title' -and $_.Kind -eq 'Edit' }
+        Type-Keys 'Another Name{ENTER}'
+      }
+      Run-Command $id 'about'
+      & $retitle
+      $names = foreach ($which in 'PrimaryButton', 'SecondaryButton', 'CloseButton') { (& $button $which).Name }
+      $wanted = 'Go On, Work on a Copy without Signatures, Leave It as It Is'
+      Verdict (($names -join ', ') -eq $wanted) 'a change its signer does not allow is asked about, with three answers' ($names -join ', ')
+      Shoot "$look-certified"
+      Type-Keys '{ESC}'
+      $title = Get-Change $id 'Title:*'
+      Verdict ($title.Name -notlike '*Another Name*') 'Escape leaves the document as it is' "'$($title.Name)'"
+      & $retitle
+      Press (& $button 'PrimaryButton')
+      $title = Get-Change $id 'Title:*Another Name*'
+      Verdict ($title.Name -like '*Another Name*') 'and Go On makes the change' "'$($title.Name)'"
+      Shoot "$look-certified-changed"
     }
   } finally {
     if (-not $papers.HasExited) { Stop-Process -Id $id -Force }

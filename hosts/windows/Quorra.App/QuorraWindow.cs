@@ -32,7 +32,7 @@ internal readonly record struct Owed(uint Kind, string Text, ulong Document, uin
 /// <param name="Title">What is asked.</param>
 /// <param name="GoAhead">The button that does it.</param>
 /// <param name="DoNot">The button that leaves it undone.</param>
-internal sealed record QuestionLabels(string Title, string GoAhead, string DoNot);
+internal sealed record QuestionLabels(string Title, string GoAhead, string DoNot, string Instead);
 
 /// <summary>One picture the page area shows, its pixels QUORRA_FORMAT_RGBA8 with straight alpha.</summary>
 /// <param name="Width">The raster's width in pixels.</param>
@@ -410,6 +410,16 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
         Library.CheckStillThere("quorra_window_answer_question",
             Native.quorra_window_answer_question(handle, question, proceed));
 
+    /// <summary>The third button of the QUESTION record numbered <paramref name="question"/>. What is next
+    /// to do comes back, a QUORRA_ACT_*.</summary>
+    internal uint AnswerInstead(ulong question)
+    {
+        uint act = Native.QUORRA_ACT_NOTHING;
+        Library.CheckStillThere("quorra_window_answer_question_instead",
+            Native.quorra_window_answer_question_instead(handle, question, &act));
+        return act;
+    }
+
     /// <summary>The answer to an ARCHIVE record: a negative index is a chooser closed with nothing chosen.</summary>
     internal void Archive(int target, int profile) =>
         Library.CheckStillThere("quorra_window_archive", Native.quorra_window_archive(handle, target, profile));
@@ -533,7 +543,8 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
             labels = new QuestionLabels(
                 Label(Native.QUORRA_QUESTION_LABEL_TITLE),
                 Label(Native.QUORRA_QUESTION_LABEL_GO_AHEAD),
-                Label(Native.QUORRA_QUESTION_LABEL_DO_NOT));
+                Label(Native.QUORRA_QUESTION_LABEL_DO_NOT),
+                Label(Native.QUORRA_QUESTION_LABEL_INSTEAD));
         }
         uint changed = 0;
         var fresh = new List<bool>();

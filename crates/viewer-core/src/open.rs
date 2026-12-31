@@ -101,6 +101,27 @@ pub(crate) struct EarlierView {
     pub(crate) signed: Option<crate::ShownAsSigned>,
 }
 
+/// Where the question about a change that a certifying signature forbids stands: it is put once in
+/// a document that is gone on with (ADR 11520).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Certification {
+    /// No such change was gone on with.
+    Stands,
+    /// What [`Open::asking`] holds is such a change.
+    Asked,
+    /// The person went on with one.
+    GivenUp,
+}
+
+impl Certification {
+    /// The question the document held was answered, whatever it was about.
+    pub(crate) fn answered(&mut self, proceed: bool) {
+        if *self == Self::Asked {
+            *self = if proceed { Self::GivenUp } else { Self::Stands };
+        }
+    }
+}
+
 /// One document, open.
 #[derive(Debug)]
 pub(crate) struct Open {
@@ -402,6 +423,8 @@ pub(crate) struct Open {
     /// (`viewer::editing::ask`, ADR 8416). `Command::Answer` takes it, and a `no` drops it without
     /// a word.
     pub(crate) asking: Option<Held>,
+    /// How far the question about a change that a certifying signature forbids has come.
+    pub(crate) certification: Certification,
     /// The embedded files a person reached whose crypt filter wants a key this document opened
     /// without (ISO 32000-2 §7.6.6 Table 25's `EFOpen`), held while the credential is asked for.
     ///
@@ -1831,6 +1854,7 @@ impl Open {
             parents: Vec::new(),
             reached: Reached::ByAPerson,
             asking: None,
+            certification: Certification::Stands,
             authorizing: Vec::new(),
             signed_view: None,
             ends: OnceLock::new(),
