@@ -39,16 +39,6 @@ Ctrl+Q ends the program though no menu says so, as GNOME has it; today it does n
 How the state is said: **there**; **there elsewhere** (in another menu, or by a key only); **missing in this window only** (another window of ours has it);
 **missing, though beneath it is there** (the program can do it, no window offers it); **missing beneath** (nothing in the program does it). A dot is a line between groups.
 
-## How much of it is there
-
-| | entries |
-|---|---|
-| there | 40 |
-| there elsewhere | 17 |
-| missing in this window only | 0 |
-| missing, though beneath it is there | 31 |
-| missing beneath | 54 |
-
 ## The pages of ⋮
 
 A letter alone keeps the meaning it has today (ADR 10756); the column *key* names the system's own chord, or where it has none the one most programs share, *key today* what works now. Where both stand, both will work. "In *Edit*" and the like name the menu of today's bar (`crates/viewer-gtk/src/host/commands.rs:49`).
@@ -121,9 +111,9 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 |---|---|---|---|---|---|
 | Zoom In |  | Ctrl++ | there | + |  |
 | Zoom Out |  | Ctrl+− | there | − |  |
-| Actual Size |  | Ctrl+0 | missing in every window; beneath it is there |  |  |
+| Actual Size |  | Ctrl+0 | there |  |  |
 | Fit Page |  | Ctrl+9 | there | 0 |  |
-| Fit Width |  | Ctrl+2 | missing in every window; beneath it is there |  |  |
+| Fit Width |  | Ctrl+2 | there |  |  |
 | Fit Fields |  |  | there | W |  |
 | · | | | | | |
 | Page Layout ▸ | Single Page; Continuous; Two Pages; Two Pages, Continuous; Two Pages, Cover Alone; Two Pages, Cover Alone, Continuous; Right to Left; Next Page Layout |  | there but for *Right to Left* | L walks through them |  |
@@ -135,11 +125,12 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Read Aloud |  |  | missing beneath |  | ADR 10973 |
 | · | | | | | |
 | Side Panel |  | F9 | there | O |  |
-| Panel ▸ | Contents, Pages, Comments, Signatures, Layers, Files, Read, Things, About |  | there elsewhere: seven of the nine as tabs; Signatures and Things are missing beneath | tabs of the panel | ADR 10758 |
+| Panel ▸ | Contents, Pages, Comments, Finds, Signatures, Layers, Files, Read, Things, About |  | there elsewhere: eight of the ten as tabs; Signatures and Things are missing beneath | tabs of the panel | ADR 10758 |
 | Tool Bar |  |  | there |  | ADR 10757 |
 | Tools ▸ | Large with Words; Small in One Row; Fold the Tools Away | Ctrl+F1 folds | there |  | ADR 11188 |
 | All Pages |  |  | missing beneath |  | ADR 10822 |
 | Signature Layer |  |  | there: on as delivered, for as long as the window is open |  | ADR 11102, 11427 |
+| Show Hidden Notices |  |  | there |  | ADR 11528 |
 | · | | | | | |
 | Print Preview Aids ▸ | Simulate the Separations; Page Boundary Guidelines; Substitute for Missing Fonts |  | there | Shift+S; B |  |
 | Stop Drawing |  | Esc | there | Esc while the bar warns |  |
@@ -161,7 +152,6 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Follow the Link |  |  | there |  | 11212 |
 | Next Field |  | Tab | there | Tab |  |
 | Previous Field |  | Shift+Tab | there | Shift+Tab |  |
-| Next Comment |  |  | missing beneath |  | ADR 10832 |
 | Next Change |  | F8 | missing beneath |  | ADR 10950 |
 
 ### Comment
@@ -169,7 +159,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | entry | opens | key | ours today | key today | described in |
 |---|---|---|---|---|---|
 | Highlight |  | H | there elsewhere: in *Edit* | H; in Edit |  |
-| Underline |  | U | missing in every window; beneath it is there |  | ADR 10829 |
+| Underline |  | U | there |  | ADR 10829 |
 | Wavy Underline |  | J | there | J; in Comment | ADR 10829, 11355 |
 | Strike Out |  | K | there elsewhere: in *Edit* | K; in Edit |  |
 | Suggest Changes |  |  | missing beneath |  | ADR 10829 |
@@ -183,6 +173,8 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | · | | | | | |
 | Reply |  |  | there | in Comment | ADR 10832, 11354 |
 | Done |  |  | there | in Comment | ADR 10832, 11356 |
+| Next Comment |  |  | there |  | ADR 10832, 11489 |
+| Previous Comment |  |  | there |  | ADR 10832, 11489 |
 | Mark As ▸ | Accepted; Rejected; Cancelled; Undecided; Ticked; Not Ticked |  | there | in Comment | ADR 11356 |
 | My Tools |  |  | missing beneath |  | ADR 10831 |
 | Save My Comments… |  |  | missing beneath |  | ADR 10959 |
@@ -233,6 +225,9 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | · | | | | | |
 | Is This Signed? |  |  | there: a card that always answers |  | ADR 11107, 11428, 10900, 10903 |
 | Show the Signed Version |  | Shift+O | there elsewhere: in *Document* | Shift+O, in Document | ADR 10906 |
+| Show the Signed Page | | held: V | there | | ADR 11509 |
+| Next Change After Signing | | D | there | | ADR 11508 |
+| Previous Change After Signing | | Shift+D | there | | ADR 11508 |
 | Ask the Issuers ▸ | Fetch the Trusted Lists; Fetch the Revocation Status; Save What Was Fetched |  | there elsewhere: in *Document*, three entries | Shift+T; Shift+R; Ctrl+Shift+R; in Document | ADR 10912, 10914 |
 | Copy the Full Report |  |  | missing; beneath only partly |  | ADR 10916 |
 

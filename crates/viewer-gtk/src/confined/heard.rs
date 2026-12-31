@@ -300,8 +300,8 @@ impl Panels {
     /// Asks what one panel shows. The page list asks a row at a time and has nothing here.
     fn fill(&mut self, confined: &mut Confined, tab: Tab) -> Result<(), ConfinedError> {
         match tab {
-            // The comments' reading is not on the wire, and the panel says so.
-            Tab::Pages | Tab::Comments => {}
+            // The reading of the comments and of the finds is not on the wire, and the panels say so.
+            Tab::Pages | Tab::Comments | Tab::Finds => {}
             Tab::Contents => {
                 if let Reply::Outline(outline) = confined.query(Query::Outline)? {
                     self.outline = outline;

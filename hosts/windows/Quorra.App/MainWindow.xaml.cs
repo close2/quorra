@@ -60,6 +60,9 @@ public sealed partial class MainWindow : Window
     private readonly Ribbon ribbon;
     private readonly CommandList commandList;
     private readonly StartPage startPage;
+    // The words this program was started with, where no document was among them; and whether what closes is a tab.
+    private IReadOnlyList<string>? begunWith;
+    private bool tabCloses;
     private readonly JumpList jumpList;
     private readonly FindBar find;
     private readonly MessageLine messages;
@@ -138,6 +141,7 @@ public sealed partial class MainWindow : Window
         Style Look(string name) => (Style)Root.Resources[name];
         panels = new WindowPanels(Navigation, PanelChoice, PanelRows, PanelEmpty,
             new CommentsPanel(CommentsRoom, Look, () => window, Guard, Commit, Say, ToThePage),
+            new FindsPanel(FindsRoom, Look, () => window, Guard, Commit, ToTheWords, ToThePage),
             () => window, Guard, Commit, ToThePage);
         commandList = new CommandList(CommandsOver, Look, () => Area.ActualHeight, () => window, Guard,
             FromAMenu, Say, ToThePage);
@@ -159,7 +163,7 @@ public sealed partial class MainWindow : Window
             () => system.TextScaleFactor);
         pointerMenu = new PointerMenu(Area, () => window, () => commands, Guard, FromThePointersMenu);
         find = new FindBar(Find, FindWords, FindStanding, FindPrevious, FindNext, FindClose,
-            () => window, Commit, ToThePage);
+            () => window, Commit, Guard, ToThePage, () => panels.Show((int)Native.QUORRA_TAB_FINDS));
         Navigation.PaneOpened += (_, _) => ShowCommands();
         Navigation.PaneClosed += (_, _) => ShowCommands();
         controls = new PageControls(
@@ -230,6 +234,7 @@ public sealed partial class MainWindow : Window
         // in any tab; Close(), which a CLOSE record ends in, does not come this way (ADR 10054).
         AppWindow.Closing += (_, closing) => Guard("the window's close", () =>
         {
+            tabCloses = false;
             if (window is QuorraWindow open && !open.Closing())
             {
                 closing.Cancel = true;
@@ -286,16 +291,14 @@ public sealed partial class MainWindow : Window
         ShowRooms(false);
         double at = WindowRoom.Scale(WinRT.Interop.WindowNative.GetWindowHandle(this));
         WindowRoom.Take(AppWindow, at, settings.WindowSize());
-        if (stated.Refused is string refused)
-        {
-            Say(refused);
-            return;
-        }
         IReadOnlyList<string> paths = stated.Paths;
-        if (paths.Count == 0)
+        if (paths.Count == 0 || stated.Refused is not null)
         {
+            // No document is opened under fewer words than were stated: the person who reads why goes on
+            // from here (ADR 11530). A window begun anew would only refuse the same word again.
+            begunWith = stated.Refused is null ? arguments : null;
             ShowCommands();
-            Say("No document is open. Open… in the File menu opens one.");
+            Say(stated.Refused ?? "No document is open. Open… in the File menu opens one.");
             // The window first, and then what the disk has to say.
             DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => Guard("the last files", () =>
             {
@@ -598,6 +601,10 @@ public sealed partial class MainWindow : Window
             case Native.QUORRA_OWED_COMMENTS:
                 panels.CommentsMoved(open);
                 break;
+            case Native.QUORRA_OWED_FINDS:
+                find.Refresh();
+                panels.FindsMoved(open);
+                break;
             case Native.QUORRA_OWED_CLIPBOARD:
                 Copy(owed.Text);
                 break;
@@ -631,7 +638,7 @@ public sealed partial class MainWindow : Window
                 break;
             case Native.QUORRA_OWED_CLOSE:
                 // From the queue: Closed frees the window whose records are being read here.
-                DispatcherQueue.TryEnqueue(Close);
+                DispatcherQueue.TryEnqueue(CloseWithTheTab);
                 break;
             // The grant of a drop-down list asked for; a control gone since the press is a display
             // that failed, which XFA 3.3 page 392 fires postOpen for too (ADR 2791).
@@ -764,6 +771,18 @@ public sealed partial class MainWindow : Window
         {
             Commit("a file chosen to open", open => open.OpenBeside(path));
         }
+    }
+
+    // The window goes with its last tab, and where it was begun without a document it comes back without one:
+    // a program of its own, as everything here belongs to a document from the first on (ADR 11488).
+    private void CloseWithTheTab()
+    {
+        if (tabCloses && begunWith is IReadOnlyList<string> words && Environment.ProcessPath is string program)
+        {
+            Guard("the window without a document", () =>
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(program, words))?.Dispose());
+        }
+        Close();
     }
 
     // The window's first document, once the window itself has stood without one.
@@ -1105,6 +1124,19 @@ public sealed partial class MainWindow : Window
             PressHeld(e);
         }
     }
+
+    private void OnPageKeyUp(object sender, KeyRoutedEventArgs e) => LetGo();
+
+    private void OnPageLostFocus(object sender, RoutedEventArgs e) => LetGo();
+
+    private void LetGo() => Guard("a key let go", () =>
+    {
+        if (window is not null)
+        {
+            window.LetGo();
+            Settle();
+        }
+    });
 
     // A key pressed while the menus, the tools, the find bar or a panel have the keyboard: a chord
     // with Control or Alt, or a function key, means there what it means over the page. A plain key is
@@ -1478,9 +1510,10 @@ public sealed partial class MainWindow : Window
                 }
                 break;
             case Native.QUORRA_ACT_CLOSE_DOCUMENT:
+                tabCloses = true;
                 if (open.CloseDocument())
                 {
-                    Close();
+                    CloseWithTheTab();
                     return;
                 }
                 break;
@@ -1600,6 +1633,9 @@ public sealed partial class MainWindow : Window
             }
         });
     }
+
+    // From the list of finds, which is made before the bar is.
+    private void ToTheWords() => find.Open();
 
     // A line of that menu, once it has closed and the keyboard is the page's.
     private void FromThePointersMenu(int row) => DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>

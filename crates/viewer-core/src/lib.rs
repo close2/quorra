@@ -101,6 +101,7 @@ mod open;
 mod page_index;
 mod page_pixels;
 mod past;
+mod place_in_the_file;
 mod presentation;
 mod query;
 mod questions;
@@ -118,6 +119,7 @@ mod signed;
 mod submitted;
 mod told;
 mod viewer;
+mod words;
 
 pub mod transition;
 
@@ -157,6 +159,7 @@ pub use pdf_model::view::Entered;
 /// Re-exported for [`Entered`]'s reason: a statement about a document's bytes, which a host should
 /// not have to name the crate that reads them to show.
 pub use pdf_syntax::HandlerCipher;
+pub use place_in_the_file::PlaceInTheFile;
 pub use query::{
     Answer, FormField, FormWidget, FrameView, Holding, Layer, PageGeometry, PageReadback,
     PageReports, PageStructure, PageText, PopupWindow, PrintPage, Query, Selected, StructureCut,
@@ -165,7 +168,7 @@ pub use query::{
 pub use questions::{A_READ_ONLY_PRESS, ONE_QUESTION_AT_A_TIME, QuestionNumber, Wanted};
 pub use readback::ReadbackCache;
 pub use recipient::RecipientSecret;
-pub use redaction::{MOST_PLACES_AT_ONCE, MarkedPage, Marking, Marks, Place, WordsReader};
+pub use redaction::{MOST_PLACES_AT_ONCE, MarkedPage, Marking, Marks, Place};
 pub use saves::SaveNumber;
 pub use script_question::{AlertButton, AlertButtons, AlertIcon, ScriptAnswer, ScriptQuestion};
 pub use scripting::{ScriptAsks, ScriptRunners, Scripting};
@@ -179,9 +182,10 @@ pub use told::{Told, Topic, Word};
 pub use pdf_syntax::Secret;
 /// §7.5.6's update as the bytes it appends, and what they are appended to: [`Event::Appended`]'s.
 pub use pdf_syntax::write::{Appended, Prefix};
-pub use select::find_in_text;
+pub use select::{Matching, find_in_text};
 pub use viewer::{
     AheadRead, Allowed, Anticipated, Anticipating, Arrived, Did, DocumentId, EarlierState,
     Foreseen, InFront, Listed, MAX_PIXELS, NOTHING_TO_SAVE, ReadAhead, ReadOut, Reader,
     RenderToken, SIGNATURES_BEING_CHECKED, Viewer,
 };
+pub use words::{Around, PageWords, Unsearched, WordsReader};

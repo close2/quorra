@@ -22,6 +22,23 @@ pub enum Shape {
     Drawn,
     /// Three dots: more than there is room for.
     More,
+    /// A flag with a stroke and a dot: a place is not as it was signed.
+    LoudChange,
+    /// A square with an i: a change to know of.
+    ToldChange,
+    /// A small ring with two level strokes: a change nobody is warned of.
+    QuietChange,
+}
+
+impl Shape {
+    /// How a change of this grade is shown.
+    pub(super) const fn of_a_change(grade: pdf_difference::Grade) -> (Self, Tone) {
+        match grade {
+            pdf_difference::Grade::Loud => (Self::LoudChange, Tone::Look),
+            pdf_difference::Grade::Told => (Self::ToldChange, Tone::Told),
+            pdf_difference::Grade::Quiet => (Self::QuietChange, Tone::Quiet),
+        }
+    }
 }
 
 /// A line of a shape, from corner to corner of the unit square.
@@ -122,6 +139,34 @@ impl Shape {
                     })
                     .collect()
             }
+            Self::LoudChange => vec![
+                open(&[(0.12, 0.96), (0.12, 0.06)]),
+                Line {
+                    points: vec![
+                        (0.12, 0.08),
+                        (0.92, 0.08),
+                        (0.74, 0.36),
+                        (0.92, 0.64),
+                        (0.12, 0.64),
+                    ],
+                    closed: true,
+                },
+                open(&[(0.45, 0.18), (0.45, 0.37)]),
+                dot(0.45, 0.51),
+            ],
+            Self::ToldChange => vec![
+                Line {
+                    points: vec![(0.12, 0.12), (0.88, 0.12), (0.88, 0.88), (0.12, 0.88)],
+                    closed: true,
+                },
+                dot(0.5, 0.3),
+                open(&[(0.5, 0.46), (0.5, 0.72)]),
+            ],
+            Self::QuietChange => vec![
+                regular(MIDDLE, 0.34, 24, 0.0),
+                open(&[(0.36, 0.43), (0.64, 0.43)]),
+                open(&[(0.36, 0.57), (0.64, 0.57)]),
+            ],
             Self::More => vec![dot(0.2, 0.5), dot(0.5, 0.5), dot(0.8, 0.5)],
         }
     }

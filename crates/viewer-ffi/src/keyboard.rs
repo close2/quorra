@@ -149,6 +149,8 @@ pub enum KeyKind {
     N = 49,
     /// The letter `j`.
     J = 50,
+    /// The letter `v`: held, the document as it was signed ([`crate::Window::let_go`]).
+    V = 51,
 }
 
 impl KeyKind {
@@ -158,7 +160,7 @@ impl KeyKind {
     /// the caller passes, and one this build does not define is refused by name. What the count is
     /// for is the other direction — a caller held to translating every key the library binds, as
     /// each window is held to [`Key::ALL`].
-    pub const COUNT: u32 = 51;
+    pub const COUNT: u32 = 52;
 
     /// The number `viewer-host`'s key has here. Exhaustive with no catch-all arm.
     #[must_use]
@@ -215,6 +217,7 @@ impl KeyKind {
             Key::Q => Self::Q,
             Key::N => Self::N,
             Key::J => Self::J,
+            Key::V => Self::V,
         }
     }
 
@@ -273,6 +276,7 @@ impl KeyKind {
             48 => Self::Q,
             49 => Self::N,
             50 => Self::J,
+            51 => Self::V,
             _ => return None,
         })
     }
@@ -332,6 +336,7 @@ impl KeyKind {
             Self::Q => Key::Q,
             Self::N => Key::N,
             Self::J => Key::J,
+            Self::V => Key::V,
         }
     }
 }
@@ -524,6 +529,8 @@ impl ActKind {
             | WindowAct::Decide(_)
             | WindowAct::SignatureLayer
             | WindowAct::IsThisSigned
+            | WindowAct::AsSigned(_)
+            | WindowAct::ChangedPlace { .. }
             | WindowAct::BlackOut(_) => Self::Nothing,
             WindowAct::Files(viewer_host::attaching::Files::AttachToDocument) => {
                 Self::AttachToDocument

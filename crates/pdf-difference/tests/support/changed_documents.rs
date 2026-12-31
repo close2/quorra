@@ -390,20 +390,26 @@ fn der(tag: u8, contents: &[u8]) -> Vec<u8> {
     out
 }
 
+/// The certificates of Anna Berg and Jonas Vale, for a reader who trusts both; not that of the other
+/// person who says they are Anna Berg.
+#[allow(dead_code, reason = "for the window's tests, which ask who signed")]
+pub(crate) fn certificates() -> [Vec<u8>; 2] {
+    [ANNA, JONAS].map(|person| person.certificate())
+}
+
+/// RFC 8410's Ed25519.
+const ED25519: &[u8] = &[0x2b, 0x65, 0x70];
+
+/// An algorithm's identifier, without parameters.
+fn algorithm(oid: &[u8]) -> Vec<u8> {
+    der(0x30, &der(0x06, oid))
+}
+
 impl Person {
-    /// RFC 5652's `SignedData` over the octets of `ranges`, detached, with RFC 8419's Ed25519 and
-    /// the SHA-512 that names beside it.
-    fn cms(&self, ranges: &[&[u8]]) -> Vec<u8> {
-        const SIGNED_DATA: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x02];
-        const DATA: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x01];
-        const CONTENT_TYPE: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, 0x03];
-        const MESSAGE_DIGEST: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, 0x04];
-        const SHA512: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03];
-        const ED25519: &[u8] = &[0x2b, 0x65, 0x70];
+    /// The one name in it, as X.501 writes a name.
+    fn distinguished_name(&self) -> Vec<u8> {
         const COMMON_NAME: &[u8] = &[0x55, 0x04, 0x03];
-        let key = SigningKey::from_bytes(&self.seed);
-        let algorithm = |oid: &[u8]| der(0x30, &der(0x06, oid));
-        let name = der(
+        der(
             0x30,
             &der(
                 0x31,
@@ -412,19 +418,28 @@ impl Person {
                     &[der(0x06, COMMON_NAME), der(0x0c, self.name.as_bytes())].concat(),
                 ),
             ),
-        );
-        let serial = der(0x02, &[self.seed[0]]);
+        )
+    }
+
+    fn serial(&self) -> Vec<u8> {
+        der(0x02, &[self.seed[0]])
+    }
+
+    /// RFC 5280's certificate, made by its own holder.
+    fn certificate(&self) -> Vec<u8> {
+        let key = SigningKey::from_bytes(&self.seed);
+        let name = self.distinguished_name();
         let bits = |octets: &[u8]| der(0x03, &[&[0], octets].concat());
         let certificate = [
             der(0xa0, &der(0x02, &[2])),
-            serial.clone(),
+            self.serial(),
             algorithm(ED25519),
             name.clone(),
             der(
                 0x30,
                 &[der(0x17, b"260101000000Z"), der(0x17, b"360101000000Z")].concat(),
             ),
-            name.clone(),
+            name,
             der(
                 0x30,
                 &[algorithm(ED25519), bits(key.verifying_key().as_bytes())].concat(),
@@ -432,7 +447,7 @@ impl Person {
         ]
         .concat();
         let certificate = der(0x30, &certificate);
-        let certificate = der(
+        der(
             0x30,
             &[
                 certificate.clone(),
@@ -440,7 +455,18 @@ impl Person {
                 bits(&key.sign(&certificate).to_bytes()),
             ]
             .concat(),
-        );
+        )
+    }
+
+    /// RFC 5652's `SignedData` over the octets of `ranges`, detached, with RFC 8419's Ed25519 and
+    /// the SHA-512 that names beside it.
+    fn cms(&self, ranges: &[&[u8]]) -> Vec<u8> {
+        const SIGNED_DATA: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x02];
+        const DATA: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x01];
+        const CONTENT_TYPE: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, 0x03];
+        const MESSAGE_DIGEST: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, 0x04];
+        const SHA512: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03];
+        let key = SigningKey::from_bytes(&self.seed);
         let attribute =
             |oid: &[u8], value: Vec<u8>| der(0x30, &[der(0x06, oid), der(0x31, &value)].concat());
         let attributes = [
@@ -453,7 +479,7 @@ impl Person {
             0x30,
             &[
                 der(0x02, &[1]),
-                der(0x30, &[name, serial].concat()),
+                der(0x30, &[self.distinguished_name(), self.serial()].concat()),
                 algorithm(SHA512),
                 der(0xa0, &attributes),
                 algorithm(ED25519),
@@ -467,7 +493,7 @@ impl Person {
                 der(0x02, &[1]),
                 der(0x31, &algorithm(SHA512)),
                 algorithm(DATA),
-                der(0xa0, &certificate),
+                der(0xa0, &self.certificate()),
                 der(0x31, &signer),
             ]
             .concat(),

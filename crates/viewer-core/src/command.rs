@@ -851,6 +851,16 @@ pub enum Command {
         /// Which of its signatures, from zero.
         signature: usize,
     },
+    /// Show the document in front as this one of its signatures signed it, in its place and at the place
+    /// the person is at; `None` shows it as it is again (ADR 11509).
+    ///
+    /// It lasts until `None`, or until any command that acts on the document or moves the view, which
+    /// puts the present state back first and acts on that. No event names another document meanwhile,
+    /// and none says that a page was turned. Where it cannot be shown, or the page was not there then,
+    /// [`crate::Event::Reported`] says so and nothing changes. `signature` counts as
+    /// [`crate::Query::Signatures`] lists them, and [`crate::Viewer::looks_as_signed`] says whether it is so
+    /// now.
+    AsSigned(Option<usize>),
     /// Open document `of` as it stood at one of its earlier ends, as its own read-only document `id`
     /// (ADR 11332).
     ///
@@ -2236,7 +2246,7 @@ pub enum Find {
     /// so a second `Start` with the same string finds the occurrence after the one it is on.
     /// Whatever search was in progress is abandoned.
     Start {
-        /// What to look for. Case is folded and a space matches whatever separated the words on
+        /// What to look for, read as [`crate::Viewer::match_as`] last said. Case is folded and a space matches whatever separated the words on
         /// the page — see [`crate::Query::Find`], which uses the same rule so that the page's
         /// highlights and the document's search cannot disagree.
         needle: String,
@@ -2249,6 +2259,15 @@ pub enum Find {
     /// all when no search is in progress, which is the right answer for a host that pumped once
     /// too often.
     Continue,
+    /// Go to a place that a [`crate::WordsReader`] found, and select it, as a search does with the place
+    /// it finds. What pressing a row of a list of finds sends (ADR 11481). The answer is a
+    /// [`crate::Event::Searched`] with the place and nothing remaining.
+    Show {
+        /// The page, zero-based.
+        page: usize,
+        /// The range of its readback.
+        range: (usize, usize),
+    },
     /// Forget the search in progress.
     ///
     /// What closing a find bar sends. It does not clear the selection: what is selected is a

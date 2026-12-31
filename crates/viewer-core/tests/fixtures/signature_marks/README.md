@@ -6,6 +6,7 @@ program; `root.cer` is the certificate of its signer, *Anna Berg*, who made it.
 | file | what it is |
 |---|---|
 | `one-signed-one-drawn` | three pages; Anna Berg signed in a box on the first (ISO 32000-2 §12.7.5.5), and the page itself draws a like box with *Jonas Vale* in it |
+| `signed-then-changed` | the first file saved again (§7.5.6): the amount on its first page is 900, and 100 was signed |
 | `drawn-only` | two pages; the first draws the box with *Jonas Vale*, and nobody signed |
 | `drawn-in-german` | such a box in German, with the name on the phrase's own line |
 | `picture-in-an-empty-field` | a signature field without a value whose appearance shows a picture |

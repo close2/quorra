@@ -39,7 +39,7 @@ pub(crate) enum Topic {
     Selection,
     /// What a document-wide search cost, and what its readback cache is holding afterwards.
     Search,
-    /// What the sidebar's seven panels hold, and what §12.3.4's cost to build.
+    /// What the sidebar's eight panels hold, and what §12.3.4's cost to build.
     ///
     /// The two native hosts have had `viewer_host::Topic::Panel` since they had panels; this host
     /// drew six lists and could not say what any of them cost. It is the one topic where the
@@ -494,6 +494,8 @@ pub(crate) fn describe_command(command: &Command) -> String {
         }
         Command::OnDisk { document } => format!("{document:?} as it stands is on disk"),
         Command::Reopened { document, .. } => format!("{document:?} is open again"),
+        Command::AsSigned(None) => "show the document as it is".to_owned(),
+        Command::AsSigned(Some(signature)) => format!("show it as signature {signature} signed it"),
         Command::OpenSignedRevision { id, of, signature } => {
             format!("open {id:?} as signature {signature} of {of:?} signed it")
         }

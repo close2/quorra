@@ -1,10 +1,11 @@
 # 11107 — A frame that only looks like a signature is told, calmly
 
 Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3464. Clauses: ISO 32000-2 §12.7.5.5, §12.8.1.
+Built by ADR 11428; what each leaves open stands in it.
 
 Corrects ADR 10925, point 6, and ADR 10900, point 1.
 
-**Built** (ADR 11428): points 2 to 7. Points 1 and 8 are not: the rate has not been measured, so the line above the page says nothing of a drawing.
+**Built** (ADR 11428): points 2 to 7. Point 8 was measured, and by its bound point 1 stays out (ADR 11465).
 
 ## Context
 

@@ -458,6 +458,7 @@ impl<'a> Shown<'a> {
             On::AnAnnotation {
                 object,
                 signature,
+                was_signed,
                 field,
                 ..
             } => {
@@ -469,13 +470,14 @@ impl<'a> Shown<'a> {
                     Some(_) if *field => (Kind::Field(value.clone()), Some(Doing::FillingIn)),
                     Some(_) => (Kind::Comment, Some(Doing::Commenting)),
                 };
-                let grade = if covers(place) || !place.by.dots || is_unlike(&kind, place) {
-                    Grade::Loud
-                } else {
-                    doing.map_or(Grade::Loud, |doing| {
-                        self.by_leave(&found.differs_from, doing)
-                    })
-                };
+                let grade =
+                    if covers(place) || !place.by.dots || *was_signed || is_unlike(&kind, place) {
+                        Grade::Loud
+                    } else {
+                        doing.map_or(Grade::Loud, |doing| {
+                            self.by_leave(&found.differs_from, doing)
+                        })
+                    };
                 (kind, grade)
             }
         };
@@ -525,8 +527,8 @@ fn of_the_page(place: &Place) -> Kind {
 
 fn covers(place: &Place) -> bool {
     matches!(
-        place.on,
-        On::AnAnnotation { covers_words, covers_drawing, .. } if covers_words || covers_drawing
+        &place.on,
+        On::AnAnnotation { covers_words, covers_drawing, .. } if !covers_words.is_empty() || *covers_drawing
     )
 }
 

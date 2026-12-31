@@ -200,22 +200,22 @@ internal sealed unsafe partial class QuorraSettings : IDisposable
         Library.Check("quorra_settings_show_pictures", Native.quorra_settings_show_pictures(handle, true));
 
     /// <summary>
-    /// One command-line word, read as quorra, quorra-gtk and quorra-qt read theirs: null where it
-    /// is now in force, and otherwise the sentence saying why it is not.
+    /// One command-line word and the one after it, read as quorra, quorra-gtk and quorra-qt read theirs:
+    /// how many of the two were taken, and the sentence saying why where that is none.
     /// </summary>
-    internal string? Take(string word)
+    internal (int Used, string? Refused) Take(string word, string? next)
     {
-        byte taken = 0;
-        int status = Native.quorra_settings_take(handle, word, &taken);
+        nuint used = 0;
+        int status = Native.quorra_settings_take_next(handle, word, next, &used);
         if (status == Native.QUORRA_WRONG_KIND)
         {
             nint settings = handle;
-            return Library.ReadText(
+            return (0, Library.ReadText(
                 "quorra_settings_refusal",
-                (into, cap, needed) => Native.quorra_settings_refusal(settings, into, cap, needed));
+                (into, cap, needed) => Native.quorra_settings_refusal(settings, into, cap, needed)));
         }
-        Library.Check("quorra_settings_take", status);
-        return taken != 0 ? null : $"{word}: not a word this window takes";
+        Library.Check("quorra_settings_take_next", status);
+        return ((int)used, used != 0 ? null : $"{word}: not a word this window takes");
     }
 
     /// <summary>The handle, for quorra_window_open_under, which takes a copy.</summary>
@@ -319,6 +319,9 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
 
     /// <summary>The window was hidden or shown again: a presentation parks while nobody can see it (ADR 2300).</summary>
     internal void Shown(bool shown) => Library.Check("quorra_window_shown", Native.quorra_window_shown(handle, shown));
+
+    /// <summary>A key was let go, or the page lost the keyboard: what a key does while it is held ends.</summary>
+    internal void LetGo() => Library.Check("quorra_window_let_go", Native.quorra_window_let_go(handle));
 
     /// <summary>A key, with Shift and the platform's command modifier; the QUORRA_ACT_* left for this window and the number it carries.</summary>
     internal uint Press(uint key, bool shift, bool command, out float by)

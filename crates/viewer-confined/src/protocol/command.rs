@@ -239,6 +239,8 @@ pub(super) mod command_kind {
     pub(in crate::protocol) const SHOW_COMMENT: u8 = 81;
     /// `Command::DrawPale`.
     pub(in crate::protocol) const DRAW_PALE: u8 = 82;
+    /// `Command::AsSigned`.
+    pub(in crate::protocol) const AS_SIGNED: u8 = 83;
 }
 
 /// How [`Command::Open`]'s document is held, on the wire.
@@ -683,6 +685,10 @@ pub(crate) fn encode_command(command: &Command) -> Result<Vec<u8>, Uncarried> {
             writer.u8(k::DRAW_PALE);
             super::edit::encode_annotations(&mut writer, annotations);
         }
+        Command::AsSigned(signature) => {
+            writer.u8(k::AS_SIGNED).bool(signature.is_some());
+            writer.usize(signature.unwrap_or_default());
+        }
         Command::Extract { name } => {
             writer.u8(k::EXTRACT).str(name);
         }
@@ -762,6 +768,14 @@ pub(crate) fn encode_command(command: &Command) -> Result<Vec<u8>, Uncarried> {
                 }
                 Find::Continue => {
                     writer.u8(1);
+                }
+                Find::Show { .. } => {
+                    return Err(Uncarried {
+                        message: "Find::Show",
+                        reason: "the list of finds is made beside the viewer, and a confined \
+                                 window has none",
+                        cause: None,
+                    });
                 }
                 Find::Stop => {
                     writer.u8(2);
@@ -1405,6 +1419,11 @@ pub(crate) fn decode_command_holding(
             page: reader.usize("the page of the comment shown")?,
         },
         k::DRAW_PALE => Command::DrawPale(super::edit::decode_annotations(&mut reader)?),
+        k::AS_SIGNED => {
+            let is_one = reader.bool("whether a signature is named")?;
+            let signature = reader.usize("a signature's place")?;
+            Command::AsSigned(is_one.then_some(signature))
+        }
         k::EXTRACT => Command::Extract {
             name: reader.string("an attachment's name")?,
         },

@@ -110,6 +110,25 @@ fn what_a_map_says_is_there_is_in_the_table() {
     assert!(seen > 40, "control: only {seen} entries were read");
 }
 
+/// No map says of a command of the table that nothing in this program does it, or that no window offers it.
+#[test]
+fn no_map_says_that_a_command_of_the_table_is_nowhere() {
+    let names = names();
+    for system in MAPS {
+        for line in map(system).lines().filter(|line| line.starts_with("| ")) {
+            let mut cells = line.split('|').skip(1).map(str::trim);
+            let name = cells.next().unwrap_or_default().trim_end_matches(" ▸");
+            let nowhere = cells.any(|cell| {
+                cell.starts_with("missing beneath") || cell.starts_with("missing in every window")
+            });
+            assert!(
+                !(nowhere && names.contains(name)),
+                "{system}'s map has {name} as in no window"
+            );
+        }
+    }
+}
+
 /// The files under `directory` that a window is written in, tests left out.
 fn sources(directory: &Path, into: &mut Vec<PathBuf>) {
     for file in std::fs::read_dir(directory).expect("the windows are in the repository") {

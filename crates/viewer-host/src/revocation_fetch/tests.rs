@@ -91,11 +91,7 @@ fn a_location_only_an_unverified_list_names_is_not_credited_to_the_certificates(
     assert!(
         question
             .reasons
-            .contains("and revocation lists it carries, name 3 location(s)")
-            && question.reasons.contains(
-                "1 of them no certificate names: each is named by a revocation list whose signer \
-                 nothing has verified"
-            ),
+            .contains("1 of them no certificate names: a list in the document does"),
         "{}",
         question.reasons
     );
@@ -106,7 +102,7 @@ fn a_location_only_an_unverified_list_names_is_not_credited_to_the_certificates(
     assert!(
         plain
             .reasons
-            .contains("\nThe certificates of this document's signers name 2 location(s)")
+            .contains("\nAsk whoever issued the certificates")
             && !plain.reasons.contains("no certificate names"),
         "{}",
         plain.reasons

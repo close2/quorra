@@ -31,7 +31,7 @@
 //! [`opening`] the launch, [`react`] the loop, [`drawing`] the drawing thread, [`stand_in`] what
 //! the page area paints, [`presentation`] §12.4.4's clock and transitions, [`window`] the title,
 //! the status line and the window's placement, [`input`] the keys and the pointer, [`tabs`] the
-//! strip of open documents, [`faces`] the machine's faces, [`panels`] the seven panels, [`find`] the
+//! strip of open documents, [`faces`] the machine's faces, [`panels`] the eight panels, [`find`] the
 //! find bar, [`forms`] §12.7's placed controls, [`notes`] §12.5.6.14's popups, [`questions`] the
 //! dialogues a person answers, [`settings`] the dialogue of settings, and [`printing`] RFC 0004's print
 //! path. What a document asks of this machine is carried out by `viewer_host::native_window` for
@@ -45,6 +45,7 @@ pub use drawing::device_lane;
 mod comments;
 mod faces;
 mod find;
+mod finds;
 mod forms;
 mod input;
 mod lists;
@@ -614,6 +615,10 @@ impl NativeWindow for Host {
         }
     }
 
+    fn shows_the_strip(&self) -> bool {
+        true
+    }
+
     fn message_row(&self) -> u32 {
         self.line.height(self.scale)
     }
@@ -656,6 +661,8 @@ impl NativeWindow for Host {
 
     fn repaint(&mut self) {
         self.update.frame = true;
+        // What lies over the page and beside it is drawn from the same state.
+        self.mind_the_popups();
     }
 
     fn offer_to_archive(&mut self, choosing: viewer_host::archiving::Choosing) {

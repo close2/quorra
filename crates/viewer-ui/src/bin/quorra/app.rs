@@ -242,6 +242,7 @@ impl Pending {
                 operation: pdf_model::restriction::Operation::BreakCertification,
                 ..
             } => viewer_host::Subject::Certified.answers(),
+            Self::Revocation { .. } => viewer_host::Subject::Revocation.answers(),
             _ => viewer_host::restriction::Answers::GO_AHEAD_OR_NOT,
         }
     }
@@ -320,6 +321,10 @@ pub(crate) struct Showing {
     pub(crate) black_out: viewer_host::blackout::BlackOut,
     /// Where that list is scrolled and what is typed in.
     pub(crate) comments_pane: viewer_ui::chrome::CommentsPane,
+    /// The finds of the words in the bar, and where their list is scrolled.
+    pub(crate) finds: viewer_host::find_list::FindList,
+    /// Likewise.
+    pub(crate) finds_pane: viewer_ui::chrome::FindsPane,
     /// The free text rectangle being drawn on this document's page.
     pub(crate) drawing: Option<Drawing>,
     /// The line a file is attached to this document or removed from it by.
@@ -363,6 +368,8 @@ impl Showing {
             comments: viewer_host::comment_list::CommentList::default(),
             black_out: viewer_host::blackout::BlackOut::default(),
             comments_pane: viewer_ui::chrome::CommentsPane::default(),
+            finds: viewer_host::find_list::FindList::default(),
+            finds_pane: viewer_ui::chrome::FindsPane::default(),
             drawing: None,
             filing: crate::filing::Filing::default(),
             keeping: viewer_host::keeping::Keeping::default(),
@@ -407,6 +414,8 @@ pub(crate) struct App {
     pub(crate) keeping: viewer_host::keeping::Keeping,
     /// The document a save was asked of while the person is asked where saves go (ADR 11288).
     pub(crate) save_held_for: Option<viewer_core::DocumentId>,
+    /// Prints that wait for a word, and the documents printed as they are whatever was signed (ADR 11491).
+    pub(crate) on_paper: viewer_host::printing::on_paper::OnPaper,
     /// Where the next save of this document goes, a place the person chose for a copy.
     pub(crate) copy_to: Option<viewer_host::clean::CopyTo>,
     /// The clean copy being made (ADR 11330).
@@ -778,6 +787,8 @@ pub(crate) struct App {
     pub(crate) reader: viewer_host::ReaderWords,
     /// Whether another window changed a setting since this one looked, once it listens (ADR 11347).
     pub(crate) settings_news: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// What is asked of the issuers of certificates (ADR 11487).
+    pub(crate) issuers: viewer_host::issuers::Issuers,
     /// The trusted lists' refresh, on a thread of its own that wakes this loop when it is done —
     /// collected where a server's answer is (ADR 2886).
     pub(crate) refresher: viewer_host::trusted_list_fetch::Refresher,
@@ -959,6 +970,13 @@ pub(crate) struct App {
     pub(crate) black_out: viewer_host::blackout::BlackOut,
     /// Where that list is scrolled and what is typed in.
     pub(crate) comments_pane: viewer_ui::chrome::CommentsPane,
+    /// The finds of the words in the bar (ADR 11481), when they are looked at again, and where their list
+    /// is scrolled.
+    pub(crate) finds: viewer_host::find_list::FindList,
+    /// Likewise.
+    pub(crate) finds_due: Option<std::time::Instant>,
+    /// Likewise.
+    pub(crate) finds_pane: viewer_ui::chrome::FindsPane,
     /// The bar at this document's marked words.
     pub(crate) marked_bar: viewer_host::marked_bar::MarkedBar,
     /// This window's half of the two: the caret, and what has the keyboard.
@@ -1241,6 +1259,7 @@ impl App {
             filing: crate::filing::Filing::default(),
             keeping: viewer_host::keeping::Keeping::default(),
             save_held_for: None,
+            on_paper: viewer_host::printing::on_paper::OnPaper::default(),
             copy_to: None,
             cleaner: viewer_host::clean::Cleaner::default(),
             list_card: viewer_ui::chrome::ListCard::default(),
@@ -1334,6 +1353,7 @@ impl App {
             reader,
             settings_news: None,
             typing_language,
+            issuers: viewer_host::issuers::Issuers::default(),
             refresher: viewer_host::trusted_list_fetch::Refresher::new(),
             asked: None,
             held: viewer_host::question_queue::QuestionQueue::default(),
@@ -1370,6 +1390,9 @@ impl App {
             comments_pane: viewer_ui::chrome::CommentsPane::default(),
             marked_bar: viewer_host::marked_bar::MarkedBar::default(),
             comments_due: None,
+            finds: viewer_host::find_list::FindList::default(),
+            finds_due: None,
+            finds_pane: viewer_ui::chrome::FindsPane::default(),
             comments_moved: false,
             comments_pressed: None,
             at_the_note: crate::noting::AtTheNote::default(),
@@ -1487,13 +1510,19 @@ impl App {
     pub(crate) fn over_panel(&self) -> bool {
         let edge = self.corner().0;
         let (across, down) = at(self.cursor);
-        edge > 0.0 && across < edge && down >= self.tools_height()
+        edge > 0.0 && across < edge && down >= self.panel_top()
     }
 
-    /// The pointer as the panel has it, which begins beneath the row of tools.
+    /// Where the panel begins: beneath the row of tools and the find bar, which would cover its tabs.
+    pub(crate) fn panel_top(&self) -> f32 {
+        let scale = self.window().map_or(1.0, |(_, _, scale)| scale);
+        self.tools_height() + self.find_covers(scale)
+    }
+
+    /// The pointer as the panel has it.
     pub(crate) fn in_the_panel(&self) -> (f32, f32) {
         let (across, down) = at(self.cursor);
-        (across, down - self.tools_height())
+        (across, down - self.panel_top())
     }
 
     /// How tall the panel is and at which scale, once there is a window.
@@ -1502,9 +1531,9 @@ impl App {
         #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
-            reason = "the height of a row of buttons in whole pixels, which is tens"
+            reason = "the height of two rows of buttons in whole pixels, which is tens"
         )]
-        let row = self.tools_height() as u32;
+        let row = self.panel_top() as u32;
         Some((height.saturating_sub(row), scale))
     }
 
@@ -1602,6 +1631,8 @@ impl App {
             comments: std::mem::take(&mut self.comments),
             black_out: std::mem::take(&mut self.black_out),
             comments_pane: std::mem::take(&mut self.comments_pane),
+            finds: std::mem::take(&mut self.finds),
+            finds_pane: std::mem::take(&mut self.finds_pane),
             drawing: self.drawing.take(),
             filing: std::mem::take(&mut self.filing),
             keeping: std::mem::take(&mut self.keeping),
@@ -1639,6 +1670,8 @@ impl App {
             comments,
             black_out,
             comments_pane,
+            finds,
+            finds_pane,
             drawing,
             filing,
             keeping,
@@ -1671,6 +1704,8 @@ impl App {
         self.comments = comments;
         self.black_out = black_out;
         self.comments_pane = comments_pane;
+        self.finds = finds;
+        self.finds_pane = finds_pane;
         self.drawing = drawing;
         self.filing = filing;
         self.keeping = keeping;
@@ -2064,6 +2099,7 @@ impl App {
         match self.documents.close(closing, &mut parked) {
             viewer_host::Close::Last => {
                 self.unpark(parked);
+                viewer_host::start::the_last_one_closed();
                 self.leaving = true;
             }
             viewer_host::Close::Unknown => self.unpark(parked),
@@ -2472,7 +2508,9 @@ impl App {
         // (`doc/questions/A1157`, ADR 3991).
         let mut asked = None;
         if self.presenting.full_screen() {
-            match viewer_host::policy::entering_full_screen(self.restrictions.full_screen()) {
+            match viewer_host::policy::entering_full_screen(self.restrictions.full_screen(), || {
+                self.viewer.holds_a_signature(self.documents.focused())
+            }) {
                 viewer_host::Entering::Enter(said) => {
                     if let Some(said) = said {
                         viewer_host::tell!("note: {said}");

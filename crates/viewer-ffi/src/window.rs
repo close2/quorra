@@ -72,6 +72,9 @@ mod context_menu;
 mod context_menu_tests;
 #[cfg(test)]
 mod document_acts_tests;
+mod finding;
+#[cfg(test)]
+mod finding_tests;
 #[cfg(test)]
 mod held_tests;
 #[cfg(test)]
@@ -158,6 +161,7 @@ pub use commenting::{
     Comment, CommentAct, CommentActKind, CommentTextKind, Comments, CommentsTextKind, Run,
 };
 pub use context_menu::AskedKind;
+pub use finding::{FindBarTextKind, FindTextKind, Finds, FindsTextKind, FoundRow};
 pub(crate) use lists::HoldsSettings;
 pub use lists::{AskedList, ListTextKind, Listed, ListedKind};
 pub use message_line::{MessageKind, MessageTextKind, NoticeTextKind, Notices, Said};
@@ -278,6 +282,8 @@ pub struct Window {
     marking: noting::Marking,
     /// What the caller has of the list of comments.
     commenting: commenting::Commenting,
+    /// What the caller has of the list of finds.
+    listing: finding::Listing,
     /// Why what was typed last into the page's or the size's field meant nothing; empty where it
     /// did.
     typed_wrong: String,
@@ -371,6 +377,7 @@ impl Window {
             context_menu: None,
             marking: noting::Marking::default(),
             commenting: commenting::Commenting::default(),
+            listing: finding::Listing::default(),
             #[cfg(test)]
             holding: false,
         })
@@ -562,6 +569,10 @@ impl Window {
         }
         if self.comments_want_a_look() {
             let look = viewer_host::comment_list::LOOK;
+            interval = Some(interval.map_or(look, |interval| interval.min(look)));
+        }
+        if self.finds_want_a_look() {
+            let look = viewer_host::find_list::LOOK;
             interval = Some(interval.map_or(look, |interval| interval.min(look)));
         }
         // A search with pages left takes its next page as soon as the caller's loop is idle.
@@ -875,6 +886,7 @@ impl Window {
     /// The find bar closed: the search ends and its highlights go.
     pub fn find_stop(&mut self) {
         self.state.forget_the_searches();
+        self.owing.owe(Owed::Finds);
         self.dispatch(Command::Find(viewer_core::Find::Stop));
         self.settle();
     }
@@ -1396,6 +1408,7 @@ impl Window {
             self.read_ahead_at_rest();
         }
         self.look_at_the_comments();
+        self.look_at_the_finds();
         self.ask_what_the_front_owes();
         let now = std::time::Instant::now();
         self.look_at_the_line(now);
@@ -1482,7 +1495,10 @@ impl Window {
             }
             WindowAct::BlackOut(act) => self.black_out(act),
             WindowAct::Note | WindowAct::InTheBox(_) | WindowAct::Decide(_) => self.note_act(act),
-            WindowAct::SignatureLayer | WindowAct::IsThisSigned => self.about_the_signatures(act),
+            WindowAct::SignatureLayer
+            | WindowAct::IsThisSigned
+            | WindowAct::AsSigned(_)
+            | WindowAct::ChangedPlace { .. } => self.about_the_signatures(act),
             // A toolkit's: a widget shown, a dialogue opened, a tab strip's order, a window put
             // full screen — handed back as `quorra_key_press` hands them back.
             WindowAct::Present | WindowAct::LeaveFullScreen => {
@@ -1893,8 +1909,14 @@ impl NativeWindow for Window {
         }
     }
 
+    fn shows_the_strip(&self) -> bool {
+        true
+    }
+
     fn repaint(&mut self) {
         self.owe_the_repaint();
+        // What lies over the page and beside it is made from the same state.
+        self.owe_what_moved();
     }
 
     fn retitle(&mut self) {
@@ -2244,7 +2266,6 @@ impl NativeWindow for Window {
         // Idempotent and after every drain, which keeps the window a function of the viewer's
         // state rather than of the order events arrived in (ADR 0244 finding 5).
         self.repaint();
-        self.owe_what_moved();
     }
 
     fn prepare(&mut self) {

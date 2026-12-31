@@ -27,7 +27,7 @@ const ACTS: [Act; 10] = [
 ];
 
 /// A place in the list as C++ holds it, where -1 is none.
-fn place(at: Option<usize>) -> i32 {
+pub(super) fn place(at: Option<usize>) -> i32 {
     at.and_then(|at| i32::try_from(at).ok()).unwrap_or(-1)
 }
 
@@ -55,6 +55,11 @@ impl Host {
     /// Whether it is to be looked at again after a while.
     pub(crate) fn comments_want_a_look(&self) -> bool {
         self.state.showing.comments.wants_a_look()
+    }
+
+    /// Whether it was put up for a step from comment to comment.
+    pub(crate) fn comments_are_stepping(&self) -> bool {
+        self.state.showing.comments.is_stepping()
     }
 
     /// It is no longer seen.

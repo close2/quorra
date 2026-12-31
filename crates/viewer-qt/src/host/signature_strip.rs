@@ -50,12 +50,18 @@ impl Host {
                     height: plate.height,
                     picture: picture(plate.shape, plate.tone, dark),
                     dashed: plate.dashed,
+                    flag: plate.of.is_a_flag(),
                     heading: plate.heading.clone(),
                     under: plate.under.clone(),
                     sentence: plate.sentence.clone(),
                 })
                 .collect(),
         }
+    }
+
+    /// What of the strip a screen reader is to say now; nothing for most calls.
+    pub(crate) fn strip_news(&mut self) -> String {
+        self.state.strip.take_news().unwrap_or_default()
     }
 
     /// What lies over the page: the frames and leaders, and the shade while a card is open.
@@ -99,7 +105,14 @@ impl Host {
         }
     }
 
-    /// *Signature Layer* or *Is This Signed?* was chosen.
+    /// A key was let go, or the window lost the keyboard: what was signed is seen no longer.
+    pub(crate) fn let_go(&mut self) {
+        if self.state.strip.is_held() {
+            self.about_the_signatures(viewer_host::WindowAct::AsSigned(viewer_host::Hold::LetGo));
+        }
+    }
+
+    /// One of the commands about the signatures was chosen, or its key pressed.
     pub(super) fn about_the_signatures(&mut self, act: viewer_host::WindowAct) {
         signature_strip::named(self, act);
         self.mind_the_popups();

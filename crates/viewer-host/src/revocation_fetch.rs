@@ -144,57 +144,42 @@ pub fn may_fetch_revocation(locations: &RevocationLocations, level: Submissions)
 }
 
 /// What a window puts in front of a person when [`may_fetch_revocation`] answers
-/// [`Submissions::Ask`]: each URL whole, since a person is owed a server's name before it is asked
-/// (ADR 1728's question), who named it — a certificate, or a list nothing has verified — and what
-/// fetching does.
+/// [`Submissions::Ask`]: whom it asks, what they learn by it and what they do not, and each URL whole, since
+/// a person is owed a server's name before it is asked (ADR 1728's question, ADR 11487's words).
 #[must_use]
 pub fn asked_to_fetch_revocation(locations: &RevocationLocations) -> crate::restriction::Question {
+    let answers = crate::Subject::Revocation.answers();
     let beyond = if locations.beyond > 0 {
         format!(
-            " {} more past the {} one request fetches are not asked about now (ADR 8367).",
+            " {} more past the {} one request asks are not asked now.",
             locations.beyond, MOST_REVOCATION_FETCHES
         )
     } else {
         String::new()
     };
-    let (named_by, unverified) = match locations.from_unverified_lists {
-        0 => (
-            "The certificates of this document's signers name",
-            String::new(),
-        ),
-        some => (
-            "The certificates of this document's signers, and revocation lists it carries, name",
-            format!(
-                " {some} of them no certificate names: each is named by a revocation list whose \
-                 signer nothing has verified (RFC 5280 section 5.2.7)."
-            ),
+    let unverified = match locations.from_unverified_lists {
+        0 => String::new(),
+        some => format!(
+            " {some} of them no certificate names: a list in the document does, and nobody has \
+             confirmed whose list that is."
         ),
     };
     crate::restriction::Question {
         reasons: crate::policy::under_their_hosts(
             &locations.urls,
             &format!(
-                "{named_by} {} location(s) where the signers' revocation status is published, which \
-             the document itself does not carry (RFC 5280 sections 4.2.1.13 and 4.2.2.1): \
-             {}.{unverified}{beyond} Fetching them tells those servers this \
-             signature is being validated here; what comes back counts only where the authority \
-             that issued the certificate signed it, and it is kept beside the document, not \
-             written into it.",
-                locations.urls.len(),
+                "Ask whoever issued the certificates of the people who signed whether they are still \
+                 good? They learn that somebody checks these certificates now. They do not get the \
+                 document. The addresses are those the certificates name: {}.{unverified}{beyond}",
                 crate::submit::each_shown(&locations.urls)
             ),
         ),
         choice: format!(
-            "You have set this reader to ask before anything is sent to a server ({submitting}: \
-             {}). \"{}\" fetches them this once and leaves the level where it is; \"{}\" fetches \
-             nothing. Setting {submitting} to {} in the settings stops the question being \
-             asked, and {} stops anything being fetched at all.",
-            Submissions::Ask.as_str(),
-            crate::restriction::GO_AHEAD,
-            crate::restriction::DO_NOT,
-            Submissions::Send.as_str(),
-            Submissions::Refuse.as_str(),
-            submitting = crate::restriction::SUBMITTING,
+            "\"{}\" asks them this once. \"{}\" asks nobody, and it stays open whether a certificate \
+             was withdrawn. To be asked no more, or to let nothing be sent, change {} in the settings.",
+            answers.yes,
+            answers.no,
+            crate::settings_dialogue::SENDING_AND_FETCHING,
         ),
     }
 }

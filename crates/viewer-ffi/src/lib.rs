@@ -189,8 +189,9 @@ pub use tabs::{TABS, number as number_of_a_tab};
 pub use tools::{FieldTextKind, PlaceKind, ToolsKind, ToolsTextKind, WindowTools};
 pub use window::{
     AskedKind, AskedList, BarKind, BoxButtonKind, BoxTextKind, Comment, CommentAct, CommentActKind,
-    CommentTextKind, Comments, CommentsTextKind, ListTextKind, Listed, ListedKind, MessageKind,
-    MessageTextKind, NoteBox, NoticeTextKind, Notices, OwedKind, Owing, PictureInfo, Repainted,
-    Run, Said, Signatures, SignaturesLine, SignaturesLineKind, SignaturesTextKind, WheelKind,
-    Window, WindowChrome, WindowExtents, WindowPlacement,
+    CommentTextKind, Comments, CommentsTextKind, FindBarTextKind, FindTextKind, Finds,
+    FindsTextKind, FoundRow, ListTextKind, Listed, ListedKind, MessageKind, MessageTextKind,
+    NoteBox, NoticeTextKind, Notices, OwedKind, Owing, PictureInfo, Repainted, Run, Said,
+    Signatures, SignaturesLine, SignaturesLineKind, SignaturesTextKind, WheelKind, Window,
+    WindowChrome, WindowExtents, WindowPlacement,
 };

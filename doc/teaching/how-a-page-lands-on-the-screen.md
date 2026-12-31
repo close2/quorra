@@ -664,7 +664,9 @@ a **vocabulary and not a trait** (ADR 0116, `doc/ui-boundary.md`): a host sends 
    `crates/viewer-core/src/viewer/authorizing.rs` and not by a fresh open (ADR 9022).
 2. The viewer interprets the page it needs and emits `Event::NeedsRender` carrying a
    `RenderRequest`: a token, the document and the page, the display list, the target and
-   which state of the document's ink the list was interpreted against. A page wanted on the screen is read
+   which state of the document's ink the list was interpreted against. A page shown for a moment as it was signed is
+   asked for under the document's own name and as a later state, and so is the present page after it
+   (`crates/viewer-core/src/viewer/looking.rs`, ADR 11509). A page wanted on the screen is read
    by `crates/viewer-core/src/open.rs::interpret_to_draw`, which, where the page has no replacement
    to start from, reads its marks first and leaves §14.9's structure until its text is asked for
    (ADR 3285); page one at launch is read the same way by `open.rs::first_read`, on a thread of
@@ -786,7 +788,7 @@ sequenceDiagram
 `crates/viewer-ui/src/bin/quorra/dispatch.rs`,
 `crates/viewer-confined/src/lib.rs`, `crates/viewer-confined/src/protocol.rs` with `crates/viewer-confined/src/protocol/`,
 `doc/ui-boundary.md`, ADR 2256, ADR 0116, ADR 0391, ADR 0461, ADR 0607,
-ADR 1831, ADR 1855, ADR 1892, ADR 2070, ADR 1986, ADR 3285, ADR 8365, ADR 11214, ADR 11241, ADR 11248, ADR 11264 and ADR 11283. Redraw it when a host stops answering a `Rendered` it answered, when the render thread's
+ADR 1831, ADR 1855, ADR 1892, ADR 2070, ADR 1986, ADR 3285, ADR 8365, ADR 11214, ADR 11241, ADR 11248, ADR 11264, ADR 11283 and ADR 11509, `crates/viewer-core/src/viewer/looking.rs`. Redraw it when a host stops answering a `Rendered` it answered, when the render thread's
 duties move, or when `Command` or `Event` gain a variant on the path from `NeedsRender` to a
 present. This is the stage that changed most often, and the one to check first.
 

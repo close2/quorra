@@ -404,6 +404,38 @@ pub mod ffi {
         added: usize,
     }
 
+    /// The list of every find (`viewer_host::find_list`) as it stands, without its rows.
+    #[derive(Debug, Default)]
+    struct QtFinds {
+        /// What the rows shown have to change, in this order.
+        changes: Vec<QtCommentChange>,
+        /// How many rows there are after them.
+        rows: usize,
+        /// The row to bring into sight, or -1.
+        top: i32,
+        /// The row a person is on, or -1.
+        current: i32,
+        /// The line over the list.
+        status: String,
+        /// The line under it: what could not be searched.
+        last_line: String,
+    }
+
+    /// One row of the list of every find.
+    #[derive(Debug, Default)]
+    struct QtFindRow {
+        /// The name of a page, which is in `before`, rather than a find.
+        heading: bool,
+        /// The words before the find.
+        before: String,
+        /// The find.
+        found: String,
+        /// The words after it.
+        after: String,
+        /// The whole row, for a screen reader.
+        spoken: String,
+    }
+
     /// One way the search may go on.
     #[derive(Debug)]
     struct QtCommentOffer {
@@ -541,8 +573,10 @@ pub mod ffi {
         height: f32,
         /// The lines of its shape.
         picture: Vec<QtStroke>,
-        /// Whether its edge is dashed: no signature is there.
+        /// Whether its edge is dashed: no signature is there, or nobody can see what is.
         dashed: bool,
+        /// Whether it is a flag: what was changed, and no signature.
+        flag: bool,
         /// The upper line.
         heading: String,
         /// The lower line.
@@ -1389,6 +1423,22 @@ pub mod ffi {
         fn gone(self: &Starting, row: usize) -> bool;
         /// Whether the window before this one had documents that can be opened again.
         fn has_a_last_time(self: &Starting) -> bool;
+        /// Whether there is a list to be shown, whatever is searched in it.
+        fn shows_a_list(self: &Starting) -> bool;
+        /// Whether there is a list, shown or not.
+        fn has_a_list(self: &mut Starting) -> bool;
+        /// Whether a line to search in stands over the list.
+        fn is_long(self: &Starting) -> bool;
+        /// What was typed in that line.
+        fn search(self: &mut Starting, typed: &str);
+        /// What is searched.
+        fn searched(self: &Starting) -> String;
+        /// Whether the person may end the remembering here.
+        fn may_stop_remembering(self: &Starting) -> bool;
+        /// No more files are to be remembered: the sentence that says so.
+        fn do_not_remember(self: &mut Starting) -> String;
+        /// What the dialogue that looks for the document in `row` is called, and its folder.
+        fn sought(self: &Starting, row: usize) -> Vec<String>;
         /// The document in `row` was chosen; whether it is there to be opened.
         fn choose(self: &mut Starting, row: usize) -> bool;
         /// The file at `path` was chosen in the system's dialogue.
@@ -1472,6 +1522,8 @@ pub mod ffi {
         fn comments_look(self: &mut Host) -> bool;
         /// Whether to look again in a tenth of a second.
         fn comments_want_a_look(self: &Host) -> bool;
+        /// Whether the list was put up for a step from comment to comment, which leaves the keyboard alone.
+        fn comments_are_stepping(self: &Host) -> bool;
         /// It is no longer seen.
         fn comments_leave(self: &mut Host);
         /// The list as it stands; `whole`, for a list that begins again.
@@ -1492,6 +1544,32 @@ pub mod ffi {
         fn comments_act(self: &mut Host, which: u8);
         /// Enter on a row.
         fn comments_open(self: &mut Host);
+        /// Which of the panels is the list of every find (ADR 11481).
+        fn finds_panel(self: &Host) -> u8;
+        /// The names of the two switches and of the way to the list, each before its tip.
+        fn finds_words(self: &Host) -> Vec<String>;
+        /// Whether there is something in the bar, or something found is still to be let go.
+        fn finds_asked(self: &Host) -> bool;
+        /// Brought up to the document and to the words in the bar. Whether anything shown changed.
+        fn finds_look(self: &mut Host) -> bool;
+        /// Whether to look again in a tenth of a second.
+        fn finds_want_a_look(self: &Host) -> bool;
+        /// What stands beside the words in the bar.
+        fn finds_beside(self: &Host) -> String;
+        /// The list as it stands; `whole`, for a list that begins again.
+        fn finds(self: &mut Host, whole: bool) -> QtFinds;
+        /// The row at `at`.
+        fn find_row(self: &Host, at: usize) -> QtFindRow;
+        /// The page goes to the find in this row.
+        fn finds_choose(self: &mut Host, at: usize);
+        /// The keyboard goes `by` finds on. The row it is then on, or -1.
+        fn finds_step(self: &mut Host, by: i32) -> i32;
+        /// The row the keyboard comes into the list at, or -1.
+        fn finds_entrance(self: &Host) -> i32;
+        /// The two switches beside the words.
+        fn finds_match(self: &mut Host, whole_words: bool, same_capitals: bool);
+        /// The panel with the list is asked for.
+        fn finds_show(self: &mut Host);
         /// A comment's window was pressed: its box comes in its place (ADR 11354).
         fn open_note(self: &mut Host, number: u32, generation: u16);
         /// The box of a note as it is now. Asked when `QtUpdate::note_box` says so.
@@ -1506,6 +1584,8 @@ pub mod ffi {
         fn note_box_leave(self: &mut Host);
         /// The strip beside the page as it is now, for a light window or a `dark` one (ADR 11427).
         fn strip(self: &Host, dark: bool) -> QtStrip;
+        /// What of the strip is new and is to be said to a person who does not see it, once.
+        fn strip_news(self: &mut Host) -> String;
         /// What the signature layer draws over the page.
         fn over_the_page(self: &Host) -> QtOver;
         /// The plate of this place in the strip was pressed.
@@ -1728,6 +1808,8 @@ pub mod ffi {
             place: u8,
             position: u32,
         ) -> QtRibbonStep;
+        /// A key was let go, or the window lost the keyboard: what a key does while it is held ends.
+        fn let_go(self: &mut Host);
         /// Ctrl+F1 folds the groups away and brings them back.
         fn ribbon_fold(self: &mut Host) -> bool;
         /// Something else was pressed: letters, and groups over the page, are put away.

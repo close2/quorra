@@ -5,7 +5,7 @@
 //! made harmless ([`crate::untrusted`]), and the rest is this program's.
 
 use pdf_model::restriction::Operation;
-use viewer_core::{Damage, Facts, MOST_PLACES_AT_ONCE, Marks, SignedName};
+use viewer_core::{Damage, Facts, MOST_PLACES_AT_ONCE, Marks, Matching, SignedName};
 
 use super::{Act, Kind, Reply, Saying, Subject};
 use crate::blackout::every_place::Found;
@@ -36,6 +36,46 @@ pub fn document(facts: &Facts) -> Vec<Saying> {
     .into_iter()
     .flatten()
     .collect()
+}
+
+/// How the signatures stand, alone of what [`document()`] says.
+#[must_use]
+pub fn signatures(facts: &Facts) -> Option<Saying> {
+    super::signed::line(facts)
+}
+
+pub use super::issuers::{
+    asking as issuers_asked, not_asked as issuers_not_asked, reached as issuers_reached,
+};
+
+/// `sentence` says that the document is looked at as somebody signed it (ADR 11509).
+pub(super) fn looked_at(sentence: &str) -> Saying {
+    saying(
+        Subject::Signatures,
+        Kind::CanBeDone,
+        sentence,
+        "",
+        [None, None],
+    )
+}
+
+/// The signatures are being checked, and that takes long (ADR 11528).
+#[must_use]
+pub fn checking() -> Saying {
+    saying(
+        Subject::Checking,
+        Kind::CanBeDone,
+        "Signed. Checking the signature…",
+        "Everything that was signed is read for it, and a large file takes a while. What comes of it is \
+         said in this place.",
+        [None, None],
+    )
+}
+
+/// The line on the signatures once the document was compared with what was signed (ADR 11464).
+#[must_use]
+pub fn compared(facts: &Facts, report: &pdf_difference::Report) -> Option<Saying> {
+    super::signed::line_compared(facts, report)
 }
 
 /// What the first change to a signed document does to its signatures (ADR 10926): raised where a document
@@ -418,13 +458,14 @@ const WORD_BYTES: usize = 48;
 
 /// `word` is looked for on all `pages` pages (ADR 11412).
 #[must_use]
-pub fn looking_everywhere(word: &str, pages: usize) -> Saying {
+pub fn looking_everywhere(word: &str, matching: Matching, pages: usize) -> Saying {
     saying(
         Subject::EveryPlace,
         Kind::Decide,
         format!(
-            "Looking for \"{}\" on {}…",
+            "Looking for \"{}\"{} on {}…",
             said(word, WORD_BYTES),
+            read_as(matching),
             counted(pages, "page", "pages")
         ),
         "Nothing is marked while it looks. You are told first how many places there are.",
@@ -432,24 +473,57 @@ pub fn looking_everywhere(word: &str, pages: usize) -> Saying {
     )
 }
 
-/// What a search for every place does not see, for *Notices*.
-const NOT_LOOKED_AT: &str = "A place counts also where the word is part of a longer one, and capitals make \
-                             no difference. Not looked at are words that are part of a picture, as on a \
-                             scanned page, and what stands in comments, fields, attached files and the \
-                             document's own details. Look at the pages yourself before you rely on it.";
+/// How the switches of the find bar have a word read, behind the word; nothing where both are off.
+const fn read_as(matching: Matching) -> &'static str {
+    match (matching.whole_words, matching.same_capitals) {
+        (false, false) => "",
+        (true, false) => " as a whole word",
+        (false, true) => " in these capitals",
+        (true, true) => " as a whole word in these capitals",
+    }
+}
+
+/// What a search for every place counts and what it does not see, for *Notices*.
+fn not_looked_at(matching: Matching) -> String {
+    let counted = match (matching.whole_words, matching.same_capitals) {
+        (false, false) => {
+            "A place counts also where the word is part of a longer one, and capitals make no difference."
+        }
+        (true, false) => {
+            "Whole words is on in the find bar, so a place where the word is part of a longer one is not \
+             counted. Capitals make no difference."
+        }
+        (false, true) => {
+            "Same capitals is on in the find bar, so the word written in other capitals is not counted. A \
+             place counts also where the word is part of a longer one."
+        }
+        (true, true) => {
+            "Whole words and Same capitals are on in the find bar, so neither the word as part of a longer \
+             one nor the word in other capitals is counted."
+        }
+    };
+    format!(
+        "{counted} Not looked at are words that are part of a picture, as on a scanned page, and what \
+         stands in comments, fields, attached files and the document's own details. Look at the pages \
+         yourself before you rely on it."
+    )
+}
 
 /// What the search came to (ADR 11412).
 #[must_use]
 pub fn found_everywhere(found: &Found) -> Saying {
     let word = said(&found.word, WORD_BYTES);
-    let not_looked_at = Some(Act::notices("What Was Not Looked At"));
+    let read_as = read_as(found.matching);
+    let notices = Some(Act::notices("What Was Not Looked At"));
     if found.places.is_empty() {
         return saying(
             Subject::EveryPlace,
             Kind::Done,
-            format!("\"{word}\" stands nowhere in the text here. Pictures were not looked at."),
-            NOT_LOOKED_AT,
-            [not_looked_at, None],
+            format!(
+                "\"{word}\"{read_as} stands nowhere in the text here. Pictures were not looked at."
+            ),
+            not_looked_at(found.matching),
+            [notices, None],
         );
     }
     if found.too_many {
@@ -457,7 +531,7 @@ pub fn found_everywhere(found: &Found) -> Saying {
             Subject::EveryPlace,
             Kind::Decide,
             format!(
-                "\"{word}\" stands in more than {MOST_PLACES_AT_ONCE} places, too many to mark at once."
+                "\"{word}\"{read_as} stands in more than {MOST_PLACES_AT_ONCE} places, too many to mark at once."
             ),
             "Look for a longer word, or for several one after another.",
             [Some(Act::reply("Leave It", Reply::MarkFound(false))), None],
@@ -475,16 +549,16 @@ pub fn found_everywhere(found: &Found) -> Saying {
         Subject::EveryPlace,
         Kind::Decide,
         format!(
-            "\"{word}\" stands in {places} on {}.",
+            "\"{word}\"{read_as} stands in {places} on {}.",
             counted(found.pages, "page", "pages")
         ),
-        NOT_LOOKED_AT,
+        not_looked_at(found.matching),
         [
             Some(Act::reply(them, Reply::MarkFound(true))),
             Some(Act::reply("Leave It", Reply::MarkFound(false))),
         ],
     );
-    asked.acts[2] = not_looked_at;
+    asked.acts[2] = notices;
     asked
 }
 

@@ -13,7 +13,7 @@
     reason = "a test asserts; a failed assertion is the point"
 )]
 
-use viewer_core::{Answer, Command, DocumentId, Event, Query, Viewer};
+use viewer_core::{Answer, Command, DocumentId, Event, Query, Viewer, Zoom};
 
 /// The two-revision document.
 const CURRENT: DocumentId = DocumentId(1);
@@ -108,6 +108,36 @@ fn two_revisions() -> Vec<u8> {
         .as_bytes(),
     );
     out
+}
+
+/// The signed state can be had as a file: the bytes the signature's range ends with, and not one more.
+#[test]
+fn a_signed_state_gives_the_bytes_that_were_signed() {
+    let bytes = two_revisions();
+    let mut viewer = Viewer::new(400, 400, 1.0);
+    for command in [
+        Command::Open {
+            id: CURRENT,
+            bytes: bytes.clone().into(),
+            password: None,
+            fragment: None,
+        },
+        Command::OpenSignedRevision {
+            id: AS_SIGNED,
+            of: CURRENT,
+            signature: 0,
+        },
+    ] {
+        viewer.handle(command).for_each(drop);
+    }
+    assert!(viewer.as_it_was(CURRENT).is_none(), "it is as it is");
+    let was = viewer
+        .as_it_was(AS_SIGNED)
+        .map(|was| was.whole().map(<[u8]>::to_vec));
+    // The first revision ends with its `%%EOF` line, and the range with it.
+    let text = String::from_utf8_lossy(&bytes);
+    let end = text.find("%%EOF\n").map(|at| at.saturating_add(6));
+    assert_eq!(was, end.map(|end| Ok(bytes[..end].to_vec())));
 }
 
 /// The text of the page on the screen of the focused document.
@@ -319,4 +349,99 @@ fn a_signature_a_later_revision_took_out_is_still_named() {
     };
     assert_eq!(named.len(), 1, "{named:?}");
     assert!(named[0].contains("Jane Doe"), "{named:?}");
+}
+
+/// The document looked at as it was signed, in its place: the page of then at the place of now, under
+/// the one name the host knows, and the present page again afterwards, or as soon as anything is done.
+#[test]
+fn a_document_is_looked_at_as_it_was_signed_in_its_own_place() {
+    let mut viewer = Viewer::new(300, 100, 1.0);
+    let mut does = |command| viewer.handle(command).collect::<Vec<Event>>();
+    does(Command::Open {
+        id: CURRENT,
+        bytes: two_revisions().into(),
+        password: None,
+        fragment: None,
+    });
+    does(Command::Zoom {
+        zoom: Zoom::FitWidth,
+        at: None,
+    });
+    does(Command::Scroll { dx: 0.0, dy: 37.0 });
+    let is_of_the_document = |events: &[Event]| {
+        let mut drawn = 0;
+        for event in events {
+            match event {
+                Event::NeedsRender(request) => {
+                    assert_eq!(request.document, CURRENT);
+                    drawn += 1;
+                }
+                Event::Damage(_) => {}
+                other => panic!("a host is told only what to draw: {other:?}"),
+            }
+        }
+        drawn == 1
+    };
+    let looked = does(Command::AsSigned(Some(0)));
+    let again = does(Command::AsSigned(Some(0)));
+    let let_go = does(Command::AsSigned(None));
+    assert!(is_of_the_document(&looked));
+    assert!(again.is_empty(), "a key held repeats itself: {again:?}");
+    assert!(is_of_the_document(&let_go));
+
+    let Answer::View(before) = viewer.query(Query::View) else {
+        panic!("a view");
+    };
+    assert_eq!(shown_text(&viewer), "Changed");
+    viewer.handle(Command::AsSigned(Some(0))).for_each(drop);
+    assert!(viewer.looks_as_signed());
+    assert_eq!(shown_text(&viewer), "Signed");
+    assert!(matches!(viewer.query(Query::View), Answer::View(now) if now == before));
+    assert_eq!(
+        viewer.in_front().map(|front| front.document()),
+        Some(CURRENT)
+    );
+
+    // The view moves in the document as it is.
+    viewer
+        .handle(Command::Scroll { dx: 0.0, dy: 5.0 })
+        .for_each(drop);
+    assert!(!viewer.looks_as_signed());
+    assert_eq!(shown_text(&viewer), "Changed");
+    let Answer::View(after) = viewer.query(Query::View) else {
+        panic!("a view");
+    };
+    assert!((after.scroll.1 - before.scroll.1 - 5.0).abs() < 0.01);
+
+    viewer.handle(Command::AsSigned(Some(0))).for_each(drop);
+    viewer.handle(Command::Close(CURRENT)).for_each(drop);
+    assert!(!viewer.looks_as_signed());
+    assert_eq!(viewer.in_front(), None, "what was signed went with it");
+}
+
+/// A signature the document does not have leaves it as it is, and says so.
+#[test]
+fn nobody_is_shown_what_no_signature_signed() {
+    let mut viewer = Viewer::new(300, 100, 1.0);
+    viewer
+        .handle(Command::Open {
+            id: CURRENT,
+            bytes: two_revisions().into(),
+            password: None,
+            fragment: None,
+        })
+        .for_each(drop);
+    let events: Vec<Event> = viewer.handle(Command::AsSigned(Some(4))).collect();
+    assert!(
+        matches!(
+            &events[..],
+            [Event::Reported {
+                document: CURRENT,
+                ..
+            }]
+        ),
+        "{events:?}"
+    );
+    assert!(!viewer.looks_as_signed());
+    assert_eq!(shown_text(&viewer), "Changed");
 }

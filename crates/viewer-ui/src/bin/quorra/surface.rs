@@ -172,6 +172,7 @@ impl App {
         self.mind_the_signatures();
         self.mind_the_note();
         self.mind_the_comments();
+        self.mind_the_finds();
         let outcome = self.present(&mut stages);
         stages.total = started.elapsed();
         if matches!(outcome, Some(Rendered::Presented | Rendered::Raster(_))) {

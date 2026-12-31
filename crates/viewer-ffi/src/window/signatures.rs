@@ -23,6 +23,8 @@ pub enum SignaturesTextKind {
     Under = 2,
     /// The whole of a plate as sentences.
     Sentence = 3,
+    /// What came to the strip and is said once to a person who does not see it; empty for most reads.
+    News = 4,
 }
 
 impl SignaturesTextKind {
@@ -34,6 +36,7 @@ impl SignaturesTextKind {
             1 => Self::Heading,
             2 => Self::Under,
             3 => Self::Sentence,
+            4 => Self::News,
             _ => return None,
         })
     }
@@ -86,6 +89,7 @@ pub struct Signatures {
     strip: Option<Shown>,
     over: Over,
     dark: bool,
+    news: String,
 }
 
 /// `[r, g, b]` as one number.
@@ -135,6 +139,7 @@ impl Signatures {
     pub fn text(&self, part: SignaturesTextKind, index: usize) -> Result<&str, Status> {
         Ok(match part {
             SignaturesTextKind::Name => NAME,
+            SignaturesTextKind::News => &self.news,
             SignaturesTextKind::Heading => &self.plate(index)?.heading,
             SignaturesTextKind::Under => &self.plate(index)?.under,
             SignaturesTextKind::Sentence => &self.plate(index)?.sentence,
@@ -209,13 +214,30 @@ impl Signatures {
 
 impl Window {
     /// The strip and what lies over the page as they are now, for a window that is light or `dark`.
+    ///
+    /// What is new is in the first read after it came and in no other, so that a caller that says what it
+    /// reads says it once (ADR 11102, point 9).
     #[must_use]
     pub fn signatures(&self, dark: bool) -> Signatures {
+        Signatures {
+            news: self
+                .shown
+                .news_of_the_strip
+                .borrow_mut()
+                .take()
+                .unwrap_or_default(),
+            ..self.the_strip_now(dark)
+        }
+    }
+
+    /// The same without what is new.
+    fn the_strip_now(&self, dark: bool) -> Signatures {
         let state = &self.state;
         Signatures {
             strip: state.strip.shown().cloned(),
             over: state.strip.over(state.showing.noting.told()),
             dark,
+            news: String::new(),
         }
     }
 
@@ -232,7 +254,15 @@ impl Window {
         Ok(())
     }
 
-    /// *Signature Layer* or *Is This Signed?* was chosen.
+    /// A key was let go, or the window lost the keyboard: what was signed is seen no longer.
+    pub fn let_go(&mut self) {
+        if self.state.strip.is_held() {
+            self.about_the_signatures(viewer_host::WindowAct::AsSigned(viewer_host::Hold::LetGo));
+            self.settle();
+        }
+    }
+
+    /// One of the commands about the signatures was chosen, or its key pressed.
     pub(super) fn about_the_signatures(&mut self, act: viewer_host::WindowAct) {
         signature_strip::named(self, act);
         self.owe_what_moved();
@@ -240,8 +270,19 @@ impl Window {
 
     /// The strip owed where it or what lies over the page is another than the caller was told of.
     pub(super) fn owe_the_signatures(&mut self) {
-        let now = self.signatures(false);
-        if now != self.shown.signatures {
+        let news = self.state.strip.take_news();
+        let is_new = news.is_some();
+        if let Some(news) = news {
+            let mut unread = self.shown.news_of_the_strip.borrow_mut();
+            // What the caller has not read yet is still new.
+            *unread = Some(
+                unread
+                    .take()
+                    .map_or(news.clone(), |old| format!("{old} {news}")),
+            );
+        }
+        let now = self.the_strip_now(false);
+        if is_new || now != self.shown.signatures {
             self.owing.owe(Owed::Signatures);
             self.shown.signatures = now;
         }

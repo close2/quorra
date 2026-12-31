@@ -450,7 +450,8 @@ extern "C" {
 #define QUORRA_KEY_Q           48u
 #define QUORRA_KEY_N           49u
 #define QUORRA_KEY_J           50u
-#define QUORRA_KEY_COUNT 51u
+#define QUORRA_KEY_V           51u
+#define QUORRA_KEY_COUNT 52u
 
 /*
  * What is left for the window once quorra_key_press has acted: NOTHING (the events are the whole
@@ -2679,7 +2680,10 @@ typedef struct quorra_owed quorra_owed;
 #define QUORRA_OWED_FILE_FORGOTTEN 30u /* quorra_owed_text: the path of a file to be gone from that list */
 #define QUORRA_OWED_SIGNATURE_STRIP 31u /* the strip that says who signed, or what is drawn over the page for it,
                                    * is another: quorra_window_signature_strip_read */
-#define QUORRA_OWED_KIND_COUNT 32u
+#define QUORRA_OWED_FINDS 32u /* what the find bar says beside its words is another, or the list of finds has
+                              * something else to say: quorra_window_find_standing and, while the list is in
+                              * sight, quorra_window_finds_read */
+#define QUORRA_OWED_KIND_COUNT 33u
 
 /* What a REPAINT record changed since the caller was last told, quorra_owed_repaint's bits
  * (ADR 2168). */
@@ -2719,6 +2723,10 @@ typedef struct quorra_signature_strip quorra_signature_strip;
  * of it, quorra_window_comment_read's, freed with quorra_comment_free. */
 typedef struct quorra_comments quorra_comments;
 typedef struct quorra_comment quorra_comment;
+/* The list of every find, quorra_window_finds_read's, freed with quorra_finds_free, and one row of it,
+ * quorra_window_find_read's, freed with quorra_find_free. */
+typedef struct quorra_finds quorra_finds;
+typedef struct quorra_find quorra_find;
 /* A dialogue that is a list, quorra_window_list_read's, released with quorra_list_free. */
 typedef struct quorra_list quorra_list;
 /* What a window without a document shows, quorra_start_read's, freed with quorra_start_free. */
@@ -2842,6 +2850,9 @@ int32_t quorra_window_shown(quorra_window *window, bool shown);
  * and effective chrome; the returned act still asks the caller for physical window placement. */
 int32_t quorra_window_press(quorra_window *window, uint32_t key, bool shift, bool command,
                             uint32_t *act, float *by);
+/* A key was let go, or the window lost the keyboard: what a key does for as long as it is held ends.
+ * Call it for every key of the page's; one that was not held is nothing. */
+int32_t quorra_window_let_go(quorra_window *window);
 /* The wheel or a scroll bar, in device pixels. QUORRA_NUMBER_OUT_OF_RANGE where not finite. */
 int32_t quorra_window_scroll(quorra_window *window, float dx, float dy);
 /* The wheel moved by (dx, dy) device pixels with the pointer at (x, y), device pixels of the
@@ -3249,7 +3260,7 @@ int32_t quorra_window_extract(quorra_window *window, const char *name);
 
 /* The panels a window offers (RFC 0010 section 5): the outline is quorra_window_outline_read's, the
  * pages quorra_window_page_count's with a label and a thumbnail each, the comments
- * quorra_window_comments_read's, and the other four quorra_panel's. QUORRA_TAB_COUNT against quorra_tab_count()
+ * quorra_window_comments_read's, the finds quorra_window_finds_read's, and the other four quorra_panel's. QUORRA_TAB_COUNT against quorra_tab_count()
  * at startup says a panel was added; quorra_tab_label is the tab's one wording. */
 #define QUORRA_TAB_CONTENTS 0u  /* §12.3.3's outline */
 #define QUORRA_TAB_PAGES    1u  /* §12.3.4's pages */
@@ -3258,7 +3269,8 @@ int32_t quorra_window_extract(quorra_window *window, const char *name);
 #define QUORRA_TAB_ARTICLES 4u  /* §12.4.3's article threads */
 #define QUORRA_TAB_DOCUMENT 5u  /* §14.3's information and metadata */
 #define QUORRA_TAB_COMMENTS 6u  /* §12.5.6.2's markup annotations, by page */
-#define QUORRA_TAB_COUNT    7u
+#define QUORRA_TAB_FINDS    7u  /* every place of the words in the find bar */
+#define QUORRA_TAB_COUNT    8u
 uint32_t quorra_tab_count(void);
 int32_t quorra_tab_label(uint32_t tab, char *out, size_t cap, size_t *needed);
 
@@ -3560,11 +3572,11 @@ int32_t quorra_window_copy_name(const quorra_window *window, char *out, size_t c
 /* The notices this program is distributed under, for QUORRA_ACT_NOTICES. */
 int32_t quorra_notices(char *out, size_t cap, size_t *needed);
 /* The find bar's words as they are typed: the places on the page shown that hold them are marked,
- * and no search begins; quorra_window_find looks through the document. */
+ * those of the whole document are counted, and the page stays; quorra_window_find goes to one. */
 int32_t quorra_window_find_words(quorra_window *window, const char *needle);
-/* What a find bar says beside its words: how many places on the page shown hold them, which of those
- * is marked, that there is none on this page, or that the document has none. Empty for no words. It
- * may be another sentence after every call that changes the page or takes a step of the search. */
+/* What a find bar says beside its words: how many places in the document hold them and which of those is
+ * marked, with "at least" before a number that pages still to be read may raise, or that there is none.
+ * Empty for no words. A QUORRA_OWED_FINDS says that it is another. */
 int32_t quorra_window_find_standing(const quorra_window *window, char *out, size_t cap,
                                     size_t *needed);
 
@@ -3751,6 +3763,8 @@ int32_t quorra_window_open_note(quorra_window *window, uint32_t number, uint16_t
 #define QUORRA_SIGNATURE_STRIP_HEADING  1u /* the upper line of the plate at `index`, where there is room for words */
 #define QUORRA_SIGNATURE_STRIP_UNDER    2u /* the lower one, two lines tall at most */
 #define QUORRA_SIGNATURE_STRIP_SENTENCE 3u /* the whole of it: its tip, and what a screen reader says */
+#define QUORRA_SIGNATURE_STRIP_NEWS     4u /* what came to it, for a screen reader to say wherever the keyboard is: in the
+                                       * first read after it came and in no other, empty in the rest */
 #define QUORRA_SIGNATURE_STRIP_LINES_EDGE   0u /* a plate's edge, in logical pixels from the strip's left side and
                                            * the plate's top */
 #define QUORRA_SIGNATURE_STRIP_LINES_SYMBOL 1u /* the shape on a plate, in a square of one by one */
@@ -3778,7 +3792,7 @@ int32_t quorra_signature_strip_shade(const quorra_signature_strip *read, uint32_
 /* Where the plate at `index` stands, in logical pixels from the strip's top, and how many lines its shape has. */
 int32_t quorra_signature_strip_plate(const quorra_signature_strip *read, size_t index, float *top, float *height,
                                 size_t *lines);
-/* `part` is one of the four texts above. Two-call idiom. */
+/* `part` is one of the texts above. Two-call idiom. */
 int32_t quorra_signature_strip_text(const quorra_signature_strip *read, uint32_t part, size_t index, char *out,
                                size_t cap, size_t *needed);
 /* A line, `of` a QUORRA_SIGNATURE_STRIP_LINES_*: `index` is the plate, or the line over the page, and `line` the
@@ -3896,6 +3910,55 @@ int32_t quorra_window_comments_open(quorra_window *window);
  * seven tenths of a second in which it is ringed; QUORRA_NO_ANSWER at every other time. It is one of the
  * marks QUORRA_REPAINT_MARKS tells of. */
 int32_t quorra_window_comment_ring(const quorra_window *window, float *quad);
+
+/* ------------------------------------------------------------------------------------------------
+ * How the words in the find bar are read, and the list of every place of them in the document in front (ADR
+ * 11513): the panel QUORRA_TAB_FINDS. Its rows are a page's name and beneath it that page's finds, of which
+ * there may be a hundred thousand: a caller keeps as many rows as it is told of and asks for the words of
+ * those it draws. The pages are read while quorra_window_interval ticks.
+ */
+#define QUORRA_FIND_BAR_WHOLE_WORDS       0u /* the switch for whole words, and what it does */
+#define QUORRA_FIND_BAR_WHOLE_WORDS_TIP   1u
+#define QUORRA_FIND_BAR_SAME_CAPITALS     2u /* the switch for capitals, and what it does */
+#define QUORRA_FIND_BAR_SAME_CAPITALS_TIP 3u
+#define QUORRA_FIND_BAR_LIST              4u /* the button that opens the list, and what it does */
+#define QUORRA_FIND_BAR_LIST_TIP          5u
+int32_t quorra_find_bar_text(uint32_t part, char *out, size_t cap, size_t *needed);
+/* The two switches, which count in every document of the window and for black out *everywhere* as well.
+ * Each pointer may be NULL. */
+int32_t quorra_window_find_switches(const quorra_window *window, bool *whole_words, bool *same_capitals);
+int32_t quorra_window_find_switch(quorra_window *window, bool whole_words, bool same_capitals);
+/* The list is on the caller's screen, or is no longer. While it is, what moves of its rows is kept. */
+int32_t quorra_window_finds_in_sight(quorra_window *window, bool in_sight);
+/* The list, freed with quorra_finds_free. What moved of its rows since the last read is told once. `anew`,
+ * or another document in front since then: the caller drops its rows and takes `rows` new ones. */
+int32_t quorra_window_finds_read(quorra_window *window, bool anew, quorra_finds **finds);
+void quorra_finds_free(quorra_finds *finds);
+/* How many rows there are, whether they are all new, how many changes there are, the row of the find a
+ * person is on and the row to bring into sight now, each of the two -1 for none. Each may be NULL. */
+int32_t quorra_finds_shape(const quorra_finds *finds, size_t *rows, bool *anew, size_t *changes,
+                           int64_t *current, int64_t *top);
+/* A change, carried out in the order of `index`: at `at`, `removed` rows go and `added` come. */
+int32_t quorra_finds_change(const quorra_finds *finds, size_t index, size_t *at, size_t *removed,
+                            size_t *added);
+#define QUORRA_FINDS_STATUS    0u /* how many there are on how many pages, and how far the reading is */
+#define QUORRA_FINDS_LAST_LINE 1u /* what could not be searched and why, or empty */
+int32_t quorra_finds_text(const quorra_finds *finds, uint32_t part, char *out, size_t cap, size_t *needed);
+/* One row, asked for as it is drawn and freed with quorra_find_free. */
+int32_t quorra_window_find_read(const quorra_window *window, size_t row, quorra_find **find);
+void quorra_find_free(quorra_find *find);
+/* Whether it is a page's name, which no press and no key stops at. */
+int32_t quorra_find_shape(const quorra_find *find, bool *heading);
+#define QUORRA_FIND_BEFORE 0u /* the words before the find, or the page's name */
+#define QUORRA_FIND_FOUND  1u /* the find, which no colour alone may tell from the rest */
+#define QUORRA_FIND_AFTER  2u /* the words after it */
+#define QUORRA_FIND_SPOKEN 3u /* all of it as a screen reader says it */
+int32_t quorra_find_text(const quorra_find *find, uint32_t part, char *out, size_t cap, size_t *needed);
+/* The page goes to the find in this row and marks it. */
+int32_t quorra_window_finds_choose(quorra_window *window, size_t row);
+/* The keyboard goes `by` finds on, over the pages' names, and the page with it; with none current, to the
+ * first. `row` is where it is then. QUORRA_NO_ANSWER in a list without a find. */
+int32_t quorra_window_finds_step(quorra_window *window, int32_t by, size_t *row);
 
 /* ------------------------------------------------------------------------------------------------
  * The menu under the pointer: what a right click, a long press or the menu key offers for the thing it
@@ -4047,15 +4110,21 @@ int32_t quorra_settings_list_back(quorra_settings *settings, quorra_list *list, 
 #define QUORRA_START_LAST_FILES   3u  /* the heading over the files; empty without one */
 #define QUORRA_START_LAST_TIME    4u  /* the button for quorra_start_open_last_time; empty where nothing was */
 #define QUORRA_START_FORGET_ONE   5u  /* the button beside a file */
-#define QUORRA_START_FORGET_ALL   6u  /* the button for all of them; empty without one */
+#define QUORRA_START_FORGET_ALL   6u  /* the button for all of them; empty where none is kept */
 #define QUORRA_START_ROW          7u  /* a file's name */
 #define QUORRA_START_ROW_SENTENCE 8u  /* when it was opened, or that it is gone, and its folder */
 #define QUORRA_START_ROW_PLACE    9u  /* its whole path */
-#define QUORRA_START_SAID         10u /* the sentence about what was last forgotten */
+#define QUORRA_START_SAID         10u /* the sentence about what was last forgotten, or that nothing more is remembered */
+#define QUORRA_START_DO_NOT_REMEMBER 11u /* the button that ends the remembering; empty where there is none */
+#define QUORRA_START_LOOK_FOR_IT  12u /* the button of a file that is gone */
+#define QUORRA_START_LOOK_TITLE   13u /* what the chooser that looks for a row's file is called; empty for one that is there */
+#define QUORRA_START_LOOK_FOLDER  14u /* the folder that chooser begins in; empty by the same rule */
+#define QUORRA_START_SEARCH       15u /* the empty line that searches a long list; empty where the list is short */
+#define QUORRA_START_NONE_FOUND   16u /* what stands in the list's place while a search finds none */
 int32_t quorra_start_read(quorra_settings *settings, quorra_start **start);
 void quorra_start_free(quorra_start *start);
 size_t quorra_start_len(const quorra_start *start);
-/* Whether the file in `row` is gone: it can only be forgotten. */
+/* Whether the file in `row` is gone: it can be looked for, or forgotten. What is found is opened by its path. */
 int32_t quorra_start_gone(const quorra_start *start, size_t row, bool *gone);
 /* `part` is a QUORRA_START_*, and `row` is read for those that are a row's. Two-call idiom. */
 int32_t quorra_start_text(const quorra_start *start, uint32_t part, size_t row, char *out, size_t cap,
@@ -4064,6 +4133,12 @@ int32_t quorra_start_text(const quorra_start *start, uint32_t part, size_t row, 
  * list of a file takes it out there. */
 int32_t quorra_start_forget(quorra_start *start, size_t row);
 int32_t quorra_start_forget_all(quorra_start *start);
+/* No more files are remembered. What was remembered before is not listed any more and stays until
+ * quorra_start_forget_all, whose button therefore stands without a list too (ADR 11488). */
+int32_t quorra_start_do_not_remember(quorra_start *start);
+/* Only the files are listed that have every word of `typed` in their name or folder, in any letters; NULL and
+ * the empty text list all. The rows are other ones after it. */
+int32_t quorra_start_search(quorra_start *start, const char *typed);
 /* The window for the file in `row`, as quorra_window_open_under makes one: QUORRA_UNREADABLE where it cannot
  * be opened. */
 int32_t quorra_start_open(quorra_start *start, const quorra_settings *settings, size_t row,

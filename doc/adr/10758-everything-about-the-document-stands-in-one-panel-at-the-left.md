@@ -1,6 +1,7 @@
 # 10758 — Everything about the document stands in one panel at the left
 
 Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3458. Follows ADR 10750.
+Built by ADR 11250; what each leaves open stands in it.
 
 ## Context
 

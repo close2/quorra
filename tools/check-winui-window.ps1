@@ -272,6 +272,7 @@ public static void MenuKey() {
   keybd_event(0x5D, 0, 1, UIntPtr.Zero);
   keybd_event(0x5D, 0, 3, UIntPtr.Zero);
 }
+public static void Key(byte key, bool down) { keybd_event(key, 0, down ? 0u : 2u, UIntPtr.Zero); }
 // A finger down at a point for `rests` milliseconds, or the number of Windows' refusal.
 public static int Rest(int x, int y, int rests) {
   if (!InitializeTouchInjection(1, 3)) return Marshal.GetLastWin32Error();
@@ -985,11 +986,8 @@ try {
     $words = Wait-For $id { $_.Name -eq 'Find in document' -and $_.Kind -eq 'Edit' }
     Verdict ($null -ne $words) 'Find in the row shows a bar with a field' "$($words.Kind)"
     (Get-Pattern $words $value).SetValue('a word no page of this has')
-    $none = Wait-For $id { $_.Name -like 'Not on page 1*' }
-    Verdict ($null -ne $none) 'a word not on the page is said at once' "$($none.Name)"
-    Press (Wait-For $id { $_.Name -eq 'Next' -and $_.Kind -eq 'Button' })
     $nowhere = Wait-For $id { $_.Name -eq 'Not in this document' }
-    Verdict ($null -ne $nowhere) 'a word nowhere is said plainly' "$($nowhere.Name)"
+    Verdict ($null -ne $nowhere) 'a word nowhere is said plainly, while it is typed' "$($nowhere.Name)"
   }
   Shoot 'find'
 
@@ -1002,10 +1000,10 @@ try {
     $inside = Test-Inside $id
     Verdict $inside.Whole 'and so does the find bar' $inside.Found
     Shoot 'row-narrow'
-    # The title bar's button to close the window has the same name.
-    $beside = Wait-For $id { $_.Name -eq 'Find in document' -and $_.Kind -eq 'Edit' }
-    $level = $beside.Element.Current.BoundingRectangle.Top
-    Press (Wait-For $id { $_.Name -eq 'Close' -and $_.Kind -eq 'Button' -and [Math]::Abs($_.Element.Current.BoundingRectangle.Top - $level) -lt 12 })
+    # The title bar's button to close the window has the same name, and the bar's may stand in its second line.
+    $close = Get-Over $id 'FindClose'
+    if ($close.Name -ne 'Close') { throw "the find bar has no button Close, but '$($close.Name)'" }
+    Press $close
     # The page has the keyboard once the bar has gone, and a menu opened before that would close again.
     $gone = $false
     for ($look = 0; $look -lt 20 -and -not $gone; $look++) {
@@ -2119,12 +2117,41 @@ function Show-LastFiles([string]$look, [switch]$Whole) {
       (Get-Pattern $name $value).SetValue('Ada')
       Type-Keys '{ENTER}'
       Shoot "$look-files-settings"
-      $kept = @(Get-ChildItem (Join-Path $at 'quorra') -Filter 'settings*.txt' | ForEach-Object { Get-Content $_.FullName }) -join '; '
-      Verdict ($up -and $kept -match 'Ada') "Settings$dots is there without a document, and a change is kept" $kept
+      for ($try = 0; $try -lt 10; $try++) {
+        $kept = @(Get-ChildItem (Join-Path $at 'quorra') -Filter 'settings*.txt' | ForEach-Object { Get-Content $_.FullName }) -join '; '
+        if ($kept -match 'Ada') { break }
+        Start-Sleep -Milliseconds 500
+      }
+      # What stands in the field now tells a change that was lost from one that never came to it.
+      $has = Get-Setting $one.Id 'Name on your comments'
+      $has = if ($has) { (Get-Pattern $has $value).Current.Value }
+      Verdict ($up -and $kept -match 'Ada') "Settings$dots is there without a document, and a change is kept" "the field has '$has', the keyboard at $(Get-Focus); $kept"
       $null = Close-Dialogue $one.Id
       Press (Get-Button $one.Id 'Open What Was Open Last Time')
       $title = Get-Title $one.Id '*harbour.pdf*'
       Verdict ($title -like '*harbour.pdf*') 'what was open the last time opens in this window' "'$title'"
+      # Closing the only tab leads back to where one opens the next: the program begins again in a window
+      # and a process of its own (ADR 11488).
+      Wait-Paper $one.Id
+      Push-Paper $one.Id
+      $closed = Get-Date
+      Type-Keys '^w'
+      $next = $null
+      for ($try = 0; $try -lt 40 -and -not $next; $try++) {
+        Start-Sleep -Milliseconds 500
+        $next = Get-Process -Name $one.ProcessName -ErrorAction SilentlyContinue |
+          Where-Object { $_.Id -ne $one.Id -and $_.StartTime -ge $closed } | Select-Object -First 1
+      }
+      Wait-Until-Closed $one
+      if (-not $next) { throw 'no window came after the last tab was closed' }
+      $null = $next.Handle
+      $one = $next
+      $script:began += $one
+      $row = Wait-For $one.Id { $_.Kind -eq 'Button' -and $_.Name -eq 'harbour.pdf' } 60
+      $never = Get-Button $one.Id 'Do Not Remember Files'
+      Verdict ($null -ne $row -and $null -ne $never) 'closing the last tab leads back to the last files' "'$($row.Name)': $($row.Help); '$($never.Name)'"
+      Come-Forward $one.Id
+      Shoot "$look-files-back"
       Close-Window $one
       Wait-Until-Closed $one
     }
@@ -2213,7 +2240,7 @@ function Show-Signatures([string]$look) {
       Start-Sleep -Seconds 1
       $plates = Get-Plates $id
       $named = ($plates | ForEach-Object Name) -join ' | '
-      Verdict ($strip.Kind -eq 'Group' -and $strip.Name -eq 'Signatures on this document' -and $plates.Count -eq 2) `
+      Verdict ($strip.Kind -eq 'Group' -and $strip.Name -eq 'Signatures on this document, and what was changed after them' -and $plates.Count -eq 2) `
         'a strip beside the page has a plate for who signed and one for what only looks signed' "$($strip.Kind) '$($strip.Name)', $named"
       Verdict ($plates[0].Name -like '*Anna Berg*' -and $plates[1].Name -like '*Jonas Vale*is part of the page and no signature.') `
         'each says as a sentence what it is, from the top' $named
@@ -2284,7 +2311,179 @@ function Show-Signatures([string]$look) {
     if (-not $about.HasExited) { Stop-Process -Id $id -Force }
   }
 }
+# What was changed after somebody signed (ADRs 11463, 11464): the same file saved again with 900 where 100 was
+# signed. The comparison runs in a program of its own beside the window and comes when it comes.
+$changedSince = Join-Path $PSScriptRoot '..\crates\viewer-core\tests\fixtures\signature_marks\signed-then-changed.pdf'
+function Show-Changed([string]$look) {
+  $about = Start-Window "`"$((Resolve-Path $changedSince).Path)`""
+  $id = $about.Id
+  $isFlag = { $_.Name -like 'Not as signed. Page 1 is not what Anna Berg signed: the text is different here.*' }
+  try {
+    Step "the flag of a change in $look" {
+      Wait-Paper $id
+      Set-Size $id $wide 760
+      Come-Forward $id
+      $flag = Wait-For $id $isFlag 90
+      Start-Sleep -Seconds 1
+      $plates = Get-Plates $id
+      $named = ($plates | ForEach-Object Name) -join ' | '
+      Verdict ($null -ne $flag -and $flag.Kind -eq 'Button' -and $plates.Count -eq 3) `
+        'what was changed after signing has a flag beside the page, by itself' $named
+      $line = Get-Text $id '*not what Anna Berg signed*'
+      Verdict ($null -ne $line) 'and the line above the page says it' "'$($line.Name)'"
+      $inside = Test-Inside $id
+      Verdict $inside.Whole 'with all of it inside the window' $inside.Found
+      Shoot "$look-changed"
+    }
+    Step "the card of a change in $look" {
+      Press (Wait-For $id $isFlag)
+      $words = Get-Text $id '*Signed was:*100*Now:*900*'
+      Start-Sleep -Milliseconds 500
+      $focus = Get-Focus
+      Verdict ($null -ne $words) 'the card of a flag says what was signed and what is there now' "'$($words.Name)'"
+      Verdict ($focus -eq "Button 'Show What Was Signed'") 'and offers what was signed, with the keyboard on it' "the keyboard at $focus"
+      Shoot "$look-changed-card"
+      Type-Keys '{ESC}'
+      Verdict (Test-Gone $id 'NoteBox') 'and Escape closes it' "the keyboard at $(Get-Focus)"
+    }
+    Step "the page as signed, while V is held, in $look" {
+      Type-Keys 'd'
+      $words = Get-Text $id '*Signed was:*100*Now:*900*'
+      Verdict ($null -ne $words) 'D goes to the change and puts its card up' "'$($words.Name)'"
+      Type-Keys '{ESC}'
+      [void](Test-Gone $id 'NoteBox')
+      [Quorra.Hand]::Key(0x56, $true)
+      try {
+        $then = Get-Text $id 'This is what Anna Berg signed.*'
+        Start-Sleep -Seconds 1
+        $still = Read-Elements $id | Where-Object { $_.Name -like '*not what Anna Berg signed*' } | Select-Object -First 1
+        Shoot "$look-changed-as-signed"
+      } finally {
+        [Quorra.Hand]::Key(0x56, $false)
+      }
+      $now = Get-Text $id 'This is the document as it is now.'
+      $again = Get-Text $id '*not what Anna Berg signed*'
+      Verdict ($null -eq $still -and $null -ne $again) 'and the line above the page says so meanwhile, and what it said before afterwards' "'$($still.Name)', then '$($again.Name)'"
+      Verdict ($null -ne $then -and $null -ne $now) 'V shows what was signed for as long as it is held' "'$($then.Name)', '$($now.Name)'"
+      Shoot "$look-changed-as-it-is"
+    }
+    Step "the keyboard and the flag in $look" {
+      $came = $false
+      for ($press = 0; $press -lt 6 -and -not $came; $press++) {
+        Type-Keys '{F6}'
+        $came = (Get-Focus) -like "Button '*Anna Berg*"
+      }
+      for ($press = 0; $press -lt 3 -and (Get-Focus) -notlike "Button 'Not as signed.*"; $press++) { Type-Keys '{TAB}' }
+      $focus = Get-Focus
+      Verdict ($came -and $focus -like "Button 'Not as signed.*") 'F6 and Tab come to the flag' "the keyboard at $focus"
+    }
+  } finally {
+    if (-not $about.HasExited) { Stop-Process -Id $id -Force }
+  }
+}
+# What a line above the page asks (ADRs 11487, 11491, 11528, 11529). The issuer's addresses are names that
+# nobody has (RFC 6761's .test), so an answer never comes and nothing leaves this machine.
+$unasked = Join-Path $PSScriptRoot '..\crates\viewer-core\tests\fixtures\fetched_revocation'
+function Show-Asking([string]$look) {
+  $trust = Join-Path ([IO.Path]::GetTempPath()) 'quorra-trusted'
+  $null = New-Item -ItemType Directory -Force $trust
+  Copy-Item (Join-Path $unasked 'root.der') $trust
+  $about = Start-Window '--trust-anchors', "`"$trust`"", "`"$((Resolve-Path (Join-Path $unasked 'signed.pdf')).Path)`""
+  $id = $about.Id
+  try {
+    Step "the question to an issuer in $look" {
+      Wait-Paper $id
+      Set-Size $id $wide 760
+      Come-Forward $id
+      $ask = Get-Button $id 'Ask Now' 60
+      $line = Get-Text $id '*It was not asked whether the certificate of * was withdrawn.'
+      Verdict ($null -ne $ask -and $null -ne $line) 'the line on a signature offers to ask the issuer' "'$($line.Name)', '$($ask.Name)'"
+      Shoot "$look-issuer-line"
+      Press $ask
+      $no = Get-Button $id 'Do Not Ask'
+      $yes = Get-Button $id 'Ask the Issuer'
+      $says = Get-Text $id '*They do not get the document.*'
+      Verdict ($null -ne $no -and $null -ne $yes -and $null -ne $says) 'who is asked and what they learn is said first, and each button says what it does' "'$($yes.Name)', '$($no.Name)'"
+      Shoot "$look-issuer-asks"
+      Press $yes
+      $none = Get-Text $id '*could * be reached.' 60
+      $again = Get-Button $id 'Try Again'
+      Verdict ($null -ne $none -and $null -ne $again) 'a server that is not there is said, with Try Again' "'$($none.Name)', '$($again.Name)'"
+      Shoot "$look-issuer-not-reached"
+    }
+    Step "a line hidden and had back in $look" {
+      for ($line = 0; $line -lt 6; $line++) {
+        $hide = Read-Elements $id | Where-Object { $_.Kind -eq 'Button' -and $_.Name -eq 'Hide It' } | Select-Object -First 1
+        if (-not $hide) { break }
+        Press $hide
+        Start-Sleep -Milliseconds 700
+      }
+      $gone = Test-Gone $id 'MessageLine'
+      Push-Paper $id
+      Run-Command $id 'show hidden notices'
+      $back = Get-Text $id '*certificate of * was withdrawn*'
+      Verdict ($gone -and $null -ne $back) 'Show Hidden Notices brings a hidden line back' "gone: $gone, then '$($back.Name)'"
+      Shoot "$look-notices-back"
+    }
+  } finally {
+    if (-not $about.HasExited) { Stop-Process -Id $id -Force }
+    Remove-Item $trust -Recurse -ErrorAction SilentlyContinue
+  }
+  $about = Start-Window "`"$((Resolve-Path $changedSince).Path)`""
+  $id = $about.Id
+  try {
+    Step "the question before printing in $look" {
+      Wait-Paper $id
+      Set-Size $id 800 760
+      Come-Forward $id
+      # The comparison says it once the signature was checked; before that a print does not wait.
+      $null = Get-Text $id '*not what Anna Berg signed*' 90
+      Push-Paper $id
+      Type-Keys '^p'
+      $asks = Get-Text $id 'Nothing is printed yet: *Anna Berg*'
+      $show = Get-Button $id 'Show What Was Signed'
+      $print = Get-Button $id 'Print Anyway'
+      Verdict ($null -ne $asks -and $null -ne $show -and $null -ne $print) 'a print of what is no longer what was signed waits for a word' "'$($asks.Name)', '$($show.Name)', '$($print.Name)'"
+      $inside = Test-Inside $id
+      Verdict $inside.Whole 'and in a narrow window all of the question is inside it' $inside.Found
+      Shoot "$look-print-asks"
+      Press $show
+      $title = Get-Title $id '*as Anna Berg signed it*'
+      Shoot "$look-print-what-was-signed"
+      # What a narrow window's line offers stands behind one button.
+      Press (Get-Button $id 'What to Do' 30)
+      $offers = Get-Button $id "Print$dots" 30
+      $keep = Get-Button $id "Save This Version$dots"
+      Verdict ($null -ne $offers -and $null -ne $keep) 'what was signed is shown first, and offers to be printed and saved' "'$title', '$($offers.Name)', '$($keep.Name)'"
+      Shoot "$look-print-what-to-do"
+    }
+  } finally {
+    if (-not $about.HasExited) { Stop-Process -Id $id -Force }
+  }
+  $about = Start-Window "`"$commented`""
+  $id = $about.Id
+  try {
+    Step "from comment to comment in $look" {
+      Wait-Paper $id
+      Set-Size $id $wide 760
+      Come-Forward $id
+      Push-Paper $id
+      $went = @()
+      foreach ($command in 'next comment', 'next comment', 'previous comment') {
+        Run-Command $id $command
+        Start-Sleep -Seconds 1
+        $went += (Get-Marked $id | ForEach-Object Name) -join ', '
+      }
+      Verdict ($went[0] -like '*word 1' -and $went[1] -like '*word 2' -and $went[2] -like '*word 1') 'Next Comment and Previous Comment go through the list' ($went -join ' | ')
+      Shoot "$look-next-comment"
+    }
+  } finally {
+    if (-not $about.HasExited) { Stop-Process -Id $id -Force }
+  }
+}
+Show-Asking 'light'
 Show-Signatures 'light'
+Show-Changed 'light'
 
 # Places marked to be blacked out, what is said of them, and the removal into a new file, which is then opened
 # and looked through for the word that went (ADRs 11410 to 11412, 11449 to 11452 and 11495).
@@ -2418,6 +2617,114 @@ function Show-BlackOut([string]$look) {
 }
 Show-BlackOut 'light'
 
+# The words in the find bar (ADR 11513): how many places hold them, the two switches, and the list of all of
+# them by the mouse and by the keyboard. Its document has the word twice on page 1, once with a capital and an
+# s, never on page 2 and once on page 3.
+$harbours = Join-Path ([IO.Path]::GetTempPath()) 'quorra-finds.pdf'
+$said = @('the harbour and two Harbours', 'nothing of it', 'back to the harbour') |
+  ForEach-Object { "BT /F0 24 Tf 60 240 Td ($_) Tj ET" }
+Write-Objects $harbours (@(
+    '<< /Type /Catalog /Pages 2 0 R >>'
+    '<< /Type /Pages /Kids [4 0 R 5 0 R 6 0 R] /Count 3 >>'
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>') +
+  @(7..9 | ForEach-Object { "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 700 300] /Contents $_ 0 R /Resources << /Font << /F0 3 0 R >> >> >>" }) +
+  @($said | ForEach-Object { "<< /Length $($_.Length) >>`nstream`n$_`nendstream" }))
+
+# What the text with this id says, once it says what is wanted.
+function Wait-Said([int]$process, [string]$which, [string]$wanted, [int]$seconds = 12) {
+  $has = Wait-For $process { try { $_.Element.Current.AutomationId -eq $which -and $_.Name -eq $wanted } catch { $false } } $seconds
+  if ($has) { return $has.Name }
+  $other = Read-Elements $process | Where-Object { try { $_.Element.Current.AutomationId -eq $which } catch { $false } } | Select-Object -First 1
+  "not that, but '$($other.Name)'"
+}
+function Switch-Over([int]$process, [string]$which) {
+  $switch = Get-Over $process $which
+  (Get-Pattern $switch ([System.Windows.Automation.TogglePattern])).Toggle()
+  $switch
+}
+function Show-Finds([string]$look) {
+  $papers = Start-Window "`"$harbours`""
+  $id = $papers.Id
+  try {
+    Step "the find bar and its two switches in $look" {
+      Wait-Paper $id
+      Set-Size $id $wide 760
+      Come-Forward $id
+      Type-Keys '^f'
+      Type-Keys 'harbour'
+      $all = Wait-Said $id 'FindStanding' '3 found'
+      Verdict ($all -eq '3 found') 'the bar says how many places the document has while the word is typed' "'$all'"
+      Type-Keys '{ENTER}'
+      $first = Wait-Said $id 'FindStanding' '1 of 3'
+      Verdict ($first -eq '1 of 3') 'and which of them one is at' "'$first'"
+      $whole = Switch-Over $id 'FindWholeWords'
+      $two = Wait-Said $id 'FindStanding' '1 of 2'
+      Verdict ($two -eq '1 of 2' -and $whole.Name -eq 'Whole words' -and $whole.Help) 'Whole words leaves out the longer one, and says what it does' "'$two', $($whole.Name): $($whole.Help)"
+      $null = Switch-Over $id 'FindWholeWords'
+      $capitals = Switch-Over $id 'FindSameCapitals'
+      $same = Wait-Said $id 'FindStanding' '1 of 2'
+      Verdict ($same -eq '1 of 2' -and $capitals.Name -eq 'Same capitals' -and $capitals.Help) 'and Same capitals the one with a capital' "'$same', $($capitals.Name): $($capitals.Help)"
+      $null = Switch-Over $id 'FindSameCapitals'
+      $null = Wait-Said $id 'FindStanding' '1 of 3'
+      Come-Forward $id
+      Shoot "$look-find-bar"
+    }
+    Step "the find bar in a narrow window in $look" {
+      Set-Size $id 560 700
+      $bar = 'FindPrevious', 'FindNext', 'FindWholeWords', 'FindSameCapitals', 'FindList', 'FindClose', 'FindStanding'
+      $edge = (Get-Window $id).Element.Current.BoundingRectangle.Right
+      $past = @($bar | Where-Object {
+          $one = Get-Over $id $_
+          $null -eq $one -or $one.Element.Current.IsOffscreen -or $one.Element.Current.BoundingRectangle.Right -gt $edge })
+      Verdict ($past.Count -eq 0) 'all of the bar is inside a narrow window' "a window to $edge; past it: $($past -join ', ')"
+      Come-Forward $id
+      Shoot "$look-find-bar-narrow"
+      Set-Size $id $wide 760
+    }
+    Step "the list of finds in $look" {
+      Press (Get-Over $id 'FindList')
+      $status = Wait-Said $id 'FindStatus' '3 places on 2 pages'
+      $rows = @(Read-Elements $id | Where-Object { $_.Kind -eq 'ListItem' -and $_.Name -like 'Page *' })
+      $names = ($rows | ForEach-Object Name) -join ' | '
+      Verdict ($status -eq '3 places on 2 pages' -and $rows.Count -eq 5 -and $rows[0].Name -eq 'Page 1' -and $rows[2].Name -like '*and two Harbours*') `
+        'List shows every place under the name of its page, with the words around it' "'$status': $names"
+      $focus = Get-Focus
+      Verdict ($focus -like "ListItem '*the harbour and two*'") 'with the keyboard on the find one is at' "the keyboard at $focus"
+      Come-Forward $id
+      Shoot "$look-finds"
+    }
+    Step "the finds by the keyboard in $look" {
+      Click-On (Get-Change $id '*the harbour and two*')
+      Type-Keys '{DOWN}'
+      Type-Keys '{DOWN}'
+      $focus = Get-Focus
+      $page = (Read-Page $id).Words
+      $third = Wait-Said $id 'FindStanding' '3 of 3'
+      Verdict ($focus -like "ListItem '*back to the harbour*'" -and $page -eq '3' -and $third -eq '3 of 3') 'the arrows pass over the name of a page, and the page and the number go along' "the keyboard at $focus, page '$page', '$third'"
+      Come-Forward $id
+      Shoot "$look-finds-third"
+      Type-Keys '{HOME}'
+      $focus = Get-Focus
+      Verdict ($focus -like "ListItem '*the harbour and two*'") 'Home goes to the first' "the keyboard at $focus"
+      Type-Keys '{ENTER}'
+      $focus = Get-Focus
+      Verdict ($focus -notlike 'ListItem*') 'and Enter gives the page the keyboard' "the keyboard at $focus"
+    }
+    Step "the finds by the mouse in $look" {
+      Click-On (Get-Change $id '*back to the harbour*')
+      $page = (Read-Page $id).Words
+      $third = Wait-Said $id 'FindStanding' '3 of 3'
+      Verdict ($page -eq '3' -and $third -eq '3 of 3') 'a click on a find goes to its page' "page '$page', '$third'"
+      Type-Keys '{ESC}'
+      $focus = Get-Focus
+      Verdict ($focus -eq "Edit 'Find in document'") 'Escape goes from the list to the words' "the keyboard at $focus"
+    }
+  } finally {
+    if (-not $papers.HasExited) { Stop-Process -Id $id -Force }
+  }
+}
+Show-Finds 'light'
+
 # The looks a person can choose in Windows: photographs of the ribbon, its letters, the list, two menus
 # under the pointer and the row in each, and one line, since a look is judged by looking.
 function Show-Look([string]$look) {
@@ -2494,7 +2801,10 @@ function Show-Look([string]$look) {
   Show-Comments $look
   Show-LastFiles $look
   Show-Signatures $look
+  Show-Changed $look
+  Show-Asking $look
   Show-BlackOut $look
+  Show-Finds $look
 }
 
 # A setting changed for one look and put back, taken away again where there was none.

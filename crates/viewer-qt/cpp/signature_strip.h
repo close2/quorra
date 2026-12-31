@@ -34,6 +34,8 @@ public:
 
     /// The strip as it is now; a plate that still stands keeps the keyboard.
     void show(const QtStrip& strip);
+    /// Has a screen reader say `news`, when it has said what it is saying.
+    void tell(const QString& news);
     /// How many plates there are.
     std::size_t plates() const { return plates_.size(); }
 

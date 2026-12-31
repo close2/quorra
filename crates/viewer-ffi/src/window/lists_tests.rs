@@ -299,6 +299,23 @@ fn what_was_signed_opens_from_the_menu_over_the_signature() {
     assert!(label.contains("signed it"), "{label}");
     let title = window.title();
     assert!(title.contains("signed it (read-only)"), "{title}");
+
+    // And is saved as exactly what was signed: this file ends with its one signature.
+    let name = window.copy_name();
+    assert!(name.ends_with("signed it.pdf"), "{name}");
+    let place = directory.join(&name);
+    assert_eq!(choose(&mut window, "Save a Copy…"), ActKind::SaveCopy);
+    window.save_copy(window.document_shown(), &place);
+    let shown = window
+        .state
+        .viewer
+        .as_it_was(window.state.documents.focused());
+    let shown = shown
+        .expect("as it was")
+        .whole()
+        .expect("in memory")
+        .to_vec();
+    assert_eq!(std::fs::read(&place).expect("written"), shown);
     std::fs::remove_dir_all(directory).expect("removed");
 }
 

@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 use std::time::Duration;
 
 use pdf_model::view::MarkFill;
-use viewer_core::{Command, DocumentId, Edit, Event, Marking, Viewer};
+use viewer_core::{Command, DocumentId, Edit, Event, Marking, Matching, Viewer};
 
 use super::{BlackOut, Here, the_word};
 use crate::clean::CopyTo;
@@ -210,6 +210,39 @@ fn every_place_is_a_number_first_and_one_step_after() {
     assert_eq!(viewer.marks(ONE).mine, 6);
     does(&mut viewer, Command::Undo);
     assert_eq!(viewer.marks(ONE).mine, 0);
+}
+
+/// The find bar's switches count for the marking too, and the line says that they did.
+#[test]
+fn the_switches_of_the_find_bar_count_here_too() {
+    let (mut viewer, mut messages, mut black_out) = opened();
+    let whole = Matching {
+        whole_words: true,
+        same_capitals: false,
+    };
+    viewer.match_as(whole);
+    let mut look = |word: &str, line: &str| {
+        black_out.look_for(&mut here(&mut viewer, &mut messages), word);
+        looked(&mut black_out, &mut viewer, &mut messages);
+        let lines = said(&messages);
+        assert!(lines.iter().any(|said| said.contains(line)), "{lines:?}");
+    };
+    look("Mill", "\"Mill\" as a whole word stands nowhere");
+    look("miller", "\"miller\" as a whole word stands in 6 places");
+    // What was counted is what is looked for again, whatever the switches are by then.
+    does(&mut viewer, an_area(100.0));
+    viewer.match_as(Matching::default());
+    let marks =
+        black_out.found_answered(&mut here(&mut viewer, &mut messages), MarkFill::Black, true);
+    assert!(marks.is_none());
+    looked(&mut black_out, &mut viewer, &mut messages);
+    let lines = said(&messages);
+    assert!(
+        lines
+            .iter()
+            .any(|said| said.contains("as a whole word stands in 6")),
+        "{lines:?}"
+    );
 }
 
 #[test]

@@ -21,7 +21,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use viewer_core::find_in_text;
+use viewer_core::{Matching, find_in_text};
 
 fuzz_target!(|data: &[u8]| {
     let Some((&head, rest)) = data.split_first() else {
@@ -32,7 +32,11 @@ fuzz_target!(|data: &[u8]| {
     };
     let needle = String::from_utf8_lossy(needle);
     let text = String::from_utf8_lossy(text);
-    let found = find_in_text(&text, &needle);
+    let matching = Matching {
+        whole_words: head & 0x20 != 0,
+        same_capitals: head & 0x40 != 0,
+    };
+    let found = find_in_text(&text, &needle, matching);
     let mut end = 0;
     for &(from, to) in &found {
         assert!(
@@ -50,7 +54,8 @@ fuzz_target!(|data: &[u8]| {
         );
         end = to;
     }
-    let literal = !needle.is_empty()
+    let literal = !matching.whole_words
+        && !needle.is_empty()
         && needle
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());

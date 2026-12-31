@@ -396,8 +396,7 @@ fn attached(host: &Host) -> Vec<String> {
 #[gtk4::test]
 fn a_file_is_attached_and_removed_from_the_menu() {
     let host = a_window();
-    let folder = std::env::temp_dir().join(format!("gtk-reaches-{}", std::process::id()));
-    std::fs::create_dir_all(&folder).expect("a temporary folder");
+    let folder = crate::scratch_dir::ScratchDir::new("gtk-reaches");
     let path = folder.join("notes.txt");
     std::fs::write(&path, b"what the reader attached").expect("the file is written");
     let dirty = |host: &Host| {
@@ -428,7 +427,6 @@ fn a_file_is_attached_and_removed_from_the_menu() {
     let dialog = dialogue(&host, viewer_host::Files::Detach.title());
     click(&dialog, "Remove");
     assert!(!attached(&host.borrow()).contains(&"notes.txt".to_owned()));
-    std::fs::remove_dir_all(&folder).expect("the folder is removed");
 }
 
 /// The text of the editor that lies over the text box.
@@ -585,13 +583,12 @@ fn a_free_text_accepted_after_the_focus_moved_is_refused_and_edits_neither() {
 /// tab is in front as it was, and the file the editor was put up over is not (ADR 10348).
 #[gtk4::test]
 fn a_free_text_accepted_after_the_file_was_replaced_is_refused() {
-    let path = std::env::temp_dir().join(format!("viewer-gtk-replaced-{}.pdf", std::process::id()));
     let page = super::print_losses_tests::written(&[
         "<< /Type /Catalog /Pages 2 0 R >>",
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 600] >>",
     ]);
-    std::fs::write(&path, page).expect("the temporary directory takes a document");
+    let path = crate::scratch_dir::ScratchFile::holding("viewer-gtk-replaced", "it.pdf", page);
     let host = a_window_on(&path);
     let free_text = viewer_host::menu::ENTRIES
         .iter()
@@ -619,7 +616,6 @@ fn a_free_text_accepted_after_the_file_was_replaced_is_refused() {
     let at = ((190.0 * host.scale) as f32, (160.0 * host.scale) as f32);
     let said = viewer_host::annotating::free_text_at(&host.state.viewer, at);
     assert_eq!(said.map(|(_, text)| text).as_deref(), Some(""));
-    let _ = std::fs::remove_file(&path);
 }
 
 /// A form of one page with a password field and a file-select field.
@@ -658,11 +654,11 @@ fn two_field_form() -> Vec<u8> {
 /// take every press meant for one (ADR 9749).
 #[gtk4::test]
 fn a_page_s_picture_lies_under_the_controls_of_its_form() {
-    let path = std::env::temp_dir().join(format!(
-        "quorra-gtk-under-controls-{}.pdf",
-        std::process::id()
-    ));
-    std::fs::write(&path, two_field_form()).expect("a form is written");
+    let path = crate::scratch_dir::ScratchFile::holding(
+        "quorra-gtk-under-controls",
+        "it.pdf",
+        two_field_form(),
+    );
     let host = a_window_on(&path);
     turn_until(&host, "drew the page and placed its controls", |host| {
         !host.placed.is_empty() && !host.ui.pictures.is_empty()
@@ -683,7 +679,6 @@ fn a_page_s_picture_lies_under_the_controls_of_its_form() {
         host.placed.len(),
         "every control is over the page"
     );
-    let _ = std::fs::remove_file(&path);
 }
 
 /// **What a person typed into one copy of a form stays out of the other** (ADR 9603): the two
@@ -692,9 +687,7 @@ fn a_page_s_picture_lies_under_the_controls_of_its_form() {
 /// path typed there is read and committed there as the second takes the front (ADR 9752).
 #[gtk4::test]
 fn a_second_copy_of_a_form_gets_controls_of_its_own() {
-    let directory =
-        std::env::temp_dir().join(format!("quorra-gtk-two-forms-{}", std::process::id()));
-    std::fs::create_dir_all(&directory).expect("a temporary directory");
+    let directory = crate::scratch_dir::ScratchDir::new("quorra-gtk-two-forms");
     let paths = [directory.join("first.pdf"), directory.join("second.pdf")];
     for path in &paths {
         std::fs::write(path, two_field_form()).expect("a form is written");
@@ -743,7 +736,6 @@ fn a_second_copy_of_a_form_gets_controls_of_its_own() {
         held(&host.borrow()),
         Some(chosen.to_string_lossy().into_owned())
     );
-    let _ = std::fs::remove_dir_all(&directory);
 }
 
 /// **A dropped file opens beside the document; a dropped address is refused by name** (review
@@ -1075,9 +1067,7 @@ fn a_said_sentence_shows_no_escape_or_bidirectional_control() {
 /// button for the restriction levels takes their place, which `CLAUDE.md` principle 3 decides (A2234, ADR 6189).
 #[gtk4::test]
 fn hide_menubar_takes_the_command_menus_and_leaves_the_levels() {
-    let directory =
-        std::env::temp_dir().join(format!("quorra-gtk-hide-menubar-{}", std::process::id()));
-    std::fs::create_dir_all(&directory).expect("a temporary directory");
+    let directory = crate::scratch_dir::ScratchDir::new("quorra-gtk-hide-menubar");
     let path = directory.join("hidden.pdf");
     std::fs::write(
         &path,
@@ -1089,7 +1079,6 @@ fn hide_menubar_takes_the_command_menus_and_leaves_the_levels() {
     )
     .expect("the document is written");
     let host = a_window_on(&path);
-    std::fs::remove_dir_all(&directory).expect("the temporary directory is removed");
     let host = host.borrow();
     assert!(
         !host.ui.commands.document.is_visible() && !host.ui.commands.program.is_visible(),

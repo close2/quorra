@@ -2,6 +2,7 @@
 
 Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3458. Reopens the headings of ADR 4140 and its menu bar in the GTK header; keeps its table and its guard. Touches ADRs 0526,
 1145, 6189, 8632.
+Built by ADR 11172; what each leaves open stands in it.
 
 ## Context
 

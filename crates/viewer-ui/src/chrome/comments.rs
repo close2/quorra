@@ -18,7 +18,7 @@ use super::{
 };
 
 /// One line of words, against the size of its letters.
-const LEADING: f32 = 1.35;
+pub(super) const LEADING: f32 = 1.35;
 /// The space round things, in logical pixels.
 const GAP: f32 = 6.0;
 /// The strip in a comment's colour.
@@ -26,7 +26,7 @@ const STRIP: f32 = 4.0;
 /// How tall a button, the search and a switch are.
 const TALL: f32 = 24.0;
 /// How many rows are read out on either side of the current one.
-const SPOKEN: usize = 50;
+pub(super) const SPOKEN: usize = 50;
 
 /// What is under a point.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -716,7 +716,7 @@ impl CommentsPane {
 }
 
 /// The end of `typed` that has room, since that is where one writes.
-fn tail(chrome: &Chrome, typed: &str, size: f32, room: f32) -> String {
+pub(super) fn tail(chrome: &Chrome, typed: &str, size: f32, room: f32) -> String {
     let mut from = 0;
     while chrome.width(&typed[from..], size, Style::default()) > room {
         let Some(next) = typed[from..].chars().next() else {

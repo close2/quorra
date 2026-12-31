@@ -110,7 +110,7 @@ A is Acrobat, F Foxit, X PDF-XChange, N Nitro, W PDFelement, T Power PDF, S Suma
 | Page as flowing text | y | y | – | – | p | – | y | missing | named as not had: `crates/pdf-model/src/view/script_model.rs:1352` | 10980 |
 | Tabs, full screen, two pages | y | y | y | y | y | y | y | there | `crates/viewer-host/src/documents.rs:91`, `presentation.rs:26`, `crates/viewer-core/src/layout.rs:82` | |
 | Two documents side by side | – | y | y | – | y | – | y | missing | | 10981 |
-| Find in one document | y | y | y | y | y | y | y | there | `crates/viewer-core/src/select.rs:545`, capitals ignored; no options, no list | 10982 |
+| Find in one document | y | y | y | y | y | y | y | there | whole words, same capitals, the number, and the list `crates/viewer-host/src/find_list.rs`; no pattern | 10982, 11479 to 11482 |
 | Find in a folder | – | y | y | – | – | y | y | missing | | 10982 |
 | Recover unsaved work | – | y | y | – | – | – | – | partly | after a worker's death only, `crates/viewer-host/src/kept_edits.rs:1` | 10983 |
 | Cloud stores | y | y | y | y | y | y | – | missing | | 10984 |

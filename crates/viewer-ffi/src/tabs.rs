@@ -1,12 +1,13 @@
-//! The panels the header names.
+//! The panels the header names, which are [`Tab::ALL`]'s.
 //!
 //! `QUORRA_TAB_*` is a published list, so a panel keeps its number: they do not move with the order the
-//! toolkit windows have, and the list of the comments, third there, is the last here (ADR 11422).
+//! toolkit windows have, where the comments are third and the finds behind them, and here both are last
+//! (ADRs 11422, 11513).
 
 use viewer_host::Tab;
 
 /// The panels in the order of `QUORRA_TAB_*`.
-pub const TABS: [Tab; 7] = [
+pub const TABS: [Tab; 8] = [
     Tab::Contents,
     Tab::Pages,
     Tab::Layers,
@@ -14,6 +15,7 @@ pub const TABS: [Tab; 7] = [
     Tab::Articles,
     Tab::Document,
     Tab::Comments,
+    Tab::Finds,
 ];
 
 /// Where the panel of the document's own facts stands, which *Changes* is a part of.
@@ -30,6 +32,7 @@ pub const fn number(tab: Tab) -> usize {
         Tab::Articles => 4,
         Tab::Document => DOCUMENT,
         Tab::Comments => 6,
+        Tab::Finds => 7,
     }
 }
 
@@ -41,9 +44,11 @@ mod tests {
     /// Every panel has the number its place in the list is.
     #[test]
     fn the_numbers_are_the_places() {
-        assert_eq!(TABS.len(), Tab::ALL.len());
         for tab in Tab::ALL {
-            assert_eq!(TABS.get(number(*tab)), Some(tab));
+            assert_eq!(
+                Some(number(*tab)),
+                TABS.iter().position(|named| named == tab)
+            );
         }
     }
 }

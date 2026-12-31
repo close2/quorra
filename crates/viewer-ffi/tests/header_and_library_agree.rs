@@ -204,7 +204,7 @@ fn every_entry_point_is_declared_once_in_the_header_and_nowhere_else() {
     let exported = exported_names();
     assert_eq!(
         exported.len(),
-        641,
+        659,
         "the count `unsafe_position.rs` also states"
     );
     let missing: Vec<&String> = exported.difference(&declared).collect();
@@ -243,6 +243,7 @@ fn every_constant_in_the_header_is_the_number_the_library_gives_it() {
     the_ribbon(&mut expected);
     the_box_of_a_note(&mut expected);
     the_comments(&mut expected);
+    the_finds(&mut expected);
     the_settings(&mut expected);
     the_tabs(&mut expected);
     the_print_job(&mut expected);
@@ -861,6 +862,7 @@ fn the_keyboard(expected: &mut BTreeMap<String, i64>) {
         ("Q", KeyKind::Q),
         ("N", KeyKind::N),
         ("J", KeyKind::J),
+        ("V", KeyKind::V),
     ] {
         expected.insert(format!("QUORRA_KEY_{name}"), kind as i64);
     }
@@ -1057,6 +1059,12 @@ fn the_settings(expected: &mut BTreeMap<String, i64>) {
         ("START_ROW_SENTENCE", StartTextKind::RowSentence as i64),
         ("START_ROW_PLACE", StartTextKind::RowPlace as i64),
         ("START_SAID", StartTextKind::Said as i64),
+        ("START_DO_NOT_REMEMBER", StartTextKind::DoNotRemember as i64),
+        ("START_LOOK_FOR_IT", StartTextKind::LookForIt as i64),
+        ("START_LOOK_TITLE", StartTextKind::LookTitle as i64),
+        ("START_LOOK_FOLDER", StartTextKind::LookFolder as i64),
+        ("START_SEARCH", StartTextKind::Search as i64),
+        ("START_NONE_FOUND", StartTextKind::NoneFound as i64),
     ] {
         expected.insert(format!("QUORRA_{name}"), value);
     }
@@ -1103,6 +1111,7 @@ fn the_box_of_a_note(expected: &mut BTreeMap<String, i64>) {
             "SIGNATURE_STRIP_SENTENCE",
             SignaturesTextKind::Sentence as i64,
         ),
+        ("SIGNATURE_STRIP_NEWS", SignaturesTextKind::News as i64),
         (
             "SIGNATURE_STRIP_LINES_EDGE",
             SignaturesLineKind::Edge as i64,
@@ -1115,6 +1124,36 @@ fn the_box_of_a_note(expected: &mut BTreeMap<String, i64>) {
             "SIGNATURE_STRIP_LINES_OVER",
             SignaturesLineKind::Over as i64,
         ),
+    ] {
+        expected.insert(format!("QUORRA_{name}"), value);
+    }
+}
+
+/// What is read of the find bar, of the list of finds and of a row of it (ADR 11513).
+fn the_finds(expected: &mut BTreeMap<String, i64>) {
+    use viewer_ffi::{FindBarTextKind, FindTextKind, FindsTextKind};
+    for (name, value) in [
+        ("FIND_BAR_WHOLE_WORDS", FindBarTextKind::WholeWords as i64),
+        (
+            "FIND_BAR_WHOLE_WORDS_TIP",
+            FindBarTextKind::WholeWordsTip as i64,
+        ),
+        (
+            "FIND_BAR_SAME_CAPITALS",
+            FindBarTextKind::SameCapitals as i64,
+        ),
+        (
+            "FIND_BAR_SAME_CAPITALS_TIP",
+            FindBarTextKind::SameCapitalsTip as i64,
+        ),
+        ("FIND_BAR_LIST", FindBarTextKind::List as i64),
+        ("FIND_BAR_LIST_TIP", FindBarTextKind::ListTip as i64),
+        ("FINDS_STATUS", FindsTextKind::Status as i64),
+        ("FINDS_LAST_LINE", FindsTextKind::LastLine as i64),
+        ("FIND_BEFORE", FindTextKind::Before as i64),
+        ("FIND_FOUND", FindTextKind::Found as i64),
+        ("FIND_AFTER", FindTextKind::After as i64),
+        ("FIND_SPOKEN", FindTextKind::Spoken as i64),
     ] {
         expected.insert(format!("QUORRA_{name}"), value);
     }
@@ -1206,10 +1245,11 @@ fn the_tabs(expected: &mut BTreeMap<String, i64>) {
         ("ARTICLES", Tab::Articles),
         ("DOCUMENT", Tab::Document),
         ("COMMENTS", Tab::Comments),
+        ("FINDS", Tab::Finds),
     ] {
         expected.insert(
             format!("QUORRA_TAB_{name}"),
-            i64::try_from(viewer_ffi::number_of_a_tab(tab)).unwrap_or(i64::MAX),
+            i64::try_from(viewer_ffi::number_of_a_tab(tab)).expect("a small number"),
         );
     }
     expected.insert(
@@ -1252,6 +1292,7 @@ fn the_window(expected: &mut BTreeMap<String, i64>) {
         ("SIGNATURE_STRIP", OwedKind::Signatures),
         ("MARKED_BAR", OwedKind::MarkedBar),
         ("COMMENTS", OwedKind::Comments),
+        ("FINDS", OwedKind::Finds),
         ("FILE_OPENED", OwedKind::FileOpened),
         ("FILE_FORGOTTEN", OwedKind::FileForgotten),
     ] {

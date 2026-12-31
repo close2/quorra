@@ -257,7 +257,10 @@ impl Baselines {
                     !held.differs_from.contains(&version) && are_one(&held.place, place)
                 });
                 match held {
-                    Some(held) => held.differs_from.push(version),
+                    Some(held) => {
+                        held.differs_from.push(version);
+                        held.place.was_signed_in(place);
+                    }
                     None => found.push(Found {
                         place: place.clone(),
                         differs_from: vec![version],

@@ -1300,6 +1300,7 @@ fn signed_by(
     let by = SignedBy {
         place,
         name: signed::name(stated),
+        typed: signed::typed(stated),
         at: signed::date(stated),
         allows,
         since,

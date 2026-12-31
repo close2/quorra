@@ -42,6 +42,7 @@ use crate::list_dialogue::ListOf;
 use crate::opened_for::OpenedOver;
 use crate::trace::{Topic, Trace};
 
+mod changes_since;
 mod clean_copies;
 mod closing;
 mod launch;
@@ -180,6 +181,8 @@ pub struct Showing {
     pub noting: crate::noting::Noting,
     /// The list of every comment of this document (ADR 11378).
     pub comments: crate::comment_list::CommentList,
+    /// Every place of the words in the find bar (ADR 11480).
+    pub finds: crate::find_list::FindList,
     /// The bar at the marked words (ADR 11355).
     pub marked_bar: crate::marked_bar::MarkedBar,
     /// Table 29's arrangement, as this window last asked for it.
@@ -283,7 +286,8 @@ impl Showing {
         // What is held names an object of the file that has gone, and a file carried to a page was
         // chosen for it.
         self.annotating = crate::Annotating::default();
-        // And what was counted and noted was that file's.
+        // And what was found, counted and noted was that file's.
+        self.finds.forget();
         self.signed_shown = 0;
         self.uncentred = false;
         self.declined.clear();
@@ -308,6 +312,7 @@ impl Showing {
             black_out: crate::blackout::BlackOut::default(),
             noting: crate::noting::Noting::default(),
             comments: crate::comment_list::CommentList::default(),
+            finds: crate::find_list::FindList::default(),
             marked_bar: crate::marked_bar::MarkedBar::default(),
             layout: pdf_model::viewer_preferences::PageLayout::SinglePage,
             departures: viewer_core::RestrictionOverride::NONE,
@@ -387,6 +392,8 @@ pub struct WindowState {
     /// The file a save was asked for of while the person is asked which language they type in, or
     /// where saves go: the answer saves that one and no other (ADRs 9993, 11288).
     pub save_held_for: Option<crate::asker::Asker>,
+    /// Prints that wait for a word, and the documents printed as they are whatever was signed (ADR 11491).
+    pub on_paper: crate::printing::on_paper::OnPaper,
     /// The page rasteriser, on a thread of its own.
     ///
     /// [`crate::Drawing`] is the whole arrangement; what is a toolkit's is the timer that asks it
@@ -459,6 +466,9 @@ pub struct WindowState {
     pub strip: crate::signature_strip::Strip,
     /// Device pixels in a logical one, as the window was last sized.
     pub(crate) strip_scale: f32,
+    /// What was changed after the signatures of each open document, as far as it is found (ADR 11463).
+    /// Nothing is ever asked of it in a window that shows no strip.
+    pub signed_changes: crate::signed_changes::SignedChanges,
     /// The viewport in device pixels, which is the rectangle a transition's frames are drawn in.
     pub viewport: (u32, u32),
     /// The window as the core was last told it, which a page turn's drawing ahead draws into
@@ -525,6 +535,8 @@ pub struct WindowState {
     /// The reader's words for whom this reader believes, which the trusted lists' fetch writes
     /// into and reads again (ADR 2886).
     pub trusting: crate::Trusting,
+    /// What is asked of the issuers of certificates (ADR 11487).
+    pub issuers: crate::issuers::Issuers,
     /// The trusted lists' refresh, on a `fetch-trusted-lists` thread of its own while one is out,
     /// looked for on the timer that looks for a server's answers (ADR 2886).
     pub refresher: crate::trusted_list_fetch::Refresher,
@@ -798,6 +810,7 @@ impl WindowState {
             shelf: None,
             files: crate::remembered::Files::default(),
             save_held_for: None,
+            on_paper: crate::printing::on_paper::OnPaper::default(),
             ctrl: false,
             // No thread yet, and none until a page needs one: `CLAUDE.md` section 2's rule that
             // nothing page one does not need happens before page one.
@@ -819,6 +832,7 @@ impl WindowState {
             shown_page: 0,
             strip: crate::signature_strip::Strip::default(),
             strip_scale: 1.0,
+            signed_changes: crate::signed_changes::SignedChanges::default(),
             viewport: (1, 1),
             extent: None,
             ahead: Some(ahead),
@@ -841,6 +855,7 @@ impl WindowState {
             kept: crate::password::Kept::new(),
             converter: crate::archiving::Converter::new(),
             trusting: crate::Trusting::default(),
+            issuers: crate::issuers::Issuers::default(),
             refresher: crate::trusted_list_fetch::Refresher::new(),
             hears_settings: false,
             portal_calls: crate::policy::PortalCalls::new(),
@@ -1104,8 +1119,10 @@ impl WindowState {
     pub fn forget_the_searches(&mut self) {
         self.needle.clear();
         self.showing.search = crate::finding::Search::default();
+        self.showing.finds.forget();
         for parked in self.documents.every_parked_mut() {
             parked.search = crate::finding::Search::default();
+            parked.finds.forget();
         }
         for waiting in [&mut self.behind_the_turn, &mut self.due] {
             waiting.retain(|waiting| !matches!(waiting.command(), Some(Command::Find(_))));
@@ -1145,6 +1162,7 @@ impl WindowState {
             .or(self.sounds.interval());
         answers
             .into_iter()
+            .chain(self.signed_changes.interval())
             .chain(unsaved_changes::interval(self))
             .chain(self.looks_for_places())
             .min()
@@ -1395,7 +1413,14 @@ pub trait NativeWindow {
         }
         if known {
             self.state_mut().messages.expect(document, false);
+            changes_since::ask(self, document);
         }
+    }
+
+    /// Whether this window shows the strip beside the page: only then is a signed document compared with
+    /// what was signed.
+    fn shows_the_strip(&self) -> bool {
+        false
     }
 
     /// A file opened as `document`: nothing was said of it yet, and whether something will be is known
@@ -1914,7 +1939,11 @@ pub trait NativeWindow {
             // repaints from `Query::Frame`, and the repaint at the end of every pump has already
             // been scheduled by the time this arrives; and an undo that passed no edit is for a
             // window that keeps its edits beside its viewer, which this one does not (ADR 10167).
-            Event::Closed(document) => self.state_mut().messages.forget(document),
+            Event::Closed(document) => {
+                let state = self.state_mut();
+                state.messages.forget(document);
+                state.signed_changes.stop(document);
+            }
             Event::Damage(_) | Event::PassedNoEdit { .. } => {}
             Event::HeldInPlace { document, by } => {
                 let said = crate::past::held(by, &self.state().viewer.past(document));
@@ -2965,6 +2994,11 @@ pub trait NativeWindow {
             if self.state().presenting.full_screen() {
                 entering = Some(crate::policy::entering_full_screen(
                     self.state().restrictions.full_screen(),
+                    || {
+                        self.state()
+                            .viewer
+                            .holds_a_signature(self.state().documents.focused())
+                    },
                 ));
                 if !matches!(entering, Some(crate::policy::Entering::Enter(_))) {
                     self.state_mut().presenting.hold();
@@ -3283,6 +3317,7 @@ pub trait NativeWindow {
         let name = state.documents.label_of(document);
         let Some(page) = page else {
             crate::message_line::told::keep(&state.viewer, document, &name, said);
+            self.state_mut().messages.told(document, &name, said);
             self.say_what_stands();
             return;
         };
@@ -3300,6 +3335,7 @@ pub trait NativeWindow {
     /// Beside `document`'s own file, which need not be the one in front, and the core is told once
     /// the bytes are on disk — the one thing that takes the unsaved mark off (ADR 8415).
     fn write_saved(&mut self, (document, save): (DocumentId, SaveNumber), bytes: &[u8]) {
+        let mut is_the_document = false;
         let said = self
             .path_of(document)
             .ok_or_else(|| {
@@ -3311,8 +3347,14 @@ pub trait NativeWindow {
                     Ok(None)
                 }
                 Some(copy) => crate::saving::copied(&copy.place, bytes).map(Some),
-                None => crate::saving::saved(&path, bytes).map(Some),
+                None => {
+                    is_the_document = true;
+                    crate::saving::saved(&path, bytes).map(Some)
+                }
             });
+        if is_the_document && said.is_ok() {
+            changes_since::ask_of_the_saved(self, document, || Ok(bytes.into()));
+        }
         if let Some(said) = said.transpose() {
             self.written((document, save), said);
         }
@@ -3415,6 +3457,18 @@ pub trait NativeWindow {
                 "{} is open here, so the copy needs another name; nothing was written",
                 crate::place::shown(&place)
             ));
+            return;
+        }
+        // Nothing is made anew for a document as it once was: its bytes are the file (ADR 11506).
+        if copying.is_none()
+            && let Some(bytes) = self.state().viewer.as_it_was(front)
+        {
+            let said = crate::saving::copied_whole(&place, &bytes);
+            self.raise(
+                Some(front),
+                crate::message_line::about::written(said.as_deref().map_err(String::as_str)),
+            );
+            self.say(&said.unwrap_or_else(|refusal| refusal));
             return;
         }
         self.state_mut().copy_to = Some(crate::clean::CopyTo {
@@ -4208,9 +4262,6 @@ pub trait NativeWindow {
             return;
         };
         search.heard(remaining);
-        if found.is_none() && remaining == 0 {
-            search.found_nowhere();
-        }
         if front {
             let said = crate::finding::searched(search.needle(), found, remaining, wrapped);
             self.say(&said);
@@ -4418,6 +4469,8 @@ pub trait NativeWindow {
             // saying what was fetched (ADR 2624), and a submission that brought no form data ends
             // with the `postSubmit` events after the sentence saying how (ADR 2764).
             let follow_up = returned.follow_up();
+            let reached = self.state_mut().issuers.heard(&returned);
+            let of_an_issuer = matches!(returned.asked, crate::submit::Asked::Revocation);
             match returned.reply() {
                 crate::submit::Reply::Import {
                     answers,
@@ -4444,6 +4497,10 @@ pub trait NativeWindow {
                         }
                     }
                 }
+                // What an issuer's server sent is said by the line above the page, in a person's words.
+                crate::submit::Reply::Say(note) if of_an_issuer && !note.warns() => {
+                    self.note(note.words());
+                }
                 crate::submit::Reply::Say(note) => self.speak(&note),
                 crate::submit::Reply::Ask(unreached) => {
                     let words = unreached.question();
@@ -4453,6 +4510,19 @@ pub trait NativeWindow {
             }
             if let Some(command) = follow_up {
                 self.dispatch(command);
+            }
+            if let Some(reached) = reached {
+                let state = self.state_mut();
+                let name = state.documents.label_of(document);
+                crate::issuers::say(
+                    &mut state.messages,
+                    &state.signed_changes,
+                    &state.viewer,
+                    document,
+                    &name,
+                    reached,
+                );
+                self.repaint();
             }
         }
         // The trusted lists' refresh: what became of them said, then the policy read again
@@ -4469,6 +4539,7 @@ pub trait NativeWindow {
         self.take_the_sounds();
         self.take_the_conversions();
         clean_copies::look(self);
+        changes_since::look(self);
         unsaved_changes::look(self);
         crate::blackout::in_a_window::look(self.state_mut());
     }
@@ -4569,6 +4640,7 @@ pub trait NativeWindow {
         use crate::typing::{Ahead, Step};
         if crate::blackout::in_a_window::holds_a_save(self, command)
             || saves::asks_where(self, command)
+            || saves::is_not_what_was_signed(self, command)
         {
             return Ahead::Held;
         }
@@ -4636,6 +4708,7 @@ pub trait NativeWindow {
                 self.keep(crate::kept_settings::Value::EarlierText(false));
             }
             Reply::ShowSigned(place) => self.show_as_signed(place),
+            Reply::PrintAsItIs => saves::print_as_it_is(self),
             Reply::StopCleanCopy => clean_copies::stop(self),
             Reply::PutBack => unsaved_changes::wanted_back(self),
             Reply::ThrowAway => unsaved_changes::thrown_away(self),

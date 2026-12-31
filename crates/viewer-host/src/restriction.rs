@@ -125,7 +125,7 @@ impl Subject {
             Self::Fetch => "Fetch this form data?",
             Self::Policy => "Fetch this signature policy?",
             Self::TrustedLists => "Update the trusted lists?",
-            Self::Revocation => "Fetch the revocation status?",
+            Self::Revocation => "Ask the issuer?",
             Self::Embedded => "Open this embedded document?",
             Self::Scripts => "Run this document's scripts?",
             Self::Media => "Play this media clip?",
@@ -157,6 +157,11 @@ impl Subject {
                 yes: "Go On",
                 no: "Leave It as It Is",
                 instead: Some("Work on a Copy without Signatures"),
+            },
+            Self::Revocation => Answers {
+                yes: "Ask the Issuer",
+                no: "Do Not Ask",
+                instead: None,
             },
             _ => Answers::GO_AHEAD_OR_NOT,
         }

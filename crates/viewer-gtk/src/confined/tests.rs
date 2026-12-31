@@ -675,11 +675,10 @@ fn find_reads_the_document_through_the_worker() {
     with_control(&window, gtk4::gdk::Key::f);
     let (bar, entry) = window.borrow().find.clone();
     assert!(bar.is_search_mode(), "Ctrl+F opens the find bar");
+    // Enter at once, before the entry has told of what was typed (ADR 11457).
     entry.set_text("needle");
-    turn_until(&window, "took the needle", |window| {
-        window.needle == "needle"
-    });
     entry.emit_activate();
+    assert_eq!(window.borrow().needle, "needle");
     turn_until(&window, "found the needle", |window| {
         said(window, "found \"needle\" on page 2")
     });

@@ -231,3 +231,134 @@ fn a_fetched_crl_leaves_nothing_wanted() {
         "the root's CRL answers the signer's status"
     );
 }
+
+/// The sentences that stand for the document, front first.
+fn standing(messages: &viewer_host::message_line::Messages) -> Vec<(String, Vec<&'static str>)> {
+    messages
+        .all(DOCUMENT)
+        .into_iter()
+        .map(|message| {
+            (
+                message.saying.sentence.clone(),
+                message.acts().map(|act| act.label).collect(),
+            )
+        })
+        .collect()
+}
+
+/// The line on a signature offers to ask the issuer where that is open, and is said anew once the
+/// issuer answered: a line said once would keep saying that nobody was asked (ADR 11487).
+#[test]
+fn the_line_asks_the_issuer_and_says_what_it_answered() {
+    let mut viewer = viewer();
+    viewer.handle(Command::Report).for_each(drop);
+    let mut messages = viewer_host::message_line::Messages::default();
+    let changes = viewer_host::signed_changes::SignedChanges::default();
+    messages.page_seen(DOCUMENT);
+    viewer_host::issuers::signatures_anew(&mut messages, &changes, &viewer, DOCUMENT, "letter.pdf");
+    let before = standing(&messages);
+    assert!(
+        before
+            .iter()
+            .any(|(_, acts)| acts.first() == Some(&"Ask Now")),
+        "{before:?}"
+    );
+
+    let silent = Returned {
+        answer: Err(viewer_host::submit::TransmitError::Scheme(String::new())),
+        ..answered("http://crl.example.test/root.crl", 200, Vec::new())
+    };
+    let mut issuers = viewer_host::issuers::Issuers::default();
+    issuers.begun(DOCUMENT, 1);
+    let reached = issuers.heard(&silent).expect("the only request ended");
+    viewer_host::issuers::say(
+        &mut messages,
+        &changes,
+        &viewer,
+        DOCUMENT,
+        "letter.pdf",
+        reached,
+    );
+    let unreached = standing(&messages);
+    assert!(
+        unreached.iter().any(|(sentence, acts)| {
+            sentence == "The issuer could not be reached." && acts.first() == Some(&"Try Again")
+        }),
+        "{unreached:?}"
+    );
+
+    let locations = viewer_host::revocation_fetch::revocation_locations(&viewer)
+        .expect("a viewer in this process knows");
+    let named = locations
+        .urls
+        .iter()
+        .find(|url| url.starts_with("http://crl."))
+        .expect("the distribution point");
+    let returned = answered(named, 200, CRL.to_vec());
+    issuers.begun(DOCUMENT, 1);
+    let reached = issuers.heard(&returned).expect("the only request ended");
+    viewer
+        .handle(returned.follow_up().expect("a 2xx is handed on"))
+        .for_each(drop);
+    viewer_host::issuers::say(
+        &mut messages,
+        &changes,
+        &viewer,
+        DOCUMENT,
+        "letter.pdf",
+        reached,
+    );
+    let after = standing(&messages);
+    assert!(
+        after.iter().any(|(sentence, acts)| {
+            sentence == "The issuer says that the certificate was not withdrawn."
+                && acts.first() == Some(&"Keep It in the Document")
+        }),
+        "{after:?}"
+    );
+    assert!(
+        !after
+            .iter()
+            .any(|(_, acts)| acts.contains(&"Ask Now") || acts.contains(&"Try Again")),
+        "what was answered is not asked again: {after:?}"
+    );
+    assert_ne!(before[0], after[0], "{after:?}");
+}
+
+/// That an issuer is being asked stands until the answer comes, however long that takes, and not a
+/// moment after it: a server may be slower than a line that goes by itself (ADR 11529).
+#[test]
+fn an_issuer_is_being_asked_until_they_answer() {
+    let mut viewer = viewer();
+    viewer.handle(Command::Report).for_each(drop);
+    let mut messages = viewer_host::message_line::Messages::default();
+    let changes = viewer_host::signed_changes::SignedChanges::default();
+    messages.page_seen(DOCUMENT);
+    messages.raise(
+        Some(DOCUMENT),
+        "letter.pdf",
+        viewer_host::message_line::about::issuers_asked(),
+    );
+    let much_later = std::time::Instant::now() + viewer_host::message_line::STANDS_FOR * 9;
+    let look = messages.look(DOCUMENT, much_later);
+    assert!(!look.changed && look.again.is_none(), "{look:?}");
+    let asked = |messages: &viewer_host::message_line::Messages| {
+        standing(messages)
+            .iter()
+            .any(|(sentence, _)| sentence.contains("is being asked"))
+    };
+    assert!(asked(&messages));
+    let reached = viewer_host::issuers::Reached {
+        answered: 0,
+        silent: 1,
+    };
+    viewer_host::issuers::say(
+        &mut messages,
+        &changes,
+        &viewer,
+        DOCUMENT,
+        "letter.pdf",
+        reached,
+    );
+    assert!(!asked(&messages));
+}

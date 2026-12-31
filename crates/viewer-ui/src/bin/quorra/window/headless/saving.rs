@@ -323,3 +323,39 @@ fn an_earlier_state_opens_beside_the_document() {
     assert_eq!(value_of(&app, "name").as_deref(), Some("her old name"));
     let _ = std::fs::remove_dir_all(&directory);
 }
+
+/// The own window holds a print of what is not what was signed any more, and the answer lets it go (ADR
+/// 11491).
+#[test]
+fn a_print_of_what_is_not_what_was_signed_waits_for_an_answer() {
+    let sheet = viewer_core::Sheet {
+        media: None,
+        scale: 1.0,
+        page_scale: 1.0,
+    };
+    let signed = Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../pdf-signature/tests/fixtures/signed/05-valid-then-page-text-replaced.pdf"
+    ));
+    let mut app = window_on(signed, viewer_host::ReaderWords::default());
+    app.first_page_seen();
+    app.dispatch(Command::Report);
+    let began = std::time::Instant::now();
+    while app.viewer.report_waits() {
+        assert!(began.elapsed().as_secs() < 120, "nothing was checked");
+        app.take_the_preparation();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(app.is_not_what_was_signed(sheet), "it waits");
+    let (subject, replies) = line(&app).expect("the question");
+    assert_eq!(subject, Subject::OnPaper);
+    assert!(matches!(
+        replies.as_slice(),
+        [Reply::ShowSigned(_), Reply::PrintAsItIs]
+    ));
+    assert_eq!(
+        app.on_paper.goes_as_it_is(app.documents.focused()),
+        Some(sheet)
+    );
+    assert!(!app.is_not_what_was_signed(sheet), "asked once");
+}

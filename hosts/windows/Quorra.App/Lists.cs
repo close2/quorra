@@ -226,22 +226,21 @@ internal static class ListDialogue
         card.Content = body;
         form.Judged += good => card.IsPrimaryButtonEnabled = good;
         form.Judge();
-        card.Opened += (_, _) =>
+        if (form.First is { } first)
         {
-            if (form.First is { } first)
-            {
-                first.Focus(FocusState.Programmatic);
-                return;
-            }
+            card.Opened += (_, _) => first.Focus(FocusState.Programmatic);
+        }
+        else
+        {
             // Tab comes to the words, so that the arrows scroll them where they are longer than the window.
-            // From here on only: a dialogue gives the keyboard to the first thing in it that takes it, and to
-            // its button where nothing does.
-            card.DispatcherQueue.TryEnqueue(() =>
+            // From the first key on only: a dialogue gives the keyboard to the first thing in it that takes it,
+            // and to its button where nothing does, at a moment that WinUI does not name. A key comes after it.
+            card.PreviewKeyDown += (_, _) =>
             {
                 seen.IsTabStop = true;
                 seen.UseSystemFocusVisuals = true;
-            });
-        };
+            };
+        }
         try
         {
             ContentDialogResult result = await card.ShowAsync();

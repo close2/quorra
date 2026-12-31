@@ -20,6 +20,7 @@ fn signed() -> [SignedBy; 2] {
     let by = |place, name: &str| SignedBy {
         place,
         name: Some(SignedName::Certificate(name.to_owned())),
+        typed: None,
         at: None,
         allows: None,
         since: viewer_core::Since::Found,
@@ -70,8 +71,9 @@ fn comment(covers: bool) -> On {
             generation: 0,
         }),
         signature: false,
+        was_signed: false,
         field: false,
-        covers_words: covers,
+        covers_words: covers.then(|| "100".to_owned()).into_iter().collect(),
         covers_drawing: false,
     }
 }

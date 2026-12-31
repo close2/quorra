@@ -30,6 +30,7 @@ use crate::command::{Command, Selection as CommandSelection};
 use crate::event::{Event, Extraction};
 use crate::interact;
 use crate::open::{Doing, Open};
+use crate::select::Matching;
 
 mod accessibility;
 pub(crate) mod allowance;
@@ -41,6 +42,7 @@ mod editing;
 mod geometry;
 mod history;
 mod layout;
+mod looking;
 mod media;
 mod navigation;
 mod opening;
@@ -213,6 +215,8 @@ pub struct Viewer {
     pressed_in: Option<InFront>,
     /// The document that was in front as the last one to open took its place.
     opened_over: Option<DocumentId>,
+    /// What was signed of a document that was looked at so ([`Command::AsSigned`]).
+    looking: Option<looking::Looking>,
     /// The viewport in device pixels.
     viewport: (u32, u32),
     /// Device pixels per logical pixel.
@@ -288,6 +292,8 @@ pub struct Viewer {
     reports_beside: bool,
     /// Whether a search waits for a page the host is reading ([`Self::searches_beside_the_read`]).
     searches_beside: bool,
+    /// How strictly a search reads its words ([`Self::match_as`]).
+    matching: Matching,
     /// §7.6.5.1's certificate and key, as [`Command::Recipient`] last supplied them, and none until
     /// a host does (ADR 2822). Read by an open only after the file has said it needs one.
     recipient: Option<crate::RecipientSecret>,
@@ -537,6 +543,7 @@ impl Viewer {
             } else {
                 1.0
             },
+            looking: None,
             next_token: 0,
             raising: false,
             stepping: false,
@@ -551,6 +558,7 @@ impl Viewer {
             trust: Arc::default(),
             reports_beside: false,
             searches_beside: false,
+            matching: Matching::default(),
             scripting: crate::Scripting::Off,
             memo_budget: pdf_model::content::MEMO_BUDGET,
             sequence_budget: pdf_model::view::MAX_SEQUENCE_TIME,
@@ -586,6 +594,7 @@ impl Viewer {
     /// nothing — an empty iterator is a normal answer and not a failure.
     pub fn handle(&mut self, command: Command) -> impl Iterator<Item = Event> + use<> {
         let mut events = Vec::new();
+        let command = self.mind_the_look(command, &mut events);
         // A read ahead ends here where the command may make its page another one, and below, once the
         // command is carried out, where the view no longer comes to the page (ADR 10246).
         self.mind_the_read_ahead_before(&command);
@@ -628,6 +637,7 @@ impl Viewer {
         let arriving = &self.arriving;
         self.questions
             .number(&mut events, |id| arriving.contains_key(&id));
+        self.as_the_host_names_it(&mut events);
         events.into_iter()
     }
 
@@ -761,6 +771,7 @@ impl Viewer {
                 if self.documents.remove(&id).is_some() || arriving {
                     events.push(Event::Closed(id));
                 }
+                self.mind_what_closed(id);
                 if self.focused == Some(id) {
                     self.focused = self.documents.keys().next().copied();
                     self.announce_page(events);
@@ -1113,6 +1124,7 @@ impl Viewer {
             Command::OpenSignedRevision { id, of, signature } => {
                 self.open_signed_revision(id, of, signature, events);
             }
+            Command::AsSigned(signature) => self.look(signature, events),
             Command::OpenEarlierState { id, of, state } => {
                 self.open_earlier_state(id, of, state, events);
             }
@@ -1358,6 +1370,38 @@ impl Viewer {
         signed_revision::to_compare(self.documents.get(&document)?)
     }
 
+    /// The bytes of `document` where it is shown as it once was, by a signature or a save: a file that
+    /// was whole then, and that no edit of it can change. `None` for every other document.
+    #[must_use]
+    pub fn as_it_was(&self, document: DocumentId) -> Option<pdf_syntax::FileBytes> {
+        let open = self.documents.get(&document)?;
+        open.signed_view
+            .is_some()
+            .then(|| open.opened.bytes().clone())
+    }
+
+    /// How many pages were put into `document` since it opened: while that is another number than when a
+    /// file was compared, the places found in it are of other pages than the window has.
+    #[must_use]
+    pub fn pages_put_in(&self, document: DocumentId) -> usize {
+        self.documents
+            .get(&document)
+            .map_or(0, |open| open.view.appended_pages().len())
+    }
+
+    /// Whether somebody signed `document` in a way that a later version can be compared with: once its
+    /// report was made, and not for a document that is shown as it once was.
+    #[must_use]
+    pub fn was_signed(&self, document: DocumentId) -> bool {
+        self.documents.get(&document).is_some_and(|open| {
+            open.signed_view.is_none()
+                && open
+                    .about
+                    .get()
+                    .is_some_and(|about| !about.signed.is_empty())
+        })
+    }
+
     /// What a window may have to tell a person about `document`, in values and not in sentences
     /// (ADR 11213). Its signatures are among them once [`Command::Report`] was answered.
     ///
@@ -1392,11 +1436,44 @@ impl Viewer {
         self.focused().map(crate::CommentsReader::of)
     }
 
-    /// What finds a word on every page of the document in front, as it stands now, on a thread of the
+    /// What reads the words of every page of the document in front, as it stands now, on a thread of the
     /// host's ([`crate::WordsReader`]). Nothing is read before the first page is asked of it.
     #[must_use]
     pub fn words(&self) -> Option<crate::WordsReader> {
         self.focused().map(crate::WordsReader::of)
+    }
+
+    /// A number that is another one whenever a page of `document` may read otherwise than it did: what a
+    /// window compares before it makes a new [`crate::WordsReader`].
+    #[must_use]
+    pub fn words_count(&self, document: DocumentId) -> u64 {
+        self.documents.get(&document).map_or(0, |open| open.ink)
+    }
+
+    /// Reads the words looked for as `matching` says, from now on and in every document: on the page
+    /// shown ([`crate::Query::Find`]) and through the document ([`crate::Find::Start`]) alike, so that the
+    /// two cannot disagree. A search in progress goes on as it was begun.
+    pub const fn match_as(&mut self, matching: Matching) {
+        self.matching = matching;
+    }
+
+    /// What [`Self::match_as`] was last given.
+    #[must_use]
+    pub const fn matching(&self) -> Matching {
+        self.matching
+    }
+
+    /// The one page and the range of its readback that are selected in `document`, where something is
+    /// and it does not run over a page's end: which of the finds a person is on.
+    #[must_use]
+    pub fn selected_words(&self, document: DocumentId) -> Option<(usize, (usize, usize))> {
+        let (from, to) = self
+            .documents
+            .get(&document)?
+            .selection
+            .filter(|chosen| !chosen.empty())?
+            .ordered();
+        (from.page == to.page).then_some((from.page, (from.offset, to.offset)))
     }
 
     /// The marks for removal in `document` as they stand: what a window's line says while there are any.
@@ -1457,6 +1534,13 @@ impl Viewer {
         self.documents
             .get(&document)
             .is_some_and(crate::facts::foreseen)
+    }
+
+    /// Whether `document` holds a signature, asked before any was checked: the signature fields and
+    /// the catalog's `/Perms` are read and nothing is digested.
+    #[must_use]
+    pub fn holds_a_signature(&self, document: DocumentId) -> bool {
+        self.documents.get(&document).is_some_and(Open::is_signed)
     }
 
     /// Whether the report on `document` was made, its signatures' verdicts among it. One that found
@@ -1531,7 +1615,7 @@ impl Viewer {
     /// given for ([`InFront`]).
     #[must_use]
     pub fn in_front(&self) -> Option<InFront> {
-        self.stands_in(self.focused?)
+        self.stands_in(self.front_by_name()?)
     }
 
     /// `document` and the file that stands under its name now, where one is open, in front or behind.

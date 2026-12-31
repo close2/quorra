@@ -3,6 +3,7 @@
 // Read this beside `crates/viewer-gtk/src/host.rs`: the two files do the same job for the same
 // answers, and what differs between them is ADR 0246's subject.
 #include "comments.h"
+#include "finds.h"
 #include "noting.h"
 #include "parts.h"
 #include "signature_strip.h"
@@ -2049,7 +2050,7 @@ MainWindow::MainWindow(rust::Box<Host> host)
     // three hosts naming one panel three ways is three claims about one clause — and the loop ends
     // where the list does, so a panel added on the Rust side appears here with no line changing.
     // §12.3.4's is the one that is not a tree: a `QListView` of miniatures fetched a row at a time.
-    // **Down the side rather than across the top**, and the screen is what decided it: seven tab
+    // **Down the side rather than across the top**, and the screen is what decided it: eight tab
     // labels do not fit across a sidebar, and a `QTabWidget` that cannot fit its tabs puts the rest
     // behind scroll arrows — so most of `viewer_host::Tab`'s panels were reachable only by
     // pressing an arrow nobody would look for. `viewer-gtk` moved its `GtkNotebook` for the same
@@ -2084,6 +2085,26 @@ MainWindow::MainWindow(rust::Box<Host> host)
             trees_.push_back(nullptr);
             models_.push_back(nullptr);
             tabs_->addTab(comments_, label);
+        } else if (which == host_->finds_panel()) {
+            finds_ = new FindsPanel(
+                *host_,
+                [this](const std::function<void()>& done) {
+                    if (!busy_) {
+                        Busy guard(busy_);
+                        done();
+                        applyUpdates();
+                    }
+                },
+                tabs_);
+            finds_->told = [this](const QString& beside) {
+                foundLabel_->setText(beside);
+                foundLabel_->setToolTip(plainTip(beside));
+                dimTheEmpty(host_->finds_panel());
+            };
+            finds_->left = [this] { page_->setFocus(Qt::OtherFocusReason); };
+            trees_.push_back(nullptr);
+            models_.push_back(nullptr);
+            tabs_->addTab(finds_, label);
         } else {
             QTreeView* view = buildTree(which);
             if (which == filesPanel_) {
@@ -2674,6 +2695,9 @@ void MainWindow::reportActivation()
         QTimer::singleShot(100, this, [this] { reportActivation(); });
         return;
     }
+    if (!isActiveWindow()) {
+        letGo();
+    }
     Busy guard(busy_);
     host_->window_activated(isActiveWindow());
 }
@@ -3249,8 +3273,38 @@ void MainWindow::runThePrintDialogue()
 #endif
 }
 
+// Under X11 the system repeats a held key as releases and presses. Qt knows them by the press that has
+// come behind the release, and where it has not come yet takes the key for let go: so a release counts
+// once no press has followed it.
+void MainWindow::keyReleaseEvent(QKeyEvent* event)
+{
+    constexpr int longerThanARepeat = 50;
+    QMainWindow::keyReleaseEvent(event);
+    if (!event->isAutoRepeat()) {
+        const int presses = presses_;
+        QTimer::singleShot(longerThanARepeat, this, [this, presses] {
+            if (presses == presses_) {
+                letGo();
+            }
+        });
+    }
+}
+
+// Told once the call the window is in has returned, as its activation is.
+void MainWindow::letGo()
+{
+    if (busy_) {
+        QTimer::singleShot(10, this, [this] { letGo(); });
+        return;
+    }
+    Busy guard(busy_);
+    host_->let_go();
+    applyUpdates();
+}
+
 void MainWindow::keyPressEvent(QKeyEvent* event)
 {
+    ++presses_;
     if (busy_) {
         QMainWindow::keyPressEvent(event);
         return;
@@ -3532,7 +3586,7 @@ bool MainWindow::altChordInAField(const QObject* watched, const QKeyEvent* event
         return true;
     }
     for (const QObject* at = watched; at != nullptr && at != page_; at = at->parent()) {
-        if (at->property("quorraControl").isValid()) {
+        if (at == comments_ || at->property("quorraControl").isValid()) {
             return true;
         }
     }
@@ -3642,6 +3696,9 @@ void MainWindow::applyUpdates()
     const QtUpdate update = host_->take_update();
     if (comments_ != nullptr) {
         comments_->lookSoon();
+    }
+    if (finds_ != nullptr) {
+        finds_->lookSoon();
     }
     if (update.panels != 0) {
         rebuildPanels(update.panels);
@@ -3856,9 +3913,11 @@ void MainWindow::applyUpdates()
     }
     if (update.type_a_page) {
         // Once the tools are shown again, where they were hidden.
+        earlyKeys_ = std::make_unique<EarlyKeys>(this);
         QTimer::singleShot(0, this, [this] { typeAPage(); });
     }
     if (update.find_command) {
+        earlyKeys_ = std::make_unique<EarlyKeys>(this);
         QTimer::singleShot(0, this, [this] { findACommand(); });
     }
     if (update.fresh_copy) {
@@ -4623,7 +4682,19 @@ void MainWindow::applyChrome()
         tabs_->setCurrentIndex(wanted);
         // No document asks for this panel, so a person did, and goes on in it.
         if (comments_ != nullptr && tabs_->currentWidget() == comments_) {
-            comments_->takeTheKeyboard();
+            if (host_->comments_are_stepping()) {
+                comments_->lookSoon();
+            } else {
+                comments_->takeTheKeyboard();
+            }
+        }
+        if (finds_ != nullptr && tabs_->currentWidget() == finds_) {
+            if (needle_->text().isEmpty()) {
+                find_->show();
+                needle_->setFocus();
+            } else {
+                finds_->takeTheKeyboard();
+            }
         }
     }
 }
@@ -4885,6 +4956,9 @@ void MainWindow::rebuildPanels(std::uint8_t asked)
     if (comments_ != nullptr && isAsked(host_->comments_panel())) {
         // From the loop: the list calls the host itself.
         QTimer::singleShot(0, comments_, [this] { comments_->startOver(); });
+    }
+    if (finds_ != nullptr && isAsked(host_->finds_panel())) {
+        QTimer::singleShot(0, finds_, [this] { finds_->startOver(); });
     }
     // The rows asked the machine for any character the compiled-in face lacks; this arms the look
     // for the answer, and leaves it stopped where nothing was asked (ADR 1418).
@@ -5498,6 +5572,7 @@ void MainWindow::showTheStrip()
     }
     room_->setStripWidth(qRound(shown.width));
     strip_->show(shown);
+    strip_->tell(text(host_->strip_news()));
 }
 
 void MainWindow::placeNoteBox()
@@ -6443,7 +6518,7 @@ rust::Vec<rust::String> window_checks(rust::Box<Host> host, rust::Str chosen)
             fail(QStringLiteral("the Panel menu has no \"Layers\" entry"));
         } else {
             layers->trigger();
-            if (window.tabs_->currentIndex() != 3) {
+            if (window.tabs_->tabText(window.tabs_->currentIndex()) != QStringLiteral("Layers")) {
                 fail(QStringLiteral("the \"Layers\" entry left the panel on tab %1")
                          .arg(window.tabs_->currentIndex()));
             }
@@ -7141,6 +7216,40 @@ rust::Vec<rust::String> form_checks(rust::Box<Host> host)
         fail(QStringLiteral("a field typed into on a turned page is %1 by %2, or unseen")
                  .arg(field->width())
                  .arg(field->height()));
+    }
+    // ADR 11457: a number typed at once behind the key for the page's field is whole in it, and a word
+    // typed at once behind Alt and Q in the list of commands. The keys come to the window's own
+    // `QWindow`, as the platform tells them, and none waits for the event loop.
+    const auto types = [&window](int key, Qt::KeyboardModifiers held, const QString& text) {
+        QKeyEvent press(QEvent::KeyPress, key, held, text);
+        QCoreApplication::sendEvent(window.windowHandle(), &press);
+        QKeyEvent let(QEvent::KeyRelease, key, held, text);
+        QCoreApplication::sendEvent(window.windowHandle(), &let);
+    };
+    window.page_->setFocus();
+    turn(20);
+    types(Qt::Key_N, Qt::ControlModifier | Qt::ShiftModifier, {});
+    types(Qt::Key_4, Qt::NoModifier, QStringLiteral("4"));
+    types(Qt::Key_0, Qt::NoModifier, QStringLiteral("0"));
+    turn(200);
+    if (window.pageEntry_->text() != QStringLiteral("40")) {
+        fail(QStringLiteral("40 typed at once left the page's field holding \"%1\"").arg(window.pageEntry_->text()));
+    }
+    window.page_->setFocus();
+    turn(20);
+    QString asked;
+    QTimer::singleShot(300, &window, [&asked] {
+        if (auto* dialogue = qobject_cast<QDialog*>(QApplication::activeModalWidget())) {
+            asked = dialogue->findChild<QLineEdit*>()->text();
+            dialogue->reject();
+        }
+    });
+    types(Qt::Key_Q, Qt::AltModifier, QStringLiteral("q"));
+    types(Qt::Key_Z, Qt::NoModifier, QStringLiteral("z"));
+    types(Qt::Key_O, Qt::NoModifier, QStringLiteral("o"));
+    turn(500);
+    if (asked != QStringLiteral("zo")) {
+        fail(QStringLiteral("\"zo\" typed at once left the list of commands holding \"%1\"").arg(asked));
     }
     // Alt and Q in a field opens the list of commands and types nothing.
     auto* typed = qobject_cast<QLineEdit*>(window.controls_[7]);

@@ -108,3 +108,22 @@ fn a_document_without_a_signature_has_an_answer_and_no_strip() {
     );
     assert!(host.borrow().note_box.is_some());
 }
+
+/// What lies round two places that meet: every point of the whole but theirs, and none twice.
+#[test]
+fn the_dark_leaves_out_both_places_and_is_nowhere_twice_as_dark() {
+    let whole = [0.0, 0.0, 10.0, 10.0];
+    let places = [[2.0, 2.0, 4.0, 4.0], [4.0, 4.0, 8.0, 3.0]];
+    let within = |at: (f64, f64), [left, top, wide, tall]: [f64; 4]| {
+        at.0 > left && at.0 < left + wide && at.1 > top && at.1 < top + tall
+    };
+    let pieces = super::signature_strip::all_but(whole, &places);
+    for row in 0..10 {
+        for column in 0..10 {
+            let at = (f64::from(column) + 0.5, f64::from(row) + 0.5);
+            let light = places.iter().any(|place| within(at, *place));
+            let times = pieces.iter().filter(|piece| within(at, **piece)).count();
+            assert_eq!(times, usize::from(!light), "{at:?}");
+        }
+    }
+}

@@ -81,6 +81,8 @@ const fn has(act: WindowAct) -> bool {
         | WindowAct::BlackOut(_)
         | WindowAct::SignatureLayer
         | WindowAct::IsThisSigned
+        | WindowAct::AsSigned(_)
+        | WindowAct::ChangedPlace { .. }
         | WindowAct::NextDocument
         | WindowAct::CloseDocument
         | WindowAct::OpenDocument
@@ -270,7 +272,13 @@ impl Host {
         if self.stopped.is_some() {
             return Some(STOPPED);
         }
-        if matches!(entry.does, Does::SignatureLayer | Does::IsThisSigned) {
+        if matches!(
+            entry.does,
+            Does::SignatureLayer | Does::AsSigned | Does::IsThisSigned
+        ) || matches!(
+            meant(entry),
+            Decided::Window(WindowAct::ChangedPlace { .. })
+        ) {
             return Some(NOT_IN_THIS_WINDOW);
         }
         let here = !matches!(

@@ -203,7 +203,7 @@ There are two shapes of window, and the difference is who draws the field.
   words, Ctrl + F1, Alt with a tab's letter, and a letter or Escape while the letters are shown
   (`crates/viewer-host/src/ribbon.rs::press`, ADR 11188). The menu key, and Shift with F10, opens the
   toolkit's own menu of a text field, with this program's lines beneath it (ADR 11212). A letter with Alt
-  alone is the window's too, which GTK's controls leave to it and Qt's would type
+  alone is the window's too, which GTK's controls leave to it and Qt's would type, as would the search above its comments
   (`crates/viewer-qt/cpp/window.cpp`'s `altChordInAField`, ADR 11282). Every other key is the control's.
 - **`quorra` draws the field itself.** It places no toolkit control: a click aims the keyboard at
   the field (`crates/viewer-ui/src/bin/quorra/typing/aiming.rs::aim_at_field`, through `Query::FieldAt`),
@@ -213,19 +213,20 @@ There are two shapes of window, and the difference is who draws the field.
   the print panel (ADR 8998) — then, where no card was up, to the box of a note and the bar beside marked words while the
   keyboard is in them (`crates/viewer-ui/src/bin/quorra/noting.rs`, ADRs 11354, 11355), then to the menu of a right click while it is open or
   where the key opens it (`crates/viewer-ui/src/bin/quorra/context_menu.rs`, ADR 11212), then to *Find a Command*'s list while it is up or where
-  the key opens it (`crates/viewer-ui/src/bin/quorra/commands.rs`, ADR 11166), then to the strip that names the signatures beside the
+  the key opens it (`crates/viewer-ui/src/bin/quorra/commands.rs`, ADR 11166), then to the strip that names the signatures, and what was changed after them, beside the
   page while the keyboard is in it (`crates/viewer-ui/src/bin/quorra/signatures.rs`, ADR 11427), then to the row of tools and the task's bar
   while the keyboard is in them, or where F6 brings it there (`crates/viewer-ui/src/bin/quorra/tools.rs`, ADR 11297), then to the line above the page
   while the keyboard is in it, or where F6 brings it there (`crates/viewer-ui/src/bin/quorra/message_line.rs`, ADR 11213),
   then to the field being typed into, and, past the window's own surfaces — the side panel's
   list among them, while the keyboard is in it (ADR 11250), a line typed there (ADR 11314), and the search above its
-  list of comments (ADR 11379) — to
+  list of comments (ADR 11379), and the switches in the find bar, once Tab has brought it there (ADR 11481) — to
   `crates/viewer-host/src/keys.rs::decide`, which asks the field the focus is on — a button pressed, a
   check box or radio set moved, a choice walked or its list opened (ADR 10053), a comment's box opened by
   Enter (ADR 11354), the frame of *Black Out…* put on the page, moved, sized and kept while that tool is in the hand
   (`crates/viewer-ui/src/bin/quorra/blackout.rs`, ADR 11410) — and then the key table
   for all four hosts (ADR 2092), in which a few keys are each system's own and Alt has rows of its own
-  (ADR 11148). Which `winit` key is which of the table's is
+  (ADR 11148). One key means something when it is let go too: V, which shows the page as it was signed while it is
+  held, and which a field takes as a letter before the table is asked (ADR 11509). Which `winit` key is which of the table's is
   `crates/viewer-ui/src/winit_input.rs::stated`, one translation for both `winit` windows. The
   confined window offers the key to the field the same way over its boundary
   (`crates/viewer-ui/src/bin/quorra-confined/typing.rs`, ADR 0713), reading the field's value back
@@ -336,7 +337,7 @@ flowchart TD
 `crates/viewer-ui/src/bin/quorra/window.rs`, `crates/viewer-ui/src/bin/quorra/commands.rs`, `crates/viewer-ui/src/bin/quorra/context_menu.rs`, `crates/viewer-ui/src/winit_input.rs`,
 `crates/viewer-ui/src/bin/quorra-confined/typing.rs`, `crates/viewer-gtk/src/controls.rs`, `crates/viewer-qt/src/host/forms.rs`,
 `crates/viewer-qt/cpp/window.cpp`, `crates/viewer-core/src/command.rs`, ADR 0244, ADR 0245,
-ADR 0526, ADR 0713, ADR 1216, ADR 1592, ADR 2092, ADR 2756, ADR 3041, ADR 9086, ADR 9326, ADR 9440, ADR 9520, ADR 9603, ADR 9606, ADR 9750, ADR 9752, ADR 10053, ADR 10262, ADR 10370, ADR 10371, ADR 10374, ADR 11148, ADR 11166, ADR 11188, ADR 11212, ADR 11213, ADR 11250, ADR 11251, ADR 11282, ADR 11293, ADR 11297, ADR 11314, ADR 11354, ADR 11355, ADR 11379, ADR 11410 and ADR 11427, `crates/viewer-ui/src/bin/quorra/noting.rs`, `crates/viewer-ui/src/bin/quorra/blackout.rs`, `crates/viewer-ui/src/bin/quorra/signatures.rs`, `crates/viewer-host/src/kept_edits.rs`, `crates/viewer-ui/src/bin/quorra/message_line.rs`, `crates/viewer-ui/src/bin/quorra/tools.rs`, `crates/viewer-host/src/card_keys.rs`, `crates/viewer-host/src/in_order.rs`, `crates/viewer-ui/src/bin/quorra/app.rs`, and `crates/viewer-ui/src/bin/quorra/typing/keys.rs`,
+ADR 0526, ADR 0713, ADR 1216, ADR 1592, ADR 2092, ADR 2756, ADR 3041, ADR 9086, ADR 9326, ADR 9440, ADR 9520, ADR 9603, ADR 9606, ADR 9750, ADR 9752, ADR 10053, ADR 10262, ADR 10370, ADR 10371, ADR 10374, ADR 11148, ADR 11166, ADR 11188, ADR 11212, ADR 11213, ADR 11250, ADR 11251, ADR 11282, ADR 11293, ADR 11297, ADR 11314, ADR 11354, ADR 11355, ADR 11379, ADR 11410, ADR 11427, ADR 11481 and ADR 11509, `crates/viewer-ui/src/bin/quorra/noting.rs`, `crates/viewer-ui/src/bin/quorra/blackout.rs`, `crates/viewer-ui/src/bin/quorra/signatures.rs`, `crates/viewer-host/src/kept_edits.rs`, `crates/viewer-ui/src/bin/quorra/message_line.rs`, `crates/viewer-ui/src/bin/quorra/tools.rs`, `crates/viewer-host/src/card_keys.rs`, `crates/viewer-host/src/in_order.rs`, `crates/viewer-ui/src/bin/quorra/app.rs`, and `crates/viewer-ui/src/bin/quorra/typing/keys.rs`,
 `crates/viewer-ui/src/bin/quorra/typing/obscured.rs`, `crates/pdf-model/src/tab_order.rs` and
 `crates/viewer-core/src/viewer/editing.rs`. Redraw it when a host stops sending whole values, when
 `quorra` places a toolkit control, when a field starts taking Tab, when Tab stops crossing pages, when a new host joins — the .NET host of
@@ -355,7 +356,8 @@ and where is it kept?
 1. **It asks whether the edit may happen.** First, a tab that shows a signature's signed revision,
    or the file as it was before a save (ADR 11332), is read-only, and `crates/viewer-core/src/viewer/signed_revision.rs::read_only` refuses an edit
    there before anything else: it is not a restriction the document asserts, so no level lifts it
-   — the view is the file as it was then (ADR 3992). The same view declines a form reset or
+   — the view is the file as it was then (ADR 3992). A document that is only looked at as it was signed, while V is
+   held, is put back to its present state first and takes the edit there (`crates/viewer-core/src/viewer/looking.rs`, ADR 11509). The same view declines a form reset or
    an import out loud, refuses a submission's answer and runs no script, so no path changes a value
    there (`crates/viewer-core/src/interact.rs::unchanging`, ADR 8183). Then the reader's policy, which is
    asked of three restrictions. A document can restrict filling in a form — Table 22's bit 9,
@@ -474,7 +476,7 @@ sequenceDiagram
 `crates/viewer-core/src/open/edits.rs`, `crates/pdf-model/src/view/annotations.rs`,
 `crates/pdf-model/src/view/scripts.rs`, `crates/pdf-model/src/view/scripts/commit.rs`,
 `crates/pdf-model/src/view/scripts/calculation.rs`, ADR 0065, ADR 0197, ADR 0212, ADR 1579,
-ADR 1592, ADR 1787, ADR 2756, ADR 2816, ADR 2980, ADR 3992, ADR 4007, ADR 7590, ADR 7654, ADR 9199, ADR 9527, ADR 10051, ADR 10052, ADR 11256, ADR 11257, ADR 11284 and ADR 11520, `crates/pdf-model/src/view/looks.rs` and `crates/viewer-core/src/open/past.rs`. Redraw it when `Edit::SetField` gains or loses a field, when the restriction
+ADR 1592, ADR 1787, ADR 2756, ADR 2816, ADR 2980, ADR 3992, ADR 4007, ADR 7590, ADR 7654, ADR 9199, ADR 9527, ADR 10051, ADR 10052, ADR 11256, ADR 11257, ADR 11284, ADR 11509 and ADR 11520, `crates/viewer-core/src/viewer/looking.rs`, `crates/pdf-model/src/view/looks.rs` and `crates/viewer-core/src/open/past.rs`. Redraw it when `Edit::SetField` gains or loses a field, when the restriction
 question moves, when the log stops being replayed by an undo, or when the commit stops being an entry
 of its own.
 
@@ -693,7 +695,8 @@ wrote?
 
 `Command::Save` reaches `crates/viewer-core/src/viewer/editing.rs::save`. A tab showing a
 signature's signed revision, or the file as it was before a save, refuses the save first, as it refused
-the edit in stage 3, whatever the level (ADRs 3992, 11332). Then every field still holding typing is committed, the focus staying where
+the edit in stage 3, whatever the level (ADRs 3992, 11332); *Save a Copy…* there writes the bytes shown, exactly and
+with nothing appended (`crates/viewer-host/src/saving.rs::copied_whole`, ADR 11506). Then every field still holding typing is committed, the focus staying where
 it is, so that what the save's scripts read and what it writes is the committed value
 (`editing.rs::commit_every_typing`, ADR 7935). Then `before_save` runs Table 200's `/WS` document script and an XFA form's
 `preSave`, so that whatever they write into a field is in the update; a `preSave` that declines the
@@ -791,6 +794,8 @@ would leave out something the person did is refused whole and nothing is written
    a signed field is left out whole with its box, since the copy is not what was signed, and one that waits for a signature stays (ADR 11519). The word goes to the file the bytes were made of, and not to
    one that has opened in its tab since (ADR 10374). What the mark is then measured against is the work those
    bytes were made of, so an edit made while they were being written stays unsaved (ADR 9527).
+   Of a document somebody signed, the bytes written are compared with what was signed, as they were when it was opened, so what the person
+   typed has its place beside the page too (`crates/viewer-host/src/native_window/changes_since.rs`, ADR 11463).
 5. **Where nothing can be appended, a copy is offered.** A file whose table was rebuilt by searching has no section for `/Prev` to name, one whose key hashes
    an identifier it does not state would open for nobody after an update, and one whose page tree
    leads to no page has no place for a page an import added (ADR 10364). `write.rs` refuses the first two and `crates/pdf-model/src/view/writing.rs` the third, `crates/pdf-model/src/view.rs::offers_fresh_copy`
@@ -847,7 +852,7 @@ flowchart TD
 `crates/viewer-host/src/native_window/saves.rs`, `crates/viewer-core/src/viewer/signed_revision.rs`,
 `crates/pdf-model/src/view/script_model.rs`, `crates/pdf-model/src/restriction.rs`,
 `crates/pdf-model/src/view/writing/template_widgets.rs`, ADR 0100, ADR 1159, ADR 2396, ADR 2763, ADR 3953,
-ADR 3954, ADR 3992, ADR 4021, ADR 4031, ADR 6110, ADR 6157, ADR 6205, ADR 8245, ADR 8325, ADR 8415, ADR 9527, ADR 9568, ADR 10082, ADR 10158, ADR 10226, ADR 4219, ADR 10241, ADR 10374, ADR 11172, ADR 11213, ADR 11288, ADR 11289, ADR 11290, ADR 11314, ADR 11320, ADR 11332, ADR 11411, ADR 11451, ADR 11519, `crates/viewer-host/src/blackout.rs`, `crates/viewer-host/src/blackout/taking_out.rs`, `crates/pdf-model/src/view/information.rs`, `crates/viewer-host/src/message_line/about.rs` and `crates/pdf-model/src/view.rs`. Redraw it when a save stops being an incremental update, when the appearance stops being
+ADR 3954, ADR 3992, ADR 4021, ADR 4031, ADR 6110, ADR 6157, ADR 6205, ADR 8245, ADR 8325, ADR 8415, ADR 9527, ADR 9568, ADR 10082, ADR 10158, ADR 10226, ADR 4219, ADR 10241, ADR 10374, ADR 11172, ADR 11213, ADR 11288, ADR 11289, ADR 11290, ADR 11314, ADR 11320, ADR 11332, ADR 11411, ADR 11451, ADR 11506, ADR 11519, `crates/viewer-host/src/blackout.rs`, `crates/viewer-host/src/blackout/taking_out.rs`, `crates/pdf-model/src/view/information.rs`, `crates/viewer-host/src/message_line/about.rs` and `crates/pdf-model/src/view.rs`. Redraw it when a save stops being an incremental update, when the appearance stops being
 written as a new object beside the value, when the document scripts around a save move, or when a host's writing of
 `Event::Appended` changes.
 

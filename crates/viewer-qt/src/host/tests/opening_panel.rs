@@ -44,7 +44,7 @@ fn a_document_opens_on_the_panel_it_asks_for_and_on_none_where_it_asks_for_none(
         let mut host = window_on(name, catalog);
         assert_eq!(host.chrome().other_windows, asked.is_some(), "{name}");
         let place = asked.map_or(-1, |tab| {
-            i32::try_from(tab.index()).expect("one of seven panels")
+            i32::try_from(tab.index()).expect("one of eight panels")
         });
         assert_eq!(host.panel_wanted(), place, "{name}");
     }
@@ -87,7 +87,7 @@ fn leaving_full_screen_shows_the_panel_the_document_asks_for_then() {
         host.present_or_stop();
         assert_eq!(host.chrome().other_windows, asked.is_some(), "{mode}");
         let place = asked.map_or(-1, |tab| {
-            i32::try_from(tab.index()).expect("one of seven panels")
+            i32::try_from(tab.index()).expect("one of eight panels")
         });
         assert_eq!(host.panel_wanted(), place, "{mode}");
     }
@@ -98,7 +98,7 @@ fn leaving_full_screen_shows_the_panel_the_document_asks_for_then() {
 #[test]
 fn an_outline_read_beside_page_one_is_judged_when_it_is_there() {
     let mut host = window_on("judged", "");
-    let place = u8::try_from(Tab::Contents.index()).expect("one of seven panels");
+    let place = u8::try_from(Tab::Contents.index()).expect("one of eight panels");
     while host.state.preparing.is_some() {
         std::thread::yield_now();
         host.take_the_preparation();

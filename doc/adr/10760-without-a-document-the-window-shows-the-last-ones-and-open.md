@@ -1,6 +1,7 @@
 # 10760 — Without a document the window shows the last ones and *Open…*
 
-Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3458. Follows ADR 10978 (what is remembered, and asking first).
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3458. Follows ADR 10978 (what is remembered, and asking first). Built by ADRs 11405, 11443
+and 11488, without the pictures of point 1 and with point 4 as ADR 11130 has it.
 
 ## Context
 

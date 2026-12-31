@@ -30,8 +30,7 @@ there is more than fits, what does a window have to know of it, and what does it
 The widths, the 900 and the thickness are choices. 176 holds *signed; an earlier version* at the size a window writes in; 44 is room for a finger (WCAG 2.2, success criterion 2.5.8 asks for 24); under 900
 the words would take from the page what a person needs to read it.
 
-**What was changed after signing** (ADR 11102, points 2, 3, 5 and 6) is not found yet. Its place is kept: it is one more kind of `Marked`, its flags are plates of another shape, and the strip, the frame, the leader, the
-foot and the card take them as they take these.
+**What was changed after signing** has its flags in the same strip (ADR 11463).
 
 ## The windows
 
@@ -42,7 +41,6 @@ foot and the card take them as they take these.
 
 ## Not done
 
-- A new plate is not announced to a screen reader (ADR 11102, point 9). The list is right when it is asked.
 - A document that asks to be shown full screen still gets it (ADR 11106, point 5, left to the owner).
 - The dialogue for printing says nothing yet (ADR 11106, point 6).
 - The small pages of the panel carry no corner mark (ADR 11102, point 8).

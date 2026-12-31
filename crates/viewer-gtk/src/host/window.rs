@@ -403,7 +403,7 @@ fn surround(widget: &impl IsA<gtk4::Widget>) {
 /// Everything the window is made of, and the callbacks that reach the host from it.
 #[expect(
     clippy::too_many_lines,
-    reason = "one window, built once: the widgets, the strip of open documents, the seven panels \
+    reason = "one window, built once: the widgets, the strip of open documents, the eight panels \
               and the signals that reach the host. Splitting it would put half a window's \
               construction in another function and lose the one property it has — that a reader \
               can see the whole widget tree in one place"
@@ -429,7 +429,14 @@ pub(super) fn build_window(
     window.connect_is_active_notify(move |window| {
         let active = window.is_active();
         let listener = listener.clone();
-        glib::idle_add_local_once(move || with(&listener, |host| host.window_focused(active)));
+        glib::idle_add_local_once(move || {
+            with(&listener, |host| {
+                if !active {
+                    host.let_go_of_what_was_signed();
+                }
+                host.window_focused(active);
+            });
+        });
     });
 
     let (fixed, popups, chrome, overlay) = page_area(chrome_state);
@@ -439,6 +446,7 @@ pub(super) fn build_window(
     let (tabs, slots) = panel_notebook(Tab::ALL);
     super::panels::fill_the_changes_once_seen(&slots, me);
     super::comments::read_while_seen(&slots, me);
+    super::finds::fill_once_seen(&slots, me);
     tabs.set_size_request(PANEL_WIDTH - 20, -1);
 
     let split = gtk4::Paned::new(gtk4::Orientation::Horizontal);
@@ -456,7 +464,7 @@ pub(super) fn build_window(
     let status = super::tools::sentence();
     let tools = ToolWidgets::new();
 
-    let (find, find_entry) = find_bar();
+    let (find, find_entry, find_beside) = find_bar();
 
     let foot = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
     foot.append(&tools.foot_start);
@@ -522,7 +530,7 @@ pub(super) fn build_window(
     });
     let listener = me.clone();
     find_entry.connect_activate(move |_| {
-        with(&listener, |host| host.find_what_is_typed(false));
+        with(&listener, |host| host.find_what_stands(false));
     });
     // Shift with Enter is the previous occurrence, as it is in the other two windows' find bars
     // (ADR 1453). Taken in the capture phase because `GtkSearchEntry` activates on either.
@@ -534,18 +542,19 @@ pub(super) fn build_window(
         if !enter || !held.contains(gtk4::gdk::ModifierType::SHIFT_MASK) {
             return glib::Propagation::Proceed;
         }
-        with(&listener, |host| host.find_what_is_typed(true));
+        with(&listener, |host| host.find_what_stands(true));
         glib::Propagation::Stop
     });
     find_entry.add_controller(shifted);
     let listener = me.clone();
     find_entry.connect_next_match(move |_| {
-        with(&listener, |host| host.find_what_is_typed(false));
+        with(&listener, |host| host.find_what_stands(false));
     });
     let listener = me.clone();
     find_entry.connect_previous_match(move |_| {
-        with(&listener, |host| host.find_what_is_typed(true));
+        with(&listener, |host| host.find_what_stands(true));
     });
+    find_beside.listen(&find, me);
     let listener = me.clone();
     find.connect_search_mode_enabled_notify(move |bar| {
         // **On the idle queue, not here.** This signal fires *synchronously* from
@@ -554,11 +563,11 @@ pub(super) fn build_window(
         // action was dropped", which is what the first run under `Xvfb` printed. Deferring lets
         // the key handler unwind first, and is the same move `viewer-qt` makes with
         // `QTimer::singleShot` for `QDialog::exec`.
-        let shown = bar.is_search_mode();
+        if bar.is_search_mode() {
+            return;
+        }
         let listener = listener.clone();
-        glib::idle_add_local_once(move || {
-            with(&listener, |host| host.find_bar_shown(shown));
-        });
+        glib::idle_add_local_once(move || with(&listener, Host::find_bar_closed));
     });
 
     // A person's click on a tab, told apart from this host's own `set_current_page` by the flag
@@ -608,6 +617,7 @@ pub(super) fn build_window(
         loading,
         find,
         find_entry,
+        find_beside,
     }
 }
 
@@ -639,6 +649,7 @@ fn listen_for_the_tools(
                 host.press_the_ribbon(viewer_host::ribbon::Press::AltReleased);
             });
         }
+        with(&listener, Host::let_go_of_what_was_signed);
     });
     window.add_controller(keys);
     let press = gtk4::GestureClick::new();

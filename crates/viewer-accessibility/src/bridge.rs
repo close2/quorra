@@ -124,6 +124,8 @@ pub struct Bridge {
     cards: crate::asked::Cards,
     /// What a line above the page says, while one stands ([`Self::stands`]).
     line: Option<String>,
+    /// What came beside the page since ([`Self::hears`]).
+    news: Option<String>,
     /// What clients have asked for and the host has not yet drained.
     asked: mpsc::Receiver<Asked>,
     /// Whether an assistive technology has ever asked this program for its tree.
@@ -276,6 +278,7 @@ impl Bridge {
                 current,
                 clicks: Vec::new(),
                 line: None,
+                news: None,
                 cards: crate::asked::Cards::default(),
                 asked,
                 attended,
@@ -300,6 +303,7 @@ impl Bridge {
                 current,
                 clicks: Vec::new(),
                 line: None,
+                news: None,
                 cards: crate::asked::Cards::default(),
                 asked,
                 attended,
@@ -451,7 +455,10 @@ impl Bridge {
         self.clicks = crate::tree::click_places(view);
         let mut update = crate::tree::build_noted(view, notes);
         if let Some(words) = &self.line {
-            crate::asked::add_a_line(&mut update, words);
+            crate::asked::add_a_line(&mut update, 0, words);
+        }
+        if let Some(words) = &self.news {
+            crate::asked::add_a_line(&mut update, 1, words);
         }
         self.put_out(update);
     }
@@ -460,6 +467,12 @@ impl Bridge {
     /// comes, without the keyboard leaving the page (ADR 11213).
     pub fn stands(&mut self, words: Option<&str>) {
         self.line = words.map(str::to_owned);
+    }
+
+    /// What came to stand beside the page, with the pages from the next [`Self::speak`] on: read aloud
+    /// once, as the line is, and not again with it (ADR 11102, point 9).
+    pub fn hears(&mut self, news: Option<&str>) {
+        self.news = news.map(str::to_owned);
     }
 
     /// Publishes a card the window drew for itself, in place of the page it is over, until the next page is

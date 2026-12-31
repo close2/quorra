@@ -13,7 +13,7 @@ use pdf_model::view::MarkFill;
 use pdf_transform::redact::{OnRefusal, RedactPlan};
 use pdf_transform::{Budget, MemorySinks, Plan, Policy, Source, apply};
 use viewer_core::{
-    Answer, Command, DocumentId, Edit, Event, Marking, Place, Query, Selection, Viewer,
+    Answer, Command, DocumentId, Edit, Event, Marking, Matching, Place, Query, Selection, Viewer,
 };
 
 const ONE: DocumentId = DocumentId(1);
@@ -101,7 +101,7 @@ fn left_without_the_first(word: &str, many: usize, content: &str, more: &str) ->
     let places: Vec<Place> = viewer
         .words()
         .expect("a document")
-        .read(0, word)
+        .places(0, word, Matching::default())
         .expect("a page")
         .into_iter()
         .take(many)

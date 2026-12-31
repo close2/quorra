@@ -3,6 +3,7 @@
 Status: accepted, 2026-12-28. Builds ADRs 10750, 10751 (point 3), 10753, 10756, 11127 (point 5) and 11128. Amends ADRs 1192, 4140,
 8632 and 8887. Context: `doc/questions/A2948`. Code: `crates/viewer-host/src/menu.rs`, `menu/table.rs`, `menu/tests.rs`, `keys.rs`,
 `arrangement.rs`.
+Built by ADR 11172; what each leaves open stands in it.
 
 ## The question
 

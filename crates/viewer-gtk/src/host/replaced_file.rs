@@ -86,7 +86,7 @@ fn say_yes(dialogue: &gtk4::Window) {
 /// the second file's own stays up to be answered.
 #[gtk4::test]
 fn a_yes_to_a_file_that_was_replaced_is_not_one_to_the_file_in_its_place() {
-    let directory = std::env::temp_dir().join(format!("gtk-replaced-{}", std::process::id()));
+    let directory = crate::scratch_dir::ScratchDir::new("gtk-replaced");
     let path = runs_and_replaces::written(&directory);
     let mut words = Words::default();
     for policy in [Policy::Scripts, Policy::RemoteDocuments] {
@@ -118,5 +118,4 @@ fn a_yes_to_a_file_that_was_replaced_is_not_one_to_the_file_in_its_place() {
     );
     say_yes(&second);
     assert_eq!(status(), viewer_host::scripts_answered(true));
-    std::fs::remove_dir_all(&directory).expect("the fixture is removed");
 }

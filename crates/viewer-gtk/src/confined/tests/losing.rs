@@ -115,6 +115,22 @@ fn a_close_over_a_change_that_is_out_or_waits_is_said() {
     let _ = std::fs::remove_file(&path);
 }
 
+/// **So does one whose worker says that nothing is unsaved** (3401-N01): the window has counted what the
+/// person did, and only a save it wrote takes that back (ADR 11196).
+#[gtk4::test]
+fn a_close_over_a_change_the_worker_denies_is_said() {
+    let (window, path) = an_edited_window("unsaved-denied");
+    settled(&window);
+    window.borrow_mut().edits = unsaved::Edits::default();
+    window.borrow_mut().said = None;
+    window.borrow_mut().closes(unsaved::Closing::Tab);
+    assert_eq!(
+        said(&window).as_deref(),
+        Some(unsaved::Closing::Tab.unsaved())
+    );
+    let _ = std::fs::remove_file(&path);
+}
+
 /// **Escape over an idle worker ends nothing**: no wait is said to be long, so the key has its
 /// shared meaning, and the worker that holds the edit is still there with it (ADR 9747).
 #[gtk4::test]
@@ -240,10 +256,10 @@ fn a_worker_that_dies_over_unsaved_work_is_followed_by_one_that_has_it() {
 #[gtk4::test]
 fn what_a_window_that_ended_had_not_saved_is_put_back_by_the_next() {
     use viewer_host::left_unsaved::{Asks, ByQuestion, Shelf};
-    let directory = std::env::temp_dir().join(format!("confined-left-{}", std::process::id()));
+    let directory = crate::scratch_dir::ScratchDir::new("confined-left");
     let shelf = || {
         ByQuestion::on(Some(Shelf {
-            directory: directory.clone(),
+            directory: directory.to_path_buf(),
             codec: crate::CODEC,
         }))
     };
@@ -286,7 +302,6 @@ fn what_a_window_that_ended_had_not_saved_is_put_back_by_the_next() {
     assert_eq!(name_holds(&window.borrow()).as_deref(), Some("Grace"));
     assert!(!window.borrow().edits.unsaved(), "as the file is");
     let _ = std::fs::remove_file(&path);
-    let _ = std::fs::remove_dir_all(&directory);
 }
 
 /// **Edits are not made in a file that changed under them** (ADR 9823): the window opens the file
