@@ -142,7 +142,7 @@ impl Choosing {
              what no reader shows, is not in it.",
         ];
         if self.signed {
-            about.push("Signatures will not hold: the copy has none.");
+            about.push(NO_SIGNATURES);
         }
         if self.password {
             about.push("The password stays: the copy opens with the same one.");
@@ -208,6 +208,10 @@ impl Choosing {
         }
     }
 }
+
+/// What is said of the signatures before a copy is made of a signed document (ADR 11519).
+pub(crate) const NO_SIGNATURES: &str = "The copy has no signatures: they hold only for the file they were made in. Their boxes on the pages are \
+     left out too, so that nothing in it looks signed.";
 
 /// Whether the document in front is signed, as far as is known without waiting for the check.
 #[must_use]
@@ -298,8 +302,8 @@ mod tests {
         let says = |choosing: Choosing, words: &str| {
             choosing.about().iter().any(|line| line.contains(words))
         };
-        assert!(says(Choosing::of(true, false), "Signatures will not hold"));
-        assert!(!says(Choosing::of(false, true), "Signatures"));
+        assert!(says(Choosing::of(true, false), "no signatures"));
+        assert!(!says(Choosing::of(false, true), "signatures"));
         assert!(says(Choosing::of(false, true), "password stays"));
         assert!(!says(Choosing::of(true, false), "password"));
         assert!(says(Choosing::of(false, false), "hidden"));

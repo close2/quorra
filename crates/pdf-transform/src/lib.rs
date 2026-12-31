@@ -78,6 +78,7 @@ pub mod smaller;
 pub mod split;
 pub(crate) mod structure;
 pub mod tool;
+pub mod unsigned;
 pub mod update;
 pub mod weigh;
 

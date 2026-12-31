@@ -49,7 +49,7 @@ impl TakingOut {
                 .to_owned(),
         ];
         if self.told.signed {
-            about.push("Signatures will not hold: the new file has none.".to_owned());
+            about.push(crate::clean::NO_SIGNATURES.to_owned());
         }
         if self.told.password {
             about.push("The password stays: the new file opens with the same one.".to_owned());
@@ -174,7 +174,7 @@ mod tests {
             password: true,
             unwished: true,
         };
-        assert!(says(told, "Signatures will not hold"));
+        assert!(says(told, "no signatures"));
         assert!(says(told, "password stays"));
         assert!(says(told, "asks that nobody changes it"));
     }

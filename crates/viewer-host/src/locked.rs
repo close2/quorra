@@ -82,7 +82,7 @@ impl Told {
             about.push(UNWISHED.to_owned());
         }
         if self.signed {
-            about.push("Signatures will not hold: the copy has none.".to_owned());
+            about.push(crate::clean::NO_SIGNATURES.to_owned());
         }
         about
     }

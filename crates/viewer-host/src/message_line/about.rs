@@ -629,7 +629,11 @@ pub fn copy_made(
     account: &pdf_transform::redact::Account,
 ) -> Saying {
     let done = |sentence: &str, longer: &str| {
-        let longer = format!("It is called {}. {longer}", said(name, NAME_BYTES));
+        let longer = format!(
+            "It is called {}. {longer}{}",
+            said(name, NAME_BYTES),
+            unsigned(made.signatures)
+        );
         saying(
             Subject::CleanCopy,
             Kind::Done,
@@ -649,7 +653,25 @@ pub fn copy_made(
             "The copy without a password is written. Anybody can open it.",
             "It was opened again without one. This document keeps its password.",
         ),
-        Copying::BlackedOut => super::taken_out::done(name, account),
+        Copying::BlackedOut => {
+            let mut saying = super::taken_out::done(name, account);
+            saying.longer.push_str(&unsigned(made.signatures));
+            saying
+        }
+    }
+}
+
+/// What is said of a copy that is without `many` signatures and their boxes (ADR 11519).
+fn unsigned(many: usize) -> String {
+    match many {
+        0 => String::new(),
+        1 => " The signature is not in it, and its box on the page is not either. This document keeps \
+              both."
+            .to_owned(),
+        many => format!(
+            " The {many} signatures are not in it, and their boxes on the pages are not either. This \
+             document keeps them all."
+        ),
     }
 }
 
@@ -663,6 +685,7 @@ fn clean_copy(name: &str, made: &crate::clean::Made) -> Saying {
         size(made.before)
     );
     let name = said(name, NAME_BYTES);
+    let signed = unsigned(made.signatures);
     let files = match made.files {
         0 => String::new(),
         1 => " One attached file is in it, as it was put there.".to_owned(),
@@ -674,7 +697,7 @@ fn clean_copy(name: &str, made: &crate::clean::Made) -> Saying {
             Kind::Done,
             format!("The clean copy is written: {sizes}."),
             format!(
-                "It is called {name}.{files} It was read again after it was written. It has no earlier \
+                "It is called {name}.{files}{signed} It was read again after it was written. It has no earlier \
                  state, nothing that no page leads to, and nothing of what you ticked. An attached \
                  file, a picture and the text itself were not searched for names."
             ),
@@ -686,7 +709,7 @@ fn clean_copy(name: &str, made: &crate::clean::Made) -> Saying {
         Kind::MayBeWrong,
         format!("The copy is written and is not clean: {sizes}."),
         format!(
-            "It is called {name}.{files} It was read again after it was written, and this is still in \
+            "It is called {name}.{files}{signed} It was read again after it was written, and this is still in \
              it: {}.",
             made.left.join("; ")
         ),

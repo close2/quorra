@@ -116,6 +116,7 @@ fn made(left: &[&str]) -> crate::clean::Made {
         before: 5_200_000,
         left: left.iter().map(|&left| left.to_owned()).collect(),
         files: left.len(),
+        signatures: left.len(),
     }
 }
 

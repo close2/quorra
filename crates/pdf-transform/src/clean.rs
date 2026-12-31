@@ -8,6 +8,8 @@
 //! - **always** what no reader shows: the earlier states, every object nothing leads to, §14.5's
 //!   private data of the programs that made the file, and §12.3.4's small pictures of the pages,
 //!   which are as old as the day they were made ([`traces`]);
+//! - **always** the signatures, with their boxes ([`crate::unsigned`]): none covers a file written
+//!   anew (§12.8.1);
 //! - ***without notes***: §12.5.6.2's markup annotations, with their replies and windows
 //!   ([`notes`]);
 //! - ***without who and when***: the author, the programs and the dates ([`traces`]);
@@ -202,7 +204,7 @@ pub(crate) fn run(
     let unsigning = Unsigning::of(document);
     let mut unsigned = Changed::new();
     crate::optimize::without_the_security_store(document, root, &mut unsigned);
-    let mut standing = with(document, unsigned);
+    let mut standing = crate::unsigned::without(with(document, unsigned), root);
 
     let mut notes = 0;
     if plan.without.notes {
@@ -248,7 +250,7 @@ pub(crate) fn run(
         })?;
     let found = read_again::look(&again, plan.without);
 
-    report.warnings.extend(crate::signatures::warnings(
+    report.warnings.extend(crate::unsigned::warnings(
         &unsigning,
         plan.source,
         "the clean copy",

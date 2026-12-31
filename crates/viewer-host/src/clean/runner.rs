@@ -42,6 +42,8 @@ pub struct Made {
     pub left: Vec<String>,
     /// How many files are inside it.
     pub files: usize,
+    /// How many signatures went, each with its box on the page (ADR 11519).
+    pub signatures: usize,
 }
 
 /// How a run ended.
@@ -333,6 +335,7 @@ fn made(
             .first()
             .and_then(|many| many.trim().parse().ok())
             .unwrap_or(0),
+        signatures: pdf_transform::unsigned::left_out_in(lines.iter().map(String::as_str)),
     };
     (Ok(Some(made)), account)
 }
