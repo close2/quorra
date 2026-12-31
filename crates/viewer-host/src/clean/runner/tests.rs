@@ -1,5 +1,6 @@
 //! The worker is the real one: `cargo build -p quorra-transform --bins` comes first.
 
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use pdf_transform::Secret;
@@ -178,7 +179,7 @@ fn what_is_marked_is_taken_out_in_the_worker() {
     assert_eq!(finished.account.sought, Some(1));
     assert_eq!(
         cleaner.new_file_of(DocumentId(7)),
-        Some(std::path::PathBuf::from("copy.pdf"))
+        Some(PathBuf::from("copy.pdf"))
     );
     assert_eq!(cleaner.new_file_of(DocumentId(8)), None);
 }
@@ -215,4 +216,50 @@ fn the_new_file_keeps_the_password() {
     let limits = pdf_syntax::Limits::DEFAULT;
     assert!(pdf_syntax::Document::open_with_limits(bytes.clone(), limits).is_err());
     assert!(pdf_syntax::Document::open_with_password(bytes, limits, secret).is_ok());
+}
+
+/// The command line a person takes along makes the same copy and says no password, however the names are
+/// written; a copy of another kind has none.
+#[test]
+fn a_copy_with_a_password_has_a_command_without_it() {
+    let (first, second) = ("nineteen herons", "a heron at dawn");
+    let lock = crate::locked::chosen(&ListAnswer {
+        ticked: vec![true, false, false, false],
+        row: 0,
+        typed: Typed(
+            [first, first, second, second]
+                .map(|line| Secret::from(line.to_owned()))
+                .into(),
+        ),
+        other: false,
+    })
+    .expect("two passwords");
+    let mut cleaner = Cleaner::default();
+    let to = CopyTo {
+        document: DocumentId(7),
+        place: PathBuf::from("/tmp/Ada's copy.pdf"),
+        copying: Some(Copying::Locked(lock)),
+    };
+    cleaner
+        .start(to, ONE_PAGE.to_vec().into(), None, None)
+        .expect("started");
+    assert!(until_done(&mut cleaner).made.expect("made").is_some());
+    let line = cleaner
+        .command_of(DocumentId(7), Path::new("/tmp/in.pdf"))
+        .expect("a command");
+    assert!(!line.contains("heron"), "{line}");
+    assert!(
+        line.starts_with("quorra-transform protect --owner --forbid "),
+        "{line}"
+    );
+    if cfg!(not(windows)) {
+        assert!(
+            line.ends_with("'/tmp/in.pdf' -o '/tmp/Ada'\\''s copy.pdf'"),
+            "{line}"
+        );
+    }
+    assert_eq!(
+        cleaner.command_of(DocumentId(8), Path::new("/tmp/in.pdf")),
+        None
+    );
 }

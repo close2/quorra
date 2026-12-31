@@ -627,6 +627,28 @@ pub fn copy_stopped(copying: &Copying) -> Saying {
     )
 }
 
+/// `saying`, with the button that copies the command line for the same.
+fn with_the_command(mut saying: Saying) -> Saying {
+    if let Some(first) = saying.acts.first_mut() {
+        *first = Some(Act::reply("Copy as a Command", Reply::CopyTheCommand));
+    }
+    saying
+}
+
+/// The command line is on the clipboard: `line`, for whoever wants to see what it is (ADR 11522).
+#[must_use]
+pub fn command_copied(line: &str) -> Saying {
+    saying(
+        Subject::CleanCopy,
+        Kind::Done,
+        "The command is copied, without a password.",
+        format!(
+            "In a terminal it asks for the password, where nobody sees it typed. It takes the file as it is on the disk. It is: {line}"
+        ),
+        [None, None],
+    )
+}
+
 /// The copy is on the disk as `name` (ADRs 11330, 11375, 11452).
 #[must_use]
 pub fn copy_made(
@@ -651,15 +673,15 @@ pub fn copy_made(
     };
     match copying {
         Copying::Clean(_) => clean_copy(name, made),
-        Copying::Locked(_) => done(
+        Copying::Locked(_) => with_the_command(done(
             "The copy with a password is written, and opens only with it.",
             "It was opened again with the password, and refused without it. Nobody can open it without \
              the password. We cannot either. This document is as it was.",
-        ),
-        Copying::Unlocked => done(
+        )),
+        Copying::Unlocked => with_the_command(done(
             "The copy without a password is written. Anybody can open it.",
             "It was opened again without one. This document keeps its password.",
-        ),
+        )),
         Copying::Unsigned => {
             let mut saying = done(
                 "The copy without signatures is written. You can change it as you like.",

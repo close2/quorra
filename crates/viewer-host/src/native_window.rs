@@ -4650,6 +4650,18 @@ pub trait NativeWindow {
                     remembering::open_one(self, path);
                 }
             }
+            Reply::CopyTheCommand => {
+                let source = self.path_of(document);
+                let cleaner = &self.state().cleaner;
+                let line = source.and_then(|source| cleaner.command_of(document, &source));
+                if let Some(line) = line {
+                    self.raise(
+                        Some(document),
+                        crate::message_line::about::command_copied(&line),
+                    );
+                    self.to_clipboard(line);
+                }
+            }
             Reply::RememberFiles(on) => remembering::remember(self, on),
             Reply::GoToPage(page) => remembering::go_there(self, page),
         }

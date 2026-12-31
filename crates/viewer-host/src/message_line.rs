@@ -226,6 +226,8 @@ pub enum Reply {
     SaveMarked(bool),
     /// The file without what was marked is opened, beside the document it was made of (ADR 11452).
     OpenTheNewFile,
+    /// The command line that makes this copy again, onto the clipboard (ADR 11522).
+    CopyTheCommand,
     /// Whether every place that was found is marked, or none (ADR 11412).
     MarkFound(bool),
     /// Whether the files the person opens are remembered (ADR 11402).

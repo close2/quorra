@@ -5,7 +5,7 @@
 //! A window whose worker is missing makes no clean copy and says so: this process parses the document
 //! already, but to read a copy again and call it clean is the worker's, and one place says it.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
@@ -70,6 +70,9 @@ pub struct Cleaner {
     /// The last file written that a person goes on with, for each document there is one of: without what
     /// was marked, or without signatures.
     new_files: std::collections::HashMap<DocumentId, PathBuf>,
+    /// The words of the command line that makes the last copy with or without a password again, for each
+    /// document there is one of. No password is among them.
+    commands: std::collections::HashMap<DocumentId, (Vec<String>, PathBuf)>,
 }
 
 impl Default for Cleaner {
@@ -80,6 +83,7 @@ impl Default for Cleaner {
             receiver,
             running: None,
             new_files: std::collections::HashMap::new(),
+            commands: std::collections::HashMap::new(),
         }
     }
 }
@@ -166,7 +170,23 @@ impl Cleaner {
             self.new_files
                 .insert(finished.document, finished.place.clone());
         }
+        if let (Some(words), Ok(Some(_))) = (words_of(&finished.copying), &finished.made) {
+            self.commands
+                .insert(finished.document, (words, finished.place.clone()));
+        }
         Some(finished)
+    }
+
+    /// The command line that makes the last copy of `document` with or without a password again from
+    /// `source`, the file it was opened from (ADR 11522). It names no password: `quorra-transform` asks for
+    /// each it needs where it is typed unseen.
+    #[must_use]
+    pub fn command_of(&self, document: DocumentId, source: &Path) -> Option<String> {
+        let (words, place) = self.commands.get(&document)?;
+        let mut line = vec!["quorra-transform".to_owned()];
+        line.extend(words.iter().cloned());
+        line.extend([in_quotes(source), "-o".to_owned(), in_quotes(place)]);
+        Some(line.join(" "))
     }
 
     /// Where the file without what was marked in `document`, or without its signatures, was written: what
@@ -185,6 +205,43 @@ impl Cleaner {
             None
         }
     }
+}
+
+/// The verb and the flags a person gives for `copying`, or `None` for a copy that has no command of its
+/// own to copy.
+fn words_of(copying: &Copying) -> Option<Vec<String>> {
+    match copying {
+        Copying::Locked(lock) => {
+            let mut words = vec!["protect".to_owned()];
+            if lock.second().is_some() {
+                words.push("--owner".to_owned());
+            }
+            words.extend(forbidding(lock));
+            Some(words)
+        }
+        Copying::Unlocked => Some(vec!["protect".to_owned(), "--none".to_owned()]),
+        Copying::Clean(_) | Copying::Unsigned | Copying::BlackedOut => None,
+    }
+}
+
+/// `path` as one word of a command line. A name on Windows has no quotation mark in it; elsewhere it may,
+/// and the word is ended, the mark given by itself, and the word begun again.
+fn in_quotes(path: &Path) -> String {
+    let path = path.to_string_lossy();
+    if cfg!(windows) {
+        format!("\"{path}\"")
+    } else {
+        format!("'{}'", path.replace('\'', "'\\''"))
+    }
+}
+
+/// The flag that names what a copy does not allow.
+fn forbidding(lock: &NewLock) -> Vec<String> {
+    if lock.withheld().is_empty() {
+        return Vec::new();
+    }
+    let words: Vec<_> = lock.withheld().iter().map(|held| held.word()).collect();
+    vec!["--forbid".to_owned(), words.join(",")]
 }
 
 /// The command line that asks for the copy, as `quorra-transform` reads it.
@@ -220,10 +277,7 @@ fn locking(lock: &NewLock) -> Vec<String> {
             SECOND_DESCRIPTOR.to_string(),
         ]);
     }
-    if !lock.withheld().is_empty() {
-        let words: Vec<_> = lock.withheld().iter().map(|held| held.word()).collect();
-        arguments.extend(["--forbid".to_owned(), words.join(",")]);
-    }
+    arguments.extend(forbidding(lock));
     arguments
 }
 

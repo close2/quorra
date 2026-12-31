@@ -275,6 +275,14 @@ impl App {
                     self.open_one(path);
                 }
             }
+            Reply::CopyTheCommand => {
+                let source = self.path_of(front);
+                let line = source.and_then(|source| self.cleaner.command_of(front, &source));
+                if let Some(line) = line {
+                    self.raise(about::command_copied(&line));
+                    self.put_on_the_clipboard(line);
+                }
+            }
             Reply::RememberFiles(on) => self.remember_files(on),
             Reply::GoToPage(page) => self.go_where_the_person_stopped(page),
         }

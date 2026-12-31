@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use viewer_core::{Command, Edit};
+use viewer_core::{Command, DocumentId, Edit};
 use viewer_host::context_menu::Asked;
 use viewer_host::native_window::NativeWindow as _;
 
@@ -191,6 +191,18 @@ fn a_copy_is_locked_with_what_was_typed_twice() {
         !words.iter().any(|said| said.contains("herons")),
         "{words:?}"
     );
+    let front = window.document_shown();
+    let command = viewer_host::message_line::Reply::CopyTheCommand;
+    let offered = window.state.messages.all(DocumentId(front));
+    assert!(offered.iter().any(|line| line.saying.offers(command)));
+    window.replied(command);
+    let owed = window.take_owed();
+    let on_the_clipboard = (0..owed.len())
+        .find(|index| owed.kind(*index) == Some(crate::OwedKind::Clipboard))
+        .and_then(|index| owed.text(index).ok())
+        .expect("the command");
+    assert!(on_the_clipboard.starts_with("quorra-transform protect "));
+    assert!(!on_the_clipboard.contains("herons"), "{on_the_clipboard}");
     let mut copy =
         Window::open(&place, None, viewer_host::policy::Words::default()).expect("the copy");
     copy.message_measured(48);
@@ -365,7 +377,7 @@ fn the_last_files_are_chosen_from_or_forgotten() {
     );
     let gone = directory.join("gone.pdf");
     let mut other = Files::kept_at(Some(directory.join("files.txt")), false);
-    other.arrived(viewer_core::DocumentId(9), &gone, Remember::On, None);
+    other.arrived(DocumentId(9), &gone, Remember::On, None);
     other.window_closed();
 
     assert_eq!(why(&window, recent), None);
