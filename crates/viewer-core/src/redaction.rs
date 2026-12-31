@@ -114,7 +114,8 @@ impl WordsReader {
     }
 
     /// Where `needle` stands on page `page`, found as [`crate::Query::Find`] finds it, or nothing where
-    /// there is no such page or the reading was stopped.
+    /// there is no such page or the reading was stopped. A word drawn twice on one spot is one place:
+    /// the mark over either is the same.
     ///
     /// A page without an object of its own has no places: no save could write a mark on it.
     #[must_use]
@@ -138,14 +139,19 @@ impl WordsReader {
             return None;
         }
         let order = crate::select::Order::of(&content.text, &content.text_layer, self.tagged);
-        Some(
-            crate::select::find(&content.text, needle, &order)
-                .into_iter()
-                .filter_map(|range| over_the_words(&object, &content.text_layer, range))
-                .filter(|quads| !quads.is_empty())
-                .map(|quads| Place { page, quads })
-                .collect(),
-        )
+        let mut places: Vec<Place> = Vec::new();
+        for place in crate::select::find(&content.text, needle, &order)
+            .into_iter()
+            .filter_map(|range| over_the_words(&object, &content.text, &content.text_layer, range))
+            .filter(|quads| !quads.is_empty())
+            .map(|quads| Place { page, quads })
+        {
+            // One page has few enough of them to look through.
+            if !places.contains(&place) {
+                places.push(place);
+            }
+        }
+        Some(places)
     }
 }
 
