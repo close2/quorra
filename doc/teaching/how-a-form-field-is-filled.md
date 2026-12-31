@@ -390,7 +390,7 @@ finds nothing left to release says so rather than doing nothing (ADR 9199). Neit
    and uncommitted after the focus has left it (ADR 7933).
    Beside each entry stands what it was in terms of the page — the field's name, what it said before, where it is
    (`crates/viewer-core/src/open/past.rs::noted`) — of which a window makes *Undo: "30 May" to "3 June" on
-   page 1* (`crates/viewer-host/src/past.rs::sentence`, ADR 11256); and an entry may take an earlier one out,
+   page 1* (`crates/viewer-host/src/past.rs::sentence`, ADR 11256), and of the place a small picture beside that line (ADR 11535); and an entry may take an earlier one out,
    which the replay then passes over (ADR 11257).
 3. **The view state takes the value.** `crates/pdf-model/src/view/fields.rs::set_field` first asks
    `fields.rs::takes` whether a field of this type can take a value of this shape from a person at
@@ -472,7 +472,7 @@ sequenceDiagram
 `crates/viewer-core/src/open/edits.rs`, `crates/pdf-model/src/view/annotations.rs`,
 `crates/pdf-model/src/view/scripts.rs`, `crates/pdf-model/src/view/scripts/commit.rs`,
 `crates/pdf-model/src/view/scripts/calculation.rs`, ADR 0065, ADR 0197, ADR 0212, ADR 1579,
-ADR 1592, ADR 1787, ADR 2756, ADR 2816, ADR 2980, ADR 3992, ADR 4007, ADR 7590, ADR 7654, ADR 9199, ADR 9527, ADR 10051, ADR 10052, ADR 11256, ADR 11257, ADR 11284 and ADR 11509, `crates/viewer-core/src/viewer/looking.rs`, `crates/pdf-model/src/view/looks.rs` and `crates/viewer-core/src/open/past.rs`. Redraw it when `Edit::SetField` gains or loses a field, when the restriction
+ADR 1592, ADR 1787, ADR 2756, ADR 2816, ADR 2980, ADR 3992, ADR 4007, ADR 7590, ADR 7654, ADR 9199, ADR 9527, ADR 10051, ADR 10052, ADR 11256, ADR 11257, ADR 11284, ADR 11509 and ADR 11535, `crates/viewer-core/src/viewer/looking.rs`, `crates/pdf-model/src/view/looks.rs` and `crates/viewer-core/src/open/past.rs`. Redraw it when `Edit::SetField` gains or loses a field, when the restriction
 question moves, when the log stops being replayed by an undo, or when the commit stops being an entry
 of its own.
 

@@ -71,8 +71,8 @@ pub enum Unread {
     },
 }
 
-/// What is wrong with one line, as what is said of it: which line it is stands before that
-/// ([`super::launch::listed`]). The line is left as it stands and the others count.
+/// What is wrong with one line, as what is said of it: which line it is stands before that.
+/// The line is left as it stands and the others count.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Trouble {
     /// The line is not UTF-8.
