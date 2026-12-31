@@ -87,6 +87,7 @@ fn the_ticks_are_flags() {
     let every = Without {
         notes: true,
         who_and_when: true,
+        hidden_layers: true,
         picture_dots: true,
     };
     assert_eq!(
@@ -95,6 +96,7 @@ fn the_ticks_are_flags() {
             "clean",
             "--without-notes",
             "--without-who-and-when",
+            "--without-hidden-layers",
             "--smaller-pictures",
             "--password-fd",
             "3",

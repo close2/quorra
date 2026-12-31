@@ -1794,8 +1794,8 @@ function Show-Papers([string]$look) {
       $kinds = { $_.Kind -eq 'CheckBox' }
       $null = Wait-For $id $kinds
       $ticks = @(Read-Elements $id | Where-Object $kinds)
-      Verdict ($ticks.Count -eq 3 -and -not ($ticks | Where-Object { -not $_.Name -or -not $_.Help })) `
-        'a clean copy asks with three ticks, each with a name and a sentence' (($ticks | ForEach-Object Name) -join ', ')
+      Verdict ($ticks.Count -eq 4 -and -not ($ticks | Where-Object { -not $_.Name -or -not $_.Help })) `
+        'a clean copy asks with four ticks, each with a name and a sentence' (($ticks | ForEach-Object Name) -join ', ')
       Shoot "$look-clean-copy"
       Type-Keys '{ESC}'
     }

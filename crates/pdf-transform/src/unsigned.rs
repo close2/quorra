@@ -45,7 +45,26 @@ pub fn left_out_in<'a>(lines: impl Iterator<Item = &'a str>) -> usize {
 
 /// `document`, whose catalog is `root`, without its signed fields and their boxes.
 pub(crate) fn without(document: Document, root: ObjectId) -> Document {
-    let mut taking = Taking::of(&document);
+    taken(document, root, None)
+}
+
+/// `document` without the annotations `going` answers for, and without the fields whose every box
+/// is one of them.
+pub(crate) fn without_those(
+    document: Document,
+    root: ObjectId,
+    going: &dyn Fn(&Dictionary) -> bool,
+) -> Document {
+    taken(document, root, Some(going))
+}
+
+/// Takes the boxes `going` answers for out of `document`, and where it is `None` what is signed.
+fn taken(
+    document: Document,
+    root: ObjectId,
+    going: Option<&dyn Fn(&Dictionary) -> bool>,
+) -> Document {
+    let mut taking = Taking::of(&document, going);
     taking.form(root);
     taking.boxes();
     if taking.gone.is_empty() && taking.changed.is_empty() {
@@ -100,16 +119,19 @@ struct Taking<'a> {
     seen: BTreeSet<ObjectId>,
     /// Whether a field that waits for a signature stays.
     waiting: bool,
+    /// Which boxes go; `None` for those of what is signed.
+    going: Option<&'a dyn Fn(&Dictionary) -> bool>,
 }
 
 impl<'a> Taking<'a> {
-    const fn of(document: &'a Document) -> Self {
+    const fn of(document: &'a Document, going: Option<&'a dyn Fn(&Dictionary) -> bool>) -> Self {
         Self {
             document,
             changed: Changed::new(),
             gone: BTreeSet::new(),
             seen: BTreeSet::new(),
             waiting: false,
+            going,
         }
     }
 
@@ -143,7 +165,9 @@ impl<'a> Taking<'a> {
                 form.insert(Name::new(&b"CO"[..]), Object::Array(kept.into()));
             }
         }
-        if let Some(flags) = self.document.get_key(&form, "SigFlags").as_integer() {
+        if self.going.is_none()
+            && let Some(flags) = self.document.get_key(&form, "SigFlags").as_integer()
+        {
             if self.waiting {
                 let flags = Object::Integer(flags & !APPEND_ONLY);
                 form.insert(Name::new(&b"SigFlags"[..]), flags);
@@ -188,7 +212,11 @@ impl<'a> Taking<'a> {
             Some(kind) => *kind == "Sig",
             None => signature,
         };
-        if signature && field.get("V").is_some() {
+        let goes = match self.going {
+            Some(going) => going(&field),
+            None => signature && field.get("V").is_some(),
+        };
+        if goes {
             self.goes(entry, depth);
             return None;
         }
@@ -249,7 +277,7 @@ impl<'a> Taking<'a> {
             let kept: Vec<Object> = list
                 .iter()
                 .filter(|entry| {
-                    let goes = self.names_one_gone(entry) || self.is_signed_box(entry);
+                    let goes = self.names_one_gone(entry) || self.is_one_to_go(entry);
                     if goes {
                         self.goes(entry, 0);
                     }
@@ -277,12 +305,15 @@ impl<'a> Taking<'a> {
         })
     }
 
-    /// Whether `entry` of a page's list is the box of a signature, whether or not the form names
-    /// it: §12.7.4.1 has both entries stand in the box or in a field above it.
-    fn is_signed_box(&self, entry: &Object) -> bool {
+    /// Whether `entry` of a page's list is one [`Self::going`] answers for, or the box of a
+    /// signature, whether or not the form names it: §12.7.4.1 has both entries stand in the box or in a field above it.
+    fn is_one_to_go(&self, entry: &Object) -> bool {
         let Object::Dictionary(mut at) = self.document.resolve(entry) else {
             return false;
         };
+        if let Some(going) = self.going {
+            return going(&at);
+        }
         let subtype = self.document.get_key(&at, "Subtype");
         if subtype.as_name().is_none_or(|name| *name != "Widget") {
             return false;

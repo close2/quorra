@@ -243,6 +243,7 @@ fn cleaning(without: Without) -> Vec<String> {
     for (ticked, flag) in [
         (without.notes, "--without-notes"),
         (without.who_and_when, "--without-who-and-when"),
+        (without.hidden_layers, "--without-hidden-layers"),
         (without.picture_dots, "--smaller-pictures"),
     ] {
         if ticked {

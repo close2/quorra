@@ -105,7 +105,7 @@ pub struct Tick {
 
 /// The ticks, in the order they stand in: one for each part of [`Without`]. What this program cannot
 /// leave out yet has none (ADR 11330).
-pub const TICKS: [Tick; 3] = [
+pub const TICKS: [Tick; 4] = [
     Tick {
         label: "Without notes",
         sentence: "Comments, marks, drawings, stamps and text boxes on the pages are left out.",
@@ -113,6 +113,11 @@ pub const TICKS: [Tick; 3] = [
     Tick {
         label: "Without who and when",
         sentence: "The author, the programs and the dates are left out, those of the notes too.",
+    },
+    Tick {
+        label: "Without hidden layers",
+        sentence: "What is on layers that are off when the document is opened is left out, and cannot be \
+                   shown again.",
     },
     Tick {
         label: "Smaller pictures",
@@ -153,8 +158,8 @@ impl Choosing {
             about.push("The password stays: the copy opens with the same one.");
         }
         about.push(
-            "Layers that are hidden now stay in it, since a click may be meant to show them, and so do \
-             attached files.",
+            "Hidden layers stay in it where that is not ticked, since a click may be meant to show them. \
+             Attached files stay in it.",
         );
         about
     }
@@ -205,10 +210,11 @@ impl Choosing {
     /// What the copy leaves out, as ticked.
     #[must_use]
     pub const fn chosen(&self) -> Without {
-        let [notes, who_and_when, picture_dots] = self.ticked;
+        let [notes, who_and_when, hidden_layers, picture_dots] = self.ticked;
         Without {
             notes,
             who_and_when,
+            hidden_layers,
             picture_dots,
         }
     }
@@ -280,14 +286,16 @@ mod tests {
         let nothing = Without::default();
         let notes = TICKS.iter().position(|tick| tick.label.contains("notes"));
         let who = TICKS.iter().position(|tick| tick.label.contains("who"));
+        let layers = TICKS.iter().position(|tick| tick.label.contains("layers"));
         let pictures = TICKS
             .iter()
             .position(|tick| tick.label.contains("pictures"));
-        let [Some(notes), Some(who), Some(pictures)] = [notes, who, pictures] else {
-            unreachable!("three ticks")
+        let [Some(notes), Some(who), Some(layers), Some(pictures)] = [notes, who, layers, pictures]
+        else {
+            unreachable!("four ticks")
         };
         assert_eq!(
-            [ticked(notes), ticked(who), ticked(pictures)],
+            [ticked(notes), ticked(who), ticked(layers), ticked(pictures)],
             [
                 Without {
                     notes: true,
@@ -295,6 +303,10 @@ mod tests {
                 },
                 Without {
                     who_and_when: true,
+                    ..nothing
+                },
+                Without {
+                    hidden_layers: true,
                     ..nothing
                 },
                 Without {
@@ -316,7 +328,7 @@ mod tests {
         assert!(!says(Choosing::of(false, true), "signatures"));
         assert!(says(Choosing::of(false, true), "password stays"));
         assert!(!says(Choosing::of(true, false), "password"));
-        assert!(says(Choosing::of(false, false), "hidden"));
+        assert!(says(Choosing::of(false, false), "Hidden layers stay"));
     }
 
     /// The place begins beside the document and not on it.

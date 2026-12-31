@@ -29,6 +29,7 @@ const NEW: &str = "Grace Hopper";
 const EVERYTHING: Without = Without {
     notes: true,
     who_and_when: true,
+    hidden_layers: true,
     picture_dots: true,
 };
 
