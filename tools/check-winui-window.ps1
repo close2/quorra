@@ -2094,13 +2094,26 @@ function Show-LastFiles([string]$look, [switch]$Whole) {
       Press (Get-Button $one.Id 'Open What Was Open Last Time')
       $title = Get-Title $one.Id '*harbour.pdf*'
       Verdict ($title -like '*harbour.pdf*') 'what was open the last time opens in this window' "'$title'"
-      # Closing the only tab leads back to where one opens the next (ADR 11488).
+      # Closing the only tab leads back to where one opens the next: the program begins again in a window
+      # and a process of its own (ADR 11488).
       Wait-Paper $one.Id
       Push-Paper $one.Id
+      $closed = Get-Date
       Type-Keys '^w'
-      $row = Wait-For $one.Id { $_.Kind -eq 'Button' -and $_.Name -eq 'harbour.pdf' }
+      $next = $null
+      for ($try = 0; $try -lt 40 -and -not $next; $try++) {
+        Start-Sleep -Milliseconds 500
+        $next = Get-Process -Name $one.ProcessName -ErrorAction SilentlyContinue |
+          Where-Object { $_.Id -ne $one.Id -and $_.StartTime -ge $closed } | Select-Object -First 1
+      }
+      Wait-Until-Closed $one
+      if (-not $next) { throw 'no window came after the last tab was closed' }
+      $null = $next.Handle
+      $one = $next
+      $script:began += $one
+      $row = Wait-For $one.Id { $_.Kind -eq 'Button' -and $_.Name -eq 'harbour.pdf' } 60
       $never = Get-Button $one.Id 'Do Not Remember Files'
-      Verdict (-not $one.HasExited -and $null -ne $row -and $null -ne $never) 'closing the last tab leads back to the last files' "'$($row.Name)': $($row.Help); '$($never.Name)'"
+      Verdict ($null -ne $row -and $null -ne $never) 'closing the last tab leads back to the last files' "'$($row.Name)': $($row.Help); '$($never.Name)'"
       Come-Forward $one.Id
       Shoot "$look-files-back"
       Close-Window $one
@@ -2307,11 +2320,14 @@ function Show-Changed([string]$look) {
       try {
         $then = Get-Text $id 'This is what Anna Berg signed.*'
         Start-Sleep -Seconds 1
+        $still = Read-Elements $id | Where-Object { $_.Name -like '*not what Anna Berg signed*' } | Select-Object -First 1
         Shoot "$look-changed-as-signed"
       } finally {
         [Quorra.Hand]::Key(0x56, $false)
       }
       $now = Get-Text $id 'This is the document as it is now.'
+      $again = Get-Text $id '*not what Anna Berg signed*'
+      Verdict ($null -eq $still -and $null -ne $again) 'and the line above the page says so meanwhile, and what it said before afterwards' "'$($still.Name)', then '$($again.Name)'"
       Verdict ($null -ne $then -and $null -ne $now) 'V shows what was signed for as long as it is held' "'$($then.Name)', '$($now.Name)'"
       Shoot "$look-changed-as-it-is"
     }
@@ -2396,11 +2412,14 @@ function Show-Asking([string]$look) {
       Verdict $inside.Whole 'and in a narrow window all of the question is inside it' $inside.Found
       Shoot "$look-print-asks"
       Press $show
-      $title = Get-Title $id '*sign*'
+      $title = Get-Title $id '*as Anna Berg signed it*'
+      Shoot "$look-print-what-was-signed"
+      # What a narrow window's line offers stands behind one button.
+      Press (Get-Button $id 'What to Do' 30)
       $offers = Get-Button $id "Print$dots" 30
       $keep = Get-Button $id "Save This Version$dots"
       Verdict ($null -ne $offers -and $null -ne $keep) 'what was signed is shown first, and offers to be printed and saved' "'$title', '$($offers.Name)', '$($keep.Name)'"
-      Shoot "$look-print-what-was-signed"
+      Shoot "$look-print-what-to-do"
     }
   } finally {
     if (-not $about.HasExited) { Stop-Process -Id $id -Force }

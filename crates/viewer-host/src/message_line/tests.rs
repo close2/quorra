@@ -882,3 +882,38 @@ fn that_an_issuer_is_asked_stands_before_the_warning_it_was_asked_from() {
     assert_eq!(front.saying, about::issuers_asked());
     assert_ne!(front.saying.kind, Kind::Done, "nothing is done yet");
 }
+
+/// While a document is looked at as somebody signed it, one line says that and none of the others stands,
+/// for theirs is the document as it is; afterwards they stand as they stood (ADR 11509).
+#[test]
+fn the_line_says_what_is_looked_at_and_then_what_it_said_before() {
+    let mut messages = seen();
+    let changed = about::saying(
+        Subject::SignedAndChanged,
+        Kind::MayBeWrong,
+        "This is not what Anna Berg signed.",
+        "Longer.",
+        [None, None],
+    );
+    messages.raise(Some(ONE), "a.pdf", changed);
+    messages.raise(Some(ONE), "a.pdf", about::remember_files());
+    let before: Vec<_> = messages.all(ONE).into_iter().cloned().collect();
+    messages.looks(ONE, "This is what Anna Berg signed.");
+    let at = messages.changes();
+    let shown = messages.all(ONE);
+    assert_eq!(shown.len(), 1);
+    assert_eq!(
+        shown[0].saying.sentence, "This is what Anna Berg signed.",
+        "and nothing of the present document"
+    );
+    let number = shown[0].number;
+    messages.hide(number);
+    assert!(messages.all(ONE).is_empty(), "put away, it uncovers none");
+    messages.looked_enough();
+    assert_ne!(messages.changes(), at, "a window draws its line again");
+    let after: Vec<_> = messages.all(ONE).into_iter().cloned().collect();
+    assert_eq!(before, after);
+    let still = messages.changes();
+    messages.looked_enough();
+    assert_eq!(messages.changes(), still, "nothing was looked at");
+}

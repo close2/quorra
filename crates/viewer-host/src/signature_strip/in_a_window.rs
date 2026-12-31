@@ -22,6 +22,9 @@ pub(crate) fn follow(state: &mut WindowState) {
         .in_view(document, state.viewer.pages_in_sight());
     let compared = state.signed_changes.of(&state.viewer, document);
     state.strip.follow(&mut state.viewer, room, compared);
+    if !state.viewer.looks_as_signed() {
+        state.messages.looked_enough();
+    }
     card_follows(&state.strip, &mut state.showing.noting);
 }
 
@@ -159,10 +162,16 @@ fn looked<W: NativeWindow + ?Sized>(window: &mut W, hold: Hold) {
         }
         Look::AsSigned(signature) => {
             window.dispatch_to_the_shown(Command::AsSigned(Some(signature)));
-            let state = window.state();
+            let state = window.state_mut();
             if state.viewer.looks_as_signed() {
-                let facts = state.viewer.facts(state.documents.focused());
-                window.say(&what_is_seen(facts.as_ref(), signature, hold));
+                let document = state.documents.focused();
+                let facts = state.viewer.facts(document);
+                let seen = what_is_seen(facts.as_ref(), signature, hold);
+                state.messages.looks(document, &seen);
+                // No line stands over a presentation.
+                if state.presenting.full_screen() {
+                    window.say(&seen);
+                }
             }
         }
         Look::Nowhere => {

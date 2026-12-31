@@ -200,22 +200,22 @@ internal sealed unsafe partial class QuorraSettings : IDisposable
         Library.Check("quorra_settings_show_pictures", Native.quorra_settings_show_pictures(handle, true));
 
     /// <summary>
-    /// One command-line word, read as quorra, quorra-gtk and quorra-qt read theirs: null where it
-    /// is now in force, and otherwise the sentence saying why it is not.
+    /// One command-line word and the one after it, read as quorra, quorra-gtk and quorra-qt read theirs:
+    /// how many of the two were taken, and the sentence saying why where that is none.
     /// </summary>
-    internal string? Take(string word)
+    internal (int Used, string? Refused) Take(string word, string? next)
     {
-        byte taken = 0;
-        int status = Native.quorra_settings_take(handle, word, &taken);
+        nuint used = 0;
+        int status = Native.quorra_settings_take_next(handle, word, next, &used);
         if (status == Native.QUORRA_WRONG_KIND)
         {
             nint settings = handle;
-            return Library.ReadText(
+            return (0, Library.ReadText(
                 "quorra_settings_refusal",
-                (into, cap, needed) => Native.quorra_settings_refusal(settings, into, cap, needed));
+                (into, cap, needed) => Native.quorra_settings_refusal(settings, into, cap, needed)));
         }
-        Library.Check("quorra_settings_take", status);
-        return taken != 0 ? null : $"{word}: not a word this window takes";
+        Library.Check("quorra_settings_take_next", status);
+        return ((int)used, used != 0 ? null : $"{word}: not a word this window takes");
     }
 
     /// <summary>The handle, for quorra_window_open_under, which takes a copy.</summary>

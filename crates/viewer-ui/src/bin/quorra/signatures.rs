@@ -158,6 +158,9 @@ impl App {
 
     /// Before a frame: the strip follows the page, and the page makes room for it or has it back.
     pub(crate) fn mind_the_signatures(&mut self) {
+        if !self.viewer.looks_as_signed() {
+            self.messages.looked_enough();
+        }
         if self.follow_the_signatures() {
             self.resize_page();
         }
@@ -358,11 +361,11 @@ impl App {
             Look::AsSigned(signature) => {
                 self.dispatch(Command::AsSigned(Some(signature)));
                 if self.viewer.looks_as_signed() {
-                    let facts = self.viewer.facts(self.documents.focused());
-                    tell!(
-                        "note: {}",
-                        signature_strip::what_is_seen(facts.as_ref(), signature, hold)
-                    );
+                    let document = self.documents.focused();
+                    let facts = self.viewer.facts(document);
+                    let seen = signature_strip::what_is_seen(facts.as_ref(), signature, hold);
+                    tell!("note: {seen}");
+                    self.messages.looks(document, &seen);
                 }
             }
             Look::Nowhere => self.say_why_no_change(),

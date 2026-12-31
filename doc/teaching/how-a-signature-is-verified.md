@@ -789,7 +789,7 @@ or when a broken constraint stops withholding the verdict of stage 5.
    sentence, with *at least* until every page was looked at (`crates/viewer-host/src/signature_strip/flags.rs`, ADRs 11463, 11464).
    None of it changes the verdict. D and Shift with D go from one such place to the next, in the order of the pages
    (`crates/viewer-host/src/signature_strip.rs::next_change`, ADR 11508), and while V is held the page stands as it was signed, in its own
-   place and at its own size (`crates/viewer-core/src/viewer/looking.rs`, ADR 11509). A version somebody signed has a violet frame wherever it is
+   place and at its own size, and the line of item 5 says that and nothing else (`crates/viewer-core/src/viewer/looking.rs`, ADR 11509). A version somebody signed has a violet frame wherever it is
    shown (ADR 11507), and *Save This Version…* writes its bytes exactly (ADR 11506).
 
 The example's four lines are all `about_one`'s and `signatures`' wording: the signer, the
