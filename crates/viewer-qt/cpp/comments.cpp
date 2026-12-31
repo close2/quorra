@@ -395,8 +395,10 @@ void CommentsPanel::show(const QtComments& now, bool whole)
                             static_cast<int>(change.added));
         }
     }
-    // What was read again is chosen as it was, and what the search left out is not.
-    if (whole || !now.changes.empty()) {
+    // What was read again is chosen as it was, and what the search left out is not; a step from comment to
+    // comment chooses another.
+    const bool stepped = now.current >= 0 && list_->currentIndex().row() != now.current;
+    if (whole || stepped || !now.changes.empty()) {
         QItemSelection chosen;
         if (now.many == 1 && now.current >= 0) {
             chosen.select(model_->index(now.current), model_->index(now.current));

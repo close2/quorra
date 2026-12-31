@@ -3532,7 +3532,7 @@ bool MainWindow::altChordInAField(const QObject* watched, const QKeyEvent* event
         return true;
     }
     for (const QObject* at = watched; at != nullptr && at != page_; at = at->parent()) {
-        if (at->property("quorraControl").isValid()) {
+        if (at == comments_ || at->property("quorraControl").isValid()) {
             return true;
         }
     }
@@ -4623,7 +4623,11 @@ void MainWindow::applyChrome()
         tabs_->setCurrentIndex(wanted);
         // No document asks for this panel, so a person did, and goes on in it.
         if (comments_ != nullptr && tabs_->currentWidget() == comments_) {
-            comments_->takeTheKeyboard();
+            if (host_->comments_are_stepping()) {
+                comments_->lookSoon();
+            } else {
+                comments_->takeTheKeyboard();
+            }
         }
     }
 }

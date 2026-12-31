@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use pdf_syntax::ObjectId;
 use viewer_core::{Command, DocumentId, Edit, PageTarget, Viewer};
 
-use super::{Act, Change, CommentList, FLASH, Row, RowId, State, walk};
+use super::{Act, Change, CommentList, FLASH, Row, RowId, State, Stepped, walk};
 
 const DOCUMENT: DocumentId = DocumentId(1);
 
@@ -451,4 +451,52 @@ fn a_step_goes_from_comment_to_comment_over_the_headings() {
     window.list.press(4, false, false);
     assert_eq!(window.list.stepped(1), Some(4), "it ends there");
     assert_eq!(window.list.stepped(-9), Some(1));
+}
+
+/// *Next Comment* goes from the page in view to the next comment and on from there, over pages without one,
+/// waits for what is not read, and says where there is none (ADR 11489).
+#[test]
+fn the_next_comment_is_gone_to_from_where_the_person_is() {
+    let page = |notes: &[String]| notes.to_vec();
+    let mut window = Window::on(&[
+        page(&[note(0, "/Contents (one)")]),
+        page(&[]),
+        page(&[note(0, "/Contents (two)")]),
+    ]);
+    window.list.step(true);
+    assert!(
+        window.list.take_step().is_none(),
+        "nothing is read, so it waits"
+    );
+    let went = |window: &mut Window, onward: bool| {
+        window.list.step(onward);
+        window.read();
+        match window.list.take_step() {
+            Some(Stepped::To(command)) => {
+                let Command::ShowComment { page, .. } = command else {
+                    panic!("{command:?}");
+                };
+                let row = window.list.current();
+                assert!(row.is_some() && window.list.take_top() == row);
+                window.does(command);
+                window.look();
+                Ok(page)
+            }
+            Some(Stepped::Nowhere(said)) => Err(said),
+            None => panic!("everything is read"),
+        }
+    };
+    assert_eq!(went(&mut window, true), Ok(0));
+    assert_eq!(went(&mut window, true), Ok(2));
+    assert_eq!(
+        went(&mut window, true),
+        Err("There is no comment after this one.")
+    );
+    assert_eq!(went(&mut window, false), Ok(0));
+    window.does(Command::GoTo(PageTarget::Index(1)));
+    window.look();
+    assert_eq!(went(&mut window, true), Ok(2), "from the page in view");
+
+    let mut none = Window::on(&[page(&[])]);
+    assert_eq!(went(&mut none, true), Err(crate::panel::NO_COMMENTS));
 }

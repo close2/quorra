@@ -1488,6 +1488,8 @@ pub mod ffi {
         fn comments_look(self: &mut Host) -> bool;
         /// Whether to look again in a tenth of a second.
         fn comments_want_a_look(self: &Host) -> bool;
+        /// Whether the list was put up for a step from comment to comment, which leaves the keyboard alone.
+        fn comments_are_stepping(self: &Host) -> bool;
         /// It is no longer seen.
         fn comments_leave(self: &mut Host);
         /// The list as it stands; `whole`, for a list that begins again.

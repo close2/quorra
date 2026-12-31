@@ -317,6 +317,11 @@ pub enum Does {
     Panel(Tab),
     /// The side panel shown at the list of what was changed, which no key states (ADR 11280).
     WhatIChanged,
+    /// The next comment, or the one before where not `onward`, in the list of comments, which is shown.
+    StepComment {
+        /// Whether it goes towards the end of the document.
+        onward: bool,
+    },
     /// The dialogue of *Save a Clean Copy…*, which no key states (ADR 11330).
     CleanCopy,
     /// The dialogue of *Save a Copy with a Password…*, which no key states (ADR 11375).
@@ -528,6 +533,7 @@ impl Entry {
             | Does::RotateView(_)
             | Does::Panel(_)
             | Does::WhatIChanged
+            | Does::StepComment { .. }
             | Does::CleanCopy
             | Does::LockedCopy
             | Does::UnlockedCopy
@@ -566,6 +572,7 @@ impl Entry {
             | Does::RotateView(_)
             | Does::Panel(_)
             | Does::WhatIChanged
+            | Does::StepComment { .. }
             | Does::CleanCopy
             | Does::LockedCopy
             | Does::UnlockedCopy
@@ -672,6 +679,10 @@ pub fn chosen(system: System, window: &mut WindowState, entry: &Entry) -> Chosen
             notices: true,
             ..Decided::Nothing.into()
         },
+        Does::StepComment { onward } => {
+            window.showing.comments.step(onward);
+            decided(system, &window.viewer, mode, entry).into()
+        }
         Does::Chord { .. }
         | Does::Layout(_)
         | Does::RotateView(_)
@@ -745,7 +756,8 @@ fn follow_the_link(viewer: &dyn crate::answering::Answering) -> Decided {
 
 /// What choosing `entry` means in a window in `mode` showing `viewer`: the half of [`chosen`] that
 /// changes nothing, for a window that keeps no [`WindowState`]. Nothing for the
-/// table's switches that are a window's own state: [`Does::ToolBar`], [`Does::Tools`],
+/// table's switches that are a window's own state, and of [`Does::StepComment`] only that the list is
+/// shown: [`Does::ToolBar`], [`Does::Tools`],
 /// [`Does::SavesTo`], [`Does::FoldTools`] and [`Does::NullFontSubstitute`].
 pub fn decided(
     system: System,
@@ -771,6 +783,7 @@ pub fn decided(
         Does::Layout(layout) => Decided::Window(WindowAct::Layout(layout)),
         Does::RotateView(asked) => Decided::Send(Command::RotateView(asked)),
         Does::Panel(tab) => Decided::Window(WindowAct::ShowPanel(tab)),
+        Does::StepComment { .. } => Decided::Window(WindowAct::ShowPanel(Tab::Comments)),
         Does::WhatIChanged => Decided::Window(WindowAct::ShowChanges),
         Does::CleanCopy => Decided::Window(WindowAct::CleanCopy),
         Does::LockedCopy => Decided::Window(WindowAct::LockedCopy),

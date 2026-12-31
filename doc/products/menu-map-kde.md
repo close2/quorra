@@ -16,16 +16,6 @@ From the top: menu bar · row · task bar if one is chosen (or, if the person ch
 How the state is said: **there**; **there elsewhere** (in another menu, or by a key only); **missing in this window only** (another window of ours has it);
 **missing, though beneath it is there** (the program can do it, no window offers it); **missing beneath** (nothing in the program does it). A dot is a line between groups.
 
-## How much of it is there
-
-| | entries |
-|---|---|
-| there | 39 |
-| there elsewhere | 16 |
-| missing in this window only | 0 |
-| missing, though beneath it is there | 31 |
-| missing beneath | 55 |
-
 ## The menus
 
 A letter alone keeps the meaning it has today (ADR 10756); the column *key* names the system's own chord, or where it has none the one most programs share, *key today* what works now. Where both stand, both will work.
@@ -95,9 +85,9 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 |---|---|---|---|---|---|
 | Zoom In |  | Ctrl++ | there | + |  |
 | Zoom Out |  | Ctrl+− | there | − |  |
-| Actual Size |  | Ctrl+0 | missing in every window; beneath it is there |  |  |
+| Actual Size |  | Ctrl+0 | there |  |  |
 | Fit Page |  | Ctrl+9 | there | 0 |  |
-| Fit Width |  | Ctrl+2 | missing in every window; beneath it is there |  |  |
+| Fit Width |  | Ctrl+2 | there |  |  |
 | Fit Fields |  |  | there | W |  |
 | · | | | | | |
 | Page Layout ▸ | Single Page; Continuous; Two Pages; Two Pages, Continuous; Two Pages, Cover Alone; Two Pages, Cover Alone, Continuous; Right to Left; Next Page Layout |  | there but for *Right to Left* | L walks through them |  |
@@ -133,7 +123,6 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Follow the Link |  |  | there |  | 11212 |
 | Next Field |  | Tab | there | Tab |  |
 | Previous Field |  | Shift+Tab | there | Shift+Tab |  |
-| Next Comment |  |  | missing beneath |  | ADR 10832 |
 | Next Change |  | F8 | missing beneath |  | ADR 10950 |
 
 ### Comment
@@ -141,7 +130,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | entry | opens | key | ours today | key today | described in |
 |---|---|---|---|---|---|
 | Highlight |  | H | there elsewhere: in *Edit* | H; in Edit |  |
-| Underline |  | U | missing in every window; beneath it is there |  | ADR 10829 |
+| Underline |  | U | there |  | ADR 10829 |
 | Wavy Underline |  | J | there | J; in Comment | ADR 10829, 11355 |
 | Strike Out |  | K | there elsewhere: in *Edit* | K; in Edit |  |
 | Suggest Changes |  |  | missing beneath |  | ADR 10829 |
@@ -155,6 +144,8 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | · | | | | | |
 | Reply |  |  | there | in Comment | ADR 10832, 11354 |
 | Done |  |  | there | in Comment | ADR 10832, 11356 |
+| Next Comment |  |  | there |  | ADR 10832, 11489 |
+| Previous Comment |  |  | there |  | ADR 10832, 11489 |
 | Mark As ▸ | Accepted; Rejected; Cancelled; Undecided; Ticked; Not Ticked |  | there | in Comment | ADR 11356 |
 | My Tools |  |  | missing beneath |  | ADR 10831 |
 | Save My Comments… |  |  | missing beneath |  | ADR 10959 |

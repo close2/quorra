@@ -465,7 +465,11 @@ impl Host {
         self.ui.tabs.set_current_page(Some(notebook_page(tab)));
         self.apply_chrome();
         if tab == viewer_host::Tab::Comments {
-            self.give_the_comments_the_keyboard();
+            if self.state.showing.comments.is_stepping() {
+                self.look_at_the_comments_soon();
+            } else {
+                self.give_the_comments_the_keyboard();
+            }
         }
     }
 

@@ -114,7 +114,8 @@ fn a_bar_holds_its_task_but_for_what_the_row_shows() {
             "Measure",
             "[Line]",
             "Reply",
-            "Done"
+            "Done",
+            "Next Comment"
         ]
     );
     assert_eq!(
@@ -124,6 +125,7 @@ fn a_bar_holds_its_task_but_for_what_the_row_shows() {
             "[Line]",
             "Attach a File to a Page…",
             "[Line]",
+            "Previous Comment",
             "Mark As ▸"
         ]
     );
@@ -142,7 +144,8 @@ fn a_bar_holds_its_task_but_for_what_the_row_shows() {
             "Measure",
             "[Line]",
             "Reply",
-            "Done"
+            "Done",
+            "Next Comment"
         ]
     );
     let document = bar(System::Kde, Task::Document);

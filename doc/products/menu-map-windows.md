@@ -33,16 +33,6 @@ Since ADR [11421](../adr/11421-the-box-of-a-note-and-the-bar-cross-the-c-interfa
 
 Since ADR [11422](../adr/11422-the-list-of-comments-crosses-the-c-interface-row-by-row.md) the panel has the list of every comment, with its search, the switch that draws the others pale on the page, and what is done to one or several at once (`CommentsPanel.cs`). Its rows have no menu of their own yet: *Reply*, *Done* and *Delete* are buttons over them.
 
-## How much of it is there
-
-| | entries |
-|---|---|
-| there | 10 |
-| there elsewhere | 40 |
-| missing in this window only | 7 |
-| missing, though beneath it is there | 30 |
-| missing beneath | 54 |
-
 ## The menus
 
 A letter alone keeps the meaning it has today (ADR 10756); the column *key* names the system's own chord, or where it has none the one most programs share, *key today* what works now. Where both stand, both will work.
@@ -92,9 +82,9 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Select All |  | Ctrl+A | there elsewhere: by its key only | A |  |
 | Clear the Selection |  | Esc | there elsewhere: by its key only | Esc |  |
 | · | | | | | |
-| Find… |  | Ctrl+F | missing in this window only | Ctrl+F | ADR 10982 |
-| Find Next |  | F3, Ctrl+G | missing in this window only |  | ADR 10982 |
-| Find Previous |  | Shift+F3, Ctrl+Shift+G | missing in this window only |  | ADR 10982 |
+| Find… |  | Ctrl+F | there | Ctrl+F | ADR 10982 |
+| Find Next |  | F3, Ctrl+G | there |  | ADR 10982 |
+| Find Previous |  | Shift+F3, Ctrl+Shift+G | there |  | ADR 10982 |
 | Find in a Folder… |  | Ctrl+Shift+F | missing beneath |  | ADR 10982 |
 | Replace… |  | Ctrl+H | missing beneath |  | ADR 10806 |
 | · | | | | | |
@@ -113,9 +103,9 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 |---|---|---|---|---|---|
 | Zoom In |  | Ctrl++ | there elsewhere: by its key only | + |  |
 | Zoom Out |  | Ctrl+− | there elsewhere: by its key only | − |  |
-| Actual Size |  | Ctrl+1 | missing in every window; beneath it is there |  |  |
+| Actual Size |  | Ctrl+1 | there |  |  |
 | Fit Page |  | Ctrl+0 | there elsewhere: by its key only | 0 |  |
-| Fit Width |  | Ctrl+2 | missing in every window; beneath it is there |  |  |
+| Fit Width |  | Ctrl+2 | there |  |  |
 | Fit Fields |  |  | there elsewhere: by its key only | W |  |
 | · | | | | | |
 | Page Layout ▸ | Single Page; Continuous; Two Pages; Two Pages, Continuous; Two Pages, Cover Alone; Two Pages, Cover Alone, Continuous; Right to Left; Next Page Layout |  | there elsewhere: by its key only | L, one after the other |  |
@@ -129,10 +119,10 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Side Panel |  | F4 | there | O |  |
 | Panel ▸ | Contents, Pages, Comments, Signatures, Layers, Files, Read, Things, About |  | there elsewhere: by its key only | tabs of the panel | ADR 10758, 11378, 11422 |
 | All Pages |  |  | missing beneath |  | ADR 10822 |
-| Tool Bar |  |  | missing beneath |  | ADR 10752 |
+| Tool Bar |  |  | there |  | ADR 10752 |
 | Tools ▸ | Large with Words; Small in One Row; Fold the Tools Away | Ctrl+F1 folds | there |  | ADR 11188 |
 | Menu Bar |  | F9 | missing beneath |  | ADR 10750 |
-| Signature Layer |  |  | missing in this window only: dimmed with its reason; the C interface has no call for the strip |  | ADR 11102, 11427 |
+| Signature Layer |  |  | there |  | ADR 11102, 11427 |
 | · | | | | | |
 | Print Preview Aids ▸ | Simulate the Separations; Page Boundary Guidelines; Substitute for Missing Fonts |  | there elsewhere: two by key; the substitute is missing in this window only | Shift+S; B |  |
 | Stop Drawing |  | Esc | there elsewhere: by its key only | Esc while the bar warns |  |
@@ -154,7 +144,6 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Follow the Link |  |  | there |  | ADR 11212 |
 | Next Field |  | Tab | there elsewhere: by its key only | Tab |  |
 | Previous Field |  | Shift+Tab | there elsewhere: by its key only | Shift+Tab |  |
-| Next Comment |  |  | missing beneath |  | ADR 10832 |
 | Next Change |  | F8 | missing beneath |  | ADR 10950 |
 
 ### Comment
@@ -162,7 +151,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | entry | opens | key | ours today | key today | described in |
 |---|---|---|---|---|---|
 | Highlight |  | H | there elsewhere: by its key only | H; in Edit |  |
-| Underline |  | U | missing in every window; beneath it is there |  | ADR 10829 |
+| Underline |  | U | there |  | ADR 10829 |
 | Wavy Underline |  | J | there | J; in Comment | ADR 10829, 11355 |
 | Strike Out |  | K | there elsewhere: by its key only | K; in Edit |  |
 | Suggest Changes |  |  | missing beneath |  | ADR 10829 |
@@ -176,6 +165,8 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | · | | | | | |
 | Reply |  |  | there | in Comment | ADR 10832, 11354, 11421 |
 | Done |  |  | there | in Comment | ADR 10832, 11356, 11421 |
+| Next Comment |  |  | there |  | ADR 10832, 11489 |
+| Previous Comment |  |  | there |  | ADR 10832, 11489 |
 | Mark As ▸ | Accepted; Rejected; Cancelled; Undecided; Ticked; Not Ticked |  | there | in Comment | ADR 11356, 11421 |
 | My Tools |  |  | missing beneath |  | ADR 10831 |
 | Save My Comments… |  |  | missing beneath |  | ADR 10959 |
@@ -241,7 +232,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Stop the Conversion |  | Shift+Esc | there elsewhere: by its key only | Shift+Esc |  |
 | Check… |  |  | missing; beneath only partly |  | ADR 10970, 10971, 11055 |
 | · | | | | | |
-| Attach a File… |  |  | missing in this window only | Ctrl+D; in Edit | ADR 10838 |
+| Attach a File… |  |  | there | Ctrl+D; in Edit | ADR 10838 |
 | Remove an Attached File… |  |  | there elsewhere: a button in the window | Ctrl+Del; in Edit |  |
 | What Else Is in This File… |  |  | missing; beneath only partly |  | ADR 10956 |
 | Earlier States… |  |  | there |  | ADR 10842, 11071, 11332, 11389 |
@@ -254,11 +245,11 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 
 | entry | opens | key | ours today | key today | described in |
 |---|---|---|---|---|---|
-| Find a Command… |  | Alt+Q | missing in this window only |  | ADR 10751, 11166 |
+| Find a Command… |  | Alt+Q | there |  | ADR 10751, 11166 |
 | Keys |  | Shift+F1 | missing beneath: a list of keys |  | ADR 10756 |
 | Quorra Help |  | F1 | missing beneath |  | ADR 10751 |
 | Notices |  |  | there: what the window has said, the newest first |  | ADR 10759, 11272 |
-| Third-Party Notices |  |  | missing in this window only |  |  |
+| Third-Party Notices |  |  | there |  |  |
 | About Quorra |  |  | missing beneath |  | ADR 10989 |
 
 ## The row
@@ -272,7 +263,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Zoom Out, Zoom In | buttons | there |
 | zoom | field with a list: Fit Page, Fit Width, Actual Size, 50 to 400 % | there |
 | Highlight, Note, Text Box | buttons; the last one used stays in the hand on a double click | missing in the row |
-| Find… | button or field | missing in this window only |
+| Find… | button or field | there |
 | the task | choice: Read, Comment, Edit, Pages, Form, Sign, Document | missing beneath |
 | Save, Print… | buttons | there elsewhere: by its key |
 
