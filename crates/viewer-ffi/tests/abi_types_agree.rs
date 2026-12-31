@@ -23,7 +23,9 @@ use viewer_ffi::abi::{
     PdfvFrame, PdfvGeometry, PdfvRichLeader, PdfvRichParagraph, PdfvRichRun, PdfvRichTab,
     PdfvRichTabs, PdfvViewing,
 };
-use viewer_ffi::{RibbonState, WindowChrome, WindowExtents, WindowPlacement, WindowTools};
+use viewer_ffi::{
+    RibbonState, SignaturesLine, WindowChrome, WindowExtents, WindowPlacement, WindowTools,
+};
 
 /// Each `typedef` the header declares and the Rust type behind it: the opaque handles first, then
 /// the eleven structures a caller lays out.
@@ -39,6 +41,11 @@ const TYPEDEFS: &[(&str, &str)] = &[
     ("quorra_matches", "Matches"),
     ("quorra_thumbnail", "Miniature"),
     ("quorra_popups", "Popups"),
+    ("quorra_note_box", "NoteBox"),
+    ("quorra_signature_strip", "Signatures"),
+    ("quorra_signature_strip_line", "SignaturesLine"),
+    ("quorra_comments", "Comments"),
+    ("quorra_comment", "Comment"),
     ("quorra_structure", "Structure"),
     ("quorra_collection", "Collection"),
     ("quorra_preparation", "viewer_core::Preparation"),
@@ -63,6 +70,7 @@ const TYPEDEFS: &[(&str, &str)] = &[
     ("quorra_ribbon", "RibbonState"),
     ("quorra_commands", "FoundCommands"),
     ("quorra_list", "AskedList"),
+    ("quorra_start", "Starting"),
     ("quorra_notice_list", "Notices"),
 ];
 
@@ -200,6 +208,11 @@ fn placement_layouts() -> Vec<abi_agreement::Layout> {
             [task, hidden, hand, aim, size]
         ),
         layout!("quorra_ribbon", RibbonState, [form, tab, body]),
+        layout!(
+            "quorra_signature_strip_line",
+            SignaturesLine,
+            [points, width, dash, colour, closed]
+        ),
     ]
 }
 

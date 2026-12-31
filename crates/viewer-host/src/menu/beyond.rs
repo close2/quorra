@@ -12,16 +12,19 @@ pub const NO_DOCUMENT: &str = "No document is open. Open… in the File menu ope
 
 impl Entry {
     /// What a window on `system` that has no document does for the entry: opening one, looking
-    /// for a command, and showing what the program is made of.
+    /// for a command, the settings, and showing what the program is made of.
     ///
     /// # Errors
     ///
     /// [`NO_DOCUMENT`] for every other entry, which is the sentence that says why.
     pub fn without_a_document(&self, system: System) -> Result<WindowAct, &'static str> {
         match self.acts(system) {
-            Some(act @ (WindowAct::OpenDocument | WindowAct::FindCommand | WindowAct::Notices)) => {
-                Ok(act)
-            }
+            Some(
+                act @ (WindowAct::OpenDocument
+                | WindowAct::FindCommand
+                | WindowAct::Preferences
+                | WindowAct::Notices),
+            ) => Ok(act),
             _ => Err(NO_DOCUMENT),
         }
     }
@@ -43,15 +46,23 @@ mod tests {
         assert!(crate::picture::picture(ENTRIES[copy].label).is_some());
     }
 
-    /// A window without a document opens one, finds a command or shows the notices, and says why it
-    /// does no more.
+    /// A window without a document opens one, finds a command or shows the settings or the notices, and
+    /// says why it does no more.
     #[test]
-    fn three_commands_need_no_document() {
+    fn four_commands_need_no_document() {
         let usable: Vec<_> = ENTRIES
             .iter()
             .filter(|entry| entry.without_a_document(System::Windows).is_ok())
             .map(|entry| entry.label)
             .collect();
-        assert_eq!(usable, ["Open…", "Find a Command…", "Third-Party Notices"]);
+        assert_eq!(
+            usable,
+            [
+                "Open…",
+                "Settings…",
+                "Find a Command…",
+                "Third-Party Notices"
+            ]
+        );
     }
 }

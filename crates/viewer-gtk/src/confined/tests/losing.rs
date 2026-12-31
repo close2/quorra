@@ -21,7 +21,7 @@ use crate::host::typing_question;
 
 /// A window on the form with its page shown and its field `name` filled in, which no save has
 /// written.
-fn an_edited_window(stem: &str) -> (Rc<RefCell<ConfinedWindow>>, std::path::PathBuf) {
+fn an_edited_window(stem: &str) -> (Rc<RefCell<ConfinedWindow>>, crate::scratch_dir::ScratchFile) {
     let path = written(stem, &a_form());
     let window = a_window(&path);
     turn_until(&window, "showed page one", |window| shown(window, 0));

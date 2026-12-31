@@ -24,6 +24,7 @@ mod replaced_file;
 mod runs_and_replaces;
 mod shown_here;
 mod signature_report;
+mod signature_strip;
 mod trusted_lists_shift_t;
 mod turned_controls;
 mod two_questions;

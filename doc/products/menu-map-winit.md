@@ -23,11 +23,11 @@ For `quorra`:
 
 | | entries |
 |---|---|
-| there | 4 |
-| there elsewhere | 49 |
+| there | 6 |
+| there elsewhere | 48 |
 | missing in this window only | 2 |
 | missing, though beneath it is there | 31 |
-| missing beneath | 56 |
+| missing beneath | 55 |
 
 ## The list of commands
 
@@ -121,7 +121,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | All Pages |  |  | missing beneath | missing |  | ADR 10822 |
 | Tool Bar |  |  | there, by *Find a Command…* | missing |  | ADR 11297 |
 | Tools ▸ | Large with Words; Small in One Row; Fold the Tools Away | Ctrl+F1 folds | not in this window: it has the small form alone | missing |  | ADR 11297 |
-| Signature Layer |  |  | missing beneath | missing |  | ADR 11102 |
+| Signature Layer |  |  | there | dimmed with its reason |  | ADR 11102, 11427 |
 | · | | | | | | |
 | Print Preview Aids ▸ | Simulate the Separations; Page Boundary Guidelines; Substitute for Missing Fonts |  | there elsewhere: two by key; the substitute is missing in this window only | not in this window | Shift+S; B |  |
 | Stop Drawing |  | Esc | there elsewhere: by its key only | by its key | Esc while the bar warns |  |
@@ -213,7 +213,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Put My Handwriting Here… |  |  | missing beneath | missing |  | ADR 10925 |
 | Sign Several… |  |  | missing beneath | missing |  | ADR 10923 |
 | · | | | | | | |
-| Is This Signed? |  |  | there elsewhere: notes and the panel *About* | not in this window |  | ADR 11107, 10900, 10903 |
+| Is This Signed? |  |  | there | dimmed with its reason |  | ADR 11107, 11428, 10900, 10903 |
 | Show the Signed Version |  | Shift+O | there elsewhere: by its key only | not in this window | Shift+O, in Document | ADR 10906 |
 | Ask the Issuers ▸ | Fetch the Trusted Lists; Fetch the Revocation Status; Save What Was Fetched |  | there elsewhere: by its key only | not in this window | Shift+T; Shift+R; Ctrl+Shift+R; in Document | ADR 10912, 10914 |
 | Copy the Full Report |  |  | missing; beneath only partly | missing |  | ADR 10916 |

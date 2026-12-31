@@ -53,10 +53,8 @@ pub(super) fn document(path: &std::path::Path) {
 
 /// A window on the note's page, sized, with nothing the document restricts.
 fn opened(name: &str) -> Window {
-    let path = std::env::temp_dir().join(format!(
-        "quorra-arranging-{name}-{}.pdf",
-        std::process::id()
-    ));
+    let path = crate::scratch_dir::ScratchDir::until_the_test_ends("quorra-arranging")
+        .join(format!("{name}.pdf"));
     document(&path);
     let mut window =
         Window::open(&path, None, viewer_host::policy::Words::default()).expect("open");

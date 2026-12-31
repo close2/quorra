@@ -3539,6 +3539,25 @@ pub fn places_not_signed(document: &Document) -> usize {
     collected(document).unsigned
 }
 
+/// A widget of one of the form's signature fields, and the signature its field holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SignatureWidget {
+    /// The widget annotation: the field itself where the two are one dictionary (§12.5.6.19).
+    pub widget: ObjectId,
+    /// The place of its field's signature in what [`signatures`] answers, and `None` for a field with no
+    /// signature in it.
+    pub signature: Option<usize>,
+}
+
+/// The widgets of every signature field of the form, each once, in the order they are met.
+///
+/// §12.7.5.5 has a signature field state no more than one, and a file that states several has each of
+/// them here. A widget written as a direct object has no identity a page could be asked for, and is not.
+#[must_use]
+pub fn signature_widgets(document: &Document) -> Vec<SignatureWidget> {
+    collected(document).widgets
+}
+
 /// Whether objects stand behind the last save of the file that says where it ends, so that nothing in
 /// the document names them: a save that was cut off or never finished, and with it perhaps a signature.
 ///
@@ -3585,7 +3604,8 @@ fn holds_an_object(bytes: &[u8]) -> bool {
         })
 }
 
-/// The walk behind [`signatures`], [`signature_walk_was_cut`] and [`places_not_signed`].
+/// The walk behind [`signatures`], [`signature_walk_was_cut`], [`places_not_signed`] and
+/// [`signature_widgets`].
 fn collected(document: &Document) -> Collected {
     let Ok(catalog) = document.catalog() else {
         return Collected::default();
@@ -3600,7 +3620,7 @@ fn collected(document: &Document) -> Collected {
     };
     let mut found = Collected::default();
     for field in &fields {
-        collect(document, field, false, &mut found, 0);
+        collect(document, field, Above::default(), &mut found, 0);
     }
     found
 }
@@ -3615,6 +3635,8 @@ struct Collected {
     /// The `/Kids` arrays of their own entered, each once below a signature field and once below
     /// another: any number of fields may name one.
     arrays: std::collections::BTreeSet<(ObjectId, bool)>,
+    /// The widgets of the signature fields.
+    widgets: Vec<SignatureWidget>,
     /// How many bytes the file's own strings take in [`Self::signatures`].
     octets: usize,
     /// The signature fields with no signature in them.
@@ -3623,17 +3645,18 @@ struct Collected {
     cut: bool,
 }
 
+/// What a field takes over from the one above it: Table 226 makes `/FT` and `/V` inheritable
+/// (§12.7.4.1).
+#[derive(Debug, Clone, Copy, Default)]
+struct Above {
+    /// Whether it is a signature field.
+    signs: bool,
+    /// The place of its signature in [`Collected::signatures`].
+    signature: Option<usize>,
+}
+
 /// One level of the field walk, gathering the `/V` of every signature field.
-///
-/// `inherits` is whether the field above is a signature field: Table 226 makes `/FT` inheritable,
-/// so a kid that states none is of its parent's type (§12.7.4.1).
-fn collect(
-    document: &Document,
-    field: &Object,
-    inherits: bool,
-    found: &mut Collected,
-    depth: usize,
-) {
+fn collect(document: &Document, field: &Object, above: Above, found: &mut Collected, depth: usize) {
     if let Some(id) = field.as_reference()
         && found.seen.contains(&id)
     {
@@ -3652,7 +3675,7 @@ fn collect(
         Object::Name(kind) => kind.as_bytes() == b"Sig",
         // A field the array names while its parent stands outside the form states its type there.
         _ => {
-            inherits
+            above.signs
                 || (depth == 0
                     && crate::revision::field_type(document, dict).as_deref() == Some("Sig"))
         }
@@ -3676,6 +3699,7 @@ fn collect(
             });
         found.unsigned = found.unsigned.saturating_add(usize::from(!names_fields));
     }
+    let mut held = above.signature.filter(|_| dict.get("V").is_none());
     if let Some(signature) = signature {
         // Many dictionaries may name one string, and each signature holds its own copy.
         found.octets = found.octets.saturating_add(signature.octets());
@@ -3683,7 +3707,20 @@ fn collect(
             found.cut = true;
             return;
         }
+        held = Some(found.signatures.len());
         found.signatures.push(signature);
+    }
+    if signs
+        && let Some(widget) = field.as_reference()
+        && document
+            .get_key(dict, "Subtype")
+            .as_name()
+            .is_some_and(|subtype| subtype.as_bytes() == b"Widget")
+    {
+        found.widgets.push(SignatureWidget {
+            widget,
+            signature: held,
+        });
     }
     let kids = document.get_key(dict, "Kids");
     if depth >= MAX_FIELD_DEPTH {
@@ -3696,7 +3733,11 @@ fn collect(
         return;
     }
     for kid in kids.as_array().unwrap_or_default() {
-        collect(document, kid, signs, found, depth.saturating_add(1));
+        let above = Above {
+            signs,
+            signature: held,
+        };
+        collect(document, kid, above, found, depth.saturating_add(1));
     }
 }
 
@@ -4566,6 +4607,53 @@ pub fn earlier_signatures(document: &Document) -> EarlierSignatures {
         document.each_revision(|revision| look(revision, &mut is_signed, &mut found));
     }
     found.store = stores.losses();
+    found
+}
+
+/// Every revision's `/UR3` signature: those the cross-reference chain leads to, then those of `earlier`
+/// revisions it does not.
+#[must_use]
+pub fn every_usage_rights_signature(
+    earlier: &EarlierSignatures,
+    document: &Document,
+) -> Vec<Signature> {
+    let mut found = usage_rights_signatures(document);
+    for hidden in &earlier.usage_rights {
+        if !found
+            .iter()
+            .any(|kept| kept.is_the_same_signature_as(hidden))
+        {
+            found.push(hidden.clone());
+        }
+    }
+    found
+}
+
+/// Every signature `document`'s file holds, each once and in the one order every reader of them
+/// counts by: those of the current form, those of `usage_rights`
+/// ([`every_usage_rights_signature`]) and of the current `/DocMDP` that no field names, and last those
+/// of `earlier` revisions alone.
+#[must_use]
+pub fn every_signature(
+    permissions: &Permissions,
+    usage_rights: &[Signature],
+    earlier: &EarlierSignatures,
+    document: &Document,
+) -> Vec<Signature> {
+    let mut found = signatures(document);
+    for extra in usage_rights
+        .iter()
+        .chain(permissions.doc_mdp_signature.as_ref())
+    {
+        if !found
+            .iter()
+            .any(|listed| listed.is_the_same_signature_as(extra))
+        {
+            found.push(extra.clone());
+        }
+    }
+    // One that is a usage rights signature as well is among those above.
+    found.extend(earlier.signatures.iter().cloned());
     found
 }
 

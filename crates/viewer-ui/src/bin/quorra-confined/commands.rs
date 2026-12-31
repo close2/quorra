@@ -15,6 +15,7 @@ use viewer_core::{Command, Query, Selection};
 use viewer_host::command_search::Line;
 use viewer_host::menu::{Does, Entry, Needs, decided};
 use viewer_host::past::Steps;
+use viewer_host::signature_strip::NOT_IN_THIS_WINDOW;
 use viewer_host::{Decided, Mode, WindowAct};
 use viewer_ui::chrome::{Chrome, CommandPress};
 use viewer_ui::winit_input::SYSTEM;
@@ -78,6 +79,8 @@ const fn has(act: WindowAct) -> bool {
         | WindowAct::InTheBox(_)
         | WindowAct::Decide(_)
         | WindowAct::BlackOut(_)
+        | WindowAct::SignatureLayer
+        | WindowAct::IsThisSigned
         | WindowAct::NextDocument
         | WindowAct::CloseDocument
         | WindowAct::OpenDocument
@@ -266,6 +269,9 @@ impl Host {
     fn command_dimmed(&self, entry: &Entry) -> Option<&'static str> {
         if self.stopped.is_some() {
             return Some(STOPPED);
+        }
+        if matches!(entry.does, Does::SignatureLayer | Does::IsThisSigned) {
+            return Some(NOT_IN_THIS_WINDOW);
         }
         let here = !matches!(
             entry.does,

@@ -3,6 +3,7 @@
 #include "ribbon.h"
 
 #include "parts.h"
+#include "signature_strip.h"
 #include "window.h"
 
 #include <algorithm>
@@ -998,7 +999,7 @@ void MainWindow::goRound(bool backwards)
     QWidget* tools = ribbonShown_ ? static_cast<QWidget*>(ribbonBar_) : navigate_;
     std::vector<QWidget*> all;
     for (QWidget* stop : {tools, static_cast<QWidget*>(taskBar_), static_cast<QWidget*>(tabs_), static_cast<QWidget*>(page_),
-                          room_->line()}) {
+                          room_->line(), static_cast<QWidget*>(strip_)}) {
         if (stop != nullptr && stop->isVisible()) {
             all.push_back(stop);
         }
@@ -1022,7 +1023,7 @@ void MainWindow::goRound(bool backwards)
         enter(row_);
     } else if (next == taskBar_) {
         enter(bar_);
-    } else if (next == room_->line()) {
+    } else if (next == room_->line() || next == strip_) {
         if (auto* first = next->findChild<QAbstractButton*>()) {
             first->setFocus(Qt::TabFocusReason);
         }

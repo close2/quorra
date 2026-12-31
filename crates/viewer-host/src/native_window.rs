@@ -455,6 +455,10 @@ pub struct WindowState {
     /// Which page [`Self::shown`] is, counted from zero, so that where it stands can be read again
     /// before it is left (ADR 11122).
     pub shown_page: usize,
+    /// The strip beside the page: who signed, and what only looks signed (ADR 11427).
+    pub strip: crate::signature_strip::Strip,
+    /// Device pixels in a logical one, as the window was last sized.
+    pub(crate) strip_scale: f32,
     /// The viewport in device pixels, which is the rectangle a transition's frames are drawn in.
     pub viewport: (u32, u32),
     /// The window as the core was last told it, which a page turn's drawing ahead draws into
@@ -813,6 +817,8 @@ impl WindowState {
             arming: None,
             shown: None,
             shown_page: 0,
+            strip: crate::signature_strip::Strip::default(),
+            strip_scale: 1.0,
             viewport: (1, 1),
             extent: None,
             ahead: Some(ahead),

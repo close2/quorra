@@ -113,6 +113,7 @@ mod script_question;
 mod scripting;
 mod search;
 mod select;
+mod signature_marks;
 mod signed;
 mod submitted;
 mod told;
@@ -168,6 +169,7 @@ pub use redaction::{MOST_PLACES_AT_ONCE, MarkedPage, Marking, Marks, Place, Word
 pub use saves::SaveNumber;
 pub use script_question::{AlertButton, AlertButtons, AlertIcon, ScriptAnswer, ScriptQuestion};
 pub use scripting::{ScriptAsks, ScriptRunners, Scripting};
+pub use signature_marks::{LooksSigned, Marked, SignatureMark};
 pub use signed::{
     About as FindingAbout, Allows, Day, Finding, Outcome, SignedBy, SignedName, Since,
 };

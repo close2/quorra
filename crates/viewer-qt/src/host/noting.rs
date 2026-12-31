@@ -23,12 +23,13 @@ const GOES: u8 = 2;
 const ENTERED: u8 = 3;
 
 /// The box's buttons, each at the number Qt knows it by.
-const BUTTONS: [Button; 5] = [
+const BUTTONS: [Button; 6] = [
     Button::Reply,
     Button::Done,
     Button::Change,
     Button::Keep,
     Button::Close,
+    Button::ShowSigned,
 ];
 
 /// The number of `button`.
@@ -39,6 +40,7 @@ fn numbered(button: Button) -> u8 {
         Button::Change => 2,
         Button::Keep => 3,
         Button::Close => 4,
+        Button::ShowSigned => 5,
     }
 }
 

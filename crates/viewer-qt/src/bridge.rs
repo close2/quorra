@@ -512,6 +512,69 @@ pub mod ffi {
         on: bool,
     }
 
+    /// A line of the signature layer: of a plate's shape, in a square of one by one, or over the page, in
+    /// device pixels.
+    #[derive(Debug, Clone)]
+    struct QtStroke {
+        /// Its points, x and y in turn.
+        points: Vec<f32>,
+        /// Whether the last is joined to the first.
+        closed: bool,
+        /// How long a dash and a gap are; nothing where the line is whole.
+        dash: f32,
+        /// How thick it is.
+        width: f32,
+        /// Its colour's red,
+        red: u8,
+        /// green
+        green: u8,
+        /// and blue.
+        blue: u8,
+    }
+
+    /// A plate of the strip beside the page: `viewer_host::signature_strip::Plate` (ADR 11427).
+    #[derive(Debug, Clone)]
+    struct QtPlate {
+        /// Its top edge, in logical pixels.
+        top: f32,
+        /// How tall it is, in logical pixels.
+        height: f32,
+        /// The lines of its shape.
+        picture: Vec<QtStroke>,
+        /// Whether its edge is dashed: no signature is there.
+        dashed: bool,
+        /// The upper line.
+        heading: String,
+        /// The lower line.
+        under: String,
+        /// All of it as sentences.
+        sentence: String,
+    }
+
+    /// The strip beside the page.
+    #[derive(Debug, Default)]
+    struct QtStrip {
+        /// How wide it is, in logical pixels; nothing where there is no strip.
+        width: f32,
+        /// Whether there is room for words.
+        wide: bool,
+        /// What a screen reader calls it.
+        name: String,
+        /// Its plates, from the top.
+        plates: Vec<QtPlate>,
+    }
+
+    /// What the signature layer draws over the page.
+    #[derive(Debug)]
+    struct QtOver {
+        /// The frames and leaders.
+        strokes: Vec<QtStroke>,
+        /// How dark the page is while a card is open, of 255.
+        shade: u8,
+        /// The place left light: one, or none.
+        light: Vec<QtQuad>,
+    }
+
     /// Where a widget over the page stands, in device pixels, or that there is no place for it.
     #[derive(Debug, Default)]
     struct QtSpot {
@@ -1441,6 +1504,12 @@ pub mod ffi {
         fn note_box_press(self: &mut Host, which: u8);
         /// Escape in the box.
         fn note_box_leave(self: &mut Host);
+        /// The strip beside the page as it is now, for a light window or a `dark` one (ADR 11427).
+        fn strip(self: &Host, dark: bool) -> QtStrip;
+        /// What the signature layer draws over the page.
+        fn over_the_page(self: &Host) -> QtOver;
+        /// The plate of this place in the strip was pressed.
+        fn press_a_plate(self: &mut Host, index: usize);
         /// The commands of the bar at the marked words, by their index in the command table (ADR 11355).
         fn marked_bar(self: &Host) -> Vec<usize>;
         /// What a screen reader calls the bar.
@@ -2215,5 +2284,8 @@ pub mod ffi {
         /// checked in it, on the damaged form the tests write: one sentence per failed check
         /// (`cpp/host.h`).
         fn message_checks(host: Box<Host>) -> Vec<String>;
+
+        /// The same of the strip beside the page, on a document one person signed and one drew on.
+        fn strip_checks(host: Box<Host>) -> Vec<String>;
     }
 }

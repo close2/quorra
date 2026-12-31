@@ -235,7 +235,8 @@ fn a_first_look_is_followed_by_the_page_itself_and_no_word_of_the_caller() {
         .into_bytes()
     };
     let picture = || image("/ColorSpace /DeviceRGB", &slow(RGB));
-    let path = std::env::temp_dir().join(format!("quorra-first-look-{}.pdf", std::process::id()));
+    let path =
+        crate::scratch_dir::ScratchDir::until_the_test_ends("quorra-first-look").join("look.pdf");
     let bytes = file(&[
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
         b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>".to_vec(),

@@ -31,6 +31,26 @@ fn signatures(open: &Open) -> Vec<pdf_signature::signature::Signature> {
     crate::notes::every_signature(&permissions, &open.earlier, &open.opened)
 }
 
+/// The file of `open` where somebody signed it and it goes on behind what a signature is for.
+///
+/// `None` until the document's report was read, which is what finds the signatures and is made after page
+/// one is seen; for a document shown as it once was, which ends where a signature does; and once pages of
+/// another file came in, for a page's place in the document is then not its place in the file.
+pub(super) fn to_compare(open: &Open) -> Option<pdf_syntax::FileBytes> {
+    let is_the_file = std::sync::Arc::ptr_eq(&open.opened, &open.document);
+    if open.about.get().is_none() || open.signed_view.is_some() || !is_the_file {
+        return None;
+    }
+    let bytes = open.opened.bytes();
+    let end = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+    signatures(open)
+        .iter()
+        .filter(|signature| !signature.is_a_time_stamp())
+        .filter_map(|signature| signature.byte_range.last())
+        .any(|&(start, size)| start.saturating_add(size) < end)
+        .then(|| bytes.clone())
+}
+
 /// One sentence naming signature `index` (counted from zero): its place, and who signed and when
 /// — as the signature states it, and as Table 255's `/Name` and `/M` do only where it does not
 /// (ADR 11111). A time stamp is named as one.

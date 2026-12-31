@@ -639,7 +639,8 @@ impl App {
     /// A key as the tools have it while the keyboard is on them, or F6, which brings it there. Whether
     /// it was one of them.
     ///
-    /// F6 goes round: the page, the row, the bar, the line above the page, and the page again.
+    /// F6 goes round: the page, the row, the bar, the line above the page, the strip beside it, and the
+    /// page again.
     pub(crate) fn tools_key(&mut self, key: &Key<&str>) -> bool {
         let f6 = *key == Key::Named(NamedKey::F6);
         let Some((strip, part)) = self.tool_state.chosen else {
@@ -679,8 +680,11 @@ impl App {
                     self.tool_state.chosen = bar.map(|part| (Strip::Bar, part));
                     return true;
                 }
-                // The line takes the key where one stands, and else the page has the keyboard.
-                self.line_key(key);
+                // The line takes the key where one stands, else the strip beside the page, and else the page has
+                // the keyboard.
+                if !self.line_key(key) {
+                    self.enter_the_signatures();
+                }
                 return true;
             }
             Key::Named(NamedKey::Escape) => {

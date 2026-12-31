@@ -137,6 +137,11 @@ impl Viewer {
         self.shown_quad(open, object)
     }
 
+    /// Where a signature's box is on the window, or `None` where its page is not on the screen.
+    pub(crate) fn box_quad(&self, open: &Open, object: ObjectId) -> Option<[f32; 8]> {
+        self.shown_quad(open, object)
+    }
+
     /// `object`'s `/Rect` as shown, in device pixels, on whichever placed page shows it: a ring or
     /// a clip drawn against another page's origin, or where the annotation was before a person
     /// moved it, would be in the wrong place.
@@ -490,7 +495,7 @@ impl Viewer {
 
     /// Shapes in the display list's space, in device pixels of the viewport: [`Self::device_quads`]'
     /// mapping, for a caller that found the shapes itself.
-    pub(super) fn device_shapes(
+    pub(crate) fn device_shapes(
         &self,
         open: &Open,
         page: usize,

@@ -1395,6 +1395,10 @@ impl ConfinedWindow {
             | WindowAct::InTheBox(_)
             | WindowAct::Decide(_)
             | WindowAct::BlackOut(_) => self.say(NOT_IN_THIS_WINDOW),
+            // What its worker answers holds no word of how a signature stands (ADR 11427).
+            WindowAct::SignatureLayer | WindowAct::IsThisSigned => {
+                self.say(viewer_host::signature_strip::NOT_IN_THIS_WINDOW);
+            }
         }
         true
     }

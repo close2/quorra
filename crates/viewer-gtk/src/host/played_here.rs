@@ -11,7 +11,7 @@
 //! pdf-media-worker --bins` first (trap 10's construction).
 
 use std::cell::RefCell;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -25,14 +25,15 @@ use viewer_host::{ReaderWords, Scripts, Settings, trace::Trace};
 
 use super::{Host, Opening};
 
+use crate::scratch_dir::ScratchFile;
 use crate::sounding;
 
 #[cfg(unix)]
 #[path = "../../../../tools/conformance/test-support/runnable.rs"]
 mod runnable;
 
-fn temporary(name: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("pdf-viewer-gtk-{name}-{}", std::process::id()))
+fn temporary(name: &str) -> ScratchFile {
+    ScratchFile::new("pdf-viewer-gtk", name)
 }
 
 /// The window's loop, turned until `done` holds or two minutes pass.
@@ -222,7 +223,7 @@ fn a_window_without_its_helper_hands_the_sound_to_this_machines_player() {
         &document,
         Sounds::opening_with(open).heard_by(Hearing::WithoutHelper(MISSING.to_owned())),
     );
-    host.borrow_mut().state.portal_calls = PortalCalls::calling(portal.clone());
+    host.borrow_mut().state.portal_calls = PortalCalls::calling(portal.to_path_buf());
 
     host.borrow_mut()
         .dispatch(Command::Activate(sounding::ANNOTATION));

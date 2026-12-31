@@ -614,6 +614,10 @@ pub(crate) struct Overlays {
     measuring: Option<pdf_render::DisplayList>,
     /// §12.5.6.14's popup windows, which belong to the document and so are under the sidebar.
     popups: Option<pdf_render::DisplayList>,
+    /// The signatures' frames and leaders, and the shade while a card on one is up (ADR 11427).
+    over_the_page: Option<pdf_render::DisplayList>,
+    /// The strip beside the page that says who signed.
+    signatures: Option<pdf_render::DisplayList>,
     /// The bar at the marked words, and the box of a note: things of the window's own over the page and
     /// its popups (ADRs 11354, 11355).
     marked_bar: Option<pdf_render::DisplayList>,
@@ -683,6 +687,8 @@ impl Overlays {
             caret: app.caret_list(edge, width, height),
             measuring: app.measuring_list(edge, width, height),
             popups: app.popup_list(edge, width, height),
+            over_the_page: app.over_the_page_list(),
+            signatures: app.signatures_list(),
             marked_bar: app.marked_bar_list(),
             note: app.note_list(),
             choices: app.choices_list(width, height),
@@ -725,6 +731,8 @@ impl Overlays {
             self.measuring.as_ref(),
             self.popups.as_ref(),
             self.choices.as_ref(),
+            self.over_the_page.as_ref(),
+            self.signatures.as_ref(),
             self.marked_bar.as_ref(),
             self.note.as_ref(),
             self.panel.as_ref(),

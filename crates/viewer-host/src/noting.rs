@@ -23,6 +23,8 @@ use viewer_core::{Command, Edit, PopupWindow, Query};
 
 use crate::answering::Answering;
 use crate::preferences::Preferences;
+use crate::signature_strip::Of;
+use crate::signature_strip::card::Card;
 
 mod in_a_window;
 mod place;
@@ -31,8 +33,8 @@ pub(crate) mod reading;
 mod tests;
 
 pub use in_a_window::{
-    at_the_box, beside_the_popups, carry, clicked, for_a_note, named, note_by_key, pressed_beside,
-    shown, tool_by_key,
+    at_the_box, beside_the_popups, carry, clicked, for_a_name, for_a_note, named, note_by_key,
+    pressed_beside, shown, tool_by_key,
 };
 pub use place::{MARGIN, beside, beside_the_marking, free_of};
 pub use reading::{Line, state_said, thread};
@@ -71,6 +73,8 @@ enum About {
     New(place::OnAPage),
     /// A comment that is there.
     Comment(ObjectId),
+    /// Something this window tells of the document's signatures ([`Open::card`]).
+    Card,
 }
 
 /// What the box's text field is for.
@@ -91,8 +95,9 @@ pub enum Writing {
 pub enum Then {
     /// An answer is written.
     Reply,
-    /// This state is set.
-    State(CommentState),
+    /// What was asked for is done: one state for one comment, or for all that were chosen
+    /// ([`Noting::ask_for_a_name`]).
+    Deed,
 }
 
 /// The box's buttons.
@@ -106,6 +111,8 @@ pub enum Button {
     Change,
     /// Keeps what was typed.
     Keep,
+    /// Opens the document as this signature signed it.
+    ShowSigned,
     /// Closes the box and writes nothing.
     Close,
 }
@@ -119,6 +126,7 @@ impl Button {
             Self::Done => "Done",
             Self::Change => "Change",
             Self::Keep => "Keep",
+            Self::ShowSigned => "Show What Was Signed",
             Self::Close => "Close",
         }
     }
@@ -131,6 +139,9 @@ impl Button {
             Self::Done => "Marks this comment as dealt with, or takes the mark away.",
             Self::Change => "Changes the words of this note.",
             Self::Keep => "Puts what you typed into the document. Ctrl+Enter does the same.",
+            Self::ShowSigned => {
+                "Opens the document in a tab of its own, as it was when this was signed."
+            }
             Self::Close => "Closes the box and writes nothing.",
         }
     }
@@ -236,6 +247,9 @@ pub struct Came {
     pub send: Vec<Command>,
     /// What the window says.
     pub said: Option<&'static str>,
+    /// The signature whose document is to be shown as it was signed, by its place
+    /// ([`Command::OpenSignedRevision`]).
+    pub show_signed: Option<usize>,
 }
 
 /// The box, if one is open.
@@ -250,8 +264,12 @@ struct Open {
     seen: Option<PopupWindow>,
     /// A box opened by name rather than by a click waits for its popup.
     awaited: bool,
+    /// What is done once the name is given, which may be about more comments than this one.
+    deed: Option<Edit>,
     /// The new note is about the words that are marked, which stay in sight.
     of_words: bool,
+    /// What is told, in a box about [`About::Card`].
+    card: Option<Card>,
 }
 
 /// The one box of a document in a window. See the [module](self).
@@ -317,6 +335,7 @@ impl Noting {
             return Came {
                 send: Vec::new(),
                 said: Some(BESIDE_THE_PAGE),
+                show_signed: None,
             };
         };
         let of_words = beside_the_marking(viewer) == Some(at);
@@ -338,8 +357,52 @@ impl Noting {
             held: String::new(),
             seen,
             awaited,
+            deed: None,
             of_words: false,
+            card: None,
         });
+    }
+
+    /// The box as a card on the document's signatures, in place of what it was: it is read, and nothing
+    /// is written in it.
+    pub fn tell(&mut self, card: Card) {
+        self.leave_the_words();
+        self.put_up(About::Card, None, false);
+        if let Some(open) = &mut self.open {
+            open.card = Some(card);
+        }
+    }
+
+    /// What the card that is up is of, if one is.
+    #[must_use]
+    pub fn told(&self) -> Option<Of> {
+        self.card().and_then(|card| card.of)
+    }
+
+    /// The card that is up as a line of a trace: whom it is about and what it begins with.
+    #[must_use]
+    pub fn card_traced(&self) -> Option<String> {
+        let card = self.card()?;
+        let first = card.words.split_inclusive('.').next().unwrap_or_default();
+        Some(format!("a card is up: {}: {first}", card.who))
+    }
+
+    /// The card, if one is up.
+    fn card(&self) -> Option<&Card> {
+        self.open.as_ref()?.card.as_ref()
+    }
+
+    /// Where what the card is about stands now. A card goes with its place: when that leaves the screen,
+    /// the card does.
+    pub fn card_follows(&mut self, place: Option<[f32; 8]>) {
+        let Some(card) = self.open.as_mut().and_then(|open| open.card.as_mut()) else {
+            return;
+        };
+        if card.of.is_some() && card.quad.is_some() && place.is_none() {
+            self.open = None;
+        } else {
+            card.quad = place;
+        }
     }
 
     /// The field put up for `writing`, with `held` in it or what Escape left of the same.
@@ -362,6 +425,7 @@ impl Noting {
         if let Some(open) = &mut self.open {
             self.stage = self.stage.wrapping_add(1);
             open.writing = None;
+            open.deed = None;
             open.text.clear();
             open.held.clear();
         }
@@ -390,6 +454,7 @@ impl Noting {
         Came {
             send: vec![Command::Activate(annotation)],
             said: None,
+            show_signed: None,
         }
     }
 
@@ -410,6 +475,7 @@ impl Noting {
         };
         let comment = match open.about {
             About::Comment(comment) => comment,
+            About::Card => return false,
             About::New(place) => {
                 let gone = place.now(viewer).is_none();
                 if gone {
@@ -524,6 +590,7 @@ impl Noting {
         Came {
             send,
             said: (wrote && !named).then_some(WAITING),
+            show_signed: None,
         }
     }
 
@@ -571,6 +638,7 @@ impl Noting {
         };
         let text = std::mem::take(&mut open.text);
         let empty = text.trim().is_empty();
+        let deed = open.deed.take();
         match (writing, open.about) {
             (Writing::Note, About::New(place)) => {
                 self.open = None;
@@ -582,6 +650,7 @@ impl Noting {
                         .into_iter()
                         .collect(),
                     said: None,
+                    show_signed: None,
                 }
             }
             (Writing::Words, About::Comment(annotation)) => {
@@ -593,6 +662,7 @@ impl Noting {
                         .into_iter()
                         .collect(),
                     said: None,
+                    show_signed: None,
                 }
             }
             (Writing::Reply, About::Comment(to)) => {
@@ -603,32 +673,42 @@ impl Noting {
                         .into_iter()
                         .collect(),
                     said: None,
+                    show_signed: None,
                 }
             }
-            (Writing::Name(then), About::Comment(to)) => {
+            (Writing::Name(then), About::Comment(_)) => {
                 let mut send: Vec<Command> =
                     preferences.name_the_reader(&text).into_iter().collect();
                 match then {
                     Then::Reply => {
                         self.write(Writing::Reply, String::new());
-                        Came { send, said: None }
+                        Came {
+                            send,
+                            ..Came::default()
+                        }
                     }
-                    Then::State(_) if empty => {
+                    Then::Deed if empty => {
                         self.read();
                         Came {
                             send,
                             said: Some(NAMELESS),
+                            show_signed: None,
                         }
                     }
-                    Then::State(state) => {
+                    Then::Deed => {
                         self.read();
-                        send.push(Command::Edit(Edit::State { to, state }));
-                        Came { send, said: None }
+                        send.extend(deed.map(Command::Edit));
+                        Came {
+                            send,
+                            ..Came::default()
+                        }
                     }
                 }
             }
             // A new note's box writes the note, and a comment's never does.
-            (Writing::Note, About::Comment(_)) | (_, About::New(_)) => Came::default(),
+            (Writing::Note, About::Comment(_)) | (_, About::New(_) | About::Card) => {
+                Came::default()
+            }
         }
     }
 
@@ -658,6 +738,11 @@ impl Noting {
     ) -> Came {
         match button {
             Button::Keep => self.keep(viewer, preferences),
+            Button::ShowSigned => Came {
+                show_signed: self.card().and_then(|card| card.shows),
+                send: self.close(),
+                said: None,
+            },
             Button::Close => {
                 if self.is_writing() {
                     return self.leave();
@@ -665,6 +750,7 @@ impl Noting {
                 Came {
                     send: self.close(),
                     said: None,
+                    show_signed: None,
                 }
             }
             Button::Change => {
@@ -691,6 +777,7 @@ impl Noting {
                     return Came {
                         send: Vec::new(),
                         said: Some(NO_BOX),
+                        show_signed: None,
                     };
                 }
                 if preferences.asks_for_a_name() {
@@ -717,16 +804,35 @@ impl Noting {
             return Came {
                 send: Vec::new(),
                 said: Some(NO_BOX),
+                show_signed: None,
             };
         };
+        let deed = Edit::State { to, state };
         if preferences.author_text().is_empty() {
-            self.write(Writing::Name(Then::State(state)), String::new());
-            return Came::default();
+            return self.ask_for_a_name(deed);
         }
         Came {
-            send: vec![Command::Edit(Edit::State { to, state })],
+            send: vec![Command::Edit(deed)],
             said: None,
+            show_signed: None,
         }
+    }
+
+    /// The box asks whose name `deed` is to be in, and does it when the name is kept. `deed` is whole, so
+    /// that what was asked of several comments is done to all of them and not to the box's alone.
+    pub fn ask_for_a_name(&mut self, deed: Edit) -> Came {
+        if !self.is_on_a_comment() {
+            return Came {
+                send: Vec::new(),
+                said: Some(NO_BOX),
+                show_signed: None,
+            };
+        }
+        self.write(Writing::Name(Then::Deed), String::new());
+        if let Some(open) = &mut self.open {
+            open.deed = Some(deed);
+        }
+        Came::default()
     }
 
     /// The box as a window draws it, or nothing where none is up or its comment is not there yet.
@@ -749,11 +855,6 @@ impl Noting {
             text: open.text.clone(),
             one_line: matches!(writing, Writing::Name(_)),
         });
-        let plain = |button| ShownButton {
-            button,
-            on: None,
-            dimmed: None,
-        };
         let writes = || vec![plain(Button::Keep), plain(Button::Close)];
         let seen = match (&open.about, &open.seen) {
             (About::New(place), _) => {
@@ -776,6 +877,7 @@ impl Noting {
                     },
                 });
             }
+            (About::Card, _) => return Some(self.card_shown(open.card.as_ref()?, viewer)),
             (About::Comment(_), Some(seen)) => seen,
             (About::Comment(_), None) => return None,
         };
@@ -831,6 +933,35 @@ impl Noting {
             buttons,
             about: place::of_the_comment(viewer, comment, seen),
         })
+    }
+
+    /// The box with a card in it, which nobody writes in.
+    fn card_shown(&self, card: &Card, viewer: &dyn Answering) -> Shown {
+        let shows = card.shows.map(|_| plain(Button::ShowSigned));
+        Shown {
+            stage: self.stage,
+            name: card.who.clone(),
+            who: card.who.clone(),
+            when: String::new(),
+            words: card.words.clone(),
+            states: Vec::new(),
+            thread: Vec::new(),
+            more: 0,
+            field: None,
+            buttons: shows.into_iter().chain([plain(Button::Close)]).collect(),
+            about: card
+                .quad
+                .map_or_else(|| place::in_the_middle(viewer), crate::geometry::bounds),
+        }
+    }
+}
+
+/// A button that can be pressed and is neither on nor off.
+const fn plain(button: Button) -> ShownButton {
+    ShownButton {
+        button,
+        on: None,
+        dimmed: None,
     }
 }
 

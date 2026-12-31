@@ -309,6 +309,7 @@ pub(super) fn sized<W: NativeWindow + ?Sized>(
     // §12.4.4.1's transition is drawn in the viewport rather than in a page's own rectangle, so
     // the size the core is told is also the size a frame is shaped for.
     window.state_mut().viewport = (width, height);
+    window.state_mut().strip_scale = scale;
     let another = window.state_mut().room.another_size(width, height, scale);
     let resize = Command::Resize {
         width,

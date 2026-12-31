@@ -19,9 +19,7 @@ const ORIGINAL: &[u8] = b"%PDF-1.7 the producer's";
 
 /// A directory of its own and `form.pdf` in it, opened as a window opens it.
 fn a_document(test: &str) -> (PathBuf, PathBuf, FileBytes) {
-    let directory = std::env::temp_dir().join(format!("into-{test}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&directory);
-    std::fs::create_dir_all(&directory).expect("a directory");
+    let directory = crate::scratch_dir::ScratchDir::until_the_test_ends(&format!("into-{test}"));
     let document = directory.join("form.pdf");
     std::fs::write(&document, ORIGINAL).expect("the document");
     let opened = FileBytes::on_disk(&document).expect("opened");

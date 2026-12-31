@@ -1799,6 +1799,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "pdf-difference"
+version = "0.1.0"
+dependencies = [
+ "pdf-model",
+ "pdf-render",
+ "pdf-signature",
+ "pdf-syntax",
+ "render-cpu",
+]
+
+[[package]]
+name = "pdf-difference-worker"
+version = "0.1.0"
+dependencies = [
+ "confined-transport",
+ "inherited-descriptors",
+ "pdf-difference",
+ "pdf-font",
+ "pdf-model",
+ "pdf-render",
+ "pdf-sandbox",
+ "pdf-syntax",
+ "rayon",
+ "thiserror",
+]
+
+[[package]]
 name = "pdf-font"
 version = "0.1.0"
 dependencies = [
@@ -2022,6 +2049,8 @@ dependencies = [
  "pdf-archive",
  "pdf-ccitt",
  "pdf-colour",
+ "pdf-difference",
+ "pdf-difference-worker",
  "pdf-font",
  "pdf-formcalc",
  "pdf-jpx-write",

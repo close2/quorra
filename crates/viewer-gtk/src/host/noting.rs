@@ -36,6 +36,8 @@ const FIELD: i32 = 84;
 #[derive(Debug)]
 pub(super) struct NoteBox {
     frame: gtk4::Box,
+    /// Left, top, width and height, in logical pixels of the page's area.
+    place: [f64; 4],
     /// What it was built from.
     built: Shown,
     /// The part that is read, where there is something to read.
@@ -154,6 +156,14 @@ impl Host {
         self.ui
             .fixed
             .move_(&there.frame, f64::from(x), f64::from(y));
+        if let Some(there) = &mut self.note_box {
+            there.place = [f64::from(x), f64::from(y), f64::from(wide), f64::from(tall)];
+        }
+    }
+
+    /// Where the box stands, in logical pixels of the page's area, while one is up.
+    pub(super) fn note_box_place(&self) -> Option<[f64; 4]> {
+        self.note_box.as_ref().map(|there| there.place)
     }
 
     /// How much of the page's top the window's own rows lie over, in device pixels.
@@ -248,6 +258,7 @@ impl Host {
         };
         self.note_box = Some(NoteBox {
             frame,
+            place: [0.0; 4],
             built: shown.clone(),
             reading,
             #[cfg(test)]
@@ -370,6 +381,7 @@ impl Host {
         let popups = noting::beside_the_popups(&mut self.state, popups);
         self.place_popups(&popups);
         self.place_the_note_box();
+        self.show_the_strip();
     }
 
     /// Words were marked: the bar comes beside them where there is a place for it.

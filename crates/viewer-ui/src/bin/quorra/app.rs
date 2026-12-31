@@ -955,6 +955,8 @@ pub(crate) struct App {
     /// When a row of it was last pressed.
     pub(crate) comments_pressed: Option<std::time::Instant>,
     pub(crate) at_the_note: crate::noting::AtTheNote,
+    /// The strip beside the page: who signed, and what only looks signed (ADR 11427).
+    pub(crate) signatures: crate::signatures::Signatures,
     /// The name a person's notes bear, and whether they were asked for one.
     pub(crate) preferences: viewer_host::Preferences,
     /// Whether §8.11.4.5's print operation is running, which is what this window shows while it is.
@@ -1357,6 +1359,7 @@ impl App {
             comments_moved: false,
             comments_pressed: None,
             at_the_note: crate::noting::AtTheNote::default(),
+            signatures: crate::signatures::Signatures::default(),
             preferences,
             printing: false,
             answered_during_the_print: std::collections::VecDeque::new(),
@@ -1441,7 +1444,10 @@ impl App {
         )]
         let corner = (left as f32, top as f32);
         let size = (
-            width.saturating_sub(left).max(1),
+            width
+                .saturating_sub(left)
+                .saturating_sub(self.signatures.strip.width())
+                .max(1),
             height.saturating_sub(top).max(1),
         );
         (corner, size)
@@ -1454,8 +1460,9 @@ impl App {
             return;
         };
         self.give_the_line_its_row();
+        self.follow_the_signatures();
         self.dispatch(Command::Resize {
-            width: width.saturating_sub(self.inset()).max(1),
+            width: self.page_width(width),
             height: height.saturating_sub(self.room.row()).max(1),
             scale,
         });

@@ -520,10 +520,17 @@ pub fn remember_files() -> Saying {
         Subject::RememberFiles,
         Kind::CanBeDone,
         "Remember the files you open, and the page you stopped at in each?",
-        "Remembered files are listed under Open Recent, in the File menu. The list lies on this machine \
-         alone, and holds where each file is, the page and the time, and nothing that stands in the file. \
-         If you say yes, the desktop's own list of recent files is told of them too. Nothing is written \
-         until you do. Remembered Files, in the File menu, changes it later and forgets one file or all.",
+        if cfg!(windows) {
+            "Remembered files are listed under Open Recent, in the File menu, and in the menu of this \
+             program's button in the taskbar. The list lies on this machine alone, and holds where each \
+             file is, the page and the time, and nothing that stands in the file. Nothing is written until \
+             you say yes. Remembered Files, in the File menu, changes it later and forgets one file or all."
+        } else {
+            "Remembered files are listed under Open Recent, in the File menu. The list lies on this machine \
+             alone, and holds where each file is, the page and the time, and nothing that stands in the file. \
+             If you say yes, the desktop's own list of recent files is told of them too. Nothing is written \
+             until you do. Remembered Files, in the File menu, changes it later and forgets one file or all."
+        },
         [
             Some(Act::reply("Remember", Reply::RememberFiles(true))),
             Some(Act::reply("Do Not Remember", Reply::RememberFiles(false))),

@@ -632,11 +632,15 @@ fn name_of(path: &Path) -> String {
     crate::untrusted::said(&name.to_string_lossy(), crate::untrusted::SENTENCE_BYTES)
 }
 
-/// The folder of `path` as a person writes it: from their home on, where it is in it.
+/// The folder of `path` as a person writes it: from their home on, where it is in it and their system
+/// has a short name for that, which Windows has not.
 fn folder(path: &Path) -> String {
     let folder = path.parent().unwrap_or(path);
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let shown = match home.and_then(|home| folder.strip_prefix(home).ok()) {
+    let home = (!cfg!(windows)).then(|| std::env::var_os("HOME").map(PathBuf::from));
+    let shown = match home
+        .flatten()
+        .and_then(|home| folder.strip_prefix(home).ok())
+    {
         Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
         Some(rest) => Path::new("~").join(rest).display().to_string(),
         None => folder.display().to_string(),

@@ -33,7 +33,7 @@ packages=(pdf-sandbox pdf-render viewer-confined viewer-ui viewer-ffi pdf-transf
 # `confined-transport`'s Windows test code carried two unused imports past this gate (ADR 5310).
 # Named here is every workspace crate the shipped ones depend on whose source names a platform
 # `cfg` — a crate with none compiles the same everywhere, and Linux's tier 1 holds it.
-packages+=(confined-transport inherited-descriptors pdf-media-worker pdf-model pdf-script
+packages+=(confined-transport inherited-descriptors pdf-difference-worker pdf-media-worker pdf-model pdf-script
     pdf-script-worker pdf-syntax quorra-sound render-raster viewer-accessibility
     viewer-display-link viewer-host)
 case "$target" in

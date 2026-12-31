@@ -20,11 +20,11 @@ How the state is said: **there**; **there elsewhere** (in another menu, or by a 
 
 | | entries |
 |---|---|
-| there | 37 |
-| there elsewhere | 17 |
+| there | 39 |
+| there elsewhere | 16 |
 | missing in this window only | 0 |
 | missing, though beneath it is there | 31 |
-| missing beneath | 56 |
+| missing beneath | 55 |
 
 ## The menus
 
@@ -115,7 +115,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Side Panel |  | F7 | there | O |  |
 | Panel ▸ | Contents, Pages, Comments, Signatures, Layers, Files, Read, Things, About |  | there elsewhere: seven of the nine as tabs; Signatures and Things are missing beneath | tabs of the panel | ADR 10758 |
 | All Pages |  |  | missing beneath |  | ADR 10822 |
-| Signature Layer |  |  | missing beneath |  | ADR 11102 |
+| Signature Layer |  |  | there: on as delivered, for as long as the window is open |  | ADR 11102, 11427 |
 | · | | | | | |
 | Print Preview Aids ▸ | Simulate the Separations; Page Boundary Guidelines; Substitute for Missing Fonts |  | there | Shift+S; B |  |
 | Stop Drawing |  | Esc | there | Esc while the bar warns |  |
@@ -207,7 +207,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Put My Handwriting Here… |  |  | missing beneath |  | ADR 10925 |
 | Sign Several… |  |  | missing beneath |  | ADR 10923 |
 | · | | | | | |
-| Is This Signed? |  |  | there elsewhere: notes and the panel *About* |  | ADR 11107, 10900, 10903 |
+| Is This Signed? |  |  | there: a card that always answers |  | ADR 11107, 11428, 10900, 10903 |
 | Show the Signed Version |  | Shift+O | there elsewhere: in *Document* | Shift+O, in Document | ADR 10906 |
 | Ask the Issuers ▸ | Fetch the Trusted Lists; Fetch the Revocation Status; Save What Was Fetched |  | there elsewhere: in *Document*, three entries | Shift+T; Shift+R; Ctrl+Shift+R; in Document | ADR 10912, 10914 |
 | Copy the Full Report |  |  | missing; beneath only partly |  | ADR 10916 |

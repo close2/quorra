@@ -60,6 +60,7 @@ mod questions;
 mod react;
 mod ribbon;
 mod settings;
+mod signature_strip;
 mod stand_in;
 mod tabs;
 #[cfg(test)]

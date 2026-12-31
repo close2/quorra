@@ -243,9 +243,15 @@ pub mod ribbon;
 mod runnable;
 pub mod said;
 pub mod saving;
+/// The check a test makes before it spawns another package's worker program (trap 10, ADR 4750).
+#[cfg(test)]
+#[path = "../../../tools/conformance/test-support/scratch_dir.rs"]
+mod scratch_dir;
 pub mod script_asks;
 pub mod script_timers;
 pub mod settings_dialogue;
+pub mod signature_strip;
+pub mod signed_changes;
 pub mod sound;
 pub mod spool;
 pub mod stamp;
@@ -261,7 +267,6 @@ pub mod typing;
 pub mod unsaved;
 pub mod video;
 pub mod wheel;
-/// The check a test makes before it spawns another package's worker program (trap 10, ADR 4750).
 #[cfg(test)]
 #[path = "../../../tools/conformance/test-support/worker_programs.rs"]
 mod worker_programs;

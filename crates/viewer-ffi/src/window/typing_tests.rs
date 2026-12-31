@@ -17,7 +17,7 @@ mod typed_note;
 mod typing_question;
 
 /// A window over a fresh copy of the claiming document, a note typed into it.
-fn typed_into(test: &str) -> (Window, std::path::PathBuf) {
+fn typed_into(test: &str) -> (Window, crate::scratch_dir::ScratchFile) {
     let document = typing_question::claiming_document(test, &typed_note::part_1_file(""));
     let mut window =
         Window::open(&document, None, viewer_host::policy::Words::default()).expect("open");
@@ -141,7 +141,7 @@ fn the_answer_saves_no_other_document() {
     window
         .state
         .arrivals
-        .wait(viewer_host::Named::file(second.clone()), true);
+        .wait(viewer_host::Named::file(second.to_path_buf()), true);
     window.open_the_next();
     window.settle();
     assert_eq!(window.state.documents.len(), 2, "control: two documents");

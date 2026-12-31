@@ -1287,6 +1287,25 @@ impl Viewer {
         }
     }
 
+    /// The address a link leads to (ISO 32000-2 §12.6.4.8), for a window that names it instead of following
+    /// it. `None` for a link into a document and for one that does something else.
+    #[must_use]
+    pub fn address_of(&self, link: pdf_syntax::ObjectId) -> Option<String> {
+        let document = &self.focused()?.document;
+        let annotation = document.get(link);
+        let action = document.get_key(annotation.as_dict()?, "A");
+        let action = action.as_dict()?;
+        if document.get_key(action, "S").as_name()?.as_bytes() != b"URI" {
+            return None;
+        }
+        match document.get_key(action, "URI") {
+            pdf_syntax::Object::String(address) => {
+                Some(String::from_utf8_lossy(&address).into_owned())
+            }
+            _ => None,
+        }
+    }
+
     /// Which of the document's signatures an annotation shows, by its place as
     /// [`Command::OpenSignedRevision`] counts them: the value of the signature field the widget belongs
     /// to (ISO 32000-2 §12.7.5.5). `None` for everything else, and for a field nobody has signed.
@@ -1329,6 +1348,16 @@ impl Viewer {
         pdf_syntax::serialize::file_identifier(&self.documents.get(&document)?.document)
     }
 
+    /// The file `document` was opened from, where somebody signed it and something stands behind a
+    /// signature: what a host compares with every version that was signed (ADR 11436). `None` for every
+    /// other document, and until [`Command::Report`] was answered for this one.
+    ///
+    /// It is the file and not what a person changed since and has not saved, which no signature speaks of.
+    #[must_use]
+    pub fn file_to_compare(&self, document: DocumentId) -> Option<pdf_syntax::FileBytes> {
+        signed_revision::to_compare(self.documents.get(&document)?)
+    }
+
     /// What a window may have to tell a person about `document`, in values and not in sentences
     /// (ADR 11213). Its signatures are among them once [`Command::Report`] was answered.
     ///
@@ -1336,6 +1365,16 @@ impl Viewer {
     #[must_use]
     pub fn facts(&self, document: DocumentId) -> Option<crate::Facts> {
         self.documents.get(&document).map(crate::facts::facts)
+    }
+
+    /// How each signature somebody made of the document in front stands, in the order they were made; none
+    /// until [`Command::Report`] was answered. [`Self::facts`] has the same beside everything else, and
+    /// walks the form for it: this costs nothing, so a window may ask at every frame.
+    #[must_use]
+    pub fn signed(&self) -> &[crate::SignedBy] {
+        self.focused()
+            .and_then(|open| open.about.get())
+            .map_or(&[], |about| about.signed.as_slice())
     }
 
     /// The report on `document` by what it is about: the sentences [`crate::Event::Reported`] has, in
@@ -1513,12 +1552,12 @@ impl Viewer {
     }
 
     /// The focused document, where one is focused and open.
-    fn focused(&self) -> Option<&Open> {
+    pub(crate) fn focused(&self) -> Option<&Open> {
         self.documents.get(&self.focused?)
     }
 
     /// The focused document, mutably.
-    fn focused_mut(&mut self) -> Option<&mut Open> {
+    pub(crate) fn focused_mut(&mut self) -> Option<&mut Open> {
         self.documents.get_mut(&self.focused?)
     }
 }

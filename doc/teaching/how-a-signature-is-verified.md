@@ -76,7 +76,8 @@ revocation material). The fourth reads what the signer committed to beyond the b
 signature policy). The fifth joins the answers into a verdict and words every answer for a person
 (stage 5). In a window all five run on a thread beside the document, and until they are done the
 window says that the signatures are not checked yet (ADR 10232). Then one line above the page says the
-worst of them in a sentence for anybody, and *Notices* holds every sentence of stage 5 (ADR 11213).
+worst of them in a sentence for anybody, a strip beside the page names each signer at the place of the signature (ADR 11427), and *Notices*
+holds every sentence of stage 5 (ADR 11213).
 
 The first three are §12.8.1's own division. The standard writes them as one paragraph: the
 signer's certificate is to be determined and verified, and "[t]he digest shall be recomputed and
@@ -136,7 +137,9 @@ those bytes still hash to what the signature recorded?
    above (Table 226), and whose `/V` is a dictionary is handed to `crates/pdf-signature/src/signature.rs::read`, which makes Table 255's
    `Signature` — and answers `None` for a dictionary with neither `/ByteRange` nor `/Contents`,
    which is a field prepared for a signature and never signed, and is counted as a place still to sign at
-   (`signature.rs::places_not_signed`). `notes.rs`'s `every_signature` adds
+   (`signature.rs::places_not_signed`). The same walk notes the widgets of each signature field, which is how a window
+   knows where on a page a signature stands (`signature.rs::signature_widgets`, stage 5). `signature.rs::every_signature`,
+   which the report and the comparison of a signed file's versions (ADR 11436) both ask, adds
    the two signatures §12.8.6's `/Perms` names (the `/DocMDP` and `/UR3` ones), which may be
    reachable from nowhere else. A usage rights signature is referenced from `/Perms` alone, so a
    later update that wrote a catalog without it would hide it; `signature.rs::usage_rights_signatures`
@@ -218,10 +221,10 @@ flowchart TD
 
 **Maintenance note.** Depends on: `crates/pdf-signature/src/signature.rs` (`signatures`,
 `collect`, `read`, `coverage`, `excluded`, `must_cover_whole_file`, `covers_its_revision`,
-`signed_end`, `integrity`, `signed_digests`, `signed_bytes`, `usage_rights_signatures`),
+`signed_end`, `integrity`, `signed_digests`, `signed_bytes`, `usage_rights_signatures`, `every_signature`),
 `crates/pdf-signature/src/cms.rs` (`signed_data`), `crates/pdf-signature/src/eddsa.rs`,
 `crates/pdf-signature/src/verdict/binding.rs` (`Binding`, `of_range`),
-`crates/viewer-core/src/notes.rs` (`every_signature`, `range_notes`), ADR 0215, ADR 0812, ADR 2814,
+`crates/viewer-core/src/notes.rs` (`range_notes`), ADR 0215, ADR 0812, ADR 2814,
 ADR 3230, ADR 3937, ADR 4063, ADR 9038, ADR 11337 and ADR 11340.
 Redraw it when a new `/SubFilter` places its digest somewhere else, when the walk starts to depend on
 `/SigFlags`, or when a route other than `EdDSA`'s starts holding the signed bytes in memory. A test of this stage's
@@ -768,6 +771,11 @@ or when a broken constraint stops withholding the verdict of stage 5.
    signatures do not hold and whose (`crates/viewer-host/src/message_line/signed.rs`, reached through
    `crates/viewer-host/src/message_line/about.rs`, ADRs 11213, 11338). The same line tells the first change to a
    signed document, once (ADR 11339).
+6. **A strip beside the page says it at the place.** Each signature has a plate there, with the name and the outcome of item 5 and tied
+   to its box (`crates/viewer-core/src/signature_marks.rs`, `crates/viewer-host/src/signature_strip.rs`, ADR 11427). It stands outside
+   the page, because a page can draw any box and §12.7.5.5 keeps a validation status out of the field's appearance. What only looks
+   signed has a dashed plate, and *Is This Signed?* always answers (`crates/viewer-host/src/signature_strip/card.rs`, ADR 11428). A window over the C interface is
+   given the same strip as plates, lines and words, and decides nothing of it (`crates/viewer-ffi/src/window/signatures.rs`, ADR 11471).
 
 The example's four lines are all `about_one`'s and `signatures`' wording: the signer, the
 verification (which settles the digest, so `changed` is not said), the signature's own timestamp,
@@ -789,7 +797,7 @@ flowchart TD
     WORDS["notes.rs::about_one and verdicts: changed, verifies, the verdict and its instant"]
     CLOSE["signatures: store, timestamps, anchors, the three questions"]
     EVENT["report_the_document: Event::Reported, page None"]
-    WINDOW["the window: an entry for each signature in Notices, and one line for the worst<br/>ADRs 11213, 11307"]
+    WINDOW["the window: an entry for each signature in Notices, and one line for the worst<br/>and a plate for each beside the page<br/>ADRs 11213, 11307, 11427"]
 
     I --> OF
     BINDING --> REACHED
@@ -821,7 +829,7 @@ flowchart TD
 `crates/pdf-signature/src/verdict/binding.rs`, `crates/pdf-signature/src/revision.rs`
 (`Comparison::signed_revision`), `crates/pdf-signature/src/signature.rs` (`certification`,
 `field_lock_of`, `usage_rights_of`, `as_stated_in`), `crates/pdf-signature/src/revision/reach.rs`, ADR 1044, ADR 1076, ADR 2560, ADR 2834, ADR 3937, ADR 4011,
-ADR 4058, ADR 4063, ADR 5669, ADR 6054, ADR 8366, ADR 8673, ADR 9336, ADR 9701, ADR 9704, ADR 9830, ADR 9939, ADR 9942, ADR 10160, ADR 10232, ADR 11110, ADR 11111, ADR 11112, ADR 11113, ADR 11180, ADR 11185, ADR 11213, ADR 11304, ADR 11307, ADR 11337, ADR 11338, ADR 11339 and ADR 11390, `crates/viewer-host/src/plain.rs`, `crates/viewer-core/src/told.rs`, `crates/viewer-host/src/message_line/told.rs`, `crates/pdf-model/src/shown_value.rs`, `crates/viewer-core/src/facts.rs`, `crates/viewer-core/src/signed.rs`, `crates/viewer-host/src/message_line/signed.rs`, `crates/viewer-host/src/message_line/about.rs`, `crates/pdf-signature/src/signature/signer.rs`, `crates/pdf-signature/src/signature/security_store.rs`
+ADR 4058, ADR 4063, ADR 5669, ADR 6054, ADR 8366, ADR 8673, ADR 9336, ADR 9701, ADR 9704, ADR 9830, ADR 9939, ADR 9942, ADR 10160, ADR 10232, ADR 11110, ADR 11111, ADR 11112, ADR 11113, ADR 11180, ADR 11185, ADR 11213, ADR 11304, ADR 11307, ADR 11337, ADR 11338, ADR 11339, ADR 11390, ADR 11427, ADR 11428 and ADR 11471, `crates/viewer-ffi/src/window/signatures.rs`, `crates/viewer-core/src/signature_marks.rs`, `crates/viewer-host/src/signature_strip.rs`, `crates/viewer-host/src/signature_strip/card.rs`, `crates/viewer-host/src/plain.rs`, `crates/viewer-core/src/told.rs`, `crates/viewer-host/src/message_line/told.rs`, `crates/pdf-model/src/shown_value.rs`, `crates/viewer-core/src/facts.rs`, `crates/viewer-core/src/signed.rs`, `crates/viewer-host/src/message_line/signed.rs`, `crates/viewer-host/src/message_line/about.rs`, `crates/pdf-signature/src/signature/signer.rs`, `crates/pdf-signature/src/signature/security_store.rs`
 (`vri_key`, `Vri::names`). Redraw it when a second function can make a `Valid`, when the
 level or the rights stop being read from the signed revision, when the order of
 `Verdict::reached`'s checks or the `Binding` it reads changes, or when the report moves in front of the first page.
@@ -832,6 +840,8 @@ The walk follows one signature through one window with no anchors. It does not f
 §12.8.2.2.2's second step, which compares the signed revision with the current one object by object
 and ranks what changed against `/DocMDP`'s level and `/UR3`'s rights
 (`crates/pdf-signature/src/revision.rs`, worded by `notes.rs`'s `modifications`, ADR 1104); the
+places on the page where two signed versions show something else, found in a locked worker of its own
+(`crates/pdf-difference-worker/src/lib.rs`, asked by `crates/viewer-host/src/signed_changes.rs`, ADR 11435); the
 restrictions those signatures place on what a reader may do, collected with the document's others
 in `crates/pdf-model/src/restriction.rs` and decided at the levels `CLAUDE.md` gives the reader; a
 signed document archived, whose signatures lose their values under a named loss

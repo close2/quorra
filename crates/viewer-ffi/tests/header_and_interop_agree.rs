@@ -58,13 +58,21 @@ struct Header {
 struct Interop {
     /// Each declaration and how many times it is declared.
     functions: BTreeMap<String, (Signature, usize)>,
-    /// The functions whose attributes are not a cdecl `LibraryImport(Library, …Utf8)`.
+    /// The functions whose attributes are not those of a cdecl `LibraryImport` of this library.
     unimported: Vec<String>,
     /// Each struct as its fields, a field as its C# type and name, and whether it is sequential.
     structs: BTreeMap<String, (Vec<(String, String)>, bool)>,
     constants: BTreeMap<String, Constant>,
     library: Option<String>,
 }
+
+/// The functions that are handed what may be a password: their strings are wiped after the call.
+const MAY_CARRY_A_PASSWORD: [&str; 4] = [
+    "quorra_list_type",
+    "quorra_window_answer_script",
+    "quorra_window_fresh_copy_revision6",
+    "quorra_window_password",
+];
 
 /// `text` with every `/* … */` taken out, and every `// …` too where `line_comments` says so.
 ///
@@ -253,10 +261,13 @@ fn read_statement(statement: &str, interop: &mut Interop) {
             return;
         };
         let attributes = &flat[..at];
-        if !(attributes
-            .contains("[LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]")
-            && attributes.contains("typeof(CallConvCdecl)"))
-        {
+        let strings = if MAY_CARRY_A_PASSWORD.contains(&name) {
+            "[LibraryImport(Library, StringMarshalling = StringMarshalling.Custom, \
+             StringMarshallingCustomType = typeof(WipedText))]"
+        } else {
+            "[LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]"
+        };
+        if !(attributes.contains(strings) && attributes.contains("typeof(CallConvCdecl)")) {
             interop.unimported.push(name.to_owned());
         }
         let parameters = if inside.trim().is_empty() {
@@ -461,7 +472,8 @@ fn every_function_in_the_header_is_declared_once_in_the_interop_layer_with_its_t
     for name in &interop.unimported {
         let _ = writeln!(
             wrong,
-            "{name} is not a cdecl LibraryImport(Library, StringMarshalling.Utf8)"
+            "{name} is not a cdecl LibraryImport(Library, …) whose strings are UTF-8, wiped where they \
+             may be a password"
         );
     }
     assert!(wrong.is_empty(), "the C# and the header disagree:\n{wrong}");

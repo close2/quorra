@@ -58,7 +58,7 @@ impl App {
             return false;
         };
         let viewport = (
-            width.saturating_sub(self.inset()),
+            self.page_width(width),
             height.saturating_sub(self.room.row()),
         );
         let Some((from, to)) = viewer_host::annotating::box_in_the_middle(&self.viewer, viewport)

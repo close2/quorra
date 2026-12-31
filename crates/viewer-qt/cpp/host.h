@@ -63,4 +63,7 @@ rust::Vec<rust::String> form_checks(rust::Box<Host> host);
 /// that failed. Called by the crate's tests and nothing else.
 rust::Vec<rust::String> message_checks(rust::Box<Host> host);
 
+/// The same of the strip beside the page (ADR 11427), on a document one person signed and one drew on.
+rust::Vec<rust::String> strip_checks(rust::Box<Host> host);
+
 } // namespace quorra_qt

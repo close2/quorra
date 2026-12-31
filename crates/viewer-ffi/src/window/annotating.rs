@@ -21,7 +21,7 @@ use std::path::Path;
 use viewer_core::PointerAction;
 use viewer_host::answering::NOT_ANSWERED_YET;
 use viewer_host::native_window::NativeWindow as _;
-use viewer_host::{OpenedOver, Pointed, annotating, attaching, c_text};
+use viewer_host::{OpenedOver, Pointed, annotating, attaching, c_text, noting};
 
 use super::Window;
 use super::owed::Owed;
@@ -40,6 +40,13 @@ impl Window {
     /// where the gesture took it, so the page never sees it. In `e`'s mode it takes every one, since a
     /// press there holds rather than follows a link or selects text (ADR 8398).
     pub(super) fn annotate(&mut self, at: (f32, f32), action: PointerAction) -> bool {
+        // A press beside the box ends the writing, and is about what is under it.
+        if action == PointerAction::Pressed {
+            self.put_the_bar_away();
+            if noting::pressed_beside(self, Some(at)) {
+                self.owe_what_moved();
+            }
+        }
         let pointed = annotating::pointed(self, at, action);
         self.after_the_gesture(pointed)
     }
@@ -48,8 +55,8 @@ impl Window {
     pub(super) fn after_the_gesture(&mut self, pointed: Pointed) -> bool {
         match pointed {
             Pointed::Page => return false,
-            // Nothing takes the note's tool into the hand here (`menu::NO_BOX`).
-            Pointed::Taken | Pointed::Noted => {}
+            Pointed::Taken => {}
+            Pointed::Noted => self.owe_what_moved(),
             Pointed::Arranged => self.repaint(),
             Pointed::Type(annotation, text) => {
                 self.shown.typing_into = Some(annotation.with(text.clone()));

@@ -86,6 +86,8 @@ internal sealed class CommandList
     private readonly Action<string> say;
     private readonly Action leave;
     private IReadOnlyList<Command> commands = Array.Empty<Command>();
+    // The words the lines were found with.
+    private string sought = string.Empty;
     private IReadOnlyList<FoundCommand> lines = Array.Empty<FoundCommand>();
     private TextBox? beside;
     private TextBox? own;
@@ -258,7 +260,8 @@ internal sealed class CommandList
 
     private void Fill()
     {
-        FoundCommands found = QuorraWindow.FindCommands(window(), asked?.Text ?? string.Empty);
+        sought = asked?.Text ?? string.Empty;
+        FoundCommands found = QuorraWindow.FindCommands(window(), sought);
         lines = found.Lines;
         own!.PlaceholderText = found.Prompt;
         keys!.Text = found.Keys;
@@ -371,6 +374,13 @@ internal sealed class CommandList
                 Point(at + Page);
                 break;
             case VirtualKey.Enter:
+                // WinUI says that a text changed only once it has drawn it: the lines may be those of the
+                // words before the last letter.
+                if (asked is not null && asked.Text != sought)
+                {
+                    guard("the commands found", Fill);
+                    at = list!.SelectedIndex;
+                }
                 Choose(at);
                 break;
             case VirtualKey.Escape:

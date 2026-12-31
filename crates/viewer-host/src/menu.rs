@@ -327,6 +327,10 @@ pub enum Does {
     UnlockedCopy,
     /// The list of the states the file was saved in, which no key states (ADR 11332).
     EarlierStates,
+    /// The strip beside the page that says who signed, off or on; no key states it (ADR 11427).
+    SignatureLayer,
+    /// The card that says whether the document is signed, which no key states (ADR 11428).
+    IsThisSigned,
     /// One of the commands about the files that are remembered (ADR 11402).
     Remembered(Wants),
     /// A button of the open note's box ([`crate::noting::Button`]), which no key states: in the box it
@@ -537,6 +541,7 @@ impl Entry {
             | Does::SavesTo(_)
             | Does::FoldTools
             | Does::BlackOut(crate::blackout::Act::Fill(_))
+            | Does::SignatureLayer
             | Does::Remembered(Wants::Remember)
             | Does::NullFontSubstitute => true,
             Does::Files(_)
@@ -548,6 +553,7 @@ impl Entry {
             | Does::LockedCopy
             | Does::UnlockedCopy
             | Does::EarlierStates
+            | Does::IsThisSigned
             | Does::Remembered(_)
             | Does::InTheBox(_)
             | Does::State(_)
@@ -575,6 +581,7 @@ impl Entry {
             Does::SavesTo(to) => Some(window.look.save == to),
             Does::Remembered(Wants::Remember) => Some(window.files.writes(window.look.remember)),
             Does::FoldTools => Some(window.tools.body != crate::tools::Body::Open),
+            Does::SignatureLayer => Some(window.strip.is_on()),
             Does::NullFontSubstitute => Some(window.null_font_substitute),
             Does::BlackOut(crate::blackout::Act::Fill(fill)) => {
                 Some(window.showing.annotating.fill() == fill)
@@ -588,6 +595,7 @@ impl Entry {
             | Does::LockedCopy
             | Does::UnlockedCopy
             | Does::EarlierStates
+            | Does::IsThisSigned
             | Does::Remembered(_)
             | Does::InTheBox(_)
             | Does::State(_)
@@ -699,6 +707,8 @@ pub fn chosen(system: System, window: &mut WindowState, entry: &Entry) -> Chosen
         | Does::LockedCopy
         | Does::UnlockedCopy
         | Does::EarlierStates
+        | Does::SignatureLayer
+        | Does::IsThisSigned
         | Does::Remembered(_)
         | Does::InTheBox(_)
         | Does::State(_)
@@ -793,6 +803,8 @@ pub fn decided(
         Does::LockedCopy => Decided::Window(WindowAct::LockedCopy),
         Does::UnlockedCopy => Decided::Window(WindowAct::UnlockedCopy),
         Does::EarlierStates => Decided::Window(WindowAct::EarlierStates),
+        Does::SignatureLayer => Decided::Window(WindowAct::SignatureLayer),
+        Does::IsThisSigned => Decided::Window(WindowAct::IsThisSigned),
         Does::Remembered(wants) => Decided::Window(WindowAct::Remembered(wants)),
         Does::InTheBox(button) => Decided::Window(WindowAct::InTheBox(button)),
         Does::State(state) => Decided::Window(WindowAct::Decide(state)),

@@ -1,8 +1,8 @@
 //! The GTK window's half of a search: one step on the idle queue at a time, asked of the document
 //! that is in front when it runs (ADR 9765). Built on a display, under `Xvfb` in the gates.
 
+use crate::scratch_dir::ScratchFile;
 use std::cell::RefCell;
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -15,7 +15,7 @@ use super::chrome_tests::{a_window_on, turn_until};
 use super::print_losses_tests::written;
 
 /// A document of `pages` empty pages on the disk.
-fn a_document(name: &str, pages: usize) -> PathBuf {
+fn a_document(name: &str, pages: usize) -> ScratchFile {
     let kids: Vec<String> = (0..pages)
         .map(|page| format!("{} 0 R", page.saturating_add(3)))
         .collect();
@@ -26,10 +26,7 @@ fn a_document(name: &str, pages: usize) -> PathBuf {
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] >>",
         pages,
     ));
-    let path = std::env::temp_dir().join(format!(
-        "viewer-gtk-search-{}-{name}.pdf",
-        std::process::id()
-    ));
+    let path = ScratchFile::new("viewer-gtk-search", &format!("{name}.pdf"));
     std::fs::write(&path, written(&objects)).expect("the temporary directory takes a document");
     path
 }
@@ -44,7 +41,7 @@ fn searching(name: &str) -> Rc<RefCell<Host>> {
         let mut host = host.borrow_mut();
         host.state
             .arrivals
-            .wait(viewer_host::Named::file(short.clone()), true);
+            .wait(viewer_host::Named::file(short.to_path_buf()), true);
         host.open_the_next();
     }
     turn_until(&host, "opened the second behind", |host| {

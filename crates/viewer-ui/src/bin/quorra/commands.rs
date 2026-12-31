@@ -170,6 +170,7 @@ impl App {
             Does::Remembered(viewer_host::remembered::Wants::Remember) => {
                 self.remembered.writes(self.look.remember)
             }
+            Does::SignatureLayer => self.signatures.strip.is_on(),
             Does::ToolBar => !self.tool_state.tools.hidden,
             Does::NullFontSubstitute => self.null_font_substitute,
             Does::BlackOut(viewer_host::blackout::Act::Fill(fill)) => self.arranging.fill() == fill,

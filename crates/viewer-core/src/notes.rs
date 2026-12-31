@@ -17,7 +17,7 @@ use std::sync::OnceLock;
 use pdf_model::shown_value::{ShownValues, Shows, Work};
 use pdf_signature::signature::{
     EarlierSignatures, PadesDeparture, PadesProfile, ReferenceDigest, SigningCertificateBinding,
-    earlier_signatures,
+    earlier_signatures, every_usage_rights_signature,
 };
 use pdf_signature::verdict::{BestSignatureTime, Proof};
 use pdf_syntax::Document;
@@ -1105,7 +1105,8 @@ fn signatures(
     // is still the signer's (ADR 4063).
     let earlier = earlier.get_or_init(|| earlier_signatures(document));
     let usage_rights = every_usage_rights_signature(earlier, document);
-    let signatures = signatures_with(&permissions, &usage_rights, earlier, document);
+    let signatures =
+        pdf_signature::signature::every_signature(&permissions, &usage_rights, earlier, document);
     // What the fields show is asked once for every signature that is before an update of them.
     let mut fields = ShownValues::of(document, Work::default());
     // Those of an earlier revision alone stand last.
@@ -2011,50 +2012,7 @@ pub(crate) fn every_signature(
 ) -> Vec<pdf_signature::signature::Signature> {
     let earlier = earlier.get_or_init(|| earlier_signatures(document));
     let usage_rights = every_usage_rights_signature(earlier, document);
-    signatures_with(permissions, &usage_rights, earlier, document)
-}
-
-/// Every revision's `/UR3` signature: those the cross-reference chain leads to, then those of `earlier`
-/// revisions it does not.
-fn every_usage_rights_signature(
-    earlier: &EarlierSignatures,
-    document: &Document,
-) -> Vec<pdf_signature::signature::Signature> {
-    let mut found = pdf_signature::signature::usage_rights_signatures(document);
-    for hidden in &earlier.usage_rights {
-        if !found
-            .iter()
-            .any(|kept| kept.is_the_same_signature_as(hidden))
-        {
-            found.push(hidden.clone());
-        }
-    }
-    found
-}
-
-/// [`every_signature`], with what the earlier revisions name already read.
-fn signatures_with(
-    permissions: &pdf_signature::signature::Permissions,
-    usage_rights: &[pdf_signature::signature::Signature],
-    earlier: &EarlierSignatures,
-    document: &Document,
-) -> Vec<pdf_signature::signature::Signature> {
-    let mut signatures = pdf_signature::signature::signatures(document);
-    for extra in usage_rights
-        .iter()
-        .cloned()
-        .chain(permissions.doc_mdp_signature.clone())
-    {
-        if !signatures
-            .iter()
-            .any(|listed| listed.is_the_same_signature_as(&extra))
-        {
-            signatures.push(extra);
-        }
-    }
-    // One that is a usage rights signature as well is among those above.
-    signatures.extend(earlier.signatures.iter().cloned());
-    signatures
+    pdf_signature::signature::every_signature(permissions, &usage_rights, earlier, document)
 }
 
 /// What a signature's `/ByteRange` leaves out, and where it stops.

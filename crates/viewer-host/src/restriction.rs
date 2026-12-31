@@ -47,10 +47,12 @@
 //! `pdf-transform` makes for a pipe with `Refusal::Unanswered` and the one [`crate::unanswerable`]
 //! makes for a face with no dialogue at all.
 
+use crate::kept_settings::Name;
 use crate::policy::{
     EmbeddedDocuments, LaunchedDocuments, MediaFiles, OPENING_EMBEDDED, RUNNING_SCRIPTS, Scripts,
     Submissions,
 };
+use crate::settings_dialogue::{called, capital};
 use pdf_model::restriction::{Level, Operation};
 use viewer_core::{
     Command, RestrictionLevel, RestrictionOverride, RestrictionPolicy, RestrictionScope,
@@ -482,8 +484,7 @@ pub enum Row {
     },
     /// A heading naming one operation, under the scope above it.
     Operation {
-        /// The operation's word — `viewer_core::RestrictionPolicy::word`'s, so that a person
-        /// reads the same six everywhere this program takes them.
+        /// The operation's name, as the settings have it.
         label: &'static str,
         /// Which operation it heads.
         operation: Operation,
@@ -642,9 +643,9 @@ pub fn told(level: ActLevel) -> Option<Command> {
 #[must_use]
 pub fn act_chosen(level: ActLevel) -> String {
     format!(
-        "{} is now {} in this window",
-        level.act().label(),
-        level.as_str()
+        "{}: now \"{}\" in this window",
+        called(Name::Act(level.act())),
+        capital(level.as_str())
     )
 }
 
@@ -655,11 +656,13 @@ pub fn act_chosen(level: ActLevel) -> String {
 /// cannot show them afterwards — a policy has no appearance. It also puts the change where the
 /// `Xvfb` runs this project checks a window with can read it, which is what every other decision
 /// in these hosts is checked by (`crate::policy::refused`'s terminal, one clause over).
+///
+/// It names the operation as its row does. The word a command line takes for it is not a person's.
 #[must_use]
 pub fn chosen(chose: Chose) -> String {
     format!(
-        "{} is now \"{}\" {}",
-        RestrictionPolicy::word(chose.operation),
+        "{}: now \"{}\" {}",
+        called(Name::Restriction(chose.operation)),
         chose.level.map_or(INHERIT, in_words),
         match chose.scope {
             Scope::Window => "in this window",
@@ -923,7 +926,7 @@ impl Restrictions {
             });
             for operation in RestrictionPolicy::OPERATIONS {
                 rows.push(Row::Operation {
-                    label: RestrictionPolicy::word(operation),
+                    label: called(Name::Restriction(operation)),
                     operation,
                 });
                 rows.extend(self.entries(scope, operation).into_iter().map(Row::Level));
@@ -1125,6 +1128,58 @@ mod tests {
             );
             assert_eq!(restrictions.act_rows(Act::HandingMedia).len(), 5);
             assert!(told(ActLevel::MediaFiles(level)).is_none());
+        }
+    }
+
+    /// What the window says of a level that was picked is in the words of the dialogue, and none of the
+    /// words the program itself has for an operation or a level is in it.
+    #[test]
+    fn no_word_of_the_command_line_is_said_of_a_level() {
+        use super::{Act, act_chosen, chosen, levels_of};
+
+        for scope in Scope::ALL {
+            for operation in RestrictionPolicy::OPERATIONS {
+                for level in [
+                    Some(RestrictionLevel::Off),
+                    Some(RestrictionLevel::On),
+                    Some(RestrictionLevel::Ask),
+                    Some(RestrictionLevel::Warn),
+                    None,
+                ] {
+                    let said = chosen(Chose {
+                        scope,
+                        operation,
+                        level,
+                    });
+                    let word = RestrictionPolicy::word(operation);
+                    assert!(
+                        !said.contains(&format!("{word} is"))
+                            && !said.contains(&format!("{word}:")),
+                        "{said}"
+                    );
+                    assert!(
+                        said.starts_with(crate::settings_dialogue::called(
+                            crate::kept_settings::Name::Restriction(operation)
+                        )),
+                        "{said}"
+                    );
+                }
+            }
+        }
+        assert_eq!(
+            chosen(Chose {
+                scope: Scope::Document,
+                operation: Operation::SwitchLockedLayer,
+                level: None,
+            }),
+            "Showing or hiding locked layers: now \"As in Settings\" for this document"
+        );
+        for act in Act::ALL {
+            for level in levels_of(act) {
+                let said = act_chosen(level);
+                assert!(!said.contains(act.label()), "{said}");
+                assert!(!said.contains(&format!("\"{}\"", level.as_str())), "{said}");
+            }
         }
     }
 

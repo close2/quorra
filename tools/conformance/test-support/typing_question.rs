@@ -3,12 +3,15 @@
 //! (`doc/questions/A2092`, ADR 5125). One copy, so that each host's test asks the same of its
 //! window and differs only in how its toolkit puts the question.
 //!
-//! Included beside [`typed_note`](typed_note.rs), which makes the document.
+//! Included beside [`typed_note`](typed_note.rs), which makes the document, in a crate whose root
+//! holds [`scratch_dir`](scratch_dir.rs).
 
 use std::path::{Path, PathBuf};
 
 use viewer_core::{Answer, Command, Edit, Query};
 use viewer_host::native_window::NativeWindow;
+
+use crate::scratch_dir::ScratchFile;
 
 /// Draws a free text on the first page of the window's focused document and types `text` into
 /// it, through the commands a person's pointer and editor send.
@@ -76,16 +79,12 @@ pub(crate) fn updates(document: &Path) -> Vec<Vec<u8>> {
         .collect()
 }
 
-/// A fresh directory under the system's temporary one holding the claiming document, its catalog
+/// A directory of the test's own holding the claiming document, its catalog
 /// stating no `/Lang`, so that a typed note's language is the person's or nobody's.
-pub(crate) fn claiming_document(test: &str, bytes: &[u8]) -> PathBuf {
-    let directory = std::env::temp_dir().join(format!(
-        "quorra-typing-question-{test}-{}",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&directory);
-    std::fs::create_dir_all(&directory).expect("a temporary directory");
-    let path = directory.join("claiming.pdf");
-    std::fs::write(&path, bytes).expect("the document is written");
-    path
+pub(crate) fn claiming_document(test: &str, bytes: &[u8]) -> ScratchFile {
+    ScratchFile::holding(
+        &format!("quorra-typing-question-{test}"),
+        "claiming.pdf",
+        bytes,
+    )
 }

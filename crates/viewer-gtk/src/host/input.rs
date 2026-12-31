@@ -453,6 +453,44 @@ impl Host {
         self.refresh_chrome();
     }
 
+    /// The page moves by a distance the key table states.
+    ///
+    /// GTK draws in logical pixels and `Command::Scroll` speaks device ones, which is why the table
+    /// states a distance and not the message: the same conversion `scrolled` does for a wheel notch.
+    fn scroll_the_page_by(&mut self, by: f32) {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "a compositor's scale is a small ratio stated in 120ths, which f32 holds to far \
+                      below a pixel"
+        )]
+        let scale = self.scale as f32;
+        self.dispatch(viewer_host::scroll_by(by, scale));
+    }
+
+    /// The panel put up and turned to `tab`. The comments take the keyboard into their search.
+    fn show_the_panel(&mut self, tab: viewer_host::Tab) {
+        self.panel_wanted = true;
+        self.ui.tabs.set_current_page(Some(notebook_page(tab)));
+        self.apply_chrome();
+        if tab == viewer_host::Tab::Comments {
+            self.give_the_comments_the_keyboard();
+        }
+    }
+
+    /// Magnifies until every platform control fits the `/Rect` the document states for it: ADR 0245's
+    /// third decision, made with the messages that already exist.
+    fn fit_the_controls(&mut self) {
+        let Some(wanted) = self.fit_magnification else {
+            self.say("every field on this page has room as it is");
+            return;
+        };
+        self.say(&viewer_host::form::enlarged(wanted));
+        self.dispatch(Command::Zoom {
+            zoom: Zoom::Scale(wanted),
+            at: None,
+        });
+    }
+
     /// The half of the key table that is a widget's rather than a message.
     ///
     /// Matched exhaustively and with no catch-all arm, which is `doc/ui-boundary.md`'s rule
@@ -460,18 +498,7 @@ impl Host {
     /// three hosts, so "the hosts stay level" is checked rather than agreed to.
     pub(super) fn window_act(&mut self, act: viewer_host::WindowAct) {
         match act {
-            // GTK draws in logical pixels and `Command::Scroll` speaks device ones, which is why
-            // the table states a distance and not the message: the same conversion `scrolled`
-            // does for a wheel notch.
-            viewer_host::WindowAct::ScrollBy(by) => {
-                #[expect(
-                    clippy::cast_possible_truncation,
-                    reason = "a compositor's scale is a small ratio stated in 120ths, which f32 \
-                              holds to far below a pixel"
-                )]
-                let scale = self.scale as f32;
-                self.dispatch(viewer_host::scroll_by(by, scale));
-            }
+            viewer_host::WindowAct::ScrollBy(by) => self.scroll_the_page_by(by),
             // §14.8.2.5 leaving the program, which needed no message at all (ADR 0519). A `c`
             // reaching here has already passed the find bar, and a `c` typed into a §12.7 control
             // never reaches a window-level controller because the widget has the focus.
@@ -515,14 +542,7 @@ impl Host {
                 self.panel_wanted = !self.panel_wanted;
                 self.apply_chrome();
             }
-            viewer_host::WindowAct::ShowPanel(tab) => {
-                self.panel_wanted = true;
-                self.ui.tabs.set_current_page(Some(notebook_page(tab)));
-                self.apply_chrome();
-                if tab == viewer_host::Tab::Comments {
-                    self.give_the_comments_the_keyboard();
-                }
-            }
+            viewer_host::WindowAct::ShowPanel(tab) => self.show_the_panel(tab),
             viewer_host::WindowAct::ShowChanges => self.show_the_changes(),
             viewer_host::WindowAct::BlackOut(act) => self.black_out(act),
             // §12.9's measuring. Nothing is drawn differently: what the mode changes is that a
@@ -558,24 +578,16 @@ impl Host {
                 self.lay_out(next_layout(self.state.showing.layout));
             }
             viewer_host::WindowAct::Layout(layout) => self.lay_out(layout),
-            // ADR 0245's third decision, made with the messages that already exist: magnify until
-            // every platform control fits the `/Rect` the document states for it.
-            viewer_host::WindowAct::FitControls => match self.fit_magnification {
-                Some(wanted) => {
-                    self.say(&viewer_host::form::enlarged(wanted));
-                    self.dispatch(Command::Zoom {
-                        zoom: Zoom::Scale(wanted),
-                        at: None,
-                    });
-                }
-                None => self.say("every field on this page has room as it is"),
-            },
+            viewer_host::WindowAct::FitControls => self.fit_the_controls(),
             viewer_host::WindowAct::FreeText
             | viewer_host::WindowAct::Arrange
             | viewer_host::WindowAct::Note
             | viewer_host::WindowAct::InTheBox(_)
             | viewer_host::WindowAct::Decide(_)
             | viewer_host::WindowAct::DeleteHeld => self.about_a_comment(act),
+            viewer_host::WindowAct::SignatureLayer | viewer_host::WindowAct::IsThisSigned => {
+                self.about_the_signatures(act);
+            }
             viewer_host::WindowAct::Print => self.ask_to_print(),
             viewer_host::WindowAct::Archive => self.ask_to_archive(),
             viewer_host::WindowAct::ChooseArchive => self.choose_the_archive_again(),
@@ -748,6 +760,7 @@ impl Host {
             }
             return;
         }
+        let mut told_at = at;
         // §12.5.6.14's popup "shall be used for editing the parent's text": a press on a comment's
         // window puts its box up in the window's place, and the press and its release go no further —
         // the window is over the page, and the page saw no press. The windows' layer takes no pointer
@@ -772,7 +785,9 @@ impl Host {
                 }
                 return;
             }
-            PointerAction::Released => viewer_host::noting::clicked(&mut self.state, at),
+            PointerAction::Released => {
+                told_at = viewer_host::noting::clicked(&mut self.state, at);
+            }
             PointerAction::Moved => self.the_pointer_leaves_the_bar(at),
             PointerAction::Dragged => {}
         }
@@ -785,7 +800,14 @@ impl Host {
                     self.on_a_control = OnAControl::ClickedABox(at);
                 }
             }
-            _ => self.dispatch(Command::Pointer { at, action }),
+            _ => self.dispatch(Command::Pointer {
+                at: told_at,
+                action,
+            }),
+        }
+        if action == PointerAction::Released && self.state.showing.noting.told().is_some() {
+            self.mind_the_popups();
+            self.refresh_chrome();
         }
         match action {
             PointerAction::Pressed => self.marks_words = true,
