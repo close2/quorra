@@ -1,8 +1,8 @@
 //! The tools in their large form: what `viewer_host::ribbon` says of them, as the values the C++
 //! side builds widgets from (ADRs 11127, 11188).
 
-use viewer_host::menu::{ENTRIES, Task};
-use viewer_host::ribbon::{self, Group, Press, Reach, Shape, Step, Widths};
+use viewer_host::menu::Task;
+use viewer_host::ribbon::{self, Press, Reach, Shape, Step, Widths};
 use viewer_host::tools::Place;
 
 use crate::bridge::ffi::{QtGroup, QtReach, QtRibbonStep, QtTabLine, QtToolPlace};
@@ -61,16 +61,11 @@ impl Host {
     /// The groups of the tab at `tab`.
     pub(crate) fn ribbon_groups(&self, tab: usize) -> Vec<QtGroup> {
         let groups = task_at(tab).map_or_else(Vec::new, ribbon::groups);
-        let pictured = |group: &Group| match group.first() {
-            Some(Place::Command(index)) => ENTRIES[index].label,
-            Some(Place::Menu(menu)) => menu.label,
-            _ => group.name,
-        };
         groups
             .iter()
             .map(|group| QtGroup {
                 name: group.name.to_owned(),
-                pictured: pictured(group).to_owned(),
+                pictured: group.pictured().unwrap_or(group.name).to_owned(),
                 large: self.all_placed(&group.large),
                 small: self.all_placed(&group.small),
                 behind: self.all_placed(&group.behind),

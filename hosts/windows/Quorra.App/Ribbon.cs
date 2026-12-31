@@ -440,7 +440,9 @@ internal sealed class Ribbon
             TabFocusNavigation = KeyboardNavigationMode.Once,
             XYFocusKeyboardNavigation = XYFocusKeyboardNavigationMode.Enabled,
         };
-        string picture = group.Whole.Count > 0 ? WindowTools.LargePicture(group.Whole[0]) : string.Empty;
+        // The first picture its tools have, as `Group::pictured` says it for the other windows.
+        string picture = group.Whole.Where(place => place.Kind != Native.QUORRA_PLACE_LINE)
+            .Select(WindowTools.LargePicture).FirstOrDefault(data => data.Length > 0) ?? string.Empty;
         DropDownButton one = Faces.Flat(new DropDownButton
         {
             Content = Faces.Over(picture, group.Lines),
