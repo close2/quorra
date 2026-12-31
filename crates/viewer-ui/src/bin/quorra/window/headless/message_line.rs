@@ -1,8 +1,9 @@
 //! The line above the page in the window that draws its own (ADR 11213): nothing before page one, one line
 //! at a time, F6 and back, and everything in *Notices*.
 
-use viewer_core::{Answer, Command, DocumentId, Event, Query, RotateView, Viewer};
+use viewer_core::{Answer, Command, DocumentId, Event, Query, RotateView};
 use viewer_host::message_line::about;
+use viewer_seat::Seat;
 use viewer_ui::chrome::LineDoes;
 use winit::event::ElementState;
 use winit::keyboard::{Key, NamedKey};
@@ -173,7 +174,7 @@ fn the_early_drawing_of_a_forms_first_page_is_the_first_frames() {
         line: Some(row),
         scale: 1.0,
     });
-    let mut viewer = Viewer::new(0, 0, 1.0);
+    let mut viewer = Seat::here(0, 0, 1.0);
     drop(viewer.handle(Command::Open {
         id: DocumentId(0),
         bytes: bytes.into(),
@@ -187,6 +188,7 @@ fn the_early_drawing_of_a_forms_first_page_is_the_first_frames() {
             height: 1000 - row,
             scale: 1.0,
         })
+        .into_iter()
         .find_map(|event| match event {
             Event::NeedsRender(request) => Some(request),
             _ => None,
@@ -264,8 +266,11 @@ fn another_size_gives_back_the_row_of_a_line_that_never_came() {
     app.give_the_line_its_row();
     assert!(app.messages.wants_room(document), "the report is not made");
     // The report is asked for once page one was seen, and made without a word reaching this window.
-    app.viewer.handle(Command::Report).for_each(drop);
-    app.viewer.report_in_place().for_each(drop);
+    app.viewer
+        .handle(Command::Report)
+        .into_iter()
+        .for_each(drop);
+    app.viewer.report_in_place().into_iter().for_each(drop);
     assert!(app.the_line().is_none());
     // What a new size of the window and a panel that opens or closes ask.
     app.give_the_line_its_row();

@@ -1651,7 +1651,7 @@ impl App {
     }
 
     /// Takes in the viewer the opening thread opened, and what its open said.
-    fn take_in(&mut self, viewer: viewer_core::Viewer, events: Vec<viewer_core::Event>) {
+    fn take_in(&mut self, viewer: viewer_seat::Seat, events: Vec<viewer_core::Event>) {
         self.viewer = viewer;
         // What a clip's window of its own can be here (ISO 32000-2 Table 294's `/W` 0 and 1,
         // §13.2.7.5), before any rendition is judged (ADR 3587).

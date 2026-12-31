@@ -169,7 +169,7 @@ impl Host {
                 // The thread ended without an answer; the first use reads it instead, and a report
                 // a person waits for is made here.
                 self.state.preparing = None;
-                let events: Vec<Event> = self.state.viewer.report_in_place().collect();
+                let events: Vec<Event> = self.state.viewer.report_in_place();
                 let mut queue = VecDeque::new();
                 for event in events {
                     self.react(event, &mut queue);
@@ -186,7 +186,7 @@ impl Host {
                 .trace
                 .say(Topic::Launch, format_args!("outline and page tree read"));
         }
-        let events: Vec<Event> = self.state.viewer.prepared(prepared).collect();
+        let events: Vec<Event> = self.state.viewer.prepared(prepared);
         let mut queue = VecDeque::new();
         for event in events {
             self.react(event, &mut queue);

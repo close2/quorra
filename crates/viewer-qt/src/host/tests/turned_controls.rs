@@ -56,7 +56,11 @@ fn a_check_box_turned_in_the_window_runs_its_action() {
     let index = host.control_named("box").expect("the box is placed");
     host.toggle_control(index, true);
     assert_eq!(stands(&host), (String::new(), true));
-    host.state.viewer.handle(Command::Undo).for_each(drop);
+    host.state
+        .viewer
+        .handle(Command::Undo)
+        .into_iter()
+        .for_each(drop);
     assert_eq!(stands(&host), ("stated".to_owned(), false), "one step");
     std::fs::remove_file(&path).expect("the document is removed");
 }
@@ -148,6 +152,7 @@ fn a_window_at(name: &str, level: RestrictionLevel) -> (Host, std::path::PathBuf
     host.state
         .viewer
         .handle(Command::Restrict(RestrictionScope::Window(level)))
+        .into_iter()
         .for_each(drop);
     (host, path)
 }
@@ -179,7 +184,11 @@ fn a_check_box_clicked_with_the_mouse_runs_its_action_once() {
     let (mut host, path) = a_window_at("box", RestrictionLevel::Off);
     click(&mut host, "box", true);
     assert_eq!(stands(&host), (String::new(), true));
-    host.state.viewer.handle(Command::Undo).for_each(drop);
+    host.state
+        .viewer
+        .handle(Command::Undo)
+        .into_iter()
+        .for_each(drop);
     assert_eq!(stands(&host), ("stated".to_owned(), false), "one step");
 
     let (mut asked, other) = a_window_at("box", RestrictionLevel::Ask);

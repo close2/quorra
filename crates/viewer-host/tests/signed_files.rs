@@ -6,8 +6,9 @@
 //! withdrawal nobody could ask about is accepted, so that what is left to say is the file's own.
 #![expect(clippy::expect_used, reason = "made files and a fixed clock")]
 
-use viewer_core::{Command, DocumentId, Outcome, SignedBy, Viewer};
+use viewer_core::{Command, DocumentId, Outcome, SignedBy};
 use viewer_host::message_line::{ActDoes, Reply, Saying, Subject, about, on_paper, told};
+use viewer_seat::Seat;
 
 const DOCUMENT: DocumentId = DocumentId(1);
 /// 2026-12-28 12:00 UTC, three hours after the files were made.
@@ -30,9 +31,9 @@ enum Trusts {
     TheRootStrictly,
 }
 
-fn opened(bytes: &[u8], trusts: Trusts) -> Viewer {
+fn opened(bytes: &[u8], trusts: Trusts) -> Seat {
     use pdf_signature::verdict::Acceptance;
-    let mut viewer = Viewer::new(400, 400, 1.0);
+    let mut viewer = Seat::here(400, 400, 1.0);
     viewer
         .handle(Command::Open {
             id: DOCUMENT,
@@ -40,6 +41,7 @@ fn opened(bytes: &[u8], trusts: Trusts) -> Viewer {
             password: None,
             fragment: None,
         })
+        .into_iter()
         .for_each(drop);
     if !matches!(trusts, Trusts::Nobody) {
         let acceptance = match trusts {
@@ -63,9 +65,10 @@ fn opened(bytes: &[u8], trusts: Trusts) -> Viewer {
                 lists: pdf_signature::trusted_list::Lists::none(),
                 suites: pdf_signature::verdict::SuiteConstraint::default(),
             }))
+            .into_iter()
             .for_each(drop);
     }
-    viewer.handle(Command::Report).for_each(drop);
+    viewer.handle(Command::Report).into_iter().for_each(drop);
     viewer
 }
 
@@ -403,6 +406,7 @@ fn a_tab_that_shows_what_was_signed_says_so() {
                 of: DOCUMENT,
                 signature: 0,
             })
+            .into_iter()
             .for_each(drop);
         let facts = viewer.facts(SHOWN).expect("it opened");
         assert_eq!(about::document(&facts)[0].sentence, expected);
@@ -578,10 +582,11 @@ fn the_state_a_save_left_is_told_for_what_it_is() {
     let once = DocumentId(2);
     let first_line = |command: Command| {
         let mut viewer = opened(bytes, Trusts::TheRoot);
-        viewer.handle(command).for_each(drop);
-        viewer.handle(Command::Report).for_each(drop);
+        viewer.handle(command).into_iter().for_each(drop);
+        viewer.handle(Command::Report).into_iter().for_each(drop);
         let refused = viewer
             .handle(Command::Save)
+            .into_iter()
             .any(|event| matches!(event, viewer_core::Event::Refused { .. }));
         assert!(refused, "it can be read and not changed");
         let facts = viewer.facts(once).expect("it is open");

@@ -5,8 +5,8 @@
 use pdf_model::view::QualifiedName;
 use viewer_core::{
     Answer, Command, DocumentId, Edit, Event, PointerAction, Purpose, Query, RestrictionPolicy,
-    Viewer,
 };
+use viewer_seat::Seat;
 
 use crate::kept_edits::{KeptEdits, may_leave_a_field};
 use crate::left_unsaved::{Fits, Keeper, List, Shelf, Source};
@@ -43,7 +43,7 @@ impl Keeping {
     pub fn goes(
         &mut self,
         command: &Command,
-        viewer: &Viewer,
+        viewer: &Seat,
         window: Option<&crate::loading::Window>,
         levels: RestrictionPolicy,
     ) -> Option<OnItsWay> {
@@ -70,7 +70,7 @@ impl Keeping {
     }
 
     /// The viewer answered that command with `events`.
-    pub fn came(&mut self, went: &OnItsWay, events: &[Event], viewer: &Viewer) {
+    pub fn came(&mut self, went: &OnItsWay, events: &[Event], viewer: &Seat) {
         if let Some(field) = &went.fills {
             self.edits.hides(field, hides(viewer, field));
         }
@@ -168,7 +168,7 @@ impl Keeping {
         list: List,
         saved: bool,
         document: DocumentId,
-        around: (&Viewer, Option<&crate::loading::Window>, RestrictionPolicy),
+        around: (&Seat, Option<&crate::loading::Window>, RestrictionPolicy),
     ) -> std::collections::VecDeque<Command> {
         let (viewer, window, levels) = around;
         self.stands_in(viewer, window, levels);
@@ -197,7 +197,7 @@ impl Keeping {
     /// What a point of the window means now, for the command that goes next.
     fn stands_in(
         &mut self,
-        viewer: &Viewer,
+        viewer: &Seat,
         window: Option<&crate::loading::Window>,
         levels: RestrictionPolicy,
     ) {
@@ -216,7 +216,7 @@ impl Keeping {
 
 /// Whether the document holds something a person did to it since it was opened, saved or not.
 #[must_use]
-pub fn is_changed(viewer: &Viewer, document: DocumentId) -> bool {
+pub fn is_changed(viewer: &Seat, document: DocumentId) -> bool {
     viewer.past(document).iter().any(|entry| !entry.taken_back)
 }
 
@@ -251,7 +251,7 @@ fn is_recorded(command: &Command) -> bool {
 
 /// Whether `field` hides what is typed into it (Table 231 bit 14). Where the page in front does not say,
 /// it is taken to: words left out are typed again, and words written down cannot be taken back.
-fn hides(viewer: &Viewer, field: &QualifiedName) -> bool {
+fn hides(viewer: &Seat, field: &QualifiedName) -> bool {
     let Answer::Fields(fields) = viewer.query(Query::Fields) else {
         return true;
     };

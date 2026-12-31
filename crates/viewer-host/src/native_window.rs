@@ -1,7 +1,7 @@
 //! The half of a native window that is not its toolkit's: the state both toolkit hosts keep about
 //! the documents they show, and the methods both answer alike (ADR 1920).
 //!
-//! `viewer-gtk` and `viewer-qt` each drive one [`Viewer`] behind a window their toolkit draws, and
+//! `viewer-gtk` and `viewer-qt` each drive one [`Seat`] behind a window their toolkit draws, and
 //! most of what either does with it names no toolkit type: opening the next document waiting,
 //! taking the drawing thread back, asking for the part of a zoomed page the viewport shows,
 //! saying how a search stands, arming §12.4.4.1's transition. Those were written twice, line for
@@ -35,7 +35,8 @@ use std::path::{Path, PathBuf};
 
 use pdf_model::quoting::quoted;
 use pdf_model::view::WidgetAppearances;
-use viewer_core::{Answer, Command, DocumentId, Event, Purpose, Query, SaveNumber, Viewer};
+use viewer_core::{Answer, Command, DocumentId, Event, Purpose, Query, SaveNumber};
+use viewer_seat::Seat;
 
 use crate::in_order::{Behind, Given, Press};
 use crate::list_dialogue::ListOf;
@@ -43,7 +44,7 @@ use crate::opened_for::OpenedOver;
 use crate::trace::{Topic, Trace};
 
 mod changes_since;
-mod clean_copies;
+pub(crate) mod clean_copies;
 mod closing;
 mod launch;
 mod placing;
@@ -346,7 +347,7 @@ impl Showing {
 )]
 pub struct WindowState {
     /// The state machine every host on this boundary drives.
-    pub viewer: Viewer,
+    pub viewer: Seat,
     /// Whether Ctrl is down, as the core was last told, which a tool in the hand reads.
     pub(crate) ctrl: bool,
     /// Everything this window holds about the document in front.
@@ -429,7 +430,7 @@ pub struct WindowState {
     /// owed here, and taken by the window at the end of its pump
     /// ([`WindowState::take_the_panels_owed`]).
     pub panels: crate::panel::PanelsOwed,
-    /// Which list of what was changed the panel shows ([`viewer_core::Viewer::past_count`]), or
+    /// Which list of what was changed the panel shows ([`viewer_seat::Seat::past_count`]), or
     /// nothing while nobody can see one ([`Self::owe_the_changes`]).
     pub changes_shown: Option<u64>,
     /// The document whose name the window shows, and which of its own words about itself that name is
@@ -485,7 +486,7 @@ pub struct WindowState {
     /// The document opening on its own thread, until the first allocation joins it — or, where
     /// it is not ready inside `crate::drawing::WARN`, until the tick that finds it ready (ADR
     /// 1811).
-    pub anticipated: Option<crate::Loading<(Viewer, Vec<Event>)>>,
+    pub anticipated: Option<crate::Loading<(Seat, Vec<Event>)>>,
     /// What page one does not need, read on a thread of its own once the open has joined, until
     /// its answer is taken — or until a command closes or replaces its document, which drops it and
     /// so stops it ([`crate::Preparing`], ADR 6845).
@@ -938,7 +939,7 @@ impl WindowState {
 
     /// The same state, with the document opening on its own thread (ADR 1811).
     #[must_use]
-    pub fn opening(self, anticipated: crate::Loading<(Viewer, Vec<Event>)>) -> Self {
+    pub fn opening(self, anticipated: crate::Loading<(Seat, Vec<Event>)>) -> Self {
         Self {
             anticipated: Some(anticipated),
             ..self
@@ -3207,10 +3208,7 @@ pub trait NativeWindow {
         // that frame is drawn under it (A738, ADR 4141).
         let substitute: Vec<Event> = if self.state().null_font_substitute {
             let state = self.state_mut();
-            state
-                .viewer
-                .handle(Command::NullFontSubstitute(true))
-                .collect()
+            state.viewer.handle(Command::NullFontSubstitute(true))
         } else {
             Vec::new()
         };
@@ -3220,10 +3218,10 @@ pub trait NativeWindow {
             let again = state.preferences.again();
             again
                 .into_iter()
-                .flat_map(|command| state.viewer.handle(command).collect::<Vec<_>>())
+                .flat_map(|command| state.viewer.handle(command))
                 .collect()
         };
-        let resized: Vec<Event> = self.state_mut().viewer.handle(resize).collect();
+        let resized: Vec<Event> = self.state_mut().viewer.handle(resize);
         let mut queue = VecDeque::new();
         for event in opened
             .into_iter()
@@ -3807,7 +3805,7 @@ pub trait NativeWindow {
         let mut events = if !out && !again && crate::loading::may_turn(&command) {
             self.turn(command)
         } else {
-            self.state_mut().viewer.handle(command).collect()
+            self.state_mut().viewer.handle(command)
         };
         unsaved_changes::came(self, recorded.as_ref(), &mut events);
         crate::blackout::in_a_window::attend(self.state_mut());
@@ -3830,8 +3828,8 @@ pub trait NativeWindow {
     /// read (ADRs 1871, 1886, 2344).
     ///
     /// `quorra`'s `App::turn`, in this window, with the read off the toolkit's thread: the turn is
-    /// handled with the read left to this window ([`Viewer::handle_unread`]) and the read handed
-    /// out ([`Viewer::read_out`]) to a thread [`crate::Ahead::read_out`] spawns, the page drawn
+    /// handled with the read left to this window ([`Seat::handle_unread`]) and the read handed
+    /// out ([`Seat::read_out`]) to a thread [`crate::Ahead::read_out`] spawns, the page drawn
     /// beside it; the handler returns at once, so the window paints the page's retained picture
     /// while it is read, and [`Self::take_the_turn`] takes the read in when it ends, after which
     /// the frame is finished by [`WindowState::drawing`] from that drawing where the request is
@@ -3842,16 +3840,16 @@ pub trait NativeWindow {
     /// 154's arrangement), and before the first allocation there is no target to draw into, and
     /// the turn is handled whole. A tick, a link followed or another command that only may turn is
     /// a turn where it turned the page — §12.4.4.1's `/Dur`, §12.3.2's destination — and is
-    /// otherwise ended at once, as [`Viewer::handle`] would have (ADR 8342). A scroll, zoom or
+    /// otherwise ended at once, as [`Seat::handle`] would have (ADR 8342). A scroll, zoom or
     /// resize that uncovers an unread page hands that page's read out as a turn does, and is
     /// otherwise ended at once too (ADR 8365).
     fn turn(&mut self, command: Command) -> Vec<Event> {
         let Some(window) = self.state().extent else {
-            return self.state_mut().viewer.handle(command).collect();
+            return self.state_mut().viewer.handle(command);
         };
         let uncovering = crate::loading::uncovers(&command);
         let certain = crate::loading::turns_whatever_it_meets(&command);
-        let mut events: Vec<Event> = self.state_mut().viewer.handle_unread(command).collect();
+        let mut events: Vec<Event> = self.state_mut().viewer.handle_unread(command);
         let turned = certain || crate::loading::turned(&events);
         // A page uncovered while this command waited behind a read is handed out here too, whatever
         // the command did (ADR 10155).
@@ -3914,7 +3912,7 @@ pub trait NativeWindow {
     /// `quorra_window_idle` from its own idle notice — so the frames in front are up before the
     /// read starts, and each tick of a scroll asks. The core hands a read out only once every page on
     /// the screen has been presented, and one it cancelled or kept lets the next start at once
-    /// ([`Viewer::read_ahead`]). Nothing is started while a turn's read is out, while a search is
+    /// ([`Seat::read_ahead`]). Nothing is started while a turn's read is out, while a search is
     /// still reading pages, or while a command waits behind a turn.
     fn read_ahead_at_rest(&mut self) {
         let state = self.state();
@@ -3947,7 +3945,7 @@ pub trait NativeWindow {
         }
     }
 
-    /// Hands out the read of a page that stands at its first look ([`Viewer::shows_a_first_look`]).
+    /// Hands out the read of a page that stands at its first look ([`Seat::shows_a_first_look`]).
     fn hand_out_the_page_itself(&mut self) {
         let window = self.state().extent;
         let (events, next) = crate::loading::read_again(&mut self.state_mut().viewer, window);
@@ -4382,7 +4380,7 @@ pub trait NativeWindow {
 
     /// Takes `transition` to be drawn when the page it moves *to* arrives, or says why it is not.
     ///
-    /// Armed rather than begun: `Viewer::handle` settles after the command that turned the page,
+    /// Armed rather than begun: `Seat::handle` settles after the command that turned the page,
     /// so the events arrive as page change, transition, render request, and the arriving page's
     /// list is in the last of the three. §12.4.4.1's transition is one *to* a page, so waiting for
     /// that page's own request is the clause's order as well as this host's.
@@ -5111,7 +5109,7 @@ pub trait NativeWindow {
     ///
     /// `viewer_core::Command::Open` under the name [`crate::Arrivals`] reserved, so the core hands
     /// the document every answer this reader has given exactly as it did the first
-    /// (`Viewer::adopt`, ADR 1263); the tab is added when `Event::Opened` names it.
+    /// (`Seat::adopt`, ADR 1263); the tab is added when `Event::Opened` names it.
     fn open_the_next(&mut self) {
         // A print job is the document in front's, and an open focuses what it opens: the
         // arrival waits, and the host opens it once [`Self::finish_the_print`] ends the job

@@ -46,6 +46,8 @@ pango.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+# A viewer that has not answered yet, for the tests of this window's waiting (ADR 11567).
+viewer-seat = { workspace = true, features = ["unheard"] }
 # `tools/conformance/test-support/gpu_lock_hook.rs`, which the confined window's device test
 # installs as `raster_gpu`'s section hook so that a hardware device holds the shared lock (ADR 2675).
 raster-gpu.workspace = true

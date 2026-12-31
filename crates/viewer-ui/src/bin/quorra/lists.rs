@@ -2,6 +2,7 @@
 //! States…* (ADR 11332), the copies with a password and without one (ADR 11375), and the one for certain people (ADR 11547). The words and what they mean are `viewer_host`'s, as in every window.
 
 use viewer_core::DocumentId;
+use viewer_host::answering::NOT_ANSWERED_YET;
 use viewer_host::clean::{Choosing as Cleaning, CopyTo};
 use viewer_host::for_people::{Choosing, Next};
 use viewer_host::list_dialogue::{ListAsked, ListOf};
@@ -35,12 +36,16 @@ impl App {
 
     /// What is said of the document in front before a copy is locked in another way; `None` where it is
     /// not to be changed, which is said.
-    fn told_of_a_copy(&mut self) -> Option<Told> {
+    pub(crate) fn told_of_a_copy(&mut self) -> Option<Told> {
+        let modify = pdf_model::restriction::Operation::Modify;
+        let Ok(allowed) = self.viewer.allowed(modify) else {
+            self.raise(about::why_not(NOT_ANSWERED_YET));
+            return None;
+        };
         let told = Told::of(
             clean::is_signed(&self.viewer),
             self.kept.holds(self.documents.focused()),
-            self.viewer
-                .allowed(pdf_model::restriction::Operation::Modify),
+            allowed,
         );
         match told {
             Ok(told) => Some(told),

@@ -130,3 +130,34 @@ fn a_page_with_nothing_to_lose_prints_without_a_question() {
     assert_eq!(hold.reasons, "");
     host.print_finish();
 }
+
+/// Every question a job's pages are counted by.
+fn of_a_printed_page(asked: viewer_seat::unheard::Asked<'_>) -> bool {
+    matches!(
+        asked,
+        viewer_seat::unheard::Asked::Query(
+            viewer_core::Query::PrintSize(_) | viewer_core::Query::PrintPage(_)
+        )
+    )
+}
+
+/// While the viewer has not answered for a page the job stands behind a progress dialogue, with the
+/// window's loop turning: the answer brings the question the losses put, and the dialogue's Cancel ends
+/// the job with nothing printed (ADRs 10459, 11567).
+#[test]
+fn a_print_waits_behind_a_dialogue_until_its_pages_are_answered_for() {
+    for (label, cancel, unanswered) in [("waits", false, 60), ("cancel", true, usize::MAX)] {
+        let (failed, left) = super::window_checks::on_the_window_thread(move || {
+            let host = printing(
+                label,
+                &a_stamp_with_no_appearance(),
+                viewer_host::printing::PrintLosses::Ask,
+            );
+            let silence = viewer_seat::unheard::for_the_next(unanswered, of_a_printed_page);
+            let failed = crate::bridge::ffi::uncounted_print_checks(Box::new(host), cancel);
+            (failed, silence.left())
+        });
+        assert!(failed.is_empty(), "{label}: {failed:#?}");
+        assert_eq!(left > 0, cancel, "{label}: {left} questions unanswered");
+    }
+}

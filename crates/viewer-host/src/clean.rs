@@ -244,7 +244,7 @@ pub(crate) const NO_SIGNATURES: &str = "The copy has no signatures: they hold on
 
 /// Whether the document in front is signed, as far as is known without waiting for the check.
 #[must_use]
-pub fn is_signed(viewer: &viewer_core::Viewer) -> bool {
+pub fn is_signed(viewer: &viewer_seat::Seat) -> bool {
     matches!(
         viewer.query(viewer_core::Query::Signatures),
         viewer_core::Answer::Signatures(signatures) if !signatures.is_empty()

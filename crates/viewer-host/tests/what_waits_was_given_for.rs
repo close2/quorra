@@ -17,11 +17,12 @@ use pdf_model::view::{CommentState, Markup, QualifiedName};
 use pdf_syntax::ObjectId;
 use viewer_core::{
     AttachHome, Command, DocumentId, Edit, Entered, PageTarget, PointerAction, Printing,
-    RestrictionOverride, RestrictionScope, Sheet, Viewer, Zoom,
+    RestrictionOverride, RestrictionScope, Sheet, Zoom,
 };
 use viewer_host::in_order::{Behind, Given, next_due};
 use viewer_host::loading::{documents_with_an_edit, field_changed_by, fields_changed_behind};
 use viewer_host::{Key, Modifiers};
+use viewer_seat::Seat;
 
 /// The document a person looks at first.
 const FIRST: DocumentId = DocumentId(1);
@@ -88,12 +89,12 @@ fn form() -> Vec<u8> {
 }
 
 /// `command`, handled.
-fn does(viewer: &mut Viewer, command: Command) {
-    viewer.handle(command).for_each(drop);
+fn does(viewer: &mut Seat, command: Command) {
+    viewer.handle(command).into_iter().for_each(drop);
 }
 
 /// The form opened under `id`.
-fn open(viewer: &mut Viewer, id: DocumentId) {
+fn open(viewer: &mut Seat, id: DocumentId) {
     does(
         viewer,
         Command::Open {
@@ -113,8 +114,8 @@ fn open(viewer: &mut Viewer, id: DocumentId) {
 }
 
 /// A viewer with the form and its copy open, the first page of the first in front.
-fn two_copies() -> Viewer {
-    let mut viewer = Viewer::new(400, 400, 1.0);
+fn two_copies() -> Seat {
+    let mut viewer = Seat::here(400, 400, 1.0);
     open(&mut viewer, SECOND);
     open(&mut viewer, FIRST);
     viewer
@@ -282,7 +283,7 @@ fn every_edit() -> Vec<Edit> {
 
 /// `command` given to the document in front, the window having `tab` in front, and then carried out
 /// once `first` has been: whether it is.
-fn carried_out(command: Command, tab: DocumentId, first: impl FnOnce(&mut Viewer)) -> bool {
+fn carried_out(command: Command, tab: DocumentId, first: impl FnOnce(&mut Seat)) -> bool {
     let mut viewer = two_copies();
     let mut due = VecDeque::from([Behind::new(command, &viewer, tab)]);
     first(&mut viewer);
@@ -296,17 +297,17 @@ fn carried_out(command: Command, tab: DocumentId, first: impl FnOnce(&mut Viewer
 }
 
 /// The second tab brought to the front of the viewer.
-fn another_document(viewer: &mut Viewer) {
+fn another_document(viewer: &mut Seat) {
     does(viewer, Command::Focus(SECOND));
 }
 
 /// The page turned.
-fn another_page(viewer: &mut Viewer) {
+fn another_page(viewer: &mut Seat) {
     does(viewer, Command::GoTo(PageTarget::Next));
 }
 
 /// Another file in the first tab's place, under its name.
-fn another_file(viewer: &mut Viewer) {
+fn another_file(viewer: &mut Seat) {
     open(viewer, FIRST);
 }
 
@@ -440,7 +441,7 @@ fn what_names_a_document_reaches_the_file_it_was_about() {
 
 /// The commands of `due` as they are carried out, none of them moving anything, and whether the button
 /// of a press that was passed over is still down.
-fn in_turn(due: &mut VecDeque<Behind>, viewer: &Viewer) -> (Vec<Command>, bool) {
+fn in_turn(due: &mut VecDeque<Behind>, viewer: &Seat) -> (Vec<Command>, bool) {
     let mut done = Vec::new();
     let mut down = false;
     loop {
@@ -463,7 +464,7 @@ fn a_press_that_is_passed_over_takes_its_drag_with_it() {
         at: ON_THE_BOX,
         action,
     };
-    let pressed_on = |viewer: &Viewer| Behind::new(pointer(PointerAction::Pressed), viewer, FIRST);
+    let pressed_on = |viewer: &Seat| Behind::new(pointer(PointerAction::Pressed), viewer, FIRST);
     // Three presses on the first page, and all that follows on the second, where they are carried out.
     let mut presses = [(); 3].map(|()| pressed_on(&viewer)).into_iter();
     another_page(&mut viewer);
@@ -558,7 +559,7 @@ fn a_click_and_a_key_are_told_from_the_same_ones_in_a_copy() {
         does(&mut viewer, Command::Focus(document));
         does(&mut viewer, Command::Focused(viewer_core::FocusMove::Next));
     }
-    let key = |viewer: &Viewer| Given::to_a_key(viewer, Key::Space, Modifiers::default());
+    let key = |viewer: &Seat| Given::to_a_key(viewer, Key::Space, Modifiers::default());
     let given = [Given::to_a_click(&viewer, ON_THE_BOX), key(&viewer)];
     assert!(given.iter().all(|given| given.stands(&viewer).is_there()));
     another_document(&mut viewer);

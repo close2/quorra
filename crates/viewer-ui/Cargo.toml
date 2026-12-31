@@ -27,6 +27,8 @@ raster-gpu.workspace = true
 # `SceneBuilder` and `render-raster` remains the only translator in the tree.
 raster-scene.workspace = true
 viewer-core.workspace = true
+# The viewer a window holds, wherever that viewer lives (ADR 11565).
+viewer-seat.workspace = true
 # The confined boundary, for the one binary here that sits on it: `pdf-viewer-confined` spawns
 # `pdf-view-worker` and takes its pages over a pipe (ADR 0713). `quorra` names
 # its encoding of a command alone, for the list of changes that were not saved (ADR 11291), and
@@ -64,6 +66,8 @@ arboard.workspace = true
 # dev-dependencies because the shell itself will drive rendering through `viewer-core`
 # rather than reaching for a backend directly.
 [dev-dependencies]
+# A viewer that has not answered yet, for the tests of this window's waiting (ADR 11567).
+viewer-seat = { workspace = true, features = ["unheard"] }
 # The bands `tests/launch_path.rs` holds, each printed beside the figure it bounds and the
 # distance to its nearer edge (ADR 1075, ADR 1081).
 gate-ratchet.workspace = true

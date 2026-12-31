@@ -1,0 +1,30 @@
+[package]
+name = "viewer-seat"
+description = "The viewer a window holds, wherever that viewer lives."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+# The viewer in this process, and the vocabulary every window speaks to a viewer in.
+viewer-core.workspace = true
+# §7.6.4.2's operations, a field's name and what it shows, and the progress of a read.
+pdf-model.workspace = true
+# The object an annotation is, and the file a document was opened from.
+pdf-syntax.workspace = true
+# Where a certificate says its status is to be asked for.
+pdf-signature.workspace = true
+
+[dev-dependencies]
+# A page's pixels handed back, whose lending is what `asking_copies_nothing` counts.
+pdf-render.workspace = true
+
+[features]
+# `unheard`: a seat that answers "not yet", for the tests of the windows' waiting. No program turns it
+# on; the windows' crates do, for their tests (ADR 11567).
+unheard = []
+
+[lints]
+workspace = true

@@ -17,7 +17,8 @@
 use std::path::Path;
 
 use pdf_model::view::WidgetAppearances;
-use viewer_core::{Command, Event, Viewer};
+use viewer_core::{Command, Event};
+use viewer_seat::Seat;
 
 use super::{NativeWindow, WindowState, opening_commands, standing};
 use crate::trace::{Topic, Trace};
@@ -59,8 +60,8 @@ impl Refusals {
 ///
 /// **The launch path's overlap.** What a toolkit needs before its first size — the display, the
 /// theme, the window — needs no document, and the open and page one's interpretation need none of
-/// it; so the open starts first, on a `Viewer` with no viewport, through the same commands
-/// [`NativeWindow::open_document`] sends, and [`viewer_core::Viewer::anticipate`] interprets the
+/// it; so the open starts first, on a `Seat` with no viewport, through the same commands
+/// [`NativeWindow::open_document`] sends, and [`viewer_seat::Seat::anticipate`] interprets the
 /// page it stands at (ADRs 1531, 1539). The core is still single-threaded: it is made on that
 /// thread and moved back, which is `viewer-core`'s rule 4 as `quorra` keeps it (ADR 0182).
 #[derive(Debug)]
@@ -77,7 +78,7 @@ pub struct Launch {
     /// each size, and handed to the drawing at the join.
     ahead: crate::Ahead,
     /// The thread, as a [`crate::Loading`] so that page one publishes how far it has got (ADR 1811).
-    anticipated: crate::Loading<(Viewer, Vec<Event>)>,
+    anticipated: crate::Loading<(Seat, Vec<Event>)>,
     /// The conversion `--archive` chose, kept for the window's archive key (ADR 1954).
     archive: Option<viewer_core::Archiving>,
     /// The proxy `--proxy` configured, kept for the window's submitter (ADR 4501).
@@ -212,7 +213,7 @@ impl Launch {
             for command in commands {
                 events.extend(viewer.handle(command));
             }
-            // Page one read here as `Viewer::anticipate` reads it, and drawn beside the read on a
+            // Page one read here as `Seat::anticipate` reads it, and drawn beside the read on a
             // thread of its own once the read has run `GLIMPSE_AFTER` (ADR 1855): the read keeps
             // the thread the launch placed it on (trap 154).
             events.extend(drawing_ahead.anticipate(&mut viewer));

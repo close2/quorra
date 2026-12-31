@@ -357,6 +357,7 @@ fn a_bound_policy_s_reference_goes_with_shift_t_to_the_refresh() {
             .state
             .viewer
             .handle(viewer_core::Command::Report)
+            .into_iter()
             .any(|event| matches!(event, viewer_core::Event::SignaturePoliciesPublished { .. }));
         if read {
             break;
@@ -381,7 +382,7 @@ fn a_bound_policy_s_reference_goes_with_shift_t_to_the_refresh() {
 
     let document = window.state.documents.focused();
     assert_eq!(
-        signed_under_a_policy::bind(&mut window.state.viewer, document),
+        signed_under_a_policy::bind(|command| window.state.viewer.handle(command), document),
         1,
         "the signature publishes its policy"
     );

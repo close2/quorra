@@ -3,9 +3,9 @@
 
 use pdf_syntax::Date;
 use viewer_core::{
-    Command, DocumentId, Facts, Finding, Outcome, SignedBy, SignedName, Since, Told, Topic, Viewer,
-    Word,
+    Command, DocumentId, Facts, Finding, Outcome, SignedBy, SignedName, Since, Told, Topic, Word,
 };
+use viewer_seat::Seat;
 
 use super::super::kept::{self, Notice};
 use super::super::{Messages, about};
@@ -150,7 +150,7 @@ fn a_date_is_written_as_a_person_writes_it() {
 fn every_fact_of_a_report_is_kept() {
     let bytes =
         include_bytes!("../../../../viewer-core/tests/fixtures/current_crl_report/current.pdf");
-    let mut viewer = Viewer::new(400, 400, 1.0);
+    let mut viewer = Seat::here(400, 400, 1.0);
     let opened = viewer.handle(Command::Open {
         id: ONE,
         bytes: bytes.to_vec().into(),
@@ -160,6 +160,7 @@ fn every_fact_of_a_report_is_kept() {
     drop(opened);
     let notes: Vec<String> = viewer
         .handle(Command::Report)
+        .into_iter()
         .filter_map(|event| match event {
             viewer_core::Event::Reported {
                 page: None, notes, ..

@@ -16,9 +16,8 @@ use std::sync::Arc;
 use std::sync::mpsc::TryRecvError;
 use std::time::Duration;
 
-use viewer_core::{
-    Answer, Command, DocumentId, Find, Matching, PageWords, Query, Unsearched, Viewer,
-};
+use viewer_core::{Answer, Command, DocumentId, Find, Matching, PageWords, Query, Unsearched};
+use viewer_seat::Seat;
 
 use crate::answering::Answering;
 pub use crate::comment_list::Change;
@@ -105,7 +104,7 @@ pub struct FindList {
     words: String,
     matching: Matching,
     walk: Option<Walk>,
-    /// [`Viewer::words_count`] as the thread was last asked.
+    /// [`Seat::words_count`] as the thread was last asked.
     read_as: u64,
     /// How many pages there are.
     count: usize,
@@ -130,7 +129,7 @@ pub struct FindList {
 impl FindList {
     /// The finds of `words`, read as `viewer` reads them, brought up to the document in front. Whether
     /// anything a window shows of them may have changed.
-    pub fn attend(&mut self, viewer: &Viewer, document: DocumentId, words: &str) -> bool {
+    pub fn attend(&mut self, viewer: &Seat, document: DocumentId, words: &str) -> bool {
         if words.is_empty() {
             return self.forget();
         }

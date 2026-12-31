@@ -589,6 +589,7 @@ fn an_arrow_on_a_multiple_selection_list_keeps_the_selection() {
             field: "pick".into(),
             value: viewer_core::Entered::Chosen(vec![0, 2]),
         }))
+        .into_iter()
         .for_each(drop);
     choosing_pick(&mut app);
     assert!(app.arrow_on_choices(true));
@@ -727,7 +728,7 @@ fn a_bound_policy_s_reference_goes_with_shift_t_to_the_refresh() {
 
     let focused = app.documents.focused();
     assert_eq!(
-        signed_under_a_policy::bind(&mut app.viewer, focused),
+        signed_under_a_policy::bind(|command| app.viewer.handle(command), focused),
         1,
         "the signature publishes its policy"
     );

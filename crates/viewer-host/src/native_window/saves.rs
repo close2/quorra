@@ -178,7 +178,7 @@ pub(crate) fn showing(
 /// with which name it starts. A document shown as it once was is saved as exactly that (ADR 11506).
 #[must_use]
 pub fn copy_asks(
-    viewer: &viewer_core::Viewer,
+    viewer: &viewer_seat::Seat,
     document: DocumentId,
     path: &std::path::Path,
 ) -> (&'static str, (Option<PathBuf>, String)) {

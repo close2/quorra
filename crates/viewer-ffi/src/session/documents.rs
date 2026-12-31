@@ -2,7 +2,7 @@
 
 use super::Session;
 use crate::events::Events;
-use viewer_core::{Command, DocumentId, Event};
+use viewer_core::{Command, DocumentId};
 
 impl Session {
     /// §7.6.4.1 and Annex O: opens a document from bytes the caller owns.
@@ -69,6 +69,6 @@ impl Session {
     /// where the document is the one in front and its page has one.
     #[must_use]
     pub fn prepared(&mut self, prepared: viewer_core::Prepared) -> Events {
-        Events::new(self.viewer.prepared(prepared).collect::<Vec<Event>>())
+        Events::new(self.viewer.prepared(prepared))
     }
 }

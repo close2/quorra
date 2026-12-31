@@ -5,9 +5,9 @@ use viewer_core::{Command, DocumentId, Edit};
 
 use super::{Act, BlackOut, Here, NO_WORD, NOTHING_MARKED, TakingOut, the_word};
 use crate::annotating::the_selected;
+use crate::answering::NOT_ANSWERED_YET;
 use crate::clean::CopyTo;
 use crate::list_dialogue::ListOf;
-use crate::locked::Told;
 use crate::menu::Needs;
 use crate::message_line::about;
 use crate::native_window::saves::showing;
@@ -106,26 +106,13 @@ pub(crate) fn found_answered<W: NativeWindow + ?Sized>(window: &mut W, yes: bool
 /// The dialogue before what is marked in the document in front is taken out; `None` where nothing is, or
 /// where the document is not to be changed and this reader's level is to obey that. Either is said.
 fn taking_out<W: NativeWindow + ?Sized>(window: &mut W) -> Option<ListOf> {
+    let told = crate::native_window::clean_copies::told_or_said(window)?;
     let state = window.state();
-    let front = state.documents.focused();
-    let told = Told::of(
-        crate::clean::is_signed(&state.viewer),
-        state.kept.holds(front),
-        state
-            .viewer
-            .allowed(pdf_model::restriction::Operation::Modify),
-    );
-    let told = match told {
-        Ok(told) => told,
-        Err(why) => {
-            for reason in &why {
-                window.say(reason);
-            }
-            window.raise(Some(front), about::not_allowed(&why));
-            return None;
-        }
+    let Ok(marked) = state.viewer.marked_pages(state.documents.focused()) else {
+        window.say_why_not(NOT_ANSWERED_YET);
+        return None;
     };
-    let taking = TakingOut::of(state.viewer.marked_pages(front), told, &state.showing.path);
+    let taking = TakingOut::of(marked, told, &state.showing.path);
     if taking.is_none() {
         window.say_why_not(NOTHING_MARKED);
     }

@@ -20,8 +20,9 @@ use pdf_script_worker::{OpenCost, ScriptWorker};
 use pdf_syntax::FileBytes;
 use render_raster::QuorraRasterizer;
 use viewer_core::{
-    Command, DocumentId, Event, Rendered, RestrictionLevel, ScriptRunners, Scripting, Viewer,
+    Command, DocumentId, Event, Rendered, RestrictionLevel, ScriptRunners, Scripting,
 };
+use viewer_seat::Seat;
 
 /// The identity a host gives the one document it opens — `quorra.rs`'s own.
 pub(crate) const DOCUMENT: DocumentId = DocumentId(0);
@@ -36,7 +37,7 @@ pub(crate) const DOCUMENT: DocumentId = DocumentId(0);
 /// `scripts` is a window whose reader's level runs scripts: the viewer is told so before the
 /// document opens, as a window tells it at its own start, so that the document is handed a runner
 /// as it opens — and the runner starts nothing until the first trigger (ADR 1620).
-pub(crate) fn open_document(path: &Path, scripts: Option<Arc<KeptWorkers>>) -> (Viewer, usize) {
+pub(crate) fn open_document(path: &Path, scripts: Option<Arc<KeptWorkers>>) -> (Seat, usize) {
     let bytes = match FileBytes::on_disk(path) {
         Ok(bytes) => bytes,
         Err(error) => {
@@ -44,7 +45,7 @@ pub(crate) fn open_document(path: &Path, scripts: Option<Arc<KeptWorkers>>) -> (
             std::process::exit(1);
         }
     };
-    let mut viewer = Viewer::new(0, 0, 1.0);
+    let mut viewer = Seat::here(0, 0, 1.0);
     drop(
         viewer.handle(Command::Restrict(viewer_core::RestrictionScope::Window(
             viewer_core::RestrictionPolicy::uniform(RestrictionLevel::On),
@@ -53,14 +54,12 @@ pub(crate) fn open_document(path: &Path, scripts: Option<Arc<KeptWorkers>>) -> (
     if let Some(workers) = scripts {
         drop(viewer.handle(Command::Scripts(Scripting::Run(workers))));
     }
-    let opened: Vec<Event> = viewer
-        .handle(Command::Open {
-            id: DOCUMENT,
-            bytes,
-            password: None,
-            fragment: None,
-        })
-        .collect();
+    let opened: Vec<Event> = viewer.handle(Command::Open {
+        id: DOCUMENT,
+        bytes,
+        password: None,
+        fragment: None,
+    });
     let pages = opened
         .iter()
         .find_map(|event| match event {
@@ -136,11 +135,11 @@ pub(crate) struct Drawn {
 /// device costs (the scene, the encode, the frame) — so the run can say which half a slow first
 /// page is in without a profiler (ADR 1531).
 pub(crate) fn draw_one_timed(
-    viewer: &mut Viewer,
+    viewer: &mut Seat,
     backend: &mut QuorraRasterizer,
     command: Command,
 ) -> Option<Drawn> {
-    let events: Vec<Event> = viewer.handle(command).collect();
+    let events: Vec<Event> = viewer.handle(command);
     let asked = Instant::now();
     let request = events.into_iter().find_map(|event| match event {
         Event::NeedsRender(request) => Some(request),
@@ -157,6 +156,7 @@ pub(crate) fn draw_one_timed(
             token: request.token,
             rendered: Rendered::Presented,
         })
+        .into_iter()
         .for_each(drop);
     Some(Drawn {
         commands,

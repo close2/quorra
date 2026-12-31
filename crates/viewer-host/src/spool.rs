@@ -693,7 +693,7 @@ impl SpoolingJob {
 /// sentences a toolkit's print says (trap 5).
 #[must_use]
 pub fn spool_granted(
-    viewer: &mut viewer_core::Viewer,
+    viewer: &mut viewer_seat::Seat,
     pages: impl IntoIterator<Item = usize>,
     scale: f32,
     press_cmyk: bool,

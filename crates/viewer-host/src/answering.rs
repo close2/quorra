@@ -23,8 +23,11 @@
 use pdf_model::restriction::Operation;
 use pdf_syntax::ObjectId;
 use viewer_core::{Answer, Command, Holding, Query, Viewer};
+use viewer_seat::Seat;
 
 use crate::keys::{Decided, SELECT_FIRST};
+
+pub use viewer_seat::NotYet;
 
 /// A viewer a window can ask questions of: in this process, or behind a confined worker's pipe.
 ///
@@ -94,18 +97,32 @@ pub trait Answering {
     }
 }
 
-/// The viewer behind the pipe has not answered this question yet, which says nothing of what the
-/// answer is.
-///
-/// Not a failure: the window asks again when the viewer has been heard from, as it does after every
-/// command, and until then does nothing on it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct NotYet;
-
 /// What a window says of a key, a menu entry or an act that would have been decided out of an answer it
 /// does not have yet.
 pub const NOT_ANSWERED_YET: &str = "the document is still being read, so nothing was done; \
                                     try this again in a moment";
+
+impl Answering for Seat {
+    fn signature(&self, holding: Holding) -> Option<usize> {
+        Seat::signature(self, holding)
+    }
+
+    fn ask(&self, query: Query<'_>) -> Result<Answer<'_>, NotYet> {
+        Seat::ask(self, query)
+    }
+
+    fn knows(&self, query: Query<'_>) -> bool {
+        Seat::knows(self, query)
+    }
+
+    fn refuses(&self, operation: Operation, annotation: Option<ObjectId>) -> bool {
+        Seat::refuses(self, operation, annotation)
+    }
+
+    fn link(&self, holding: Holding) -> Option<ObjectId> {
+        Seat::link(self, holding)
+    }
+}
 
 impl Answering for Viewer {
     fn signature(&self, holding: Holding) -> Option<usize> {

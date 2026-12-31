@@ -18,9 +18,8 @@
 use std::borrow::Cow;
 
 use pdf_model::view::{CommentState, Markup};
-use viewer_core::{
-    Deed, DocumentId, HeldBy, ManyDone, Moment, PageName, PastEntry, Step, Thing, Viewer,
-};
+use viewer_core::{Deed, DocumentId, HeldBy, ManyDone, Moment, PageName, PastEntry, Step, Thing};
+use viewer_seat::Seat;
 
 use crate::menu::Entry;
 use crate::panel::{PanelRow, RowAction};
@@ -350,7 +349,7 @@ pub struct Steps {
 impl Steps {
     /// What they are for `document` in `viewer`.
     #[must_use]
-    pub fn of(viewer: &Viewer, document: DocumentId) -> Self {
+    pub fn of(viewer: &Seat, document: DocumentId) -> Self {
         let (undo, redo) = viewer.undo_and_redo(document);
         Self::made_of(undo.as_ref(), redo.as_ref())
     }
@@ -474,7 +473,7 @@ const GONE: &str = ", no longer in the document";
 
 /// Everything done to `document`, the newest first.
 #[must_use]
-pub fn lines(viewer: &Viewer, document: DocumentId) -> Vec<Line> {
+pub fn lines(viewer: &Seat, document: DocumentId) -> Vec<Line> {
     worded(&viewer.past(document))
 }
 
@@ -631,7 +630,7 @@ fn beneath(line: &Line) -> Option<String> {
 ///
 /// What was taken back or out is no change of the document's, and neither is a save.
 #[must_use]
-pub fn written_out(viewer: &Viewer, document: DocumentId) -> String {
+pub fn written_out(viewer: &Seat, document: DocumentId) -> String {
     let past = viewer.past(document);
     let mut text = String::new();
     for entry in past.iter().rev() {

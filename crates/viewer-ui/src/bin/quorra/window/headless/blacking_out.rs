@@ -2,9 +2,11 @@
 //! file made in the worker, and what the line above the page says of it.
 
 use viewer_core::{Command, Edit, Marking};
+use viewer_host::answering::NOT_ANSWERED_YET;
 use viewer_host::blackout::Act;
 use viewer_host::clean::Copying;
 use viewer_host::message_line::{ActDoes, Reply, Subject};
+use viewer_seat::unheard::Asked;
 use winit::keyboard::{Key, NamedKey};
 
 use super::{file_of, window_on};
@@ -64,6 +66,18 @@ fn what_is_marked_goes_into_a_new_file_without_it() {
         },
         fill: pdf_model::view::MarkFill::Black,
     }));
+    // Whether the document may be changed, or what is marked in it, is not known yet: that is said, and not
+    // that nothing is marked (ADR 11566).
+    for unknown in [
+        |asked: Asked<'_>| matches!(asked, Asked::Allowed),
+        |asked: Asked<'_>| matches!(asked, Asked::MarkedPages),
+    ] {
+        let _silence = viewer_seat::unheard::for_the_next(1, unknown);
+        app.black_out_act(Act::TakeOut);
+        assert!(!app.list_card.shown());
+        let said = line(&app, Subject::NotYet).map(|(said, _)| said);
+        assert_eq!(said.as_deref(), Some(NOT_ANSWERED_YET));
+    }
     app.black_out_act(Act::TakeOut);
     assert!(app.list_card.shown());
     app.list_key(&Key::Named(NamedKey::Escape));

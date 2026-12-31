@@ -1,7 +1,8 @@
 //! What the strip holds beside made files, held to what the generator says each file is
 //! (`crates/viewer-core/tests/fixtures/signature_marks/README.md`) and to ADRs 11102, 11106 and 11107.
 
-use viewer_core::{Command, DocumentId, PageTarget, TrustPolicy, Viewer};
+use viewer_core::{Command, DocumentId, PageTarget, TrustPolicy};
+use viewer_seat::Seat;
 
 use super::{NARROW, Of, Over, Plate, Room, Shape, Shown, Strip, Tone, WIDE, in_a_window};
 use crate::noting::Noting;
@@ -30,9 +31,9 @@ const fn room(width: u32, height: u32) -> Room {
 }
 
 /// `bytes` open and reported on, its signers' root trusted where `trusted`.
-fn opened(bytes: &[u8], trusted: bool, room: Room) -> Viewer {
-    let mut viewer = Viewer::new(room.viewport.0, room.viewport.1, room.scale);
-    let mut send = |command| viewer.handle(command).for_each(drop);
+fn opened(bytes: &[u8], trusted: bool, room: Room) -> Seat {
+    let mut viewer = Seat::here(room.viewport.0, room.viewport.1, room.scale);
+    let mut send = |command| viewer.handle(command).into_iter().for_each(drop);
     send(Command::Open {
         id: DOCUMENT,
         bytes: bytes.to_vec().into(),
@@ -56,7 +57,7 @@ fn opened(bytes: &[u8], trusted: bool, room: Room) -> Viewer {
 }
 
 /// The strip beside `bytes`.
-fn beside(bytes: &[u8], trusted: bool, room: Room) -> (Viewer, Strip) {
+fn beside(bytes: &[u8], trusted: bool, room: Room) -> (Seat, Strip) {
     let mut viewer = opened(bytes, trusted, room);
     let mut strip = Strip::default();
     strip.follow(&mut viewer, room, None);
@@ -93,7 +94,7 @@ fn an_earlier_version_has_a_frame_round_its_page() {
         of: DOCUMENT,
         signature: 0,
     };
-    viewer.handle(earlier).for_each(drop);
+    viewer.handle(earlier).into_iter().for_each(drop);
     strip.turn();
     strip.follow(&mut viewer, DESK, None);
     let page = viewer.shown_at(viewer_core::PlaceInTheFile::Page(0));
@@ -217,6 +218,7 @@ fn a_leader_ties_the_frame_to_the_strip() {
             zoom: viewer_core::Zoom::In,
             at: None,
         })
+        .into_iter()
         .for_each(drop);
     strip.follow(&mut viewer, DESK, None);
     let nearer: Vec<f32> = strip
@@ -303,6 +305,7 @@ fn another_page_leaves_the_plates_at_the_foot() {
     );
     viewer
         .handle(Command::GoTo(PageTarget::Index(2)))
+        .into_iter()
         .for_each(drop);
     strip.follow(&mut viewer, DESK, None);
     for plate in plates(&strip) {
@@ -445,7 +448,7 @@ fn is_this_signed_always_has_an_answer() {
     assert!(both.starts_with("Signed by Anna Berg."), "{both}");
     assert!(both.contains("“Jonas Vale”"), "{both}");
 
-    let mut viewer = Viewer::new(100, 100, 1.0);
+    let mut viewer = Seat::here(100, 100, 1.0);
     viewer
         .handle(Command::Open {
             id: DOCUMENT,
@@ -453,6 +456,7 @@ fn is_this_signed_always_has_an_answer() {
             password: None,
             fragment: None,
         })
+        .into_iter()
         .for_each(drop);
     let facts = viewer.facts(DOCUMENT).expect("it is open");
     let early = in_a_window::asked(&Strip::default(), &facts, None).words;

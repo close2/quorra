@@ -732,8 +732,9 @@ mod tests {
     use std::fmt::Write as _;
     use std::time::{Duration, Instant};
 
-    use viewer_core::{Command, DocumentId, Viewer};
+    use viewer_core::{Command, DocumentId};
     use viewer_host::comment_list::{Act, CommentList};
+    use viewer_seat::Seat;
 
     use super::{CommentsPane, On};
     use crate::chrome::Chrome;
@@ -765,7 +766,7 @@ mod tests {
     }
 
     struct Window {
-        viewer: Viewer,
+        viewer: Seat,
         list: CommentList,
         pane: CommentsPane,
         chrome: Chrome,
@@ -773,7 +774,7 @@ mod tests {
 
     impl Window {
         fn on(pages: usize) -> Self {
-            let mut viewer = Viewer::new(400, 400, 1.0);
+            let mut viewer = Seat::here(400, 400, 1.0);
             viewer
                 .handle(Command::Open {
                     id: DOCUMENT,
@@ -781,6 +782,7 @@ mod tests {
                     password: None,
                     fragment: None,
                 })
+                .into_iter()
                 .for_each(drop);
             let mut window = Self {
                 viewer,

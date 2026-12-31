@@ -57,6 +57,7 @@ fn uncover(app: &mut App) {
     // Pages of 400 with a gap between them in a viewport of 1000: the fourth begins below 1200.
     app.viewer
         .handle_unread(Command::Scroll { dx: 0.0, dy: 300.0 })
+        .into_iter()
         .for_each(drop);
     let read = app
         .viewer
@@ -295,6 +296,7 @@ fn two_clicks_on_a_box_behind_what_waits_leave_it_as_it_was() {
 fn uncover_again(app: &mut App) {
     app.viewer
         .handle_unread(Command::Separations(true))
+        .into_iter()
         .for_each(drop);
     let read = app
         .viewer
@@ -455,6 +457,7 @@ fn what_is_held_in_a_tab_that_waits_is_neither_outlined_nor_let_go() {
     app.dispatch(Command::GoTo(PageTarget::Next));
     app.viewer
         .handle_unread(Command::GoTo(PageTarget::Last))
+        .into_iter()
         .for_each(drop);
     let read = app
         .viewer

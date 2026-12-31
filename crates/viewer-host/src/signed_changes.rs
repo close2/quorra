@@ -2,7 +2,7 @@
 //! open document that needs one, in a locked process beside the window (ADRs 11435 to 11437).
 //!
 //! **How a window uses it.** Once a document's report is answered it asks
-//! [`viewer_core::Viewer::file_to_compare`], and hands what it gets to [`SignedChanges::compare`]; `None`
+//! [`viewer_seat::Seat::file_to_compare`], and hands what it gets to [`SignedChanges::compare`]; `None`
 //! means that there is nothing to compare, and nothing is started; [`SignedChanges::ask`] is both. After
 //! every scroll it says which pages are in view. On its timer, or when woken, it calls
 //! [`SignedChanges::collect`], and draws what [`SignedChanges::of`] answers for each document that is
@@ -21,7 +21,8 @@ use std::time::Duration;
 use pdf_difference::Report;
 use pdf_difference_worker::{Asked, Comparison};
 use pdf_syntax::FileBytes;
-use viewer_core::{DocumentId, Secret, Viewer};
+use viewer_core::{DocumentId, Secret};
+use viewer_seat::Seat;
 
 /// What a window is woken with, from another thread.
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
@@ -87,7 +88,7 @@ impl SignedChanges {
     /// compare: to be called once its signatures were checked, which is after page one.
     pub fn ask(
         &mut self,
-        viewer: &Viewer,
+        viewer: &Seat,
         document: DocumentId,
         password: Option<Secret>,
         wake: Option<Wake>,
@@ -106,7 +107,7 @@ impl SignedChanges {
     /// person changed is in it now, behind the signatures.
     pub fn ask_of_the_saved(
         &mut self,
-        viewer: &Viewer,
+        viewer: &Seat,
         document: DocumentId,
         saved: FileBytes,
         password: Option<Secret>,
@@ -119,7 +120,7 @@ impl SignedChanges {
     }
 
     /// Notes that the pages of `document` as they are now are those of the file it is compared as.
-    fn stands_as(&mut self, viewer: &Viewer, document: DocumentId) {
+    fn stands_as(&mut self, viewer: &Seat, document: DocumentId) {
         if let Some(under) = self.running.get_mut(&document) {
             under.put_in = viewer.pages_put_in(document);
         }
@@ -127,7 +128,7 @@ impl SignedChanges {
 
     /// What is known of `document`, open in `viewer`; `None` where it is not compared.
     #[must_use]
-    pub fn of(&self, viewer: &Viewer, document: DocumentId) -> Option<Compared<'_>> {
+    pub fn of(&self, viewer: &Seat, document: DocumentId) -> Option<Compared<'_>> {
         let under = self.running.get(&document)?;
         Some(Compared {
             report: under.comparison.report(),
@@ -218,7 +219,7 @@ impl SignedChanges {
 #[must_use]
 pub fn line(
     changes: &SignedChanges,
-    viewer: &Viewer,
+    viewer: &Seat,
     document: DocumentId,
 ) -> Option<crate::message_line::Saying> {
     let facts = viewer.facts(document)?;
@@ -232,7 +233,7 @@ pub fn line(
 /// was said when only its signatures had been checked.
 pub fn say(
     changes: &SignedChanges,
-    viewer: &Viewer,
+    viewer: &Seat,
     messages: &mut crate::message_line::Messages,
     document: DocumentId,
     name: &str,

@@ -7,10 +7,10 @@ use std::time::Instant;
 
 use viewer_core::{Command, Edit};
 use viewer_host::annotating::{FRAME_BY_KEY, Keyed};
+use viewer_host::answering::NOT_ANSWERED_YET;
 use viewer_host::blackout::{self, Act, BlackOut, Here, TakingOut, every_place};
 use viewer_host::clean::CopyTo;
 use viewer_host::list_dialogue::ListOf;
-use viewer_host::locked::Told;
 use viewer_host::message_line::about;
 use viewer_host::unsaved::Closing;
 use viewer_host::{Key, Modifiers, tell};
@@ -119,23 +119,13 @@ impl App {
     /// *Take Out What Is Marked…*: the dialogue, from every page's marks. Where nothing is marked, or the
     /// document is not to be changed, that is said.
     fn ask_what_to_take_out(&mut self) {
-        let front = self.documents.focused();
-        let told = Told::of(
-            viewer_host::clean::is_signed(&self.viewer),
-            self.kept.holds(front),
-            self.viewer
-                .allowed(pdf_model::restriction::Operation::Modify),
-        );
-        let told = match told {
-            Ok(told) => told,
-            Err(why) => {
-                for reason in &why {
-                    tell!("note: {}", crate::said(reason));
-                }
-                return self.raise(about::not_allowed(&why));
-            }
+        let Some(told) = self.told_of_a_copy() else {
+            return;
         };
-        match TakingOut::of(self.viewer.marked_pages(front), told, &self.path) {
+        let Ok(marked) = self.viewer.marked_pages(self.documents.focused()) else {
+            return self.raise(about::why_not(NOT_ANSWERED_YET));
+        };
+        match TakingOut::of(marked, told, &self.path) {
             Some(taking) => {
                 let asked = taking.asked();
                 self.put_up_the_list(ListOf::TakeOut(taking), asked);

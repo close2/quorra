@@ -28,8 +28,9 @@ use std::time::{Duration, Instant};
 use pdf_syntax::ObjectId;
 use viewer_core::{
     Answer, Command, DocumentId, Edit, InFront, Marking, PageGeometry, PointerAction, Printing,
-    Query, RestrictionScope, Viewer,
+    Query, RestrictionScope,
 };
+use viewer_seat::Seat;
 
 use crate::answering::{Answering, NotYet};
 use crate::{Key, Modifiers, WindowAct};
@@ -162,7 +163,7 @@ struct Tab {
 
 impl Tab {
     /// `document` as it stands.
-    fn of(viewer: &Viewer, document: DocumentId) -> Self {
+    fn of(viewer: &Seat, document: DocumentId) -> Self {
         Self {
             document,
             file: viewer.stands_in(document),
@@ -170,7 +171,7 @@ impl Tab {
     }
 
     /// Whether the file is still the one in it.
-    fn stands(&self, viewer: &Viewer) -> bool {
+    fn stands(&self, viewer: &Seat) -> bool {
         self.file.is_none() || self.file == viewer.stands_in(self.document)
     }
 }
@@ -247,7 +248,7 @@ impl Given {
     /// front. `None` is a command that does what it says whichever document it reaches: a view moved, a
     /// setting, an answer that names its own question.
     #[must_use]
-    pub fn to(command: &Command, viewer: &Viewer, chosen: DocumentId) -> Option<Self> {
+    pub fn to(command: &Command, viewer: &Seat, chosen: DocumentId) -> Option<Self> {
         let shown = |on| Some(Self::of_the_shown(viewer, on));
         match command.bare() {
             Command::Edit(edit) => Some(Self::to_an_edit(edit, viewer, chosen)),
@@ -355,7 +356,7 @@ impl Given {
     }
 
     /// What `edit` is given for: the document whose page or whose panels it was made out of.
-    fn to_an_edit(edit: &Edit, viewer: &Viewer, chosen: DocumentId) -> Self {
+    fn to_an_edit(edit: &Edit, viewer: &Seat, chosen: DocumentId) -> Self {
         match edit {
             Edit::Turn { widget, at, .. } => Self::of_the_shown(
                 viewer,
@@ -392,7 +393,7 @@ impl Given {
     }
 
     /// What is meant for `on` in the document whose answers it was made out of.
-    fn of_the_shown(viewer: &Viewer, on: Option<On>) -> Self {
+    fn of_the_shown(viewer: &Seat, on: Option<On>) -> Self {
         Self {
             document: Front::Shown(viewer.in_front()),
             on,
@@ -401,13 +402,13 @@ impl Given {
 
     /// A click at a point of the viewport, which is made into a command out of what stands there.
     #[must_use]
-    pub fn to_a_click(viewer: &Viewer, at: (f32, f32)) -> Self {
+    pub fn to_a_click(viewer: &Seat, at: (f32, f32)) -> Self {
         Self::of_the_shown(viewer, Some(On::place(viewer, at)))
     }
 
     /// A key pressed on the page.
     #[must_use]
-    pub fn to_a_key(viewer: &Viewer, key: Key, held: Modifiers) -> Self {
+    pub fn to_a_key(viewer: &Seat, key: Key, held: Modifiers) -> Self {
         Self::of_the_shown(
             viewer,
             Some(On::Key(key, held, operates(viewer, key, held))),
@@ -416,7 +417,7 @@ impl Given {
 
     /// What is meant for the tab the window has in front.
     #[must_use]
-    pub fn of_the_tab(viewer: &Viewer, chosen: DocumentId) -> Self {
+    pub fn of_the_tab(viewer: &Seat, chosen: DocumentId) -> Self {
         Self {
             document: Front::Chosen(Tab::of(viewer, chosen)),
             on: None,
@@ -426,7 +427,7 @@ impl Given {
     /// Whether what this was given for is still there: the same document in front, over the same file,
     /// with the same thing on its page.
     #[must_use]
-    pub fn stands(&self, viewer: &Viewer) -> Standing {
+    pub fn stands(&self, viewer: &Seat) -> Standing {
         let front = viewer.in_front();
         let same = match &self.document {
             Front::Shown(was) => *was == front,
@@ -502,7 +503,7 @@ pub struct Behind {
 impl Behind {
     /// `command`, given as the viewer stands now to the document `chosen` in the window's front.
     #[must_use]
-    pub fn new(command: Command, viewer: &Viewer, chosen: DocumentId) -> Self {
+    pub fn new(command: Command, viewer: &Seat, chosen: DocumentId) -> Self {
         Self {
             given: Given::to(&command, viewer, chosen),
             what: What::Command(command),
@@ -514,7 +515,7 @@ impl Behind {
     /// `command`, made out of what the window shows of the tab `chosen` and meant for the file in it,
     /// which a waiting `Command::Focus` may still have to bring to the viewer's front.
     #[must_use]
-    pub fn for_the_tab(command: Command, viewer: &Viewer, chosen: DocumentId) -> Self {
+    pub fn for_the_tab(command: Command, viewer: &Seat, chosen: DocumentId) -> Self {
         Self {
             given: Some(Given::of_the_tab(viewer, chosen)),
             what: What::Command(command),
@@ -525,7 +526,7 @@ impl Behind {
 
     /// `command`, which a press at `now` came to whole, so that it is given up as a press is.
     #[must_use]
-    pub fn pressed(command: Command, viewer: &Viewer, chosen: DocumentId, now: Instant) -> Self {
+    pub fn pressed(command: Command, viewer: &Seat, chosen: DocumentId, now: Instant) -> Self {
         Self {
             pressed: Some(now),
             ..Self::new(command, viewer, chosen)
@@ -653,7 +654,7 @@ pub fn given_up_at(behind: &VecDeque<Behind>) -> Option<Instant> {
 
 /// After a press was given up: moves to `due` what stood behind it and has nothing to wait for without
 /// it ([`crate::loading::waits`]), such as an edit behind a turn alone.
-pub fn free_the_rest(behind: &mut VecDeque<Behind>, due: &mut VecDeque<Behind>, viewer: &Viewer) {
+pub fn free_the_rest(behind: &mut VecDeque<Behind>, due: &mut VecDeque<Behind>, viewer: &Seat) {
     let mut waiting = std::mem::take(behind);
     while let Some(next) = waiting.pop_front() {
         let waits = next
@@ -696,7 +697,7 @@ pub struct Due {
 #[must_use]
 pub fn next_due(
     due: &mut VecDeque<Behind>,
-    viewer: &Viewer,
+    viewer: &Seat,
     mut behind: Option<&mut VecDeque<Behind>>,
 ) -> Due {
     let (mut gone, mut button_down) = (None, false);
@@ -888,7 +889,7 @@ impl Order {
         queue: &mut VecDeque<Command>,
         due: &mut VecDeque<Behind>,
         arrived: &mut VecDeque<Behind>,
-        viewer: &Viewer,
+        viewer: &Seat,
         mut behind: Option<&mut VecDeque<Behind>>,
         window: Window,
     ) -> Turn {

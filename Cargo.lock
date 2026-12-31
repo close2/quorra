@@ -6597,6 +6597,7 @@ dependencies = [
  "viewer-confined",
  "viewer-core",
  "viewer-host",
+ "viewer-seat",
 ]
 
 [[package]]
@@ -6623,6 +6624,7 @@ dependencies = [
  "viewer-core",
  "viewer-device",
  "viewer-host",
+ "viewer-seat",
 ]
 
 [[package]]
@@ -6658,6 +6660,7 @@ dependencies = [
  "thiserror 2.0.21",
  "ureq",
  "viewer-core",
+ "viewer-seat",
  "windows-sandbox",
 ]
 
@@ -6681,6 +6684,18 @@ dependencies = [
  "viewer-core",
  "viewer-device",
  "viewer-host",
+ "viewer-seat",
+]
+
+[[package]]
+name = "viewer-seat"
+version = "0.1.0"
+dependencies = [
+ "pdf-model",
+ "pdf-render",
+ "pdf-signature",
+ "pdf-syntax",
+ "viewer-core",
 ]
 
 [[package]]
@@ -6715,6 +6730,7 @@ dependencies = [
  "viewer-device",
  "viewer-display-link",
  "viewer-host",
+ "viewer-seat",
  "winit",
 ]
 
