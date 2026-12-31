@@ -2,7 +2,7 @@
 //!
 //! The pointer contract and the one `unsafe` position are stated in [`super`] (ADR 2272).
 
-use super::shared::{copy_out, hand_over};
+use super::shared::{copy_out, hand_over, owned_text};
 use crate::settings::Stated;
 use crate::start::{StartTextKind, Starting};
 use crate::status::Status;
@@ -123,6 +123,38 @@ pub unsafe extern "C" fn quorra_start_forget_all(start: *mut Starting) -> c_int 
         return Status::NullArgument.code();
     };
     start.forget_all();
+    Status::Ok.code()
+}
+
+/// No more files are remembered, which `QUORRA_START_SAID` says.
+///
+/// # Safety
+///
+/// See the module documentation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_start_do_not_remember(start: *mut Starting) -> c_int {
+    let Some(start) = start.as_mut() else {
+        return Status::NullArgument.code();
+    };
+    start.do_not_remember();
+    Status::Ok.code()
+}
+
+/// Only the files are listed that have every word of `typed` in their name or folder; a null pointer and an
+/// empty text list all.
+///
+/// # Safety
+///
+/// See the module documentation. `typed` is a NUL-terminated UTF-8 string or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_start_search(start: *mut Starting, typed: *const c_char) -> c_int {
+    let Some(start) = start.as_mut() else {
+        return Status::NullArgument.code();
+    };
+    let Ok(typed) = owned_text(typed) else {
+        return Status::NotUtf8.code();
+    };
+    start.search(typed.as_deref().unwrap_or_default());
     Status::Ok.code()
 }
 

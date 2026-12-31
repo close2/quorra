@@ -96,6 +96,8 @@ fn arguments(
             widget_appearances = WidgetAppearances::Drawn;
         } else if word == viewer_host::stand_in::RETAINED_PAGES_WORD {
             proxy_pages = viewer_host::stand_in::retained_pages(words.next().as_deref())?;
+        } else if word == viewer_host::start::CHOSEN {
+            // What follows was chosen in the window without a document (ADR 11488).
         } else if word == "--cpu" {
             processor = true;
         } else if word == "--confined" {
@@ -257,7 +259,14 @@ fn main() -> glib::ExitCode {
     });
     // GTK's own argument parsing is deliberately not given ours: `--trace` is this program's and
     // a document is a path rather than a GTK option.
-    app.run_with_args::<&str>(&[])
+    let ended = app.run_with_args::<&str>(&[]);
+    // The window goes with what the application held.
+    drop(app);
+    if let Some(refused) = viewer_host::start::goes_back() {
+        viewer_host::say!("{refused}");
+        return glib::ExitCode::FAILURE;
+    }
+    ended
 }
 
 /// The window on the confined boundary: nothing of the document is read on this side, so there is

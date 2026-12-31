@@ -1389,6 +1389,22 @@ pub mod ffi {
         fn gone(self: &Starting, row: usize) -> bool;
         /// Whether the window before this one had documents that can be opened again.
         fn has_a_last_time(self: &Starting) -> bool;
+        /// Whether there is a list to be shown, whatever is searched in it.
+        fn shows_a_list(self: &Starting) -> bool;
+        /// Whether there is a list, shown or not.
+        fn has_a_list(self: &mut Starting) -> bool;
+        /// Whether a line to search in stands over the list.
+        fn is_long(self: &Starting) -> bool;
+        /// What was typed in that line.
+        fn search(self: &mut Starting, typed: &str);
+        /// What is searched.
+        fn searched(self: &Starting) -> String;
+        /// Whether the person may end the remembering here.
+        fn may_stop_remembering(self: &Starting) -> bool;
+        /// No more files are to be remembered: the sentence that says so.
+        fn do_not_remember(self: &mut Starting) -> String;
+        /// What the dialogue that looks for the document in `row` is called, and its folder.
+        fn sought(self: &Starting, row: usize) -> Vec<String>;
         /// The document in `row` was chosen; whether it is there to be opened.
         fn choose(self: &mut Starting, row: usize) -> bool;
         /// The file at `path` was chosen in the system's dialogue.

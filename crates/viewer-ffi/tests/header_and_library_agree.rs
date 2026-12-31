@@ -204,7 +204,7 @@ fn every_entry_point_is_declared_once_in_the_header_and_nowhere_else() {
     let exported = exported_names();
     assert_eq!(
         exported.len(),
-        640,
+        642,
         "the count `unsafe_position.rs` also states"
     );
     let missing: Vec<&String> = exported.difference(&declared).collect();
@@ -1052,6 +1052,12 @@ fn the_settings(expected: &mut BTreeMap<String, i64>) {
         ("START_ROW_SENTENCE", StartTextKind::RowSentence as i64),
         ("START_ROW_PLACE", StartTextKind::RowPlace as i64),
         ("START_SAID", StartTextKind::Said as i64),
+        ("START_DO_NOT_REMEMBER", StartTextKind::DoNotRemember as i64),
+        ("START_LOOK_FOR_IT", StartTextKind::LookForIt as i64),
+        ("START_LOOK_TITLE", StartTextKind::LookTitle as i64),
+        ("START_LOOK_FOLDER", StartTextKind::LookFolder as i64),
+        ("START_SEARCH", StartTextKind::Search as i64),
+        ("START_NONE_FOUND", StartTextKind::NoneFound as i64),
     ] {
         expected.insert(format!("QUORRA_{name}"), value);
     }

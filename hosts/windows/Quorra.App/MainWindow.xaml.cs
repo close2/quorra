@@ -60,6 +60,9 @@ public sealed partial class MainWindow : Window
     private readonly Ribbon ribbon;
     private readonly CommandList commandList;
     private readonly StartPage startPage;
+    // The words this program was started with, where no document was among them; and whether what closes is a tab.
+    private IReadOnlyList<string>? begunWith;
+    private bool tabCloses;
     private readonly JumpList jumpList;
     private readonly FindBar find;
     private readonly MessageLine messages;
@@ -224,6 +227,7 @@ public sealed partial class MainWindow : Window
         // in any tab; Close(), which a CLOSE record ends in, does not come this way (ADR 10054).
         AppWindow.Closing += (_, closing) => Guard("the window's close", () =>
         {
+            tabCloses = false;
             if (window is QuorraWindow open && !open.Closing())
             {
                 closing.Cancel = true;
@@ -288,6 +292,7 @@ public sealed partial class MainWindow : Window
         IReadOnlyList<string> paths = stated.Paths;
         if (paths.Count == 0)
         {
+            begunWith = arguments;
             ShowCommands();
             Say("No document is open. Open… in the File menu opens one.");
             // The window first, and then what the disk has to say.
@@ -625,7 +630,7 @@ public sealed partial class MainWindow : Window
                 break;
             case Native.QUORRA_OWED_CLOSE:
                 // From the queue: Closed frees the window whose records are being read here.
-                DispatcherQueue.TryEnqueue(Close);
+                DispatcherQueue.TryEnqueue(CloseWithTheTab);
                 break;
             // The grant of a drop-down list asked for; a control gone since the press is a display
             // that failed, which XFA 3.3 page 392 fires postOpen for too (ADR 2791).
@@ -758,6 +763,18 @@ public sealed partial class MainWindow : Window
         {
             Commit("a file chosen to open", open => open.OpenBeside(path));
         }
+    }
+
+    // The window goes with its last tab, and where it was begun without a document it comes back without one:
+    // a program of its own, as everything here belongs to a document from the first on (ADR 11488).
+    private void CloseWithTheTab()
+    {
+        if (tabCloses && begunWith is IReadOnlyList<string> words && Environment.ProcessPath is string program)
+        {
+            Guard("the window without a document", () =>
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(program, words))?.Dispose());
+        }
+        Close();
     }
 
     // The window's first document, once the window itself has stood without one.
@@ -1471,9 +1488,10 @@ public sealed partial class MainWindow : Window
                 }
                 break;
             case Native.QUORRA_ACT_CLOSE_DOCUMENT:
+                tabCloses = true;
                 if (open.CloseDocument())
                 {
-                    Close();
+                    CloseWithTheTab();
                     return;
                 }
                 break;

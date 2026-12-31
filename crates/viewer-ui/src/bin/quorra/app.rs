@@ -2041,6 +2041,7 @@ impl App {
         match self.documents.close(closing, &mut parked) {
             viewer_host::Close::Last => {
                 self.unpark(parked);
+                viewer_host::start::the_last_one_closed();
                 self.leaving = true;
             }
             viewer_host::Close::Unknown => self.unpark(parked),

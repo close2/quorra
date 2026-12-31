@@ -6350,6 +6350,9 @@ errands() {
     LAUNCHED=a_window launch -; sleep 1.5
     begin; [ "$WINDOW" = quorra ] || by_chord Tab
     by_chord Return; done_in yesterday-key 2 "$opened"
+    # Closing it leads back to the window without a document (ADR 11488), which says the usage again.
+    begin; by_chord ctrl+w; done_in back-to-the-files 1 '^usage: '
+    sleep 1.5; shot errand-back-to-the-files
     export XDG_CONFIG_HOME="$OUT/errands-config"
 
     launch "$FIXTURES/drive-signed.pdf"

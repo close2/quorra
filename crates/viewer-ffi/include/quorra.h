@@ -4032,15 +4032,21 @@ int32_t quorra_settings_list_back(quorra_settings *settings, quorra_list *list, 
 #define QUORRA_START_LAST_FILES   3u  /* the heading over the files; empty without one */
 #define QUORRA_START_LAST_TIME    4u  /* the button for quorra_start_open_last_time; empty where nothing was */
 #define QUORRA_START_FORGET_ONE   5u  /* the button beside a file */
-#define QUORRA_START_FORGET_ALL   6u  /* the button for all of them; empty without one */
+#define QUORRA_START_FORGET_ALL   6u  /* the button for all of them; empty where none is kept */
 #define QUORRA_START_ROW          7u  /* a file's name */
 #define QUORRA_START_ROW_SENTENCE 8u  /* when it was opened, or that it is gone, and its folder */
 #define QUORRA_START_ROW_PLACE    9u  /* its whole path */
-#define QUORRA_START_SAID         10u /* the sentence about what was last forgotten */
+#define QUORRA_START_SAID         10u /* the sentence about what was last forgotten, or that nothing more is remembered */
+#define QUORRA_START_DO_NOT_REMEMBER 11u /* the button that ends the remembering; empty where there is none */
+#define QUORRA_START_LOOK_FOR_IT  12u /* the button of a file that is gone */
+#define QUORRA_START_LOOK_TITLE   13u /* what the chooser that looks for a row's file is called; empty for one that is there */
+#define QUORRA_START_LOOK_FOLDER  14u /* the folder that chooser begins in; empty by the same rule */
+#define QUORRA_START_SEARCH       15u /* the empty line that searches a long list; empty where the list is short */
+#define QUORRA_START_NONE_FOUND   16u /* what stands in the list's place while a search finds none */
 int32_t quorra_start_read(quorra_settings *settings, quorra_start **start);
 void quorra_start_free(quorra_start *start);
 size_t quorra_start_len(const quorra_start *start);
-/* Whether the file in `row` is gone: it can only be forgotten. */
+/* Whether the file in `row` is gone: it can be looked for, or forgotten. What is found is opened by its path. */
 int32_t quorra_start_gone(const quorra_start *start, size_t row, bool *gone);
 /* `part` is a QUORRA_START_*, and `row` is read for those that are a row's. Two-call idiom. */
 int32_t quorra_start_text(const quorra_start *start, uint32_t part, size_t row, char *out, size_t cap,
@@ -4049,6 +4055,12 @@ int32_t quorra_start_text(const quorra_start *start, uint32_t part, size_t row, 
  * list of a file takes it out there. */
 int32_t quorra_start_forget(quorra_start *start, size_t row);
 int32_t quorra_start_forget_all(quorra_start *start);
+/* No more files are remembered. What was remembered before is not listed any more and stays until
+ * quorra_start_forget_all, whose button therefore stands without a list too (ADR 11488). */
+int32_t quorra_start_do_not_remember(quorra_start *start);
+/* Only the files are listed that have every word of `typed` in their name or folder, in any letters; NULL and
+ * the empty text list all. The rows are other ones after it. */
+int32_t quorra_start_search(quorra_start *start, const char *typed);
 /* The window for the file in `row`, as quorra_window_open_under makes one: QUORRA_UNREADABLE where it cannot
  * be opened. */
 int32_t quorra_start_open(quorra_start *start, const quorra_settings *settings, size_t row,

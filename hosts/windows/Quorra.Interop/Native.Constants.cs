@@ -818,6 +818,12 @@ internal static partial class Native
     internal const uint QUORRA_START_ROW_SENTENCE = 8;
     internal const uint QUORRA_START_ROW_PLACE = 9;
     internal const uint QUORRA_START_SAID = 10;
+    internal const uint QUORRA_START_DO_NOT_REMEMBER = 11;
+    internal const uint QUORRA_START_LOOK_FOR_IT = 12;
+    internal const uint QUORRA_START_LOOK_TITLE = 13;
+    internal const uint QUORRA_START_LOOK_FOLDER = 14;
+    internal const uint QUORRA_START_SEARCH = 15;
+    internal const uint QUORRA_START_NONE_FOUND = 16;
     internal const uint QUORRA_NOTICE_DOCUMENT = 0;
     internal const uint QUORRA_NOTICE_SENTENCE = 1;
     internal const uint QUORRA_NOTICE_WORDS = 2;

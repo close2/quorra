@@ -334,6 +334,7 @@ impl Host {
         match self.state.documents.close(closing, &mut self.state.showing) {
             viewer_host::Close::Last => {
                 // The window goes with its last document.
+                viewer_host::start::the_last_one_closed();
                 self.close_the_window();
             }
             viewer_host::Close::Unknown => {}
