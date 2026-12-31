@@ -164,7 +164,7 @@ impl Interpreter<'_> {
         self.append_reversed(
             &show.pieces,
             show.reversed_quads,
-            (show.vertical, show.baseline),
+            (show.vertical, show.baseline, state.text.paints_nothing()),
         );
         if self.ledger.is_some() {
             self.note_assumed_text(&font, &state.text, &codes, placed);
@@ -492,6 +492,7 @@ impl Interpreter<'_> {
                 presence,
                 vertical: show.vertical,
                 baseline: show.baseline,
+                unpainted: state.text.paints_nothing(),
             });
         } else {
             show.keep_off_the_page(quad);
@@ -1029,7 +1030,7 @@ impl Interpreter<'_> {
         self.append_reversed(
             &show.pieces,
             show.reversed_quads,
-            (show.vertical, show.baseline),
+            (show.vertical, show.baseline, state.text.paints_nothing()),
         );
         if self.ledger.is_some() {
             self.note_assumed_text(font, &state.text, &codes, placed);
@@ -1048,7 +1049,7 @@ impl Interpreter<'_> {
     #[cold]
     fn show_draws_nothing(&self, state: &GraphicsState) {
         let text = &state.text;
-        if self.is_hidden() || matches!(text.render_mode, 3 | 7) || text.size == 0.0 {
+        if self.is_hidden() || text.paints_nothing() || text.size == 0.0 {
             return;
         }
         self.note_undrawn(&text.font_origin, &text.font_name, || {

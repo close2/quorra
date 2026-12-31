@@ -1005,6 +1005,25 @@ impl App {
             || self.note_takes_the_keys()
     }
 
+    /// Whether a sound or a picture that plays, or waits to, takes `key`.
+    fn a_sound_takes(&mut self, key: &Key<&str>) -> bool {
+        // **A sound held at its start takes Space**, which plays it: Table 291's `/A` false
+        // pauses it "when activated", and this is the control that resumes it (ADR 3351).
+        if matches!(key, Key::Named(NamedKey::Space)) {
+            let pictures = self.resume_the_pictures();
+            if self.resume_the_sound() || pictures {
+                return true;
+            }
+        }
+        // **A synchronous sound or movie holds the reader** until it ends: every other key is
+        // refused and said (Table 212's `/Synchronous`, ADR 3343; Table 307's, ADR 3853).
+        if let Some(held) = self.held() {
+            tell!("note: {held}");
+            return true;
+        }
+        false
+    }
+
     /// [`Self::pressed_at`], for a key that no question and no print panel takes and whose turn has come,
     /// `card` being the one that was up as it was pressed.
     pub(crate) fn key_under_no_question(&mut self, key: &Key<&str>, card: Option<Card>) {
@@ -1049,18 +1068,7 @@ impl App {
         {
             return;
         }
-        // **A sound held at its start takes Space**, which plays it: Table 291's `/A` false
-        // pauses it "when activated", and this is the control that resumes it (ADR 3351).
-        if matches!(key, Key::Named(NamedKey::Space)) {
-            let pictures = self.resume_the_pictures();
-            if self.resume_the_sound() || pictures {
-                return;
-            }
-        }
-        // **A synchronous sound or movie holds the reader** until it ends: every other key is
-        // refused and said (Table 212's `/Synchronous`, ADR 3343; Table 307's, ADR 3853).
-        if let Some(held) = self.held() {
-            tell!("note: {held}");
+        if self.a_sound_takes(key) {
             return;
         }
         // **And the up and down arrows, which move its selection** (ADR 1786): the keys a native

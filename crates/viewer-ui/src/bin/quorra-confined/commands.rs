@@ -298,7 +298,7 @@ impl Host {
             | Needs::AnotherDocument
             | Needs::AWord
             | Needs::Marks
-            | Needs::TheRemover
+            | Needs::AnyMark
             | Needs::LargeTools => true,
         })
     }

@@ -284,7 +284,6 @@ impl App {
             if wide || in_the_list {
                 buttons.extend(message.acts().map(|act| LineButton {
                     label: act.label.to_owned(),
-                    dimmed: act.dimmed().is_some(),
                     does: LineDoes::Act(message.number, act.does),
                 }));
             }
@@ -294,13 +293,11 @@ impl App {
                     label: front
                         .more_words()
                         .unwrap_or_else(|| "What to Do".to_owned()),
-                    dimmed: false,
                     does: LineDoes::Rest,
                 });
             }
             buttons.push(LineButton {
                 label: "Hide It".to_owned(),
-                dimmed: false,
                 does: LineDoes::Hide(message.number),
             });
             rows.push(LineRow {

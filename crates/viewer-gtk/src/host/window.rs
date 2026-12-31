@@ -514,7 +514,7 @@ pub(super) fn build_window(
     });
     let listener = me.clone();
     find_entry.connect_activate(move |_| {
-        with(&listener, |host| host.find(false));
+        with(&listener, |host| host.find_what_is_typed(false));
     });
     // Shift with Enter is the previous occurrence, as it is in the other two windows' find bars
     // (ADR 1453). Taken in the capture phase because `GtkSearchEntry` activates on either.
@@ -526,17 +526,17 @@ pub(super) fn build_window(
         if !enter || !held.contains(gtk4::gdk::ModifierType::SHIFT_MASK) {
             return glib::Propagation::Proceed;
         }
-        with(&listener, |host| host.find(true));
+        with(&listener, |host| host.find_what_is_typed(true));
         glib::Propagation::Stop
     });
     find_entry.add_controller(shifted);
     let listener = me.clone();
     find_entry.connect_next_match(move |_| {
-        with(&listener, |host| host.find(false));
+        with(&listener, |host| host.find_what_is_typed(false));
     });
     let listener = me.clone();
     find_entry.connect_previous_match(move |_| {
-        with(&listener, |host| host.find(true));
+        with(&listener, |host| host.find_what_is_typed(true));
     });
     let listener = me.clone();
     find.connect_search_mode_enabled_notify(move |bar| {

@@ -49,6 +49,10 @@ pub struct Told {
     pub unwished: bool,
 }
 
+/// What is said of a document that asks not to be changed.
+pub(crate) const UNWISHED: &str =
+    "Whoever made this document asks that nobody changes it. It is for you to decide.";
+
 impl Told {
     /// What is said of a document that `allowed` makes of a change, or the reasons why nothing is
     /// done.
@@ -75,10 +79,7 @@ impl Told {
             about.push(about_the_password.to_owned());
         }
         if self.unwished {
-            about.push(
-                "Whoever made this document asks that nobody changes it. It is for you to decide."
-                    .to_owned(),
-            );
+            about.push(UNWISHED.to_owned());
         }
         if self.signed {
             about.push("Signatures will not hold: the copy has none.".to_owned());

@@ -1,6 +1,7 @@
 //! The find bar and the search it drives.
 
 use std::rc::Rc;
+use viewer_host::native_window::NativeWindow as _;
 
 use gtk4::glib;
 use gtk4::prelude::*;
@@ -18,6 +19,18 @@ impl Host {
     pub(super) fn retype(&mut self, needle: String) {
         self.state.needle = needle;
         self.refresh();
+    }
+
+    /// The next occurrence of what stands in the find bar, or the previous one.
+    ///
+    /// The bar says what was typed a moment after the last key, so somebody who types a word and Enter at
+    /// once would search for the word without its last letters, and mark or black out that.
+    pub(super) fn find_what_is_typed(&mut self, backward: bool) {
+        let typed = self.ui.find_entry.text();
+        if typed != self.state.needle.as_str() {
+            self.retype(typed.to_string());
+        }
+        self.find(backward);
     }
 
     /// The bar was revealed or closed. Closing it forgets the plan and the highlights.

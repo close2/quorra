@@ -30,6 +30,7 @@ pub mod about;
 pub mod kept;
 pub mod room;
 mod signed;
+pub(crate) mod taken_out;
 pub mod told;
 
 #[cfg(test)]
@@ -99,6 +100,9 @@ pub enum Subject {
     SaveWithMarks,
     /// Where a word stands in the whole document, to be blacked out there (ADR 11412).
     EveryPlace,
+    /// A copy is being made in the worker, was made, or could not be: the answer to what a person asked,
+    /// before what stood already.
+    CleanCopy,
     /// Places are marked to be blacked out, and nothing is removed yet (ADR 11411).
     Marks,
     /// What a change does to the document's signatures.
@@ -119,8 +123,6 @@ pub enum Subject {
     PageDiffers,
     /// Something was not written.
     NotSaved,
-    /// A clean copy is being made, or was.
-    CleanCopy,
     /// Something was saved, and not into the file itself.
     SavedBeside,
     /// Something was not done, since the document forbids it.
@@ -222,6 +224,8 @@ pub enum Reply {
     KeepAnyway,
     /// Whether the save that waited is made with the marked text in it (ADR 11411).
     SaveMarked(bool),
+    /// The file without what was marked is opened, beside the document it was made of (ADR 11452).
+    OpenTheNewFile,
     /// Whether every place that was found is marked, or none (ADR 11412).
     MarkFound(bool),
     /// Whether the files the person opens are remembered (ADR 11402).
@@ -250,19 +254,6 @@ impl Act {
         Self {
             label,
             does: ActDoes::Reply(reply),
-        }
-    }
-
-    /// Why its command can do nothing in any document: such a button stands dimmed, and pressed it says
-    /// this. What only this document lacks is said when it is pressed.
-    #[must_use]
-    pub fn dimmed(&self) -> Option<&'static str> {
-        match self.does {
-            ActDoes::Command(place) => ENTRIES
-                .get(place)
-                .filter(|entry| entry.needs == crate::menu::Needs::TheRemover)
-                .and_then(|entry| entry.needs.reason()),
-            ActDoes::Notices | ActDoes::Reply(_) => None,
         }
     }
 
@@ -304,6 +295,24 @@ pub struct Message {
     document: Option<DocumentId>,
     /// When it goes, once it was looked at in front.
     goes: Option<Instant>,
+}
+
+impl Saying {
+    /// Whether one of its buttons gives `reply`.
+    #[must_use]
+    pub fn offers(&self, reply: Reply) -> bool {
+        self.acts
+            .iter()
+            .flatten()
+            .any(|act| act.does == ActDoes::Reply(reply))
+    }
+
+    /// Whether the line goes once it was there long enough to be read. What says that marked words are
+    /// gone stays until it is put away: it is what the person waited for, and has the new file's button.
+    fn goes_by_itself(&self) -> bool {
+        self.subject == Subject::NotYet
+            || (self.kind == Kind::Done && !self.offers(Reply::OpenTheNewFile))
+    }
 }
 
 impl Message {
@@ -509,9 +518,7 @@ impl Messages {
         loop {
             let front = self.front(document).map(|front| {
                 let message = front.message;
-                let goes =
-                    message.saying.kind == Kind::Done || message.saying.subject == Subject::NotYet;
-                (message.number, goes)
+                (message.number, message.saying.goes_by_itself())
             });
             let Some((number, true)) = front.filter(|_| !self.held) else {
                 return Look {

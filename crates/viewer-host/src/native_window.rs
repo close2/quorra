@@ -1264,6 +1264,7 @@ pub trait NativeWindow {
             ListOf::CleanCopy(choosing) => choosing.asked(),
             ListOf::LockedCopy(told) => told.asked(),
             ListOf::UnlockedCopy(told) => told.asked_without(),
+            ListOf::TakeOut(taking) => taking.asked(),
             ListOf::Recent(listed) => crate::remembered::asked(listed),
             ListOf::EarlierStates => {
                 let state = self.state();
@@ -4617,6 +4618,14 @@ pub trait NativeWindow {
             Reply::KeepAnyway => unsaved_changes::kept_anyway(self),
             Reply::SaveMarked(yes) => crate::blackout::in_a_window::save_answered(self, yes),
             Reply::MarkFound(yes) => crate::blackout::in_a_window::found_answered(self, yes),
+            Reply::OpenTheNewFile => {
+                self.state_mut()
+                    .messages
+                    .withdraw(Some(document), Subject::CleanCopy);
+                if let Some(path) = self.state().cleaner.new_file_of(document) {
+                    remembering::open_one(self, path);
+                }
+            }
             Reply::RememberFiles(on) => remembering::remember(self, on),
             Reply::GoToPage(page) => remembering::go_there(self, page),
         }

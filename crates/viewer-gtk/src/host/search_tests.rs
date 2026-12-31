@@ -7,6 +7,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gtk4::glib;
+use gtk4::prelude::*;
 use viewer_host::native_window::NativeWindow as _;
 
 use super::Host;
@@ -93,4 +94,17 @@ fn a_tab_closed_with_its_step_posted_ends_the_search() {
     assert!(!host.borrow().state.showing.search.runs());
     settle();
     assert!(!host.borrow().search_posted.get(), "nothing is posted");
+}
+
+/// Enter right after the last letter looks for the whole word, although the bar has not said yet that the
+/// letter was typed.
+#[gtk4::test]
+fn enter_looks_for_what_stands_in_the_bar() {
+    let host = searching("typed");
+    let entry = host.borrow().ui.find_entry.clone();
+    entry.set_text("words");
+    assert_eq!(host.borrow().state.needle, "word", "not told yet");
+    entry.emit_activate();
+    settle();
+    assert_eq!(host.borrow().state.needle, "words");
 }

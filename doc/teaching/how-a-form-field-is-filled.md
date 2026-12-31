@@ -797,7 +797,9 @@ would leave out something the person did is refused whole and nothing is written
    (`crates/pdf-model/src/view/writing/found_pages.rs`, ADR 10326).
 6. **Where places are marked to be blacked out, the window asks first.** A mark is an annotation in the same
    update and takes nothing out of the file, so the save is held until the person says that the words may stay in it
-   (`crates/viewer-host/src/blackout.rs`, ADR 11411).
+   (`crates/viewer-host/src/blackout.rs`, ADR 11411). *Take Them Out…* is the other way: the same bytes,
+   the field's value among them, go to the confined worker of item 4, which writes a new file without what is
+   marked, and the unsaved mark stays (`crates/viewer-host/src/blackout/taking_out.rs`, ADR 11451).
 
 **And the loop closes when the file is opened again.** §7.5.6 binds the reader too: "it shall build
 its cross-reference information in such a way that the most recent copy of each object shall be the
@@ -839,7 +841,7 @@ flowchart TD
 `crates/viewer-host/src/native_window/saves.rs`, `crates/viewer-core/src/viewer/signed_revision.rs`,
 `crates/pdf-model/src/view/script_model.rs`, `crates/pdf-model/src/restriction.rs`,
 `crates/pdf-model/src/view/writing/template_widgets.rs`, ADR 0100, ADR 1159, ADR 2396, ADR 2763, ADR 3953,
-ADR 3954, ADR 3992, ADR 4021, ADR 4031, ADR 6110, ADR 6157, ADR 6205, ADR 8245, ADR 8325, ADR 8415, ADR 9527, ADR 9568, ADR 10082, ADR 10158, ADR 10226, ADR 4219, ADR 10241, ADR 10374, ADR 11172, ADR 11213, ADR 11288, ADR 11289, ADR 11290, ADR 11314, ADR 11320, ADR 11332, ADR 11411, `crates/viewer-host/src/blackout.rs`, `crates/pdf-model/src/view/information.rs`, `crates/viewer-host/src/message_line/about.rs` and `crates/pdf-model/src/view.rs`. Redraw it when a save stops being an incremental update, when the appearance stops being
+ADR 3954, ADR 3992, ADR 4021, ADR 4031, ADR 6110, ADR 6157, ADR 6205, ADR 8245, ADR 8325, ADR 8415, ADR 9527, ADR 9568, ADR 10082, ADR 10158, ADR 10226, ADR 4219, ADR 10241, ADR 10374, ADR 11172, ADR 11213, ADR 11288, ADR 11289, ADR 11290, ADR 11314, ADR 11320, ADR 11332, ADR 11411, ADR 11451, `crates/viewer-host/src/blackout.rs`, `crates/viewer-host/src/blackout/taking_out.rs`, `crates/pdf-model/src/view/information.rs`, `crates/viewer-host/src/message_line/about.rs` and `crates/pdf-model/src/view.rs`. Redraw it when a save stops being an incremental update, when the appearance stops being
 written as a new object beside the value, when the document scripts around a save move, or when a host's writing of
 `Event::Appended` changes.
 

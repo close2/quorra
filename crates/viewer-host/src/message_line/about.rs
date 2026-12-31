@@ -15,7 +15,7 @@ use crate::saving::{Landed, SaveTo, Whither};
 use crate::untrusted::said;
 
 /// The most bytes of a name a document or a file system gives that a sentence takes in.
-const NAME_BYTES: usize = 80;
+pub(super) const NAME_BYTES: usize = 80;
 
 /// The command that shows what a document asks not to be done, and lets the person decide.
 const LEVELS: &str = "What This Document May Do…";
@@ -584,6 +584,7 @@ const fn called(copying: &Copying) -> &'static str {
         Copying::Clean(_) => "clean copy",
         Copying::Locked(_) => "copy with a password",
         Copying::Unlocked => "copy without a password",
+        Copying::BlackedOut => "file without what is marked",
     }
 }
 
@@ -612,9 +613,14 @@ pub fn copy_stopped(copying: &Copying) -> Saying {
     )
 }
 
-/// The copy is on the disk as `name` (ADRs 11330, 11375).
+/// The copy is on the disk as `name` (ADRs 11330, 11375, 11452).
 #[must_use]
-pub fn copy_made(copying: &Copying, name: &str, made: &crate::clean::Made) -> Saying {
+pub fn copy_made(
+    copying: &Copying,
+    name: &str,
+    made: &crate::clean::Made,
+    account: &pdf_transform::redact::Account,
+) -> Saying {
     let done = |sentence: &str, longer: &str| {
         let longer = format!("It is called {}. {longer}", said(name, NAME_BYTES));
         saying(
@@ -636,6 +642,7 @@ pub fn copy_made(copying: &Copying, name: &str, made: &crate::clean::Made) -> Sa
             "The copy without a password is written. Anybody can open it.",
             "It was opened again without one. This document keeps its password.",
         ),
+        Copying::BlackedOut => super::taken_out::done(name, account),
     }
 }
 

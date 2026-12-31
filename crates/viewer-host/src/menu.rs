@@ -382,8 +382,8 @@ pub enum Needs {
     AWord,
     /// Places this person marked to be blacked out.
     Marks,
-    /// What takes marked places out of a file, which no window has yet.
-    TheRemover,
+    /// Places marked to be blacked out, by this person or by whoever made the file.
+    AnyMark,
     /// A file that was saved more than once, and still holds what it was before.
     EarlierStates,
     /// A document that opened with a password.
@@ -414,7 +414,7 @@ impl Needs {
             Self::Changes => Some("You have changed nothing in this document."),
             Self::AWord => Some(crate::blackout::NO_WORD),
             Self::Marks => Some(crate::blackout::NO_MARKS),
-            Self::TheRemover => Some(crate::blackout::NO_REMOVER),
+            Self::AnyMark => Some(crate::blackout::NOTHING_MARKED),
             Self::EarlierStates => Some(crate::earlier_states::ONLY_ONE),
             Self::Password => Some(crate::locked::NO_PASSWORD),
             Self::ClosedTab => Some(crate::remembered::NO_CLOSED_TAB),
@@ -437,7 +437,7 @@ impl Needs {
             Self::MarkedWords => Self::words_are_marked(&window.viewer),
             Self::AWord => crate::blackout::the_word(&window.viewer, &window.needle).is_some(),
             Self::Marks => window.showing.black_out.marks().mine > 0,
-            Self::TheRemover => false,
+            Self::AnyMark => window.showing.black_out.marks().any(),
             Self::OpenBox => window.showing.noting.is_on_a_comment(),
             Self::HeldThing => window.showing.annotating.held().is_some(),
             Self::AnotherDocument => window.documents.len() > 1,

@@ -198,6 +198,11 @@ const fn wants_a_password(entry: &Entry) -> bool {
     matches!(entry.does, Does::LockedCopy)
 }
 
+/// Whether the row takes what is marked out of the file, whose dialogue the header has no act for.
+fn wants_the_remover(entry: &Entry) -> bool {
+    entry.does == Does::BlackOut(viewer_host::blackout::Act::TakeOut)
+}
+
 /// What [`wants_the_last_files`] says.
 const NO_LIST_OF_FILES: &str = "This window cannot list the files you opened before yet.";
 
@@ -211,6 +216,9 @@ pub(crate) fn reason(window: Option<&Window>, entry: &Entry) -> Option<&'static 
     }
     if wants_a_password(entry) {
         return Some(NO_LINE_FOR_A_PASSWORD);
+    }
+    if wants_the_remover(entry) {
+        return Some(viewer_host::blackout::NO_REMOVER);
     }
     if wants_the_last_files(entry) {
         return Some(NO_LIST_OF_FILES);

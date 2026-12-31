@@ -302,7 +302,6 @@ const EXPECTED: &[(&str, &str)] = &[
 /// **The label is pinned to what it does**: a row moved to another command fails here rather than
 /// leaving a menu entry that says one thing and does another.
 #[test]
-#[expect(clippy::too_many_lines, reason = "one line a name")]
 fn each_label_names_what_it_does() {
     let offered: Vec<_> = ENTRIES
         .iter()

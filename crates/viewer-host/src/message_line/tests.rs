@@ -4,6 +4,7 @@
 use std::time::{Duration, Instant, SystemTime};
 
 use pdf_model::restriction::Operation;
+use pdf_transform::redact::{Account, Obstacle, Still, Taken, Where};
 use viewer_core::{
     Allows, Command, Damage, Day, DocumentId, Facts, Finding, Outcome, RotateView, ShownAsSigned,
     SignedBy, SignedName, Since,
@@ -118,6 +119,50 @@ fn made(left: &[&str]) -> crate::clean::Made {
     }
 }
 
+/// What is said of the copies the worker makes, and of the new file without what was marked.
+fn of_the_copies() -> Vec<Saying> {
+    let plain = Account::default();
+    let taken: Vec<_> = (1..=1200)
+        .map(|page| Taken {
+            page,
+            places: 3,
+            ..Taken::default()
+        })
+        .collect();
+    let elsewhere = |place| Still {
+        place,
+        words: vec!["Miller".to_owned()],
+    };
+    let still = Account {
+        taken: taken.clone(),
+        sought: Some(1),
+        still: vec![elsewhere(Where::ScreenReader), elsewhere(Where::Files)],
+        ..Account::default()
+    };
+    let unread = Account {
+        taken,
+        sought: Some(1),
+        unread: 12,
+        ..Account::default()
+    };
+    let refused = Account {
+        kept: vec![(1204, Obstacle::Part)],
+        ..Account::default()
+    };
+    vec![
+        about::copy_begun(&clean()),
+        about::copy_stopped(&clean()),
+        about::copy_made(&clean(), "letter.clean.pdf", &made(&[]), &plain),
+        about::copy_made(&clean(), "letter.clean.pdf", &made(&["2 note(s)"]), &plain),
+        about::copy_made(&Copying::Unlocked, "letter.pdf", &made(&[]), &plain),
+        about::copy_made(&Copying::BlackedOut, "letter.pdf", &made(&[]), &plain),
+        about::copy_made(&Copying::BlackedOut, "letter.pdf", &made(&[]), &still),
+        about::copy_made(&Copying::BlackedOut, "letter.pdf", &made(&[]), &unread),
+        super::taken_out::not_done(&refused),
+        about::no_copy(&clean(), "the disk is full"),
+    ]
+}
+
 /// Every saying there is, each once or in its several wordings.
 fn every_saying() -> Vec<Saying> {
     let mut facts: Vec<Facts> = Vec::new();
@@ -166,6 +211,7 @@ fn every_saying() -> Vec<Saying> {
     let notes = ["§9.6.5.4: a long word about it".to_owned()];
     let mut all: Vec<Saying> = facts.iter().flat_map(about::document).collect();
     all.extend(every_word_at_the_first_change());
+    all.extend(of_the_copies());
     all.extend([
         about::not_opened("letter.pdf", "no header"),
         about::no_pages(),
@@ -181,12 +227,6 @@ fn every_saying() -> Vec<Saying> {
         about::helper_missing("the sound helper was not found"),
         about::where_to_save(),
         about::earlier_text(),
-        about::copy_begun(&clean()),
-        about::copy_stopped(&clean()),
-        about::copy_made(&clean(), "letter.clean.pdf", &made(&[])),
-        about::copy_made(&clean(), "letter.clean.pdf", &made(&["2 note(s)"])),
-        about::copy_made(&Copying::Unlocked, "letter.pdf", &made(&[])),
-        about::no_copy(&clean(), "the disk is full"),
         about::not_kept(),
         about::left_unsaved(
             "Two changes made an hour ago were not saved.".to_owned(),

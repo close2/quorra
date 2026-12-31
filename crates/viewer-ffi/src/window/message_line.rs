@@ -199,11 +199,6 @@ impl Window {
             .into_iter()
             .find(|message| message.number == number)
             .and_then(|message| message.acts().nth(act));
-        if let Some(why) = asked.and_then(|act| act.dimmed()) {
-            self.say_why_not(why);
-            self.settle();
-            return (ActKind::Nothing, 0.0);
-        }
         let answer = match asked.map(|act| act.does) {
             Some(ActDoes::Command(entry)) => viewer_host::menu::ENTRIES
                 .get(entry)

@@ -1328,7 +1328,12 @@ impl Window {
             // §12.5.6.6's rectangle, drawn by the same gesture; the editor is owed (ADR 8430).
             WindowAct::FreeText => self.toggle_free_text(),
             WindowAct::DeleteHeld => self.delete_held(),
-            WindowAct::BlackOut(act) => viewer_host::blackout::in_a_window::act(self, act),
+            WindowAct::BlackOut(act) => {
+                // The dialogue before the removal is one the header has no act for.
+                if viewer_host::blackout::in_a_window::act(self, act).is_some() {
+                    self.say_why_not(viewer_host::blackout::NO_REMOVER);
+                }
+            }
             WindowAct::Note | WindowAct::InTheBox(_) | WindowAct::Decide(_) => {
                 self.say(crate::menu::NO_BOX);
             }

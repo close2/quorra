@@ -1,9 +1,13 @@
-//! Taking something out of a page so that nobody can find it again, as far as this program goes: its
-//! places are marked, and what is marked is seen and said (ADRs 11410 to 11413).
+//! Taking something out of a page so that nobody can find it again: its places are marked, what is marked
+//! is seen and said (ADRs 11410 to 11413), and a new file is written without it (ADRs 11449 to 11452).
 //!
 //! **A mark removes nothing**, and people have sent files in which the words still stood under one. So
 //! while there are marks a line says so ([`BlackOut::attend`]), and a save and a close each ask
 //! ([`BlackOut::holds_a_save`], [`crate::unsaved::question`]).
+//!
+//! The removal is `pdf_transform`'s, in the process of the clean copy ([`crate::clean`]) and from the bytes
+//! a save would write, so the marks of this session and every other change are in what it reads.
+//! [`TakingOut`] is what is said before, and `message_line::taken_out` has what is said after.
 //!
 //! What a mark is and how it looks is `pdf_model`'s; the tool in the hand is [`crate::Annotating`]'s. What
 //! is here is what a window remembers of one document's marks, and [`in_a_window`] is what each command
@@ -11,6 +15,7 @@
 
 pub mod every_place;
 pub mod in_a_window;
+mod taking_out;
 
 #[cfg(test)]
 mod tests;
@@ -20,9 +25,10 @@ use viewer_core::{Answer, Command, DocumentId, Edit, Marking, Marks, Query, View
 
 pub use crate::annotating::the_selected;
 use crate::answering::Answering;
-use crate::clean::CopyTo;
+use crate::clean::{CopyTo, Copying};
 use crate::message_line::{Messages, Subject, about};
 use every_place::{Came, Found, Search};
+pub use taking_out::TakingOut;
 
 /// A command about the places to be blacked out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,7 +37,7 @@ pub enum Act {
     Mark,
     /// Every place a word stands at, in the whole document.
     EveryPlace,
-    /// Taking out what is marked, which nothing here does yet.
+    /// Taking out what is marked, into a new file.
     TakeOut,
     /// The marks of this session taken back.
     Discard,
@@ -39,9 +45,14 @@ pub enum Act {
     Fill(MarkFill),
 }
 
-/// Why nothing can be taken out yet.
+/// Why nothing can be taken out in a window that has not the dialogue for it.
 pub const NO_REMOVER: &str = "This window marks places but cannot take their content out of the file \
                               yet.";
+
+/// Why *Take Out What Is Marked…* can do nothing. A file's own marks are known of the pages that were
+/// shown, since no page is read only to light a button.
+pub const NOTHING_MARKED: &str = "No place is marked on the pages you have seen. Mark one with Black \
+                                  Out… first.";
 
 /// Why *Black Out Every Place…* can do nothing: nobody has said which word.
 pub const NO_WORD: &str =
@@ -116,10 +127,14 @@ impl BlackOut {
     /// Whether a save has to wait, because the text under the marks would be in what it writes: then the
     /// question stands in the line. `copy` is the place of a copy that was asked for, kept with it.
     ///
-    /// It is asked once for the marks there are, and again when there are others.
+    /// It is asked once for the marks there are, and again when there are others. The save that hands its
+    /// bytes to the removal asks nothing: what is marked goes out of them.
     pub fn holds_a_save(&mut self, here: &mut Here<'_>, copy: &mut Option<CopyTo>) -> bool {
         let marks = here.viewer.marks(here.document);
-        if !marks.any() || self.left_in == Some(marks) {
+        let taken_out = copy
+            .as_ref()
+            .is_some_and(|copy| copy.copying == Some(Copying::BlackedOut));
+        if taken_out || !marks.any() || self.left_in == Some(marks) {
             return false;
         }
         self.held = Some(HeldSave { copy: copy.take() });

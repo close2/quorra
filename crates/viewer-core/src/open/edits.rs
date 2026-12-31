@@ -245,7 +245,9 @@ impl Open {
     /// [`crate::Edit::Markup`] resolved against the selection as it is now: one entry per page
     /// the selection crosses, each with its quadrilaterals in default user space.
     fn marked_up(&self, kind: pdf_model::view::Markup, colour: [f32; 3]) -> Option<Done> {
-        let pages = self.selected_places()?;
+        let pages = self.selected_places(|page, placed, range| {
+            crate::redaction::in_user_space(page, crate::select::quads_for(placed, range))
+        })?;
         (!pages.is_empty()).then_some(Done::Markup {
             pages,
             kind,
@@ -259,15 +261,24 @@ impl Open {
     /// 29's continuous arrangements let a person scroll on after selecting without having changed what
     /// they chose — and select across a row boundary in the first place, which is why this is a page at
     /// a time.
-    fn selected_places(&self) -> Option<Vec<(ObjectId, Vec<[f32; 8]>)>> {
+    ///
+    /// `shaped` says what stands over a page's part: a markup covers its lines, and a mark for removal
+    /// covers what asks for those letters alone ([`crate::redaction::over_the_words`]).
+    fn selected_places(
+        &self,
+        shaped: impl Fn(
+            &pdf_model::Page,
+            &[pdf_model::content::Placed],
+            (usize, usize),
+        ) -> Option<Vec<[f32; 8]>>,
+    ) -> Option<Vec<(ObjectId, Vec<[f32; 8]>)>> {
         let mut marked = Vec::new();
         for (index, range) in self.spans() {
             let Some(readback) = self.readback(index) else {
                 continue;
             };
-            let shapes = crate::select::quads_for(&readback.placed, range);
             let page = self.page(index)?;
-            let quads = crate::redaction::in_user_space(&page, shapes)?;
+            let quads = shaped(&page, &readback.placed, range)?;
             if !quads.is_empty() {
                 marked.push((page.id?, quads));
             }
@@ -286,7 +297,7 @@ impl Open {
         let (words, mut places) = match at {
             crate::Marking::Selected => (
                 crate::Viewer::copied_text(self).unwrap_or_default(),
-                self.selected_places()?,
+                self.selected_places(crate::redaction::over_the_words)?,
             ),
             crate::Marking::Area { .. } => {
                 let (index, [from, to]) = drag?;

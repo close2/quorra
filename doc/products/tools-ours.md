@@ -29,7 +29,7 @@ except `merge`. The document is parsed in a confined worker.
 | `pages` | `--delete` `--rotate` `--move` `--insert` | 3251 | one document only; a second copy of a page with a field is refused; no replace, crop, size or labels |
 | `optimize` | `--no-prune` `--object-streams` `--recompress` `--compression-level` `--linearize` `--images quality=n` | 3276 | `downsample=` is refused by name at 2522; no account of what takes the room |
 | `protect` | `--none` `--owner` `--forbid print,copy,change,fill` | under `protect:` | one document; the copy has no earlier state and no signature |
-| `redact` | `--image-samples` `--partial-output` | 3146 | applies marks; a window makes them (ADR 11410) |
+| `redact` | `--black-out` `--image-samples` `--partial-output` | 3146 | applies marks; a window makes them and asks for this with `--black-out` (ADRs 11410, 11450) |
 | `archive` | see below | 3309 | |
 | `attachments` | `--list` `--save-all` `--save` `--attach` `--name` `--description` `--date` `--to-page` `--rect` `--icon` `--lang` `--remove` | 3158, 3514 | cannot replace one in place |
 

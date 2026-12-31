@@ -150,14 +150,15 @@ impl App {
             Needs::ToRedo => self.steps().redo.is_some(),
             Needs::AWord => self.the_word().is_some(),
             Needs::Marks => self.black_out.marks().mine > 0,
+            Needs::AnyMark => self.black_out.marks().any(),
             Needs::EarlierStates => self.viewer.states_of(self.documents.focused()) > 1,
             Needs::ClosedTab => self.remembered.can_reopen(),
             Needs::ListOfFiles => self.remembered.has_a_list(),
             Needs::RememberedFiles => self.remembered.writes(self.look.remember),
             Needs::Password => self.kept.holds(self.documents.focused()),
             Needs::Changes => self.viewer.past_count(self.documents.focused()) > 0,
-            // This window has no large tools, and said so above; and nothing removes what is marked.
-            Needs::LargeTools | Needs::TheRemover => false,
+            // This window has no large tools, and said so above.
+            Needs::LargeTools => false,
         })
     }
 

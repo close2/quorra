@@ -295,6 +295,15 @@ impl Host {
         }
     }
 
+    /// What *Black Out…* and its like do, and the dialogue one of them asks for.
+    fn black_out(&mut self, act: viewer_host::blackout::Act) {
+        self.put_the_bar_away();
+        if let Some(of) = viewer_host::blackout::in_a_window::act(self, act) {
+            self.ask_a_list(of);
+        }
+        self.update.chrome = true;
+    }
+
     /// The half of the key table that is a widget's rather than a message.
     ///
     /// Matched exhaustively and with no catch-all arm, which is `doc/ui-boundary.md`'s rule applied
@@ -352,11 +361,7 @@ impl Host {
             // The tab is turned to as a document's own `/PageMode` turns to one.
             viewer_host::WindowAct::ShowPanel(tab) => self.show_panel(tab),
             viewer_host::WindowAct::ShowChanges => self.show_the_changes(),
-            viewer_host::WindowAct::BlackOut(act) => {
-                self.put_the_bar_away();
-                viewer_host::blackout::in_a_window::act(self, act);
-                self.update.chrome = true;
-            }
+            viewer_host::WindowAct::BlackOut(act) => self.black_out(act),
             // §12.9's measuring. No pixel of the page is different: what the mode changes is
             // that a press is a point rather than the start of the text selection.
             viewer_host::WindowAct::Measure => {

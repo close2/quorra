@@ -832,8 +832,10 @@ impl ConfinedWindow {
             }
         });
         let me = Rc::downgrade(this);
-        entry.connect_activate(move |_| {
+        entry.connect_activate(move |entry| {
             if let Some(this) = me.upgrade() {
+                // The change is told a moment after the last key, and Enter may come before it.
+                this.borrow_mut().retype(entry.text().to_string());
                 this.borrow_mut().find_next(false);
             }
         });

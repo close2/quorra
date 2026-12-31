@@ -269,3 +269,22 @@ fn the_reason_comes_in_front_and_goes() {
     let _ = messages.look(ONE, now + Duration::from_secs(600));
     assert_eq!(front(&messages), Some(Subject::Marks));
 }
+
+/// Why nothing could be taken out stands before the line that says that places are marked: it answers what
+/// the person has just asked for.
+#[test]
+fn what_could_not_be_taken_out_stands_first() {
+    let (mut viewer, mut messages, mut black_out) = opened();
+    does(&mut viewer, an_area(100.0));
+    black_out.attend(&mut here(&mut viewer, &mut messages));
+    let account = pdf_transform::redact::Account {
+        kept: vec![(1, pdf_transform::redact::Obstacle::Letters)],
+        ..Default::default()
+    };
+    let saying = crate::message_line::taken_out::not_done(&account);
+    messages.raise(Some(ONE), "letter.pdf", saying);
+    let front = messages
+        .front(ONE)
+        .map(|front| front.message.saying.subject);
+    assert_eq!(front, Some(Subject::CleanCopy));
+}

@@ -260,14 +260,6 @@ void MainWindow::addTheActs(QBoxLayout* to, QWidget* parent, const QtMessage& me
     for (std::size_t act = 0; act < message.acts.size(); ++act) {
         auto* button = new QPushButton(text(message.acts[act]), parent);
         button->setAutoDefault(false);
-        if (const QString why = text(message.dimmed[act]); !why.isEmpty()) {
-            // It can be reached and pressed all the same, so that its reason can be read.
-            QPalette pale = button->palette();
-            pale.setColor(QPalette::ButtonText, pale.color(QPalette::Disabled, QPalette::ButtonText));
-            button->setPalette(pale);
-            button->setToolTip(why);
-            button->setAccessibleDescription(why);
-        }
         const quint64 number = message.number;
         connect(button, &QPushButton::clicked, this, [this, number, act] {
             // From the loop: a dialogue may follow, and the list this stands in closes first.

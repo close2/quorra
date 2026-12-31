@@ -4,12 +4,16 @@
 //! the page. What is here is what a host says of the places ([`Marking`]), what it is told of the marks
 //! there are ([`Marks`]), and the reader it finds a word on every page with ([`WordsReader`]).
 
+mod places;
+
 use std::sync::Arc;
 
 use pdf_model::progress::Speculation;
 use pdf_syntax::ObjectId;
 
 use crate::open::Open;
+
+pub(crate) use places::over_the_words;
 
 /// The most places one [`crate::Edit::Redact`] marks. Each is an annotation, drawn on its page and made
 /// again at every undo; a word that stands in more places than this is no word to take out by itself.
@@ -60,6 +64,17 @@ impl Marks {
     pub const fn any(self) -> bool {
         self.mine > 0 || self.in_file
     }
+}
+
+/// A page with marks on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MarkedPage {
+    /// Which page, zero-based.
+    pub page: usize,
+    /// How many of its marks this session set.
+    pub mine: usize,
+    /// How many the file brought.
+    pub in_file: usize,
 }
 
 /// Finds a word on a document's pages, one page at a time, on a thread of the host's
@@ -126,10 +141,7 @@ impl WordsReader {
         Some(
             crate::select::find(&content.text, needle, &order)
                 .into_iter()
-                .filter_map(|range| {
-                    let shapes = crate::select::quads_for(&content.text_layer, range);
-                    in_user_space(&object, shapes)
-                })
+                .filter_map(|range| over_the_words(&object, &content.text_layer, range))
                 .filter(|quads| !quads.is_empty())
                 .map(|quads| Place { page, quads })
                 .collect(),
@@ -214,6 +226,34 @@ impl Open {
         if self.view.aim_at(mark) {
             self.stale();
         }
+    }
+
+    /// [`crate::Viewer::marked_pages`].
+    pub(crate) fn marked_pages(&self) -> Vec<MarkedPage> {
+        let mut mine: std::collections::HashMap<ObjectId, usize> = std::collections::HashMap::new();
+        for (_, page) in self.view.redactions() {
+            let count = mine.entry(page).or_default();
+            *count = count.saturating_add(1);
+        }
+        let pages = self.view.pages_of(&self.document);
+        (0..self.page_count)
+            .filter_map(|index| {
+                let page = pages.get(index)?;
+                let in_file = pdf_model::view::Listed::on(&self.document, &page)
+                    .annotations()
+                    .iter()
+                    .filter(|id| {
+                        self.view.is_redaction(&self.document, **id) && !self.view.is_removed(**id)
+                    })
+                    .count();
+                let mine = page.id.and_then(|id| mine.get(&id)).copied().unwrap_or(0);
+                (mine > 0 || in_file > 0).then_some(MarkedPage {
+                    page: index,
+                    mine,
+                    in_file,
+                })
+            })
+            .collect()
     }
 
     /// The marks this session set, and whether the file brought any on the pages shown so far.

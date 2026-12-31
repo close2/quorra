@@ -17,6 +17,10 @@
 //! side of the authoring line (`doc/scope-ratifications.md`, ADR 2868). Where `/RO` is present the
 //! table says both are ignored, so they depart from nothing; where it is absent they are reported.
 //!
+//! **A plain fill is painted where a person at a window asked for one** ([`crate::Plan::BlackOut`],
+//! ADR 11450): one colour over the region, after the removal and only there, in the same place and in the
+//! same artifact as a form. It never stands under words.
+//!
 //! **"Its origin" is the form's own** — the origin of form space, which §8.10.1's `/Matrix` maps
 //! to `(e, f)` at the `Do`. The translation placed in front of the `Do` is the rectangle's corner
 //! less that `(e, f)`, so form space's origin lands on the corner whatever matrix the producer
@@ -62,6 +66,9 @@ pub(super) enum Stated {
     Nothing,
     /// A `/RO` form that is drawn after the removal.
     Drawn(Overlay),
+    /// A plain fill of one colour over the region, where the person asked for it (ADR 11450): its
+    /// operators, and whether the annotation states words beside it, which are not set.
+    Filled(String, bool),
     /// An overlay this program does not draw, and the reason, which the departure carries.
     NotDrawn(&'static str),
 }
@@ -70,8 +77,13 @@ pub(super) enum Stated {
 ///
 /// `removed` holds the objects the written file must not carry: the page's original content
 /// streams and its redaction annotations. A form whose references reach one of them would carry
-/// it into the output, so it is not drawn.
-pub(super) fn stated(document: &Document, annotation: &Dictionary, removed: &[ObjectId]) -> Stated {
+/// it into the output, so it is not drawn. `boxes` is the region, filled where `fills`.
+pub(super) fn stated(
+    document: &Document,
+    annotation: &Dictionary,
+    removed: &[ObjectId],
+    (boxes, fills): (&[[f32; 4]], bool),
+) -> Stated {
     // §7.3.9: an entry whose value is null is treated as absent.
     if let Some(value) = annotation
         .get("RO")
@@ -82,10 +94,14 @@ pub(super) fn stated(document: &Document, annotation: &Dictionary, removed: &[Ob
             Err(reason) => Stated::NotDrawn(reason),
         };
     }
-    let composed = ["OverlayText", "IC"]
-        .iter()
-        .any(|key| !matches!(document.get_key(annotation, key), Object::Null));
-    if composed {
+    let states = |key: &str| !matches!(document.get_key(annotation, key), Object::Null);
+    if fills {
+        return match filled(document, annotation, boxes) {
+            Ok(operators) => Stated::Filled(operators, states("OverlayText")),
+            Err(reason) => Stated::NotDrawn(reason),
+        };
+    }
+    if states("OverlayText") || states("IC") {
         Stated::NotDrawn(
             "Table 195's /OverlayText and /IC were not composed, because they are marks this \
              program would author (CLAUDE.md's authoring line, doc/questions/A842)",
@@ -94,6 +110,45 @@ pub(super) fn stated(document: &Document, annotation: &Dictionary, removed: &[Ob
         Stated::Nothing
     }
 }
+
+/// The operators that paint Table 195's `/IC` over `boxes`, in default user space.
+///
+/// The table leaves a region without `/IC` transparent. This is asked for by a person who saw the colour
+/// at each place before it was carried out, and what they saw there where none is stated is black
+/// (ADR 11410 point 4), so black is what they get.
+fn filled(
+    document: &Document,
+    annotation: &Dictionary,
+    boxes: &[[f32; 4]],
+) -> Result<String, &'static str> {
+    const TOO_FAR: &str = "Table 195's /IC was not painted, because the region is past what a \
+                           §7.3.3 number can state";
+    let stated = numbers(document, annotation, "IC").filter(|colour| colour.len() == 3);
+    let colour = stated.unwrap_or_else(|| vec![0.0; 3]);
+    let line = |values: &[f64]| -> Result<String, &'static str> {
+        let written: Result<Vec<String>, _> = values
+            .iter()
+            .map(|value| pdf_syntax::write::real_number(*value))
+            .collect();
+        written
+            .map(|written| written.join(" "))
+            .map_err(|_| TOO_FAR)
+    };
+    let colour: Vec<f64> = colour.iter().map(|part| part.clamp(0.0, 1.0)).collect();
+    let mut out = format!("q {} rg\n", line(&colour)?);
+    for [left, bottom, right, top] in boxes {
+        let [left, bottom, right, top] = [left, bottom, right, top].map(|edge| f64::from(*edge));
+        let place = line(&[left, bottom, right - left, top - bottom])?;
+        // Writing to a String cannot fail.
+        let _ = writeln!(out, "{place} re");
+    }
+    out.push_str("f Q\n");
+    Ok(out)
+}
+
+/// What is said of `/OverlayText` where the fill beside it is painted.
+const WORDS_LEFT_OUT: &str = "Table 195's /OverlayText was not composed, because it is a mark this \
+                              program would author (CLAUDE.md's authoring line, doc/questions/A842)";
 
 /// The `/RO` entry as a drawable form, or why it is not one.
 fn form(
@@ -226,7 +281,7 @@ pub(super) struct AfterRemoval {
     pub(super) removed_end: usize,
 }
 
-/// Draws each redaction's `/RO` after the edited content, and gathers what was not drawn.
+/// Draws each redaction's `/RO` or its fill after the edited content, and gathers what was not drawn.
 pub(super) fn after_removal<'a>(
     document: &Document,
     resources: &Dictionary,
@@ -235,14 +290,22 @@ pub(super) fn after_removal<'a>(
 ) -> AfterRemoval {
     let mut reasons: Vec<&'static str> = Vec::new();
     let mut overlays: Vec<Overlay> = Vec::new();
+    let mut fills: Vec<&str> = Vec::new();
     for overlay in stated {
         match overlay {
             Stated::Drawn(drawn) => overlays.push(*drawn),
+            Stated::Filled(operators, has_words) => {
+                fills.push(operators);
+                if *has_words && !reasons.contains(&WORDS_LEFT_OUT) {
+                    reasons.push(WORDS_LEFT_OUT);
+                }
+            }
             Stated::NotDrawn(reason) if !reasons.contains(reason) => reasons.push(reason),
             Stated::NotDrawn(_) | Stated::Nothing => {}
         }
     }
-    let (content, named, removed_end) = match drawn_after(document, resources, edited, &overlays) {
+    let drawn = drawn_after(document, resources, edited, (&overlays, &fills));
+    let (content, named, removed_end) = match drawn {
         Drawn::Overlaid(content, named, removed_end) => (content, named, removed_end),
         Drawn::Untouched(content, reason) => {
             reasons.extend(reason);
@@ -294,14 +357,15 @@ fn names(
 /// content is opened with a `q` and closed with a `Q` for it and one for every `q` it leaves open;
 /// a stream whose `Q` pops further than its `q`s pushed breaks §8.4.2's balance, would pop that
 /// opening `q`, and leaves no state the overlay could be placed in, so it is drawn under no
-/// overlay. Each overlay is drawn in a pair of its own so one form's state never reaches the next.
+/// overlay. Each overlay is drawn in a pair of its own so one form's state never reaches the next. The
+/// fills come first, so that a form over the same place is seen.
 fn drawn_after(
     document: &Document,
     resources: &Dictionary,
     edited: Vec<u8>,
-    overlays: &[Overlay],
+    (overlays, fills): (&[Overlay], &[&str]),
 ) -> Drawn {
-    if overlays.is_empty() {
+    if overlays.is_empty() && fills.is_empty() {
         return Drawn::Untouched(edited, None);
     }
     // Each `/RO`'s origin, in §7.3.3's syntax through `pdf_syntax::write`'s formatter: the
@@ -330,7 +394,7 @@ fn drawn_after(
         return Drawn::Untouched(
             edited,
             Some(
-                "Table 195's /RO was not drawn, because the page's content pops more graphics \
+                "Table 195's /RO or /IC was not drawn, because the page's content pops more graphics \
                  states than it pushes (§8.4.2)",
             ),
         );
@@ -349,19 +413,24 @@ fn drawn_after(
         out.extend_from_slice(b"Q\n");
     }
     let removed_end = out.len();
-    for (origin, (name, _)) in origins.iter().zip(&named) {
+    let mut draw = |parts: [&[u8]; 3]| {
         if let Some(artifact) = artifact {
             out.extend_from_slice(artifact);
             out.push(b'\n');
         }
-        let mut line = String::new();
-        let _ = write!(line, "q 1 0 0 1 {origin} cm /");
-        out.extend_from_slice(line.as_bytes());
-        out.extend_from_slice(name);
-        out.extend_from_slice(b" Do Q\n");
+        for part in parts {
+            out.extend_from_slice(part);
+        }
         if artifact.is_some() {
             out.extend_from_slice(b"EMC\n");
         }
+    };
+    for fill in fills {
+        draw([fill.as_bytes(), b"", b""]);
+    }
+    for (origin, (name, _)) in origins.iter().zip(&named) {
+        let place = format!("q 1 0 0 1 {origin} cm /");
+        draw([place.as_bytes(), name, b" Do Q\n"]);
     }
     Drawn::Overlaid(out, named, removed_end)
 }

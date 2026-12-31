@@ -173,7 +173,7 @@ impl Interpreter<'_> {
         &mut self,
         pieces: &[String],
         quads: Vec<[f32; 8]>,
-        (vertical, baseline): (bool, f32),
+        (vertical, baseline, unpainted): (bool, f32, bool),
     ) {
         let presence = Presence::of(self.is_hidden());
         for (piece, quad) in pieces.iter().zip(quads).rev() {
@@ -185,6 +185,7 @@ impl Interpreter<'_> {
                 presence,
                 vertical,
                 baseline,
+                unpainted,
             });
         }
     }

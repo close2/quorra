@@ -1367,6 +1367,16 @@ impl Viewer {
             .map_or_default(Open::marks)
     }
 
+    /// Every page of `document` with a mark for removal on it, those the file brought among them, on the
+    /// pages nobody has seen too. It reads each page's list of annotations, so it is asked for once, when
+    /// the marks are to be carried out, and never while a page is shown.
+    #[must_use]
+    pub fn marked_pages(&self, document: DocumentId) -> Vec<crate::MarkedPage> {
+        self.documents
+            .get(&document)
+            .map_or_default(Open::marked_pages)
+    }
+
     /// Everything done to `document`, the newest first: what an undo would take back, what a redo
     /// would do again, and where it was saved. Empty for a document not open and for one nothing was
     /// done to.

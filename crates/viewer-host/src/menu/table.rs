@@ -713,7 +713,7 @@ pub const ENTRIES: &[Entry] = &[
         row: None,
         picture: Picture::Words,
         also: &["apply redactions", "redact", "remove", "sanitise"],
-        needs: Needs::TheRemover,
+        needs: Needs::AnyMark,
     },
     Entry {
         heading: Heading::Edit,

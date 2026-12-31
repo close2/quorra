@@ -88,7 +88,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Crop |  |  | missing beneath |  | ADR 10824 |
 | Black Out… |  |  | there, at marked words and in the menu of a right click |  | ADR 10954, 11410 |
 | Black Out Every Place… |  |  | there |  | ADR 10955, 11412 |
-| Take Out What Is Marked… |  |  | there, dimmed until something can take it out |  | ADR 10954, 11411 |
+| Take Out What Is Marked… |  |  | there |  | ADR 10954, 11411, 11451 |
 | Discard the Marks |  |  | there |  | ADR 11411 |
 | Black Out With ▸ | Black; White; Grey |  | there |  | ADR 11410 |
 | Check Spelling… |  |  | missing beneath |  | ADR 10807 |

@@ -7,8 +7,10 @@ use std::time::Instant;
 
 use viewer_core::{Command, Edit};
 use viewer_host::annotating::{FRAME_BY_KEY, Keyed};
-use viewer_host::blackout::{self, Act, BlackOut, Here, every_place};
+use viewer_host::blackout::{self, Act, BlackOut, Here, TakingOut, every_place};
 use viewer_host::clean::CopyTo;
+use viewer_host::list_dialogue::ListOf;
+use viewer_host::locked::Told;
 use viewer_host::message_line::about;
 use viewer_host::unsaved::Closing;
 use viewer_host::{Key, Modifiers, tell};
@@ -107,11 +109,39 @@ impl App {
                 }
                 None => tell!("note: {}", blackout::NO_WORD),
             },
-            Act::TakeOut => tell!("note: {}", blackout::NO_REMOVER),
+            Act::TakeOut => self.ask_what_to_take_out(),
             Act::Discard => self.dispatch(Command::Edit(Edit::DiscardRedactions)),
             Act::Fill(fill) => self.arranging.fill_with(fill),
         }
         self.redraw();
+    }
+
+    /// *Take Out What Is Marked…*: the dialogue, from every page's marks. Where nothing is marked, or the
+    /// document is not to be changed, that is said.
+    fn ask_what_to_take_out(&mut self) {
+        let front = self.documents.focused();
+        let told = Told::of(
+            viewer_host::clean::is_signed(&self.viewer),
+            self.kept.holds(front),
+            self.viewer
+                .allowed(pdf_model::restriction::Operation::Modify),
+        );
+        let told = match told {
+            Ok(told) => told,
+            Err(why) => {
+                for reason in &why {
+                    tell!("note: {}", crate::said(reason));
+                }
+                return self.raise(about::not_allowed(&why));
+            }
+        };
+        match TakingOut::of(self.viewer.marked_pages(front), told, &self.path) {
+            Some(taking) => {
+                let asked = taking.asked();
+                self.put_up_the_list(ListOf::TakeOut(taking), asked);
+            }
+            None => self.raise(about::why_not(blackout::NOTHING_MARKED)),
+        }
     }
 
     /// The word *Black Out Every Place…* would look for.
