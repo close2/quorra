@@ -1,6 +1,7 @@
+use pdf_model::view::{Entered, QualifiedName};
 use viewer_confined::Reply;
 use viewer_confined::wire::Question;
-use viewer_core::{Holding, Query};
+use viewer_core::{Command, Edit, Holding, PointerAction, Query};
 
 use super::super::courier::Answered;
 use super::{ALWAYS, ASKED_AHEAD_FOR, Held, Lately, MOST_PARTICULAR, MOST_PICTURES};
@@ -93,16 +94,19 @@ fn what_was_asked_lately_is_asked_ahead() {
     lately.asked(Query::PageLabel(4), 1);
     lately.asked(Query::Outline, 1);
     lately.asked(Query::Text, 1);
-    let behind = lately.behind(None);
+    let behind = lately.behind(&Command::Undo, |_| None);
     assert_eq!(behind.len(), ALWAYS.len() + 1);
     assert_eq!(
         behind.last().map(Question::as_query),
         Some(Query::PageLabel(4))
     );
     lately.heard(ASKED_AHEAD_FOR);
-    assert_eq!(lately.behind(None).len(), ALWAYS.len() + 1);
+    assert_eq!(
+        lately.behind(&Command::Undo, |_| None).len(),
+        ALWAYS.len() + 1
+    );
     lately.heard(1 + ASKED_AHEAD_FOR);
-    assert_eq!(lately.behind(None).len(), ALWAYS.len());
+    assert_eq!(lately.behind(&Command::Undo, |_| None).len(), ALWAYS.len());
 }
 
 /// Behind a move of the pointer, what was asked of the point it left is asked of the one it comes to.
@@ -117,7 +121,13 @@ fn a_move_asks_of_the_new_place() {
     ] {
         lately.asked(query, 1);
     }
-    let behind = lately.behind(Some(new));
+    let behind = lately.behind(
+        &Command::Pointer {
+            at: new,
+            action: PointerAction::Moved,
+        },
+        |_| None,
+    );
     let asked: Vec<Query<'_>> = behind
         .iter()
         .skip(ALWAYS.len())
@@ -133,4 +143,31 @@ fn a_move_asks_of_the_new_place() {
             Query::Annotation(Holding::At(new)),
         ]
     );
+}
+
+/// A key asks where the caret is as far on as the text has grown since that was last asked, however many
+/// keys there were in between, and starts from what the field was heard to hold.
+#[test]
+fn a_typed_letter_asks_where_its_caret_is() {
+    let at = (3.0, 4.0);
+    let typed = |text: &str| {
+        Command::Edit(Edit::SetField {
+            field: QualifiedName::root("name"),
+            value: Entered::Text(text.to_owned()),
+        })
+    };
+    let holds_two = |_: &QualifiedName| Some(2);
+    let asks = |questions: &[Question], offset| {
+        questions
+            .iter()
+            .any(|question| question.as_query() == Query::Caret { at, offset })
+    };
+    let mut lately = Lately::default();
+    lately.asked(Query::Caret { at, offset: 1 }, 0);
+    assert!(asks(&lately.behind(&typed("axb"), holds_two), 2));
+    assert!(asks(&lately.behind(&typed("axyb"), holds_two), 3));
+    lately.asked(Query::Caret { at, offset: 3 }, 0);
+    let behind = lately.behind(&typed("axb"), holds_two);
+    assert!(asks(&behind, 2), "a letter behind the caret taken out");
+    assert!(asks(&behind, 3), "a letter ahead of it taken out");
 }

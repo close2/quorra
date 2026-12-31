@@ -163,10 +163,14 @@ impl Seat {
     }
 
     /// The page a person comes to next, handed out to be read before they do ([`Viewer::read_ahead`]).
+    /// `None` too where a worker reads it, which this has begun on a thread of its own there.
     pub fn read_ahead(&mut self) -> Option<ReadAhead> {
         match self {
             Self::Here(viewer) => viewer.read_ahead(),
-            Self::Confined(_) => None,
+            Self::Confined(across) => {
+                across.rests();
+                None
+            }
         }
     }
 

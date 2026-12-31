@@ -4,9 +4,12 @@ use std::time::{Duration, Instant};
 
 use viewer_confined::wire::Question;
 use viewer_confined::{ConfinedError, Reply, Traffic};
-use viewer_core::{Command, DocumentId, Event, PageTarget, Query};
+use viewer_core::{Command, DocumentId, Event, PageTarget, PointerAction, Query};
 
-use super::{Answered, Ask, Inbox, PACE, Said, Standing, Worker, gather, next, serve};
+use super::{
+    Answered, Ask, Batch, Beginning, Courier, Inbox, Keeper, Over, PACE, Questions, Said, Standing,
+    Worker, gather,
+};
 
 /// A worker that says something each time it is asked to read on, for as many times as it is given, and
 /// refuses the one question it is given to refuse.
@@ -47,6 +50,12 @@ impl Worker for Talking {
         Ok(Vec::new())
     }
 
+    fn read_ahead(&mut self) -> Result<(), ConfinedError> {
+        Ok(())
+    }
+
+    fn offer_machine_faces(&mut self) {}
+
     fn answer(&mut self, question: Query<'_>) -> Result<Reply, ConfinedError> {
         if self.refuses == Some(question) {
             return Err(ConfinedError::Refused {
@@ -61,9 +70,19 @@ impl Worker for Talking {
     }
 }
 
+/// A courier of a document nothing is held of.
+fn courier<'a>(asks: &'a mpsc::Receiver<Ask>, inbox: &'a Inbox, wake: &'a dyn Fn()) -> Courier<'a> {
+    let beginning = Beginning {
+        keeper: Keeper::of(DocumentId(1)),
+        questions: Questions::default(),
+        lends_faces: false,
+    };
+    Courier::new(asks, inbox, wake, beginning)
+}
+
 fn perform(command: Command, number: u64) -> Ask {
     Ask::Perform {
-        command: Box::new(command),
+        command: Some(Box::new(command)),
         number,
         questions: vec![Question::of(Query::Dirty)],
     }
@@ -88,7 +107,7 @@ fn at_most_one_thing_about_a_page_waits_for_the_window() {
             std::thread::sleep(PACE.saturating_mul(10));
             drop(ask);
         });
-        let ended = next(&mut worker, &mut Standing::default(), &asks, &inbox, &|| {});
+        let ended = courier(&asks, &inbox, &|| {}).next(&mut worker);
         assert!(matches!(ended, Ok(None)));
     });
     assert_eq!(worker.read.get(), 1, "asked for no more while that waits");
@@ -117,9 +136,10 @@ fn a_page_is_asked_for_at_a_pace() {
             }
             drop(ask);
         });
-        let ended = next(&mut worker, &mut Standing::default(), &asks, inbox, &|| {
+        let wake = || {
             let _the_window_has_gone = woken.send(());
-        });
+        };
+        let ended = courier(&asks, inbox, &wake).next(&mut worker);
         assert!(matches!(ended, Ok(None)));
     });
     assert_eq!(worker.read.get(), 6);
@@ -146,6 +166,30 @@ fn small_commands_go_down_together() {
     let (batch, left) = gather(left, &mut standing, || waiting.next());
     assert!(matches!(batch.commands[..], [Command::Report]));
     assert!(matches!(left, Some(Ask::Perform { number: 5, .. })));
+}
+
+/// A press may move the focus and what was typed is judged by itself, so neither goes with what is behind
+/// it ([`crate::kept_edits::together`]).
+#[test]
+fn what_is_kept_can_be_told_from_what_goes_with_it() {
+    let press = |action| Command::Pointer {
+        at: (1.0, 1.0),
+        action,
+    };
+    let mut standing = Standing::default();
+    let mut waiting = vec![
+        perform(press(PointerAction::Pressed), 2),
+        perform(press(PointerAction::Moved), 3),
+    ]
+    .into_iter();
+    let first = perform(press(PointerAction::Moved), 1);
+    let (batch, left) = gather(first, &mut standing, || waiting.next());
+    assert_eq!(batch.commands.len(), 2);
+    assert_eq!(standing.through, 2);
+    let left = left.expect("what comes behind the press waits");
+    let (batch, _) = gather(left, &mut standing, || waiting.next());
+    assert_eq!(batch.commands.len(), 1);
+    assert_eq!(standing.through, 3);
 }
 
 /// No more go down in one exchange than the socket's buffer is sure to take.
@@ -176,7 +220,8 @@ fn a_refusal_is_said_once() {
     ask.send(perform(Command::Report, 2)).expect("sent");
     drop(ask);
     let inbox = Inbox::default();
-    assert!(serve(&mut worker, &asks, &inbox, &|| {}).is_ok());
+    let over = courier(&asks, &inbox, &|| {}).serve(&mut worker, None, None);
+    assert!(matches!(over, Over::TheWindowWent), "{over:?}");
     assert_eq!(*worker.exchanges.borrow(), [(1, 1), (1, 1)]);
     let said = inbox.take().expect("something was said");
     assert_eq!(said.refusals.len(), 1, "{:?}", said.refusals);
@@ -193,21 +238,15 @@ fn a_refusal_is_said_once() {
 #[test]
 fn a_question_alone_is_answered_alone() {
     let mut worker = Talking::default();
-    let (ask, asks) = mpsc::channel();
-    ask.send(perform(Command::Report, 1)).expect("sent");
+    let (_ask, asks) = mpsc::channel();
     let inbox = Inbox::default();
-    let mut standing = Standing::default();
-    let batch = gather(asks.recv().expect("there"), &mut standing, || None).0;
-    super::exchange(&mut worker, &mut standing, &batch).expect("done");
-    let batch = gather(
-        Ask::Answer(Question::of(Query::View)),
-        &mut standing,
-        || None,
-    )
-    .0;
-    let said = super::exchange(&mut worker, &mut standing, &batch).expect("done");
-    inbox.put(said);
-    let said = inbox.take().expect("said");
+    let mut courier = courier(&asks, &inbox, &|| {});
+    let mut answered = |ask| {
+        let batch: Batch = gather(ask, &mut courier.standing, || None).0;
+        courier.exchange(&mut worker, &batch).expect("done")
+    };
+    answered(perform(Command::Report, 1));
+    let said = answered(Ask::Answer(Question::of(Query::View)));
     let [answer] = &said.answers[..] else {
         panic!("one answer: {:?}", said.answers)
     };

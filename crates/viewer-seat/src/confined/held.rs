@@ -6,11 +6,14 @@
 //! ([`Held::current`]). Between the two there is [`crate::NotYet`] (ADR 11569).
 
 use std::borrow::Cow;
+use std::sync::Arc;
 
+use pdf_model::view::{Entered, QualifiedName};
 use viewer_confined::Reply;
 use viewer_confined::wire::Question;
 use viewer_core::{
-    Answer, Holding, PageReadback, PageReports, PageStructure, PageText, Query, Selected,
+    Answer, Command, Edit, Holding, PageReadback, PageReports, PageStructure, PageText, PrintPage,
+    Query, Selected,
 };
 
 use super::courier::{Answered, a_page_came};
@@ -22,6 +25,10 @@ const MOST_PARTICULAR: usize = 256;
 /// How many of those are pictures ([`Query::Thumbnail`], [`Query::AttachmentPreview`]), whose size the
 /// document chose.
 const MOST_PICTURES: usize = 32;
+
+/// How many pages of a print are held: the one that is being drawn and the one after it. A whole job's
+/// marks are never held at once (ADR 4797).
+const MOST_SHEETS: usize = 2;
 
 /// How many times the viewer is heard before a question the window no longer asks is no longer asked
 /// ahead for it. Two and not one: a command may be sent before the window drew what it heard.
@@ -123,6 +130,13 @@ impl Held {
             .map(|kept| &kept.reply)
     }
 
+    /// The answer to `query` where it was given after command number `since`, or later.
+    pub(super) fn since(&self, query: Query<'_>, since: u64) -> Option<&Reply> {
+        self.find(query)
+            .filter(|kept| kept.through.is_some_and(|through| through >= since))
+            .map(|kept| &kept.reply)
+    }
+
     fn find(&self, query: Query<'_>) -> Option<&Answered> {
         self.0.iter().find(|kept| kept.question.as_query() == query)
     }
@@ -138,6 +152,9 @@ impl Held {
             self.0.push(answer);
         }
         let mut dropped = self.drop_the_oldest(MOST_PICTURES, is_a_picture);
+        dropped.extend(
+            self.drop_the_oldest(MOST_SHEETS, |query| matches!(query, Query::PrintPage(_))),
+        );
         dropped.extend(self.drop_the_oldest(MOST_PARTICULAR, |query| kind(query).particular));
         dropped
     }
@@ -168,7 +185,13 @@ impl Held {
 /// The questions a window asked lately, which it will ask again after the next command: they go down
 /// behind it, and the answer is there when the window asks.
 #[derive(Debug, Default)]
-pub(super) struct Lately(Vec<(Question, u64)>);
+pub(super) struct Lately {
+    asked: Vec<(Question, u64)>,
+    /// The field that was typed in last, and how long what stands in it is, in bytes.
+    typed: Option<(QualifiedName, usize)>,
+    /// How long that was when the window last asked where the caret is.
+    caret_in: Option<usize>,
+}
 
 /// What every window reads after every command, whatever it asked lately.
 const ALWAYS: [Query<'static>; 10] = [
@@ -184,33 +207,52 @@ const ALWAYS: [Query<'static>; 10] = [
     Query::TimerDue,
 ];
 
+/// Whether `query` goes down with every exchange.
+pub(super) fn is_always_asked(query: Query<'_>) -> bool {
+    ALWAYS.contains(&query)
+}
+
 impl Lately {
     /// The window asked `query`, having heard its viewer `heard` times.
     pub(super) fn asked(&mut self, query: Query<'_>, heard: u64) {
         if !kind(query).ahead || ALWAYS.contains(&query) {
             return;
         }
+        if matches!(query, Query::Caret { .. }) {
+            self.caret_in = self.typed.as_ref().map(|(_, length)| *length);
+        }
         match self
-            .0
+            .asked
             .iter_mut()
             .find(|(question, _)| question.as_query() == query)
         {
             Some((_, at)) => *at = heard,
-            None => self.0.push((Question::of(query), heard)),
+            None => self.asked.push((Question::of(query), heard)),
         }
     }
 
     /// Forgets what the window has not asked for some time.
     pub(super) fn heard(&mut self, heard: u64) {
-        self.0
+        self.asked
             .retain(|(_, at)| heard.saturating_sub(*at) < ASKED_AHEAD_FOR);
-        let over = self.0.len().saturating_sub(MOST_PARTICULAR);
-        self.0.drain(..over);
+        let over = self.asked.len().saturating_sub(MOST_PARTICULAR);
+        self.asked.drain(..over);
     }
 
-    /// What goes down behind a command, `pointer` being where that command brings the pointer, where it
-    /// does: what was asked of the point before is asked of this one, and what stands under it at all.
-    pub(super) fn behind(&self, pointer: Option<(f32, f32)>) -> Vec<Question> {
+    /// What goes down behind `command`. Where that brings the pointer somewhere, what was asked of the
+    /// point before is asked of this one, and what stands under it at all. Where it types, the caret is
+    /// asked for as far on as the text has grown, which is where a letter put in or taken out ahead of it
+    /// leaves it, and where it was. `held` is how long the value of a field is that was last heard.
+    pub(super) fn behind(
+        &mut self,
+        command: &Command,
+        held: impl Fn(&QualifiedName) -> Option<usize>,
+    ) -> Vec<Question> {
+        let grown = self.grown(command, held);
+        let pointer = match command.bare() {
+            Command::Pointer { at, .. } => Some(*at),
+            _ => None,
+        };
         let mut questions: Vec<Question> = ALWAYS.into_iter().map(Question::of).collect();
         let mut add = |query: Query<'_>| {
             if !questions
@@ -225,7 +267,12 @@ impl Lately {
             add(Query::TextAt(at));
             add(Query::FieldAt(at));
         }
-        for (question, _) in &self.0 {
+        for (question, _) in &self.asked {
+            if let (Query::Caret { at, offset }, Some((before, now))) = (question.as_query(), grown)
+            {
+                let offset = offset.saturating_add(now).saturating_sub(before);
+                add(Query::Caret { at, offset });
+            }
             add(match (question.as_query(), pointer) {
                 (Query::LinkAt(_), Some(at)) => Query::LinkAt(at),
                 (Query::TextAt(_), Some(at)) => Query::TextAt(at),
@@ -239,18 +286,69 @@ impl Lately {
     }
 }
 
+impl Lately {
+    /// How long the text was in which the window last asked for its caret, and how long it is with
+    /// `command`, where that types in a field.
+    fn grown(
+        &mut self,
+        command: &Command,
+        held: impl Fn(&QualifiedName) -> Option<usize>,
+    ) -> Option<(usize, usize)> {
+        let Command::Edit(Edit::SetField {
+            field,
+            value: Entered::Text(text),
+        }) = command.bare()
+        else {
+            return None;
+        };
+        let on = self.typed.as_ref().is_some_and(|(typed, _)| typed == field);
+        let before = self.caret_in.filter(|_| on).or_else(|| held(field));
+        if !on {
+            self.caret_in = before;
+        }
+        self.typed = Some((field.clone(), text.len()));
+        before.map(|before| (before, text.len()))
+    }
+}
+
 /// `reply` in the shape a viewer in this process lends it.
 ///
-/// Three replies are not lent from here: a frame's pages are the seat's own ([`super::pages`]), and
-/// [`super::is_owed`] says of the other two why they are never asked for.
+/// Two replies are not lent from here: a frame's pages are the seat's own ([`super::pages`]), and
+/// [`super::one`] says of the attachments why they are never asked for.
 #[expect(
     clippy::too_many_lines,
     reason = "one arm per reply of the worker's vocabulary, and the count is that enum's"
 )]
 pub(super) fn lent(reply: &Reply) -> Answer<'_> {
     match reply {
-        Reply::None | Reply::Frame(_) | Reply::Attachments(_) | Reply::PrintPage { .. } => {
-            Answer::None
+        Reply::None | Reply::Frame(_) | Reply::Attachments(_) => Answer::None,
+        Reply::PrintPage {
+            page,
+            list,
+            glyphs,
+            images,
+            unmarked_glyphs,
+            colours,
+            colours_in_srgb,
+            tiled_fills,
+            target,
+            reports,
+            fields,
+            annotations_lost,
+            press,
+        } => {
+            let mut sheet =
+                PrintPage::from_elsewhere(*page, Arc::clone(list), *target, reports.clone());
+            sheet.glyphs = Arc::clone(glyphs);
+            sheet.images = Arc::clone(images);
+            sheet.unmarked_glyphs = *unmarked_glyphs;
+            sheet.colours = Arc::clone(colours);
+            sheet.colours_in_srgb = *colours_in_srgb;
+            sheet.tiled_fills = Arc::clone(tiled_fills);
+            sheet.fields.clone_from(fields);
+            sheet.annotations_lost.clone_from(annotations_lost);
+            sheet.press = press.as_ref().map(|press| press.0.clone());
+            Answer::PrintPage(Box::new(sheet))
         }
         Reply::Count(count) => Answer::Count(*count),
         Reply::View(view) => Answer::View(*view),

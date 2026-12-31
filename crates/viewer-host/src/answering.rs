@@ -60,6 +60,19 @@ pub trait Answering {
         self.ask(query).is_ok()
     }
 
+    /// What page `page` of the print that was granted would leave out, said of every page of a job before
+    /// its first is drawn ([`Seat::print_losses`]).
+    ///
+    /// # Errors
+    ///
+    /// [`NotYet`] where the viewer has not said, which is not that nothing is left out.
+    fn print_losses(&self, page: usize) -> Result<Vec<String>, NotYet> {
+        Ok(match self.ask(Query::PrintPage(page))? {
+            Answer::PrintPage(printed) => printed.losses(),
+            _ => Vec::new(),
+        })
+    }
+
     /// Whether the reader's level refuses `operation` outright, on `annotation` where one is named, so
     /// that a menu can leave out what would only be refused ([`Viewer::refuses`]).
     ///
@@ -113,6 +126,10 @@ impl Answering for Seat {
 
     fn knows(&self, query: Query<'_>) -> bool {
         Seat::knows(self, query)
+    }
+
+    fn print_losses(&self, page: usize) -> Result<Vec<String>, NotYet> {
+        Seat::print_losses(self, page)
     }
 
     fn refuses(&self, operation: Operation, annotation: Option<ObjectId>) -> bool {

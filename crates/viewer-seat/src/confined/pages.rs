@@ -13,6 +13,8 @@ use viewer_core::{
     Answer, DocumentId, Event, FrameView, PagePixels, RenderRequest, RenderToken, Rendered,
 };
 
+use super::numbered::Count;
+
 /// The marks a page is drawn from.
 #[derive(Debug)]
 struct Marks {
@@ -51,10 +53,9 @@ pub(super) struct Pages {
     /// Of which document, where one is in front.
     document: Option<DocumentId>,
     shown: Vec<Shown>,
-    /// How many requests this has made.
-    asked: u64,
-    /// The last ink given out.
-    ink: u64,
+    /// What the requests and the inks are numbered by, so that no two documents of a window give one
+    /// number to two things it draws.
+    count: Count,
     /// The marks somebody still holds, with the ink each was given.
     inks: Vec<Ink>,
     /// The window draws onto its own surface and hands no pixels back ([`Rendered::Presented`]).
@@ -62,6 +63,43 @@ pub(super) struct Pages {
 }
 
 impl Pages {
+    /// No page yet, and the numbers of `count`.
+    pub(super) fn counted_by(count: Count) -> Self {
+        Self {
+            count,
+            ..Self::default()
+        }
+    }
+
+    /// Whether `token` is of a request that is still to be answered.
+    pub(super) fn asked_for(&self, token: RenderToken) -> bool {
+        self.shown
+            .iter()
+            .filter_map(|shown| shown.marks.as_ref())
+            .any(|marks| marks.asked == Some(token))
+    }
+
+    /// The document comes in front of another: what is still to be drawn is asked for again, since the
+    /// window may have let the first request go, and everything is where the window keeps no pixels.
+    pub(super) fn drawn_again(&mut self, viewport: (u32, u32)) -> Vec<Event> {
+        let Some(document) = self.document else {
+            return Vec::new();
+        };
+        let mut events = vec![damage(viewport)];
+        let mut shown = std::mem::take(&mut self.shown);
+        for one in &mut shown {
+            if let Some(marks) = one.marks.as_mut()
+                && (self.presents || marks.asked.is_some())
+            {
+                let request = self.request(document, one.page, &marks.list, marks.target);
+                marks.asked = Some(request.token);
+                events.push(Event::NeedsRender(request));
+            }
+        }
+        self.shown = shown;
+        events
+    }
+
     /// The pages of `document` as they crossed, or none, and a request for each whose marks are not
     /// drawn or asked for already.
     pub(super) fn take(&mut self, document: Option<DocumentId>, frames: Vec<Framed>) -> Vec<Event> {
@@ -143,8 +181,7 @@ impl Pages {
         list: &Arc<DisplayList>,
         target: TargetSpec,
     ) -> RenderRequest {
-        let token = RenderToken::of_the_host(self.asked);
-        self.asked = self.asked.saturating_add(1);
+        let token = RenderToken::of_the_host(self.count.next());
         RenderRequest {
             token,
             document,
@@ -168,14 +205,14 @@ impl Pages {
         }) {
             return ink.number;
         }
-        self.ink = self.ink.saturating_add(1);
+        let number = self.count.next();
         self.inks.push(Ink {
             document,
             page,
             list: Arc::downgrade(list),
-            number: self.ink,
+            number,
         });
-        self.ink
+        number
     }
 
     /// Takes in what the window made of the request `token`, as a viewer in its own process does; one

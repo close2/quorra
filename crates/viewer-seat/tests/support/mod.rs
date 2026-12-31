@@ -131,8 +131,12 @@ impl Window {
     }
 
     pub(crate) fn open(&mut self, bytes: impl Into<pdf_syntax::FileBytes>) {
+        self.open_as(DOCUMENT, bytes);
+    }
+
+    pub(crate) fn open_as(&mut self, id: DocumentId, bytes: impl Into<pdf_syntax::FileBytes>) {
         self.send(Command::Open {
-            id: DOCUMENT,
+            id,
             bytes: bytes.into(),
             password: None,
             fragment: None,
@@ -146,4 +150,13 @@ fn drawn(request: &RenderRequest) -> Rendered {
         Ok(raster) => Rendered::Raster(raster),
         Err(why) => Rendered::Failed(why.to_string()),
     }
+}
+
+/// The pixels of a page drawn from `list` onto `target`, where it has one.
+pub(crate) fn drawn_on(
+    list: &pdf_render::DisplayList,
+    target: Option<pdf_render::TargetSpec>,
+) -> Option<Vec<u8>> {
+    let raster = CpuRasterizer::new().rasterize(list, target?);
+    Some(raster.expect("a small page is drawn").data)
 }

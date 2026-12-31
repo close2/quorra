@@ -167,9 +167,9 @@ const fn is_in_every_question(query: Query<'_>) -> bool {
     }
 }
 
-/// The two this seat does not put to its worker, whose answers would not be a viewer's.
+/// The one this seat does not put to its worker, whose answer would not be a viewer's.
 const fn is_owed(query: Query<'_>) -> bool {
-    matches!(query, Query::PrintPage(_) | Query::Attachments)
+    matches!(query, Query::Attachments)
 }
 
 /// A window over the three pages, settled at page one.
@@ -415,8 +415,8 @@ fn a_worker_that_is_not_there_is_named() {
 /// pointer, a typed key, a turn onto a page already read and a scroll, with everything a window asks
 /// after it.
 ///
-/// A window that draws its own caret asks where it is after each key, at a place nobody could foresee,
-/// and that is a second one, which is the test's last figure.
+/// A window that draws its own caret asks where it is after each key, which is among them: that is as far
+/// on as the text has grown.
 #[test]
 fn a_gesture_is_one_round_trip() {
     let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
@@ -474,18 +474,14 @@ fn a_gesture_is_one_round_trip() {
         );
         assert_eq!(trips, 1, "{what}");
     }
-    let before = window.seat.traffic();
+    let caret = |offset| Query::Caret { at: FIELD, offset };
     window.did(typed("abc"));
-    window.hear_of(Query::Caret {
-        at: FIELD,
-        offset: 3,
-    });
-    let trips = window
-        .seat
-        .traffic()
-        .round_trips
-        .saturating_sub(before.round_trips);
-    assert_eq!(trips, 2, "a key and where the caret is after it");
+    window.hear_of(caret(3));
+    let before = window.seat.traffic();
+    window.did(typed("abcd"));
+    window.hear_of(caret(4));
+    let trips = window.seat.traffic().since(&before).round_trips;
+    assert_eq!(trips, 1, "a key and where the caret is after it");
 }
 
 /// What a window asks after a command, all of which has to be there.

@@ -1,207 +1,345 @@
-//! The side of a [`Seat`](crate::Seat) whose document is read by a confined worker.
+//! The side of a [`Seat`](crate::Seat) whose documents are read by confined workers.
 //!
-//! [`Across`] is what the window's thread holds of it. **Nothing here waits.** A command and a question
-//! are put on a channel, a thread of its own carries them over ([`courier`]), and what came back is
-//! taken in when the window says so ([`Across::hear`]), which its `wake` tells it to do (ADR 11568).
+//! [`Across`] is what the window's thread holds of them: a worker for each document ([`one`]) and which
+//! document is in front. **Nothing here waits.** A command and a question are put on a channel, a
+//! thread of the document's carries them over ([`courier`]), and what came back is taken in when the
+//! window says so ([`Across::hear`]), which its `wake` tells it to do (ADR 11568).
 //!
 //! What has not come back is said as that ([`NotYet`]) wherever something is decided on it, and is
 //! drawn as it was last known where it is only drawn (ADR 11569).
+//!
+//! **A document that hangs its worker or ends it touches no other** (ADR 11593): the others' workers are
+//! other processes, and nothing here waits for one of them in the name of another. A worker that dies is
+//! replaced, and the new one brought to where the dead one was ([`keeper`], ADR 11572).
 
 mod courier;
 mod held;
+mod keeper;
+mod numbered;
+mod one;
 mod pages;
+mod window_wide;
 
-use std::cell::RefCell;
-use std::collections::BTreeMap;
-use std::sync::Arc;
-use std::sync::mpsc::{self, Sender};
+use std::collections::{BTreeMap, VecDeque};
 
 use pdf_model::view::{QualifiedName, ShownValue};
 use pdf_sandbox::lockdown::Confinement;
 use pdf_syntax::FileBytes;
-use viewer_confined::wire::Question;
-use viewer_confined::{Canceller, ConfinedError, Reply, Traffic};
+use viewer_confined::{ConfinedError, Reply, Traffic};
 use viewer_core::{
-    Answer, Command, DocumentId, Event, FileElsewhere, InFront, Matching, Query,
-    RestrictionOverride, RestrictionScope,
+    Answer, Command, DocumentId, Event, InFront, Matching, Query, QuestionNumber, RenderToken,
+    Rendered, RestrictionOverride, Viewer,
 };
 
 use crate::NotYet;
-use courier::{Answered, Ask, Inbox, Said};
-use held::{Held, Lately};
-use pages::Pages;
+use courier::Ask;
+use keeper::{Earlier, Which};
+use numbered::number_of;
+use one::{One, Shared, Size};
+use window_wide::{For, ToldOfTheWindow, again, whom};
 
-/// What the window's own process knows of a document the worker reads.
-#[derive(Debug)]
-struct Opened {
-    /// Which file it is, for whoever compares ([`InFront`]).
-    file: FileElsewhere,
-    /// The file, where this window gave it. An earlier state of another document, and a document the
-    /// worker found inside one, are not files of the window's.
-    bytes: Option<FileBytes>,
-    /// The page that shows, from zero, and how many there are.
-    page: (usize, usize),
-    /// What the person set for this document alone.
-    departures: RestrictionOverride,
-}
+/// How many questions of the workers the seat remembers the askers of, newest kept.
+const MOST_QUESTIONS: usize = 256;
 
-/// The viewer of one window, read by a confined worker, as the window's thread holds it.
+/// Why an earlier state of a document cannot be opened.
+const NO_FILE: &str = "the file it is a state of is not this window's to open again";
+
+/// The viewer of one window, whose documents are read by a confined worker each, as the window's thread
+/// holds it.
 #[derive(Debug)]
 pub struct Across {
-    /// The way to the thread that holds the worker.
-    asks: Sender<Ask>,
-    /// The way back.
-    inbox: Arc<Inbox>,
-    /// The end of the worker, from outside.
-    canceller: Canceller,
-    /// The number of the last command sent.
-    sent: u64,
-    /// The number of the last command heard of.
-    through: u64,
-    /// How many times the viewer has been heard.
-    heard: u64,
-    /// Whether a page of the screen was still being read when it was last heard.
-    reading: bool,
-    /// The answers.
-    answers: Held,
-    /// What is asked ahead.
-    lately: RefCell<Lately>,
-    /// What was asked since the last command, answered or not.
-    coming: RefCell<Vec<Question>>,
-    /// The pages on the screen.
-    pages: Pages,
-    /// The documents open in the worker.
-    documents: BTreeMap<DocumentId, Opened>,
-    /// The files on their way there.
-    opening: BTreeMap<DocumentId, FileBytes>,
-    /// The document in front.
+    /// The documents, those on their way in and out among them.
+    documents: BTreeMap<DocumentId, One>,
+    /// The document the window shows, as far as it was told.
     front: Option<DocumentId>,
-    /// The document in front is shown as it once was.
-    as_it_was: bool,
+    /// The document that what is sent now is for: the one in front, or the one that will be when what was
+    /// sent is done.
+    aim: Option<DocumentId>,
     /// The document that was in front as the last one opened.
     opened_over: Option<DocumentId>,
+    /// What every worker is started with.
+    shared: Shared,
+    /// What was said of the window, for the workers still to come.
+    told: ToldOfTheWindow,
     /// The window's size.
-    viewport: (u32, u32),
+    size: Size,
     /// How words are looked for.
     matching: Matching,
-    /// What confines the worker, once it runs.
+    /// Which document asked what.
+    askers: VecDeque<(QuestionNumber, DocumentId)>,
+    /// What is answered while no document is there.
+    nobody: Box<Viewer>,
+    /// What confines the workers, once one has run.
     confinement: Option<Confinement>,
-    /// What had crossed when it was last heard.
-    traffic: Traffic,
-    /// Why nothing more will be heard.
-    ended: Option<ConfinedError>,
-}
-
-/// Why a question is not put to the worker: nobody would get the answer.
-///
-/// - [`Query::PrintPage`]: a page for paper is built out of what stays with the document, and printing
-///   through the worker has a route of its own, which this seat does not have yet.
-/// - [`Query::Attachments`]: the answer in the viewer's shape has each file's stream, and what crosses
-///   has not, on purpose ([`viewer_confined::Attachment`]).
-/// - [`Query::Find`] read otherwise than the worker reads words: it is not told how they are to be
-///   matched, so its places would be another search's.
-fn is_owed(query: Query<'_>, matching: Matching) -> bool {
-    match query {
-        Query::PrintPage(_) | Query::Attachments => true,
-        Query::Find(_) => matching != Matching::default(),
-        _ => false,
-    }
+    /// What crossed to the workers of the documents that are closed.
+    crossed: Traffic,
 }
 
 impl Across {
-    /// Starts a worker on a thread of its own, for a viewport of `width` by `height` device pixels at
-    /// `scale`. `wake` is called on that thread whenever there is something to [`Self::hear`].
-    pub(crate) fn start(
-        (width, height, scale): (u32, u32, f32),
-        wake: Box<dyn Fn() + Send>,
-    ) -> Self {
-        let (asks, asked) = mpsc::channel();
-        let inbox = Arc::new(Inbox::default());
-        let canceller = Canceller::new();
-        let started = std::thread::Builder::new()
-            .name("confined courier".to_owned())
-            .spawn({
-                let (inbox, canceller) = (Arc::clone(&inbox), canceller.clone());
-                move || courier::run(&canceller, &asked, &inbox, &*wake)
-            });
-        let mut across = Self {
-            asks,
-            inbox,
-            canceller,
-            sent: 0,
-            through: 0,
-            heard: 0,
-            reading: false,
-            answers: Held::default(),
-            lately: RefCell::default(),
-            coming: RefCell::default(),
-            pages: Pages::default(),
-            documents: BTreeMap::new(),
-            opening: BTreeMap::new(),
-            front: None,
-            as_it_was: false,
-            opened_over: None,
-            viewport: (width, height),
-            matching: Matching::default(),
-            confinement: None,
-            traffic: Traffic::default(),
-            ended: started.err().map(ConfinedError::Spawn),
-        };
-        // As the viewer in this process is made with its viewport.
-        across.send(Command::Resize {
+    /// Nothing open, in a window of `size`. `wake` is called on another thread whenever there is
+    /// something to [`Self::hear`].
+    pub(crate) fn new(size: Size, wake: Box<dyn Fn() + Send>) -> Self {
+        let (width, height, scale) = size;
+        let mut told = ToldOfTheWindow::default();
+        told.note(&Command::Resize {
             width,
             height,
             scale,
         });
-        across
-    }
-
-    /// Sends `command`, and answers at once with what this side of the pipe can say of it: a page the
-    /// window drew is taken in here, and everything else is heard later.
-    pub(crate) fn handle(&mut self, command: Command) -> Vec<Event> {
-        match command {
-            Command::RenderReady { token, rendered } => {
-                self.pages.drawn(token, rendered, self.viewport)
-            }
-            command => {
-                self.send(command);
-                Vec::new()
-            }
+        Self {
+            documents: BTreeMap::new(),
+            front: None,
+            aim: None,
+            opened_over: None,
+            shared: Shared::new(wake),
+            told,
+            size,
+            matching: Matching::default(),
+            askers: VecDeque::new(),
+            nobody: Box::new(Viewer::new(width, height, scale)),
+            confinement: None,
+            crossed: Traffic::default(),
         }
     }
 
-    /// Notes what the window's process knows by `command` and hands it to the courier.
-    fn send(&mut self, command: Command) {
-        match command.bare() {
-            Command::Open { id, bytes, .. } => {
-                self.opening.insert(*id, bytes.clone());
+    /// Sends `command` to whom it is for, and answers at once with what this side of the pipe can say of
+    /// it: a page the window drew is taken in here, another document comes in front, and everything else
+    /// is heard later.
+    pub(crate) fn handle(&mut self, command: Command) -> Vec<Event> {
+        match command {
+            Command::RenderReady { token, rendered } => return self.drawn(token, rendered),
+            Command::Focus(id) => return self.focus(id),
+            Command::Close(id) => return self.close(id),
+            Command::OpenEarlierState { id, of, state } => {
+                return self.open_earlier(id, of, Which::State(state));
             }
-            Command::Resize { width, height, .. } => self.viewport = (*width, *height),
-            Command::Restrict(RestrictionScope::Document(departures)) => {
-                if let Some(open) = self.front.and_then(|front| self.documents.get_mut(&front)) {
-                    open.departures = *departures;
-                }
+            Command::OpenSignedRevision { id, of, signature } => {
+                return self.open_earlier(id, of, Which::Signed(signature));
             }
             _ => {}
         }
-        let pointer = match command.bare() {
-            Command::Pointer { at, .. } => Some(*at),
-            _ => None,
+        let whose = match whom(&command) {
+            For::TheWindow => return self.tell_everyone(command),
+            For::Document(id) => Some(id),
+            For::TheFront => self.asker_of(&command).or(self.aim),
         };
-        self.sent = self.sent.saturating_add(1);
-        let questions = self.lately.get_mut().behind(pointer);
-        self.coming.get_mut().clone_from(&questions);
-        self.ask_the_courier(Ask::Perform {
-            command: Box::new(command),
-            number: self.sent,
-            questions,
-        });
+        let mut events = Vec::new();
+        if let Command::Open { id, .. } = command {
+            events = self.starts(id, None);
+        }
+        match whose.and_then(|id| self.documents.get_mut(&id)) {
+            Some(one) => one.send(command),
+            // An answer to a document that is gone answers nothing, and says so as a viewer does.
+            None => events.extend(self.nobody.handle(command)),
+        }
+        events
     }
 
-    /// Hands `ask` over. Where the courier has ended there is nobody to take it, which
-    /// [`Self::ended`] says and the next [`Self::hear`] learns.
-    fn ask_the_courier(&self, ask: Ask) {
-        let _nobody_there = self.asks.send(ask);
+    /// The document that asked what `command` answers.
+    fn asker_of(&self, command: &Command) -> Option<DocumentId> {
+        let Command::InAnswerTo { question, .. } = command else {
+            return None;
+        };
+        self.askers
+            .iter()
+            .find(|(asked, _)| asked == question)
+            .map(|(_, document)| *document)
+    }
+
+    /// Something of the window or the person at it: every document's worker is told, and those still to
+    /// come will be.
+    fn tell_everyone(&mut self, command: Command) -> Vec<Event> {
+        self.told.note(&command);
+        match command {
+            Command::Resize {
+                width,
+                height,
+                scale,
+            } => {
+                self.size = (width, height, scale);
+                let events = self.nobody.handle(Command::Resize {
+                    width,
+                    height,
+                    scale,
+                });
+                let events: Vec<Event> = events.collect();
+                // The others are told when they come in front: a drag of the window's edge reads no
+                // page nobody sees.
+                if let Some(one) = self.aim.and_then(|aim| self.documents.get_mut(&aim)) {
+                    one.is_sized(self.size);
+                    return Vec::new();
+                }
+                return events;
+            }
+            Command::Tick { millis } => {
+                for (id, one) in &mut self.documents {
+                    // Time does not pile up in front of one that does not answer.
+                    if self.aim == Some(*id) || one.is_answered() {
+                        one.send(Command::Tick { millis });
+                    }
+                }
+                return Vec::new();
+            }
+            _ => {}
+        }
+        for one in self.documents.values_mut() {
+            if let Some(command) = again(&command) {
+                one.send(command);
+            }
+        }
+        if self.documents.is_empty() {
+            return self.nobody.handle(command).collect();
+        }
+        Vec::new()
+    }
+
+    /// There is a worker for the document `id` from here on, told of the window, and what is sent next is
+    /// for that document.
+    fn starts(&mut self, id: DocumentId, earlier: Option<Earlier>) -> Vec<Event> {
+        let mut events = Vec::new();
+        if self.documents.get(&id).is_some_and(|one| one.closing) {
+            self.is_closed(id, &mut events);
+        }
+        if self
+            .documents
+            .get(&id)
+            .is_none_or(|one| one.ended().is_some())
+        {
+            let mut one = One::start(id, earlier, &self.shared);
+            for command in self.told.again() {
+                one.send(command);
+            }
+            self.documents.insert(id, one);
+        }
+        self.aim_at(Some(id));
+        events
+    }
+
+    /// Opens an earlier state of `of` as `id`, in a worker of its own that is handed `of`'s file.
+    fn open_earlier(&mut self, id: DocumentId, of: DocumentId, which: Which) -> Vec<Event> {
+        let from = self.documents.get(&of);
+        let Some(open) = from.and_then(|one| one.opens_as(of)) else {
+            return vec![Event::OpenFailed {
+                document: id,
+                reason: NO_FILE.to_owned(),
+            }];
+        };
+        let earlier = || Earlier {
+            which,
+            of,
+            view: from.and_then(One::view),
+        };
+        let commands = earlier().opens(id, open);
+        let earlier = earlier();
+        let events = self.starts(id, Some(earlier));
+        if let Some(one) = self.documents.get_mut(&id) {
+            for command in commands {
+                one.send(command);
+            }
+        }
+        events
+    }
+
+    /// The document `id` comes in front, which is known here at once.
+    fn focus(&mut self, id: DocumentId) -> Vec<Event> {
+        let Some(one) = self.documents.get(&id).filter(|one| !one.closing) else {
+            return Vec::new();
+        };
+        let is_open = one.opened().is_some();
+        self.aim_at(Some(id));
+        if !is_open || self.front == Some(id) {
+            return Vec::new();
+        }
+        self.front = Some(id);
+        self.comes_in_front()
+    }
+
+    /// What is sent from here on is for `id`.
+    fn aim_at(&mut self, id: Option<DocumentId>) {
+        self.aim = id;
+        if let Some(one) = id.and_then(|id| self.documents.get_mut(&id)) {
+            one.is_sized(self.size);
+        }
+    }
+
+    /// What the window is told as the document in front has become another.
+    fn comes_in_front(&mut self) -> Vec<Event> {
+        let Some(one) = self.front.and_then(|front| self.documents.get_mut(&front)) else {
+            return Vec::new();
+        };
+        let mut events: Vec<Event> = one.announced().into_iter().collect();
+        events.extend(one.drawn_again());
+        events
+    }
+
+    /// Closes `id`. One whose worker has ended is closed at once, and so is one that was told to close
+    /// before and has not: that is the gentler end the document did not take.
+    fn close(&mut self, id: DocumentId) -> Vec<Event> {
+        let Some(one) = self.documents.get_mut(&id) else {
+            return Vec::new();
+        };
+        let mut events = Vec::new();
+        if one.ended().is_some() || one.closing {
+            self.is_closed(id, &mut events);
+        } else {
+            one.send(Command::Close(id));
+            if self.aim == Some(id) {
+                let next = self.the_next();
+                self.aim_at(next);
+            }
+        }
+        events
+    }
+
+    /// The document that comes in front when the one there closes: the lowest number, as in
+    /// [`Viewer`].
+    fn the_next(&self) -> Option<DocumentId> {
+        self.documents
+            .iter()
+            .find(|(_, one)| one.opened().is_some() && !one.closing)
+            .map(|(id, _)| *id)
+    }
+
+    /// `id` is closed: its worker ends, and where it was in front another document is.
+    fn is_closed(&mut self, id: DocumentId, events: &mut Vec<Event>) {
+        if let Some(one) = self.documents.remove(&id) {
+            self.crossed = self.crossed.and(&one.traffic());
+        }
+        events.push(Event::Closed(id));
+        self.leaves(id, events);
+    }
+
+    /// `id` is not a document of the window's any longer, or did not become one.
+    fn leaves(&mut self, id: DocumentId, events: &mut Vec<Event>) {
+        if self.aim == Some(id) {
+            let next = self
+                .front
+                .filter(|front| *front != id)
+                .or_else(|| self.the_next());
+            self.aim_at(next);
+        }
+        if self.front == Some(id) {
+            self.front = self.the_next();
+            events.extend(self.comes_in_front());
+        }
+    }
+
+    /// Takes in what the window made of the request `token`.
+    fn drawn(&mut self, token: RenderToken, rendered: Rendered) -> Vec<Event> {
+        let front = self.front;
+        let Some((id, one)) = self
+            .documents
+            .iter_mut()
+            .find(|(_, one)| one.asked_for(token))
+        else {
+            return Vec::new();
+        };
+        let events = one.drawn(token, rendered);
+        if front == Some(*id) {
+            events
+        } else {
+            Vec::new()
+        }
     }
 
     /// [`Seat::anticipate`](crate::Seat::anticipate): asked for, and heard later.
@@ -209,216 +347,213 @@ impl Across {
         self.ask_the_courier(Ask::Anticipate);
     }
 
-    /// Whether what was sent has not all been heard of, or a page of the screen is still being read.
-    pub(crate) fn waits(&self) -> bool {
-        self.ended.is_none() && (self.through < self.sent || self.reading)
+    /// [`Seat::read_ahead`](crate::Seat::read_ahead): the worker reads the next page beside the one that
+    /// shows, on a thread of its own, and has it when the person comes to it.
+    pub(crate) fn rests(&mut self) {
+        if let Some(one) = self.aim.and_then(|aim| self.documents.get_mut(&aim)) {
+            one.rests();
+        }
     }
 
-    /// Takes in what has come back, and returns the events: what the commands caused, and a request for
-    /// each page that is to be drawn here.
+    /// Has the courier of the document in front do `ask`.
+    fn ask_the_courier(&self, ask: Ask) {
+        if let Some(one) = self.aimed() {
+            one.ask_the_courier(ask);
+        }
+    }
+
+    /// Lends every worker the faces of this machine, those there are and those to come.
+    pub(crate) fn lend_machine_faces(&mut self) {
+        if !std::mem::replace(&mut self.shared.lends_faces, true) {
+            for one in self.documents.values() {
+                one.ask_the_courier(Ask::LendFaces);
+            }
+        }
+    }
+
+    /// [`Seat::print_losses`](crate::Seat::print_losses).
+    pub(crate) fn print_losses(&self, page: usize) -> Result<Vec<String>, NotYet> {
+        self.aimed()
+            .map_or(Ok(Vec::new()), |one| one.print_losses(page))
+    }
+
+    /// Whether the window waits: for the document in front, or for one to open or to close.
+    pub(crate) fn waits(&self) -> bool {
+        self.aimed().is_some_and(One::waits) || self.documents.values().any(One::comes_or_goes)
+    }
+
+    /// Takes in what has come back, and returns the events of every document, each document's in the
+    /// order of its commands.
     pub(crate) fn hear(&mut self) -> Vec<Event> {
-        let Some(said) = self.inbox.take() else {
-            return Vec::new();
-        };
-        let Said {
-            mut events,
-            mut answers,
-            through,
-            reading,
-            refusals,
-            confinement,
-            traffic,
-            ended,
-        } = said;
-        self.confinement = confinement.or(self.confinement);
-        for event in &events {
-            self.note(event);
-        }
-        // Whatever ended the worker, or began it, says nothing of the document.
-        if !answers.is_empty() || !events.is_empty() {
-            self.through = self.through.max(through);
-            self.heard = self.heard.saturating_add(1);
-            self.traffic = traffic;
-            let a_page_came = self.reading && !reading;
-            self.reading = reading;
-            self.know_the_front(&answers);
-            events.extend(self.take_the_pages(&mut answers));
-            let dropped = self.answers.take(answers, a_page_came);
-            self.coming
-                .get_mut()
-                .retain(|question| !dropped.contains(question));
-            self.lately.get_mut().heard(self.heard);
-        }
-        if !refusals.is_empty() {
-            events.push(Event::Reported {
-                document: self.front.unwrap_or(DocumentId(0)),
-                page: None,
-                notes: refusals,
-            });
-        }
-        if ended.is_some() {
-            self.ended = ended;
-            self.reading = false;
+        let ids: Vec<DocumentId> = self.documents.keys().copied().collect();
+        let mut events = Vec::new();
+        for id in ids {
+            let Some(one) = self.documents.get_mut(&id) else {
+                continue;
+            };
+            let heard = one.hear();
+            self.confinement = one.confinement().or(self.confinement);
+            for event in heard {
+                self.one_event(id, event, &mut events);
+            }
+            self.did_not_come(id, &mut events);
         }
         events
     }
 
-    /// What this process learns of its documents from `event`.
-    fn note(&mut self, event: &Event) {
+    /// What the window is told of `event`, which the worker of `id` said.
+    fn one_event(&mut self, id: DocumentId, mut event: Event, events: &mut Vec<Event>) {
+        if let Some(number) = number_of(&mut event) {
+            if self.askers.len() >= MOST_QUESTIONS {
+                self.askers.pop_front();
+            }
+            self.askers.push_back((*number, id));
+        }
         match event {
-            Event::Opened { document, pages } => {
-                if self.front != Some(*document) {
+            Event::Opened { .. } => {
+                events.push(event);
+                if self.front != Some(id) {
                     self.opened_over = self.front;
                 }
-                self.front = Some(*document);
-                self.documents.insert(
-                    *document,
-                    Opened {
-                        file: FileElsewhere::new(),
-                        bytes: self.opening.remove(document),
-                        page: (0, *pages),
-                        departures: RestrictionOverride::NONE,
-                    },
-                );
-            }
-            Event::OpenFailed { document, .. } => {
-                self.opening.remove(document);
-            }
-            Event::Closed(document) => {
-                self.documents.remove(document);
-                if self.front == Some(*document) {
-                    self.front = None;
+                if self.front.is_none() || self.aim == Some(id) {
+                    self.front = Some(id);
+                    if self.aim.is_none() {
+                        self.aim_at(Some(id));
+                    }
+                } else {
+                    // The person has gone elsewhere since they opened it.
+                    events.extend(self.comes_in_front());
                 }
             }
-            Event::PageChanged {
-                document,
-                index,
-                of,
-                ..
-            } => {
-                if let Some(open) = self.documents.get_mut(document) {
-                    open.page = (*index, *of);
-                }
+            Event::Closed(_) => self.is_closed(id, events),
+            Event::OpenFailed { .. }
+            | Event::PasswordRequired { .. }
+            | Event::RecipientRequired { .. }
+            | Event::Asking { .. } => {
+                events.push(event);
+                self.did_not_open_yet(id);
             }
-            _ => {}
+            // What shows of a document nobody sees is told as it comes in front.
+            Event::PageChanged { .. } | Event::NeedsRender(_) | Event::Damage(_)
+                if self.front != Some(id) => {}
+            event => events.push(event),
         }
     }
 
-    /// Which document is in front, which the worker says with every exchange.
-    ///
-    /// One shown as it once was is there under a name of the viewer's own, and the window goes on
-    /// knowing it by the document's.
-    fn know_the_front(&mut self, answers: &[Answered]) {
-        let Some(answer) = answers
-            .iter()
-            .find(|answer| answer.question.as_query() == Query::CurrentPage)
-        else {
-            return;
-        };
-        let Reply::Page {
-            document,
-            index,
-            of,
-            ..
-        } = &answer.reply
-        else {
-            self.front = None;
-            self.as_it_was = false;
-            return;
-        };
-        if let Some(open) = self.documents.get_mut(document) {
-            open.page = (*index, *of);
-            self.front = Some(*document);
-            self.as_it_was = false;
-        } else {
-            self.as_it_was = self.front.is_some();
+    /// The file `id` was handed is not open, and what is sent meanwhile is for the document in front.
+    fn did_not_open_yet(&mut self, id: DocumentId) {
+        let waits = self
+            .documents
+            .get(&id)
+            .is_some_and(|one| one.opened().is_none() && one.is_answered());
+        if waits && self.aim == Some(id) {
+            self.aim_at(self.front);
         }
     }
 
-    /// Takes the frame out of `answers` into the pages on the screen.
-    fn take_the_pages(&mut self, answers: &mut [Answered]) -> Vec<Event> {
-        let shown_of = answers.iter().find_map(|answer| match &answer.reply {
-            Reply::Page { document, .. } => Some(*document),
-            _ => None,
+    /// The worker of `id` ended before anything opened in it. Beside another document that is a file that
+    /// did not open; where there is no other it is what became of the window ([`Self::ended`]).
+    fn did_not_come(&mut self, id: DocumentId, events: &mut Vec<Event>) {
+        let Some(problem) = self
+            .documents
+            .get(&id)
+            .filter(|one| one.opened().is_none())
+            .and_then(One::ended)
+        else {
+            return;
+        };
+        if self.front.is_none() {
+            return;
+        }
+        events.push(Event::OpenFailed {
+            document: id,
+            reason: problem.to_string(),
         });
-        answers
-            .iter_mut()
-            .filter(|answer| answer.question.as_query() == Query::Frame)
-            .flat_map(|answer| {
-                // What stays in its place is that it was answered.
-                match std::mem::replace(&mut answer.reply, Reply::None) {
-                    Reply::Frame(frames) => self.pages.take(shown_of, frames),
-                    _ => self.pages.take(None, Vec::new()),
-                }
-            })
-            .collect()
+        self.documents.remove(&id);
+        self.leaves(id, events);
+    }
+
+    /// The document that what is sent now is for.
+    fn aimed(&self) -> Option<&One> {
+        self.documents.get(&self.aim?)
+    }
+
+    /// The document the window shows.
+    fn shown(&self) -> Option<&One> {
+        self.documents.get(&self.front?)
     }
 
     /// [`Seat::ask`](crate::Seat::ask).
     pub(crate) fn ask(&self, query: Query<'_>) -> Result<Answer<'_>, NotYet> {
-        if is_owed(query, self.matching) {
-            return Err(NotYet);
-        }
-        self.is_wanted(query);
-        if self.reading && held::is_of_the_page(query) {
-            return Err(NotYet);
-        }
-        let reply = self.answers.current(query, self.sent).ok_or(NotYet)?;
-        Ok(self.lent(query, reply))
+        let Some(one) = self.aimed() else {
+            return Ok(self.nobody.query(query));
+        };
+        let answer = one.ask(query, self.matching)?;
+        Ok(self.first_timer(query).unwrap_or(answer))
     }
 
     /// [`Seat::query`](crate::Seat::query): the last answer, which is of the state the window shows.
     pub(crate) fn query(&self, query: Query<'_>) -> Answer<'_> {
-        if is_owed(query, self.matching) {
-            return Answer::None;
-        }
-        self.is_wanted(query);
-        self.answers
-            .last(query)
-            .map_or(Answer::None, |reply| self.lent(query, reply))
+        let Some(one) = self.shown().or_else(|| self.aimed()) else {
+            return self.nobody.query(query);
+        };
+        let answer = one.query(query, self.matching);
+        self.first_timer(query).unwrap_or(answer)
     }
 
-    /// `reply` as the answer to `query`.
-    fn lent<'a>(&'a self, query: Query<'_>, reply: &'a Reply) -> Answer<'a> {
-        if matches!(query, Query::Frame) {
-            self.pages.frame()
-        } else {
-            held::lent(reply)
+    /// When the first timer of any document is due, where `query` asks for that: the scripts of a
+    /// document behind another run on.
+    fn first_timer(&self, query: Query<'_>) -> Option<Answer<'_>> {
+        if query != Query::TimerDue {
+            return None;
         }
+        let due = self
+            .documents
+            .values()
+            .filter(|one| one.ended().is_none())
+            .filter_map(|one| match one.last(Query::TimerDue) {
+                Some(Reply::TimerDue(due)) => *due,
+                _ => None,
+            })
+            .min();
+        Some(Answer::TimerDue(due))
     }
 
-    /// Notes that the window asks `query`, and has it asked where no exchange under way brings it.
-    fn is_wanted(&self, query: Query<'_>) {
-        if self.ended.is_some() {
-            return;
-        }
-        self.lately.borrow_mut().asked(query, self.heard);
-        let mut coming = self.coming.borrow_mut();
-        if !coming.iter().any(|asked| asked.as_query() == query) {
-            let question = Question::of(query);
-            coming.push(question.clone());
-            self.ask_the_courier(Ask::Answer(question));
-        }
-    }
-
-    /// Ends the worker at whatever it is doing.
+    /// Ends the worker of the document in front at whatever it is doing.
     pub(crate) fn stop(&self) {
-        self.canceller.cancel();
+        if let Some(one) = self.aimed() {
+            one.stop();
+        }
     }
 
-    /// What confines the worker, once it runs.
+    /// What confines the workers, once one has run.
     pub(crate) const fn confinement(&self) -> Option<Confinement> {
         self.confinement
     }
 
-    /// Why nothing more will be heard, where that is so.
-    pub(crate) const fn ended(&self) -> Option<&ConfinedError> {
-        self.ended.as_ref()
+    /// Why nothing more will be heard of the document in front, where that is so.
+    pub(crate) fn ended(&self) -> Option<&ConfinedError> {
+        self.aimed().or_else(|| self.shown())?.ended()
     }
 
-    /// What had crossed when the viewer was last heard.
-    pub(crate) const fn traffic(&self) -> Traffic {
-        self.traffic
+    /// The same of `document`.
+    pub(crate) fn ended_of(&self, document: DocumentId) -> Option<&ConfinedError> {
+        self.documents.get(&document)?.ended()
+    }
+
+    /// The documents whose worker is another one than when this was last asked.
+    pub(crate) fn replaced(&mut self) -> Vec<DocumentId> {
+        self.documents
+            .iter_mut()
+            .filter_map(|(id, one)| std::mem::take(&mut one.replaced).then_some(*id))
+            .collect()
+    }
+
+    /// What had crossed when the viewer was last heard, to all its workers.
+    pub(crate) fn traffic(&self) -> Traffic {
+        self.documents
+            .values()
+            .fold(self.crossed, |crossed, one| crossed.and(&one.traffic()))
     }
 
     /// The document in front and which file it is.
@@ -428,7 +563,7 @@ impl Across {
 
     /// `document` and which file stands under its name.
     pub(crate) fn stands_in(&self, document: DocumentId) -> Option<InFront> {
-        let open = self.documents.get(&document)?;
+        let open = self.documents.get(&document)?.opened()?;
         Some(InFront::elsewhere(document, open.file.clone()))
     }
 
@@ -439,40 +574,33 @@ impl Across {
 
     /// The page of `document` that shows, and how many it has.
     pub(crate) fn page_of(&self, document: DocumentId) -> Option<(usize, usize)> {
-        self.documents.get(&document).map(|open| open.page)
+        self.documents.get(&document)?.page()
     }
 
     /// The pages on the screen.
     pub(crate) fn pages_in_sight(&self) -> Vec<usize> {
-        self.pages.in_sight()
+        self.shown().map_or_else(Vec::new, One::pages_in_sight)
     }
 
     /// The file `document` was opened from, where this window gave it.
     pub(crate) fn file_of(&self, document: DocumentId) -> Option<FileBytes> {
-        self.documents.get(&document)?.bytes.clone()
+        self.documents.get(&document)?.opened()?.bytes.clone()
     }
 
     /// What the field of that name holds, where it stands on a page the window shows.
     pub(crate) fn field_holds(&self, field: &QualifiedName) -> Option<ShownValue> {
-        let Some(Reply::Fields(fields)) = self.answers.last(Query::Fields) else {
-            return None;
-        };
-        fields
-            .iter()
-            .find(|shown| shown.name.qualified == *field)?
-            .value
-            .clone()
+        self.shown()?.field_holds(field)
     }
 
     /// Whether the document in front is shown as it once was.
-    pub(crate) const fn looks_as_signed(&self) -> bool {
-        self.as_it_was
+    pub(crate) fn looks_as_signed(&self) -> bool {
+        self.shown().is_some_and(One::looks_as_signed)
     }
 
     /// What the person set for the document in front alone.
     pub(crate) fn departures(&self) -> RestrictionOverride {
-        self.front
-            .and_then(|front| self.documents.get(&front))
+        self.shown()
+            .and_then(One::opened)
             .map_or(RestrictionOverride::NONE, |open| open.departures)
     }
 
@@ -484,13 +612,5 @@ impl Across {
     /// How words are looked for from now on.
     pub(crate) const fn match_as(&mut self, matching: Matching) {
         self.matching = matching;
-    }
-}
-
-impl Drop for Across {
-    /// Ends the worker, whatever it is doing: nobody is left to hear it. The courier's thread finds it
-    /// gone, waits for its process and ends, and the window does not wait for that.
-    fn drop(&mut self) {
-        self.canceller.cancel();
     }
 }

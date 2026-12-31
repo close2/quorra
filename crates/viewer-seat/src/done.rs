@@ -6,8 +6,8 @@ use pdf_syntax::ObjectId;
 #[cfg(doc)]
 use viewer_core::Viewer;
 use viewer_core::{
-    Allowed, CommentsReader, DocumentId, Holding, MarkedPage, Marks, Matching, Moment, PastEntry,
-    RestrictionOverride, Step, StepPlace, StepPlaceReader, WordsReader,
+    Allowed, Answer, CommentsReader, DocumentId, Holding, MarkedPage, Marks, Matching, Moment,
+    PastEntry, Query, RestrictionOverride, Step, StepPlace, StepPlaceReader, WordsReader,
 };
 
 use crate::{NotYet, Seat};
@@ -39,6 +39,27 @@ impl Seat {
                 Ok(viewer.allowed(operation))
             }
             Self::Confined(_) => Err(NotYet),
+        }
+    }
+
+    /// What page `page` of the print that was granted would leave out, as
+    /// [`viewer_core::PrintPage::losses`] words it; nothing where there is no such page or no print.
+    ///
+    /// Asked of every page of a job before its first is drawn. Of a viewer in a worker the pages are read
+    /// one by one as they are asked for, and **only this is held of each**: the marks a page is drawn
+    /// from are asked for again as its turn comes, with [`Self::ask`], which answers [`NotYet`] until
+    /// they are there (ADR 11595).
+    ///
+    /// # Errors
+    ///
+    /// [`NotYet`] where the viewer has not said, which is not that nothing is left out.
+    pub fn print_losses(&self, page: usize) -> Result<Vec<String>, NotYet> {
+        match self {
+            Self::Here(_) => Ok(match self.ask(Query::PrintPage(page))? {
+                Answer::PrintPage(printed) => printed.losses(),
+                _ => Vec::new(),
+            }),
+            Self::Confined(across) => across.print_losses(page),
         }
     }
 

@@ -172,10 +172,8 @@ pub fn counted(
 ) -> Result<Vec<Loss>, NotYet> {
     let mut losses = Vec::new();
     for page in pages {
-        if let Answer::PrintPage(printed) = viewer.ask(Query::PrintPage(page))? {
-            let sentences = printed.losses().into_iter();
-            losses.extend(sentences.map(|sentence| Loss { page, sentence }));
-        }
+        let sentences = viewer.print_losses(page)?.into_iter();
+        losses.extend(sentences.map(|sentence| Loss { page, sentence }));
     }
     Ok(losses)
 }
@@ -187,10 +185,10 @@ pub fn counted(
 /// Asked after the print dialogue, when the pages are known, and before the first page is drawn,
 /// so that a job is spooled whole or not at all.
 ///
-/// **At [`PrintLosses::Print`] nothing is counted**: the job prints whatever the count would be. Its pages
-/// are waited for all the same, because the job reads them from here on and takes a page nobody has
-/// answered for as one that is not to print. A viewer in this process has them, and is asked nothing
-/// ([`Answering::knows`]).
+/// **At [`PrintLosses::Print`] nothing is counted**: the job prints whatever the count would be. What a
+/// window then draws each page from it asks for as the page's turn comes, and waits for with
+/// [`Answering::ask`]: a viewer behind a pipe has read the pages one by one and holds no job's marks (ADR
+/// 11595), so a page nobody has answered for is not one that is not to print.
 ///
 /// # Errors
 ///
@@ -204,10 +202,10 @@ pub fn hold(
     level: PrintLosses,
 ) -> Result<Held, NotYet> {
     let pages: Vec<usize> = pages.into_iter().collect();
-    let answered = |page: &usize| {
-        viewer.knows(Query::PrintSize(*page)) && viewer.knows(Query::PrintPage(*page))
-    };
-    if !pages.iter().all(answered) {
+    if !pages
+        .iter()
+        .all(|page| viewer.knows(Query::PrintSize(*page)))
+    {
         return Err(NotYet);
     }
     let losses = match level {

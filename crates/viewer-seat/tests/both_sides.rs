@@ -35,11 +35,10 @@
 //! - **When the title of the section a page is in is first said.** It is read out of the outline after page
 //!   one, by a thread of the window's on one side and of the worker's on the other, and the worker says it
 //!   beside the next command after that. The test goes on once both have said it.
-//! - **[`Query::PrintPage`] and [`Query::Attachments`]**, which the confined side answers with "not yet",
-//!   as `behind_a_pipe` says.
+//! - **[`Query::Attachments`]**, which the confined side answers with "not yet", as `behind_a_pipe` says.
 //!
-//! **No font of the machine is used on either side**, because the worker can reach none and this seat does
-//! not lend it any yet: a document that names a font it does not embed would differ by that font.
+//! **No font of the machine is used on either side**, because the worker can reach none and this seat
+//! lends it none unless it is told to: a document that names a font it does not embed would differ by that font.
 
 #![cfg(target_os = "linux")]
 #![expect(
@@ -49,17 +48,17 @@
 
 use std::path::Path;
 
-use pdf_model::view::Entered;
-use viewer_core::{
-    Answer, Command, Edit, Event, Find, FindDirection, FocusMove, Holding, PageTarget,
-    PointerAction, Query, Selection, Zoom,
-};
+use viewer_core::{Command, Event, Holding, Printing, Query, Sheet};
 
 mod support;
 #[path = "../../viewer-confined/tests/support/three_pages.rs"]
 #[expect(dead_code, reason = "none of its long documents is used here")]
 mod three_pages;
 
+#[path = "support/recorded.rs"]
+mod recorded;
+
+use recorded::{PLACES, on_the_fields, pixels, recorded};
 use support::Window;
 
 /// The documents of pdf.js's test suite, by name.
@@ -84,105 +83,6 @@ const CORPUS: [&str; 16] = [
 
 /// The one of them that is refused.
 const ASKS_FOR_A_PASSWORD: &str = "encrypted-attachment";
-
-/// Places a pointer goes to on every document, over the page and beside it.
-const PLACES: [(f32, f32); 6] = [
-    (300.0, 400.0),
-    (120.0, 110.0),
-    (200.0, 250.0),
-    (450.0, 160.0),
-    (90.0, 700.0),
-    (2.0, 2.0),
-];
-
-/// The recorded list, but for what is done with the fields of the document.
-fn recorded() -> Vec<Command> {
-    let mut commands = Vec::new();
-    for at in PLACES {
-        for action in [
-            PointerAction::Moved,
-            PointerAction::Pressed,
-            PointerAction::Released,
-        ] {
-            commands.push(Command::Pointer { at, action });
-        }
-    }
-    let drag = |at, action| Command::Pointer { at, action };
-    commands.extend([
-        drag(PLACES[1], PointerAction::Pressed),
-        drag(PLACES[3], PointerAction::Dragged),
-        drag(PLACES[3], PointerAction::Released),
-        Command::Select(Selection::All),
-        Command::Select(Selection::None),
-        Command::Focused(FocusMove::Next),
-        Command::Focused(FocusMove::Next),
-        Command::Focused(FocusMove::Previous),
-        Command::Find(Find::Start {
-            needle: "the".to_owned(),
-            direction: FindDirection::Forward,
-        }),
-        Command::Find(Find::Continue),
-        Command::Find(Find::Stop),
-        Command::Zoom {
-            zoom: Zoom::In,
-            at: Some(PLACES[0]),
-        },
-        Command::Scroll { dx: 10.0, dy: 60.0 },
-        Command::Scroll { dx: 0.0, dy: -20.0 },
-        Command::GoTo(PageTarget::Next),
-        Command::Zoom {
-            zoom: Zoom::FitWidth,
-            at: None,
-        },
-        Command::GoTo(PageTarget::Last),
-        Command::GoTo(PageTarget::Previous),
-        Command::GoTo(PageTarget::First),
-        Command::Resize {
-            width: 500,
-            height: 640,
-            scale: 1.0,
-        },
-        Command::Zoom {
-            zoom: Zoom::FitPage,
-            at: None,
-        },
-        Command::Undo,
-        Command::Undo,
-        Command::Redo,
-        Command::Report,
-    ]);
-    commands
-}
-
-/// A command as it can be given twice.
-type Recorded = Box<dyn Fn() -> Command>;
-
-/// What is typed into and pressed on the fields that stand on `window`'s first page: the places are the
-/// document's, and are given to both sides alike.
-fn on_the_fields(window: &Window) -> Vec<Recorded> {
-    let Answer::Fields(fields) = window.seat.query(Query::Fields) else {
-        return Vec::new();
-    };
-    let mut commands: Vec<Recorded> = Vec::new();
-    for field in fields.iter().take(4) {
-        let Some(widget) = field.widgets.first() else {
-            continue;
-        };
-        let [left, top, _, _, right, bottom, _, _] = widget.quad;
-        let at = (f32::midpoint(left, right), f32::midpoint(top, bottom));
-        for action in [PointerAction::Pressed, PointerAction::Released] {
-            commands.push(Box::new(move || Command::Pointer { at, action }));
-        }
-        let field = field.name.qualified.clone();
-        commands.push(Box::new(move || {
-            Command::Edit(Edit::SetField {
-                field: field.clone(),
-                value: Entered::Text("7".to_owned()),
-            })
-        }));
-    }
-    commands
-}
 
 /// What a window asks after every command.
 fn after_each() -> Vec<Query<'static>> {
@@ -324,6 +224,69 @@ impl Pair {
     }
 }
 
+/// Prints the first two pages on both sides: what each would leave out, and everything a sheet is drawn
+/// from.
+fn prints_the_same(pair: &mut Pair) {
+    let sheet = Sheet {
+        media: Some([0.0, 0.0, 595.0, 842.0]),
+        scale: 1.0,
+        page_scale: 1.0,
+    };
+    pair.did(|| Command::Print(Printing::Start(sheet)));
+    for page in 0..pair
+        .here
+        .seat
+        .page_of(support::DOCUMENT)
+        .map_or(0, |(_, of)| of.min(2))
+    {
+        let left_out = pair.here.seat.print_losses(page).expect("known here");
+        pair.across
+            .hear_until(|window| window.seat.print_losses(page).is_ok());
+        assert_eq!(
+            pair.across.seat.print_losses(page),
+            Ok(left_out),
+            "{}: page {page} on paper",
+            pair.of
+        );
+        // The person looks about meanwhile, and the page is not read again for it.
+        pair.across.did(Command::Scroll { dx: 0.0, dy: 0.0 });
+        assert!(
+            pair.across.seat.knows(Query::PrintPage(page)),
+            "{}",
+            pair.of
+        );
+        let sheets = [&pair.here, &pair.across].map(|window| {
+            let answer = window.seat.ask(Query::PrintPage(page));
+            let Ok(viewer_core::Answer::PrintPage(sheet)) = answer else {
+                panic!("{}: page {page} is printed", pair.of);
+            };
+            // Its programs are watched where they are read, which is the one thing that does not cross.
+            let of_the_sheet = (
+                (sheet.page, sheet.target, &sheet.reports, &sheet.fields),
+                (
+                    &sheet.annotations_lost,
+                    sheet.unmarked_glyphs,
+                    sheet.colours_in_srgb,
+                ),
+                (sheet.glyphs.len(), sheet.images.len(), sheet.colours.len()),
+                (sheet.tiled_fills.len(), sheet.press.is_some()),
+            );
+            (
+                format!("{of_the_sheet:?}"),
+                support::drawn_on(&sheet.list, sheet.target),
+            )
+        });
+        let [here, across] = sheets;
+        assert_eq!(here.0, across.0, "{}: page {page} on paper", pair.of);
+        assert!(
+            here.1 == across.1,
+            "{}: page {page} drawn for paper",
+            pair.of
+        );
+    }
+    pair.did(|| Command::Print(Printing::Finish));
+}
+
 /// `text` from a little before the first place where it is not `other`.
 fn around_the_difference(text: &str, other: &str) -> String {
     let same = text
@@ -344,26 +307,6 @@ fn said(window: &Window) -> Vec<String> {
         .iter()
         .filter(|event| !matches!(event, Event::Damage(_)))
         .map(|event| format!("{event:?}"))
-        .collect()
-}
-
-/// The pages of the frame: which, where, how large, and every pixel.
-type Picture = Vec<(usize, (f32, f32), (u32, u32), Vec<u8>)>;
-
-fn pixels(window: &Window) -> Picture {
-    let Answer::Frame(frames) = window.seat.query(Query::Frame) else {
-        return Vec::new();
-    };
-    frames
-        .iter()
-        .map(|frame| {
-            (
-                frame.page,
-                frame.origin,
-                (frame.raster.width, frame.raster.height),
-                frame.raster.data.clone(),
-            )
-        })
         .collect()
 }
 
@@ -405,6 +348,9 @@ fn both_sides_agree(of: &str, bytes: &[u8]) {
         pair.did(|| recorded().into_iter().nth(step).expect("one of them"));
     }
     pair.holds("the last command", &once());
+    if opened {
+        prints_the_same(&mut pair);
+    }
     println!(
         "{of}: {} pictures and {} answers are the same; {} pages crossed as marks",
         pair.held.0,

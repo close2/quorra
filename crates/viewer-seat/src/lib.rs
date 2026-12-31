@@ -29,14 +29,17 @@
 mod confined;
 mod documents;
 mod done;
+pub mod entry_names;
+pub mod kept_edits;
 mod reading;
 mod said;
+pub mod stamp;
 #[cfg(any(test, feature = "unheard"))]
 pub mod unheard;
 
 use pdf_sandbox::lockdown::Confinement;
 use viewer_confined::{ConfinedError, Traffic};
-use viewer_core::{Answer, Command, Event, Query, Viewer};
+use viewer_core::{Answer, Command, DocumentId, Event, Query, Viewer};
 
 pub use confined::Across;
 
@@ -72,15 +75,15 @@ impl Seat {
         Self::Here(Viewer::new(width, height, scale))
     }
 
-    /// A seat whose viewer is in a confined worker of its own, with nothing open, looking at a viewport
-    /// as [`Self::here`]'s does.
+    /// A seat whose documents are each read by a confined worker of their own, with nothing open, looking
+    /// at a viewport as [`Self::here`]'s does.
     ///
     /// `wake` is called on another thread whenever there is something to [`Self::hear`]: it asks the
-    /// window's own loop to come round, and does nothing else. Returns at once: the worker is started
-    /// beside the window, and where it cannot be, [`Self::ended`] says why once that is heard.
+    /// window's own loop to come round, and does nothing else. A worker is started beside the window as
+    /// its document is opened, and where it cannot be, [`Self::ended`] says why once that is heard.
     #[must_use]
     pub fn confined(width: u32, height: u32, scale: f32, wake: impl Fn() + Send + 'static) -> Self {
-        Self::Confined(Box::new(Across::start(
+        Self::Confined(Box::new(Across::new(
             (width, height, scale),
             Box::new(wake),
         )))
@@ -116,7 +119,7 @@ impl Seat {
         }
     }
 
-    /// Ends the worker at whatever it is doing, and the document with it: a page that never ends has no
+    /// Ends the worker of the document in front at whatever it is doing, and the document with it: a page that never ends has no
     /// gentler end that the document could not refuse (ADR 0241). Nothing of a viewer in this process,
     /// whose pages are read by the window and stopped there.
     pub fn stop(&self) {
@@ -136,13 +139,46 @@ impl Seat {
         }
     }
 
-    /// Why this seat will hear nothing more, where the worker is missing, has died or was stopped. Every
-    /// question is answered [`NotYet`] from then on, and nothing is read in this process instead.
+    /// Why this seat will hear nothing more of the document in front, where the worker is missing, was
+    /// stopped, or has died and another in its place would too. Every question is answered [`NotYet`] from
+    /// then on, and nothing is read in this process instead.
     #[must_use]
     pub fn ended(&self) -> Option<&ConfinedError> {
         match self {
             Self::Here(_) => None,
             Self::Confined(across) => across.ended(),
+        }
+    }
+
+    /// The same of `document`, whether it is in front or behind.
+    #[must_use]
+    pub fn ended_of(&self, document: DocumentId) -> Option<&ConfinedError> {
+        match self {
+            Self::Here(_) => None,
+            Self::Confined(across) => across.ended_of(document),
+        }
+    }
+
+    /// The documents whose worker died and was replaced since this was last asked. The new one was
+    /// brought to where the old one was, and [`Self::hear`] said what could not be brought there; what a
+    /// window holds of its own that was made out of the old one's answers it makes again.
+    #[must_use]
+    pub fn replaced(&mut self) -> Vec<DocumentId> {
+        match self {
+            Self::Here(_) => Vec::new(),
+            Self::Confined(across) => across.replaced(),
+        }
+    }
+
+    /// Lets the workers draw words whose font a document does not carry with the faces installed on this
+    /// machine, as a viewer in this process does.
+    ///
+    /// **Off until a host calls this**, which no document can: a worker names a family and gets an open
+    /// file, never a path (`doc/questions/A24`, ADR 0880). Nothing of a viewer in this process.
+    pub fn lend_machine_faces(&mut self) {
+        match self {
+            Self::Here(_) => {}
+            Self::Confined(across) => across.lend_machine_faces(),
         }
     }
 

@@ -1060,36 +1060,8 @@ pub fn documents_with_an_edit(behind: &VecDeque<Behind>, viewer: &Seat) -> BTree
 #[must_use]
 pub fn field_changed_by(command: &Command) -> Option<&QualifiedName> {
     match command.bare() {
-        Command::Edit(edit) => field_changed(edit),
+        Command::Edit(edit) => viewer_seat::kept_edits::field_changed(edit),
         _ => None,
-    }
-}
-
-/// [`field_changed_by`] of an edit.
-#[must_use]
-pub fn field_changed(edit: &Edit) -> Option<&QualifiedName> {
-    // Every edit is named, so that one added to the vocabulary is placed here.
-    match edit {
-        Edit::SetField { field, .. }
-        | Edit::Turn { field, .. }
-        | Edit::ChooseFile { field, .. } => Some(field),
-        Edit::Markup { .. }
-        | Edit::Redact { .. }
-        | Edit::DiscardRedactions
-        | Edit::FreeText { .. }
-        | Edit::SetFreeText { .. }
-        | Edit::SetNoteText { .. }
-        | Edit::Attach { .. }
-        | Edit::Detach { .. }
-        | Edit::SetInformation { .. }
-        | Edit::TakeOutMetadata { .. }
-        | Edit::Note { .. }
-        | Edit::Reply { .. }
-        | Edit::State { .. }
-        | Edit::Comments { .. }
-        | Edit::Delete { .. }
-        | Edit::Move { .. }
-        | Edit::Resize { .. } => None,
     }
 }
 
