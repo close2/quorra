@@ -254,7 +254,15 @@ impl Window {
         Ok(())
     }
 
-    /// *Signature Layer* or *Is This Signed?* was chosen.
+    /// A key was let go, or the window lost the keyboard: what was signed is seen no longer.
+    pub fn let_go(&mut self) {
+        if self.state.strip.is_held() {
+            self.about_the_signatures(viewer_host::WindowAct::AsSigned(viewer_host::Hold::LetGo));
+            self.settle();
+        }
+    }
+
+    /// One of the commands about the signatures was chosen, or its key pressed.
     pub(super) fn about_the_signatures(&mut self, act: viewer_host::WindowAct) {
         signature_strip::named(self, act);
         self.owe_what_moved();

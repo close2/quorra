@@ -1728,6 +1728,8 @@ pub mod ffi {
             place: u8,
             position: u32,
         ) -> QtRibbonStep;
+        /// A key was let go, or the window lost the keyboard: what a key does while it is held ends.
+        fn let_go(self: &mut Host);
         /// Ctrl+F1 folds the groups away and brings them back.
         fn ribbon_fold(self: &mut Host) -> bool;
         /// Something else was pressed: letters, and groups over the page, are put away.

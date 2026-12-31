@@ -271,6 +271,7 @@ impl Given {
             | Command::Extract { .. }
             | Command::OpenSignedRevision { .. }
             | Command::OpenEarlierState { .. }
+            | Command::AsSigned(_)
             | Command::Select(_)
             | Command::Copy
             // Names no document of its own, unlike `Command::SupplyFor`.

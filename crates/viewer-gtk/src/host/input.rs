@@ -585,7 +585,10 @@ impl Host {
             | viewer_host::WindowAct::InTheBox(_)
             | viewer_host::WindowAct::Decide(_)
             | viewer_host::WindowAct::DeleteHeld => self.about_a_comment(act),
-            viewer_host::WindowAct::SignatureLayer | viewer_host::WindowAct::IsThisSigned => {
+            viewer_host::WindowAct::SignatureLayer
+            | viewer_host::WindowAct::IsThisSigned
+            | viewer_host::WindowAct::AsSigned(_)
+            | viewer_host::WindowAct::ChangedPlace { .. } => {
                 self.about_the_signatures(act);
             }
             viewer_host::WindowAct::Print => self.ask_to_print(),
@@ -1311,6 +1314,7 @@ pub(crate) fn key_pressed(key: gtk4::gdk::Key) -> Option<viewer_host::Key> {
         Gdk::f | Gdk::F => Stated::F,
         Gdk::g | Gdk::G => Stated::G,
         Gdk::u | Gdk::U => Stated::U,
+        Gdk::v | Gdk::V => Stated::V,
         Gdk::_1 | Gdk::KP_1 => Stated::One,
         Gdk::_2 | Gdk::KP_2 => Stated::Two,
         Gdk::_9 | Gdk::KP_9 => Stated::Nine,
@@ -1410,6 +1414,7 @@ pub(super) const fn keyval(key: viewer_host::Key) -> gtk4::gdk::Key {
         Stated::F => Gdk::f,
         Stated::G => Gdk::g,
         Stated::U => Gdk::u,
+        Stated::V => Gdk::v,
         Stated::One => Gdk::_1,
         Stated::Two => Gdk::_2,
         Stated::Nine => Gdk::_9,

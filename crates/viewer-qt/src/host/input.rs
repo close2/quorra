@@ -388,7 +388,10 @@ impl Host {
                 self.dispatch(Command::Guidelines(self.state.guidelines));
                 self.say(&viewer_host::guidelines_note(self.state.guidelines));
             }
-            viewer_host::WindowAct::SignatureLayer | viewer_host::WindowAct::IsThisSigned => {
+            viewer_host::WindowAct::SignatureLayer
+            | viewer_host::WindowAct::IsThisSigned
+            | viewer_host::WindowAct::AsSigned(_)
+            | viewer_host::WindowAct::ChangedPlace { .. } => {
                 self.about_the_signatures(act);
             }
             viewer_host::WindowAct::Notices => self.update.notices = true,

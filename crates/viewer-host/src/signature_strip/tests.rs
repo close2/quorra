@@ -89,7 +89,7 @@ fn an_earlier_version_has_a_frame_round_its_page() {
     };
     assert_eq!(frame(&strip), None);
     let earlier = Command::OpenSignedRevision {
-        id: viewer_core::DocumentId(9),
+        id: DocumentId(9),
         of: DOCUMENT,
         signature: 0,
     };

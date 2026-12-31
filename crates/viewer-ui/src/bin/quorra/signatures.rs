@@ -6,9 +6,9 @@
 //! the page, which plate the keyboard is on, and which presses and keys are its own.
 
 use viewer_core::{Command, DocumentId, PageTarget};
-use viewer_host::signature_strip::{self, NOTHING_TO_SHOW, Of, Room, Strip};
+use viewer_host::signature_strip::{self, Look, NOTHING_TO_SHOW, Of, Room, Strip};
 use viewer_host::signed_changes::{self, SignedChanges, Wake};
-use viewer_host::{WindowAct, tell};
+use viewer_host::{Hold, WindowAct, tell};
 use viewer_ui::chrome::SignatureStrip;
 use winit::keyboard::{Key, NamedKey};
 
@@ -304,9 +304,13 @@ impl App {
             .shown()
             .and_then(|shown| shown.plates.get(nth))
             .map(|plate| plate.of);
-        let Some(of) = of else {
-            return;
-        };
+        if let Some(of) = of {
+            self.press_what_is_of(of);
+        }
+    }
+
+    /// What `of` names is brought into sight and its card put up, or the rest of the foot's plates shown.
+    fn press_what_is_of(&mut self, of: Of) {
         if of == Of::More {
             self.signatures.strip.pass_on();
             self.mind_the_signatures();
@@ -342,13 +346,60 @@ impl App {
         }
     }
 
-    /// *Signature Layer* or *Is This Signed?*.
+    /// The document in front shown as it was signed, or as it is again.
+    pub(crate) fn look(&mut self, hold: Hold) {
+        let open = self.noting.told();
+        match self.signatures.strip.asks_to_look(&self.viewer, open, hold) {
+            Look::Not => return,
+            Look::AsItIs => {
+                self.dispatch(Command::AsSigned(None));
+                tell!("note: {}", signature_strip::AS_IT_IS);
+            }
+            Look::AsSigned(signature) => {
+                self.dispatch(Command::AsSigned(Some(signature)));
+                if self.viewer.looks_as_signed() {
+                    let facts = self.viewer.facts(self.documents.focused());
+                    tell!(
+                        "note: {}",
+                        signature_strip::what_is_seen(facts.as_ref(), signature, hold)
+                    );
+                }
+            }
+            Look::Nowhere => self.say_why_no_change(),
+        }
+        self.mind_the_signatures();
+        self.redraw();
+    }
+
+    /// Why there is no changed place to see.
+    fn say_why_no_change(&mut self) {
+        let document = self.documents.focused();
+        let compared = self.signatures.changes.of(&self.viewer, document);
+        let said = signature_strip::card::no_change(self.viewer.facts(document).as_ref(), compared);
+        self.raise(viewer_host::message_line::about::why_not(said));
+    }
+
+    /// One of the commands about the signatures.
     pub(crate) fn about_the_signatures(&mut self, act: WindowAct) {
         if act == WindowAct::SignatureLayer {
             let said = signature_strip::turned(&mut self.signatures.strip);
             self.mind_the_signatures();
             let nothing = self.signatures.strip.is_on() && self.signatures.strip.shown().is_none();
             tell!("note: {}", if nothing { NOTHING_TO_SHOW } else { said });
+        } else if let WindowAct::AsSigned(hold) = act {
+            self.look(hold);
+        } else if let WindowAct::ChangedPlace { backward } = act {
+            self.mind_the_signatures();
+            let open = self.noting.told();
+            let next = self
+                .signatures
+                .strip
+                .next_change(&self.viewer, open, backward);
+            if let Some(of) = next {
+                self.press_what_is_of(of);
+            } else {
+                self.say_why_no_change();
+            }
         } else if !self.waits_for_its_document()
             && let Some(facts) = self.viewer.facts(self.documents.focused())
         {

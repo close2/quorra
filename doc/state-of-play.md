@@ -1640,7 +1640,9 @@ gives, tied to the box on the page; what only looks like a signature has a dashe
 card and darkens the rest of the page, and *Is This Signed?* always answers. In the GTK, the Qt and the own window
 (ADRs 11427, 11428). Beside each place changed after a signature stands a flag that says what was signed there and how
 much it matters, the line above the page says it in one sentence, and the card has the words then and now; quiet changes share
-one flag (ADRs 11463, 11464). `the_answer_over_each_changed_file` holds sentence, flags and places for every file made for it (ADR 11505).
+one flag (ADRs 11463, 11464). D and Shift+D go from one changed place to the next and back (ADR 11508); while V is held the page is
+seen as it was signed, in its own place, within a violet frame (`Command::AsSigned`, ADRs 11507, 11509), and that version can be
+saved as the bytes that were signed (ADR 11506). `the_answer_over_each_changed_file` holds sentence, flags and places for every file made for it (ADR 11505).
 The Windows window has all of it over the C interface, which hands a caller the lines to draw (ADR 11471). The card also says where the name typed into the file is not the certificate's (ADR 11466).
 **All three of §12.8.2's transform methods are read, scoped by their own parameters, and ranked on
 that comparison** — `/DocMDP` against Table 257's `/P`, `FieldMDP` against Table 259's `/Action` and

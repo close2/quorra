@@ -57,7 +57,9 @@ use viewer_core::{Answer, Command, Edit, Holding, Query, RotateView};
 
 use crate::Tab;
 use crate::attaching::Files;
-use crate::keys::{Decided, Key, Meaning, Mode, Modifiers, System, Waiting, WindowAct, meaning};
+use crate::keys::{
+    Decided, Hold, Key, Meaning, Mode, Modifiers, System, Waiting, WindowAct, meaning,
+};
 use crate::native_window::WindowState;
 use crate::remembered::Wants;
 use crate::saving::SaveTo;
@@ -329,6 +331,8 @@ pub enum Does {
     EarlierStates,
     /// The strip beside the page that says who signed, off or on; no key states it (ADR 11427).
     SignatureLayer,
+    /// The document as it was signed, in its place; the key V does so while it is held (ADR 11509).
+    AsSigned,
     /// The card that says whether the document is signed, which no key states (ADR 11428).
     IsThisSigned,
     /// One of the commands about the files that are remembered (ADR 11402).
@@ -542,6 +546,7 @@ impl Entry {
             | Does::FoldTools
             | Does::BlackOut(crate::blackout::Act::Fill(_))
             | Does::SignatureLayer
+            | Does::AsSigned
             | Does::Remembered(Wants::Remember)
             | Does::NullFontSubstitute => true,
             Does::Files(_)
@@ -582,6 +587,7 @@ impl Entry {
             Does::Remembered(Wants::Remember) => Some(window.files.writes(window.look.remember)),
             Does::FoldTools => Some(window.tools.body != crate::tools::Body::Open),
             Does::SignatureLayer => Some(window.strip.is_on()),
+            Does::AsSigned => Some(window.viewer.looks_as_signed()),
             Does::NullFontSubstitute => Some(window.null_font_substitute),
             Does::BlackOut(crate::blackout::Act::Fill(fill)) => {
                 Some(window.showing.annotating.fill() == fill)
@@ -708,6 +714,7 @@ pub fn chosen(system: System, window: &mut WindowState, entry: &Entry) -> Chosen
         | Does::UnlockedCopy
         | Does::EarlierStates
         | Does::SignatureLayer
+        | Does::AsSigned
         | Does::IsThisSigned
         | Does::Remembered(_)
         | Does::InTheBox(_)
@@ -804,6 +811,7 @@ pub fn decided(
         Does::UnlockedCopy => Decided::Window(WindowAct::UnlockedCopy),
         Does::EarlierStates => Decided::Window(WindowAct::EarlierStates),
         Does::SignatureLayer => Decided::Window(WindowAct::SignatureLayer),
+        Does::AsSigned => Decided::Window(WindowAct::AsSigned(Hold::Turned)),
         Does::IsThisSigned => Decided::Window(WindowAct::IsThisSigned),
         Does::Remembered(wants) => Decided::Window(WindowAct::Remembered(wants)),
         Does::InTheBox(button) => Decided::Window(WindowAct::InTheBox(button)),

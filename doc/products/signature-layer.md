@@ -1,6 +1,6 @@
 # The signature layer: what was changed, and which signature is real
 
-By round 3464, 2026-12-28, at the project owner's wish. The strip, the plates of signatures and of drawings, the flags of what was changed, the card and *Is This Signed?* are built (ADRs 11427, 11428, 11463, 11464; over the C interface and in the Windows window ADR 11471); the small pictures and the keys **S** and **D** are not, and the unasked line on a drawn signature stays out by its own bound (ADR 11465). ADRs 11102 to 11108 hold the decisions, [`signature-ideas.md`](signature-ideas.md) the
+By round 3464, 2026-12-28, at the project owner's wish. The strip, the plates of signatures and of drawings, the flags of what was changed, the card and *Is This Signed?* are built (ADRs 11427, 11428, 11463, 11464; over the C interface and in the Windows window ADR 11471); so are the keys **D** and **V** (ADRs 11508, 11509) and the violet frame of an earlier version (ADR 11507); the small pictures and the two versions beside each other are not, and the unasked line on a drawn signature stays out by its own bound (ADR 11465). ADRs 11102 to 11108 hold the decisions, [`signature-ideas.md`](signature-ideas.md) the
 ideas it was chosen from, [`signing.md`](signing.md) the study beneath. Words the program shows are in italics. All names are made up.
 
 Two needs, one answer:
@@ -39,7 +39,7 @@ break it, because no document can draw outside its page.
   (signer not known), square with i (for information), dashed ring (no signature). Any one of the three may be missing to a person's eye.
 
 **One click** on a flag or plate opens a card: two pictures, *Signed* and *Now*, and when it was changed, by which signatures. The rest of the page goes darker.
-**Holding S** shows the page as it was signed, in place; letting go brings today's back. What blinks was changed. **D** goes to the next place, **Shift+D** to the one before.
+**Holding V** shows the page as it was signed, in place; letting go brings today's back. What blinks was changed. **D** goes to the next place, **Shift+D** to the one before.
 The layer goes off and on in *View*; the line stays.
 
 ## What a person sees

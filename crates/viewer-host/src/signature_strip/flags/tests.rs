@@ -7,7 +7,8 @@ use pdf_syntax::Document;
 use viewer_core::{Command, DocumentId, PageTarget, RotateView, Viewer};
 
 use super::super::layout::round;
-use super::super::{Of, Plate, Room, Shape, Strip, Tone, in_a_window};
+use super::super::{Look, Of, Plate, Room, Shape, Strip, Tone, in_a_window};
+use crate::keys::Hold;
 use crate::noting::Noting;
 use crate::signed_changes::Compared;
 
@@ -414,4 +415,122 @@ fn many_changes_are_gathered_and_leave_the_signatures_their_plates() {
         in_a_window::card_follows(&strip, &mut noting);
         assert!(noting.is_open());
     }
+}
+
+/// The places a person goes through from the first one, forwards or back, as many as `count`.
+fn tour(viewer: &Viewer, strip: &mut Strip, backward: bool, count: usize) -> Vec<Of> {
+    let mut open = None;
+    (0..count)
+        .map_while(|_| {
+            open = strip.next_change(viewer, open, backward);
+            open
+        })
+        .collect()
+}
+
+/// Document 27: a font was exchanged, and six places of the one page show another digit.
+#[test]
+fn from_one_changed_place_to_the_next_and_round() {
+    let (viewer, mut strip, _) = beside("27-");
+    let there = tour(&viewer, &mut strip, false, 7);
+    let tops: Vec<f32> = there
+        .iter()
+        .map(|of| round(strip.place(*of).expect("it is there").1.expect("in sight"))[1])
+        .collect();
+    assert!(tops[..6].is_sorted(), "from the top of the page: {tops:?}");
+    assert_eq!(there[6], there[0], "after the last comes the first");
+    let numbers: std::collections::BTreeSet<_> = there.iter().map(|of| format!("{of:?}")).collect();
+    assert_eq!(numbers.len(), 6, "each of them once: {there:?}");
+
+    // The card of the first is closed again: the way back goes from the place last gone to.
+    let back = tour(&viewer, &mut strip, true, 6);
+    assert_eq!(back[0], there[5], "before the first comes the last");
+    assert!(back.iter().eq(there[..6].iter().rev()));
+}
+
+/// Document 44: a field was filled in by leave. Nobody is warned of it, and who asks is shown it.
+#[test]
+fn who_goes_through_the_changes_is_shown_the_quiet_ones_too() {
+    let (viewer, mut strip, _) = beside("44-");
+    assert_eq!(tour(&viewer, &mut strip, false, 2), [Of::Quiet, Of::Quiet]);
+    assert!(card(&strip, &viewer, Of::Quiet).contains("IBAN"));
+}
+
+/// Document 20: both signed, and nothing was changed.
+#[test]
+fn there_is_no_next_change_where_nothing_was_changed() {
+    let (viewer, mut strip, report) = beside("20-");
+    assert_eq!(strip.next_change(&viewer, None, false), None);
+    let facts = viewer.facts(DOCUMENT);
+    let says = |compared| super::super::card::no_change(facts.as_ref(), compared);
+    assert_eq!(
+        says(Some(stands(&report, 1))),
+        "No place was changed after signing."
+    );
+    assert_eq!(
+        super::super::card::no_change(None, None),
+        "Whether this document is signed is still being found out. Ask again in a moment."
+    );
+}
+
+/// Document 21: 100 became 900 after both had signed. The page is seen as it was signed while the key is
+/// held: under the frame of an earlier version, with nothing of today drawn over it, and in the strip's
+/// company, for a page that moved could not be compared with itself.
+#[test]
+fn a_page_is_seen_as_it_was_signed_while_the_key_is_held() {
+    let (mut viewer, mut strip, report) = beside("21-");
+    let before = strip.shown().cloned();
+    let page = viewer.shown_at(viewer_core::PlaceInTheFile::Page(0));
+    let asked = strip.asks_to_look(&viewer, None, Hold::Begun);
+    let Look::AsSigned(signature) = asked else {
+        panic!("somebody signed another version: {asked:?}");
+    };
+    viewer
+        .handle(Command::AsSigned(Some(signature)))
+        .for_each(drop);
+    strip.follow(&mut viewer, DESK, Some(stands(&report, 1)));
+    assert_eq!(strip.shown(), before.as_ref());
+    assert_eq!(viewer.shown_at(viewer_core::PlaceInTheFile::Page(0)), page);
+    let over = strip.over(None);
+    assert_eq!(over.strokes.len(), 1, "the frame of an earlier version");
+    assert_eq!(over.strokes[0].colour, super::super::VERSION_COLOUR);
+
+    assert_eq!(
+        strip.asks_to_look(&viewer, None, Hold::Begun),
+        Look::Not,
+        "a held key repeats itself"
+    );
+    assert_eq!(strip.asks_to_look(&viewer, None, Hold::LetGo), Look::AsItIs);
+    viewer.handle(Command::AsSigned(None)).for_each(drop);
+    strip.follow(&mut viewer, DESK, Some(stands(&report, 1)));
+    assert!(strip.over(None).strokes.len() > 1, "today's frames again");
+    assert_eq!(strip.asks_to_look(&viewer, None, Hold::LetGo), Look::Not);
+
+    // The command stays until it is chosen again, and no key let go ends it.
+    let turned = strip.asks_to_look(&viewer, None, Hold::Turned);
+    assert_eq!(turned, asked);
+    viewer
+        .handle(Command::AsSigned(Some(signature)))
+        .for_each(drop);
+    assert_eq!(strip.asks_to_look(&viewer, None, Hold::LetGo), Look::Not);
+    assert_eq!(
+        strip.asks_to_look(&viewer, None, Hold::Turned),
+        Look::AsItIs
+    );
+}
+
+/// Document 22: the price was changed between the two signatures, so the second one's version is today's
+/// and it is the first one's that shows another.
+#[test]
+fn the_version_that_is_shown_is_one_that_differs() {
+    let (viewer, mut strip, _) = beside("22-");
+    let asked = strip.asks_to_look(&viewer, None, Hold::Begun);
+    let Look::AsSigned(signature) = asked else {
+        panic!("the first one signed another version: {asked:?}");
+    };
+    let facts = viewer.facts(DOCUMENT);
+    assert_eq!(
+        super::super::what_is_seen(facts.as_ref(), signature, Hold::Begun),
+        "This is what Anna Berg signed. Let go of V to see the document as it is."
+    );
 }

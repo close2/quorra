@@ -1100,6 +1100,19 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void OnPageKeyUp(object sender, KeyRoutedEventArgs e) => LetGo();
+
+    private void OnPageLostFocus(object sender, RoutedEventArgs e) => LetGo();
+
+    private void LetGo() => Guard("a key let go", () =>
+    {
+        if (window is not null)
+        {
+            window.LetGo();
+            Settle();
+        }
+    });
+
     // A key pressed while the menus, the tools, the find bar or a panel have the keyboard: a chord
     // with Control or Alt, or a function key, means there what it means over the page. A plain key is
     // that control's, and so is every key typed into a control over the page.

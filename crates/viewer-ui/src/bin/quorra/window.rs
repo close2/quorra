@@ -591,7 +591,12 @@ impl ApplicationHandler for App {
             WindowEvent::RedrawRequested => self.redraw_requested(),
 
             // Whether a screen reader is told this is the window a person is in (ADR 1565).
-            WindowEvent::Focused(active) => self.window_focused(active),
+            WindowEvent::Focused(active) => {
+                if !active {
+                    self.look(viewer_host::Hold::LetGo);
+                }
+                self.window_focused(active);
+            }
 
             // Hidden from view entirely, or back: §12.4.4.1's clock parks (ADR 2300).
             WindowEvent::Occluded(occluded) => self.occlusion(occluded),
@@ -927,11 +932,14 @@ impl App {
     }
 
     /// The window system's word of a key: a press goes to what was on the screen as it was made, and a
-    /// release means nothing here.
+    /// release ends what a key does while it is held.
     fn key_event(&mut self, event: &KeyEvent) {
         if event.state == ElementState::Pressed {
             let at = self.cards.pressed(self.card_up(), event.repeat);
             self.pressed_at(&event.logical_key.as_ref(), at);
+        } else {
+            // Any key: it is asked whether one was held, and no other is held over a page.
+            self.look(viewer_host::Hold::LetGo);
         }
     }
 
@@ -1432,7 +1440,10 @@ impl App {
             viewer_host::WindowAct::InTheBox(_) | viewer_host::WindowAct::Decide(_) => {
                 self.note_named(act);
             }
-            viewer_host::WindowAct::SignatureLayer | viewer_host::WindowAct::IsThisSigned => {
+            viewer_host::WindowAct::SignatureLayer
+            | viewer_host::WindowAct::IsThisSigned
+            | viewer_host::WindowAct::AsSigned(_)
+            | viewer_host::WindowAct::ChangedPlace { .. } => {
                 self.about_the_signatures(act);
             }
             viewer_host::WindowAct::FindCommand => self.find_a_command(),

@@ -129,7 +129,10 @@ fn told_of(change: &Change, signed: &[SignedBy]) -> Vec<String> {
 
 /// The signature whose version shows what was there: the last of those that are of another version, where
 /// it fits.
-fn shows<'a>(changes: impl Iterator<Item = &'a Change>, signed: &[SignedBy]) -> Option<usize> {
+pub(super) fn shows<'a>(
+    changes: impl Iterator<Item = &'a Change>,
+    signed: &[SignedBy],
+) -> Option<usize> {
     let mut places: Vec<usize> = changes
         .flat_map(|change| change.differs_from.clone())
         .collect();
@@ -200,6 +203,30 @@ pub(super) fn of_the_hidden() -> Card {
         words: HIDDEN.to_owned(),
         shows: None,
         quad: None,
+    }
+}
+
+/// Why there is no changed place to go to.
+#[must_use]
+pub fn no_change(facts: Option<&Facts>, compared: Option<Compared<'_>>) -> &'static str {
+    let signatures = facts.and_then(|facts| facts.signatures.as_deref());
+    match (
+        facts.and_then(|facts| facts.shown_as_signed.as_ref()),
+        signatures,
+        compared,
+    ) {
+        (Some(_), ..) => "This is what was signed, so nothing on it was changed afterwards.",
+        (None, Some([]), _) => {
+            "Nobody signed this document, so there is nothing to compare it with."
+        }
+        (None, None, _) => {
+            "Whether this document is signed is still being found out. Ask again in a moment."
+        }
+        (None, Some(_), Some(compared)) if compared.report.is_coming() => {
+            "What was changed after signing is still being looked for. Ask again in a moment."
+        }
+        (None, Some(_), Some(_)) => "No place was changed after signing.",
+        (None, Some(_), None) => "What was changed after signing cannot be shown in this document.",
     }
 }
 

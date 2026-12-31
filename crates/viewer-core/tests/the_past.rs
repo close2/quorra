@@ -870,6 +870,7 @@ fn reach(command: &Command) -> Reach {
         | Command::Extract { .. }
         | Command::OpenSignedRevision { .. }
         | Command::OpenEarlierState { .. }
+        | Command::AsSigned(_)
         | Command::Archive(_)
         | Command::Print(_)
         | Command::Copy => Reach::AFile,

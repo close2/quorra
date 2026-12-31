@@ -429,7 +429,14 @@ pub(super) fn build_window(
     window.connect_is_active_notify(move |window| {
         let active = window.is_active();
         let listener = listener.clone();
-        glib::idle_add_local_once(move || with(&listener, |host| host.window_focused(active)));
+        glib::idle_add_local_once(move || {
+            with(&listener, |host| {
+                if !active {
+                    host.let_go_of_what_was_signed();
+                }
+                host.window_focused(active);
+            });
+        });
     });
 
     let (fixed, popups, chrome, overlay) = page_area(chrome_state);
@@ -639,6 +646,7 @@ fn listen_for_the_tools(
                 host.press_the_ribbon(viewer_host::ribbon::Press::AltReleased);
             });
         }
+        with(&listener, Host::let_go_of_what_was_signed);
     });
     window.add_controller(keys);
     let press = gtk4::GestureClick::new();

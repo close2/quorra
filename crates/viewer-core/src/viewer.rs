@@ -41,6 +41,7 @@ mod editing;
 mod geometry;
 mod history;
 mod layout;
+mod looking;
 mod media;
 mod navigation;
 mod opening;
@@ -213,6 +214,8 @@ pub struct Viewer {
     pressed_in: Option<InFront>,
     /// The document that was in front as the last one to open took its place.
     opened_over: Option<DocumentId>,
+    /// What was signed of a document that was looked at so ([`Command::AsSigned`]).
+    looking: Option<looking::Looking>,
     /// The viewport in device pixels.
     viewport: (u32, u32),
     /// Device pixels per logical pixel.
@@ -537,6 +540,7 @@ impl Viewer {
             } else {
                 1.0
             },
+            looking: None,
             next_token: 0,
             raising: false,
             stepping: false,
@@ -586,6 +590,7 @@ impl Viewer {
     /// nothing — an empty iterator is a normal answer and not a failure.
     pub fn handle(&mut self, command: Command) -> impl Iterator<Item = Event> + use<> {
         let mut events = Vec::new();
+        let command = self.mind_the_look(command, &mut events);
         // A read ahead ends here where the command may make its page another one, and below, once the
         // command is carried out, where the view no longer comes to the page (ADR 10246).
         self.mind_the_read_ahead_before(&command);
@@ -628,6 +633,7 @@ impl Viewer {
         let arriving = &self.arriving;
         self.questions
             .number(&mut events, |id| arriving.contains_key(&id));
+        self.as_the_host_names_it(&mut events);
         events.into_iter()
     }
 
@@ -761,6 +767,7 @@ impl Viewer {
                 if self.documents.remove(&id).is_some() || arriving {
                     events.push(Event::Closed(id));
                 }
+                self.mind_what_closed(id);
                 if self.focused == Some(id) {
                     self.focused = self.documents.keys().next().copied();
                     self.announce_page(events);
@@ -1113,6 +1120,7 @@ impl Viewer {
             Command::OpenSignedRevision { id, of, signature } => {
                 self.open_signed_revision(id, of, signature, events);
             }
+            Command::AsSigned(signature) => self.look(signature, events),
             Command::OpenEarlierState { id, of, state } => {
                 self.open_earlier_state(id, of, state, events);
             }
@@ -1563,7 +1571,7 @@ impl Viewer {
     /// given for ([`InFront`]).
     #[must_use]
     pub fn in_front(&self) -> Option<InFront> {
-        self.stands_in(self.focused?)
+        self.stands_in(self.front_by_name()?)
     }
 
     /// `document` and the file that stands under its name now, where one is open, in front or behind.

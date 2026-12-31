@@ -74,7 +74,7 @@ The bar of a task in the plain form holds the *large* commands of its tab and th
 | group | large | small | behind ▾ |
 |---|---|---|---|
 | Sign | Sign… (Signature), Put My Handwriting Here… (Pen) | Place to Sign… (Document Signature), Sign Several… (own) |  |
-| Believe | Is This Signed? (Shield Question) | Show the Signed Version (Document Checkmark), Ask the Issuers (Certificate) | Copy the Full Report (Clipboard Task) |
+| Believe | Is This Signed? (Shield Question) | Show the Signed Version (Document Checkmark), Ask the Issuers (Certificate) | Show the Signed Page (words), Next Change After Signing (words), Previous Change After Signing (words), Copy the Full Report (Clipboard Task) |
 
 ### Document, Alt D
 

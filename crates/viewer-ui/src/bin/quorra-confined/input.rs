@@ -447,6 +447,8 @@ impl Host {
             | WindowAct::BlackOut(_)
             | WindowAct::SignatureLayer
             | WindowAct::IsThisSigned
+            | WindowAct::AsSigned(_)
+            | WindowAct::ChangedPlace { .. }
             | WindowAct::NextDocument
             | WindowAct::CloseDocument
             | WindowAct::OpenDocument

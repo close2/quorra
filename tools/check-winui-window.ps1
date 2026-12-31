@@ -271,6 +271,7 @@ public static void MenuKey() {
   keybd_event(0x5D, 0, 1, UIntPtr.Zero);
   keybd_event(0x5D, 0, 3, UIntPtr.Zero);
 }
+public static void Key(byte key, bool down) { keybd_event(key, 0, down ? 0u : 2u, UIntPtr.Zero); }
 // A finger down at a point for `rests` milliseconds, or the number of Windows' refusal.
 public static int Rest(int x, int y, int rests) {
   if (!InitializeTouchInjection(1, 3)) return Marshal.GetLastWin32Error();
@@ -2282,6 +2283,24 @@ function Show-Changed([string]$look) {
       Shoot "$look-changed-card"
       Type-Keys '{ESC}'
       Verdict (Test-Gone $id 'NoteBox') 'and Escape closes it' "the keyboard at $(Get-Focus)"
+    }
+    Step "the page as signed, while V is held, in $look" {
+      Type-Keys 'd'
+      $words = Get-Text $id '*Signed was:*100*Now:*900*'
+      Verdict ($null -ne $words) 'D goes to the change and puts its card up' "'$($words.Name)'"
+      Type-Keys '{ESC}'
+      [void](Test-Gone $id 'NoteBox')
+      [Quorra.Hand]::Key(0x56, $true)
+      try {
+        $then = Get-Text $id 'This is what Anna Berg signed.*'
+        Start-Sleep -Seconds 1
+        Shoot "$look-changed-as-signed"
+      } finally {
+        [Quorra.Hand]::Key(0x56, $false)
+      }
+      $now = Get-Text $id 'This is the document as it is now.'
+      Verdict ($null -ne $then -and $null -ne $now) 'V shows what was signed for as long as it is held' "'$($then.Name)', '$($now.Name)'"
+      Shoot "$look-changed-as-it-is"
     }
     Step "the keyboard and the flag in $look" {
       $came = $false

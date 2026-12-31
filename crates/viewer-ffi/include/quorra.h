@@ -447,7 +447,8 @@ extern "C" {
 #define QUORRA_KEY_Q           48u
 #define QUORRA_KEY_N           49u
 #define QUORRA_KEY_J           50u
-#define QUORRA_KEY_COUNT 51u
+#define QUORRA_KEY_V           51u
+#define QUORRA_KEY_COUNT 52u
 
 /*
  * What is left for the window once quorra_key_press has acted: NOTHING (the events are the whole
@@ -2839,6 +2840,9 @@ int32_t quorra_window_shown(quorra_window *window, bool shown);
  * and effective chrome; the returned act still asks the caller for physical window placement. */
 int32_t quorra_window_press(quorra_window *window, uint32_t key, bool shift, bool command,
                             uint32_t *act, float *by);
+/* A key was let go, or the window lost the keyboard: what a key does for as long as it is held ends.
+ * Call it for every key of the page's; one that was not held is nothing. */
+int32_t quorra_window_let_go(quorra_window *window);
 /* The wheel or a scroll bar, in device pixels. QUORRA_NUMBER_OUT_OF_RANGE where not finite. */
 int32_t quorra_window_scroll(quorra_window *window, float dx, float dy);
 /* The wheel moved by (dx, dy) device pixels with the pointer at (x, y), device pixels of the
