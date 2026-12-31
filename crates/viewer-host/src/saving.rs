@@ -512,6 +512,22 @@ pub fn copied(place: &Path, bytes: &[u8]) -> Result<String, String> {
     put_at(place, bytes.len(), |file| file.write_all(bytes))
 }
 
+/// [`copied`], for bytes that may still be on the disk.
+///
+/// # Errors
+///
+/// As [`copied`]'s, and where the file they are read from no longer has them all.
+pub fn copied_whole(place: &Path, bytes: &pdf_syntax::file::FileBytes) -> Result<String, String> {
+    put_at(place, bytes.len(), |file| {
+        let written = bytes.in_windows(|window| file.write_all(window))?;
+        if written == bytes.len() {
+            Ok(())
+        } else {
+            Err(std::io::Error::other("the file is shorter than it was"))
+        }
+    })
+}
+
 /// [`copied`], for an update of a file on disk: [`appended`]'s bytes and its refusals.
 ///
 /// # Errors

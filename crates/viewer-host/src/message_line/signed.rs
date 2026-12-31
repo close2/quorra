@@ -762,7 +762,10 @@ fn as_signed(shown: &ShownAsSigned) -> Saying {
             format!("This is what {who} signed{on}. It can be read and not changed."),
             "What was added to the file later is not shown here. The document as it is now stands in the \
              tab it was opened in. The name and the date are what the signature says.",
-            [Some(Act::notices("Details")), None],
+            [
+                Act::command("Save This Version…", "Save a Copy…"),
+                Some(Act::notices("Details")),
+            ],
         );
     }
     saying(

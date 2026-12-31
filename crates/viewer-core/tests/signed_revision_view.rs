@@ -110,6 +110,36 @@ fn two_revisions() -> Vec<u8> {
     out
 }
 
+/// The signed state can be had as a file: the bytes the signature's range ends with, and not one more.
+#[test]
+fn a_signed_state_gives_the_bytes_that_were_signed() {
+    let bytes = two_revisions();
+    let mut viewer = Viewer::new(400, 400, 1.0);
+    for command in [
+        Command::Open {
+            id: CURRENT,
+            bytes: bytes.clone().into(),
+            password: None,
+            fragment: None,
+        },
+        Command::OpenSignedRevision {
+            id: AS_SIGNED,
+            of: CURRENT,
+            signature: 0,
+        },
+    ] {
+        viewer.handle(command).for_each(drop);
+    }
+    assert!(viewer.as_it_was(CURRENT).is_none(), "it is as it is");
+    let was = viewer
+        .as_it_was(AS_SIGNED)
+        .map(|was| was.whole().map(<[u8]>::to_vec));
+    // The first revision ends with its `%%EOF` line, and the range with it.
+    let text = String::from_utf8_lossy(&bytes);
+    let end = text.find("%%EOF\n").map(|at| at.saturating_add(6));
+    assert_eq!(was, end.map(|end| Ok(bytes[..end].to_vec())));
+}
+
 /// The text of the page on the screen of the focused document.
 fn shown_text(viewer: &Viewer) -> String {
     let Answer::Text(pages) = viewer.query(Query::Text) else {

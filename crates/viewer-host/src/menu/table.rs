@@ -278,7 +278,7 @@ pub const ENTRIES: &[Entry] = &[
         weight: Weight::Menu,
         row: None,
         picture: Picture::Family("Save Copy"),
-        also: &["save as", "duplicate", "export"],
+        also: &["save as", "duplicate", "export", "save this version"],
         needs: Needs::Nothing,
     },
     Entry {

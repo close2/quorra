@@ -69,10 +69,20 @@ impl Host {
             .and_then(|copy_of| copy_of.what().as_ref())
     }
 
+    /// What that dialogue asks where no worker makes the copy.
+    fn copy_asks(&self) -> (&'static str, (Option<std::path::PathBuf>, String)) {
+        let state = &self.state;
+        saves::copy_asks(
+            &state.viewer,
+            state.documents.focused(),
+            &state.showing.path,
+        )
+    }
+
     /// What that dialogue is called.
     pub(crate) fn copy_title(&self) -> String {
         self.copying()
-            .map_or(saves::COPY_TITLE, Copying::place_title)
+            .map_or_else(|| self.copy_asks().0, Copying::place_title)
             .to_owned()
     }
 
@@ -81,7 +91,7 @@ impl Host {
         let path = &self.state.showing.path;
         let (directory, name) = self
             .copying()
-            .map_or_else(|| saves::copy_begins(path), |copying| copying.begins(path));
+            .map_or_else(|| self.copy_asks().1, |copying| copying.begins(path));
         directory
             .map_or_else(|| name.clone().into(), |directory| directory.join(&name))
             .to_string_lossy()

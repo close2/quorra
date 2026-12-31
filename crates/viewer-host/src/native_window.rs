@@ -3423,6 +3423,18 @@ pub trait NativeWindow {
             ));
             return;
         }
+        // Nothing is made anew for a document as it once was: its bytes are the file (ADR 11506).
+        if copying.is_none()
+            && let Some(bytes) = self.state().viewer.as_it_was(front)
+        {
+            let said = crate::saving::copied_whole(&place, &bytes);
+            self.raise(
+                Some(front),
+                crate::message_line::about::written(said.as_deref().map_err(String::as_str)),
+            );
+            self.say(&said.unwrap_or_else(|refusal| refusal));
+            return;
+        }
         self.state_mut().copy_to = Some(crate::clean::CopyTo {
             document: front,
             place,

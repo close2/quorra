@@ -94,8 +94,11 @@ impl Window {
         if let Some(copying) = &self.copying {
             return copying.begins(&self.state.showing.path).1;
         }
-        viewer_host::saving::named_after(&self.state.showing.path, ".edited.pdf")
-            .unwrap_or_default()
+        let state = &self.state;
+        let front = state.documents.focused();
+        viewer_host::native_window::saves::copy_asks(&state.viewer, front, &state.showing.path)
+            .1
+            .1
     }
 
     /// The find bar's words as they are typed: the places on the page shown that hold them are

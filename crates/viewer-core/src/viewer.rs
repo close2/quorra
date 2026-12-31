@@ -1358,6 +1358,16 @@ impl Viewer {
         signed_revision::to_compare(self.documents.get(&document)?)
     }
 
+    /// The bytes of `document` where it is shown as it once was, by a signature or a save: a file that
+    /// was whole then, and that no edit of it can change. `None` for every other document.
+    #[must_use]
+    pub fn as_it_was(&self, document: DocumentId) -> Option<pdf_syntax::FileBytes> {
+        let open = self.documents.get(&document)?;
+        open.signed_view
+            .is_some()
+            .then(|| open.opened.bytes().clone())
+    }
+
     /// How many pages were put into `document` since it opened: while that is another number than when a
     /// file was compared, the places found in it are of other pages than the window has.
     #[must_use]

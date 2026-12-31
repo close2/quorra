@@ -141,6 +141,23 @@ pub(crate) fn showing(
     }
 }
 
+/// What the dialogue of *Save a Copy…* is called for `document`, whose file is at `path`, and where and
+/// with which name it starts. A document shown as it once was is saved as exactly that (ADR 11506).
+#[must_use]
+pub fn copy_asks(
+    viewer: &viewer_core::Viewer,
+    document: DocumentId,
+    path: &std::path::Path,
+) -> (&'static str, (Option<PathBuf>, String)) {
+    let (directory, name) = copy_begins(path);
+    if viewer.as_it_was(document).is_some() {
+        let name = crate::documents::as_it_was_once(path);
+        (VERSION_TITLE, (directory, name))
+    } else {
+        (COPY_TITLE, (directory, name))
+    }
+}
+
 /// The name a dialogue for a copy starts with, and the directory it opens in: beside the document
 /// and not the document itself, so that a person who only agrees does not aim at it.
 #[must_use]
@@ -154,6 +171,9 @@ pub fn copy_begins(path: &std::path::Path) -> (Option<PathBuf>, String) {
         crate::saving::named_after(path, ".edited.pdf").unwrap_or_default(),
     )
 }
+
+/// The title of that dialogue over a document as it once was.
+pub const VERSION_TITLE: &str = "Save this version of the document";
 
 /// The title of that dialogue.
 pub const COPY_TITLE: &str = "Save a copy of this document";
