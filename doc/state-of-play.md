@@ -1639,7 +1639,8 @@ edit and save on it refused (§12.8.1 NOTE 1, ADRs 3992, 11339).
 **A window says of the signatures what was found, one sentence for each finding** (`viewer_core::Finding`):
 confirmed, cannot be confirmed, or do not rely on this, and why; of several it names the one that is the
 trouble (ADRs 11337, 11338). The first change to a signed document is told once, and a file cut inside its
-last save says so (ADRs 11339, 11340).
+last save says so (ADRs 11339, 11340). A check that lasts longer than a second is said while it lasts, and *Show Hidden Notices* brings back a line
+that was hidden (ADR 11528).
 **And it says it at the place.** A strip beside the page holds a plate for each signature, with the name its certificate
 gives, tied to the box on the page; what only looks like a signature has a dashed one. A box or a plate pressed opens a
 card and darkens the rest of the page, and *Is This Signed?* always answers. In the GTK, the Qt and the own window
