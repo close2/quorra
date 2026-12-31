@@ -1314,6 +1314,15 @@ impl App {
         }
     }
 
+    /// §12.9's measuring taken up or put down. No pixel of the page is different: what the mode changes is
+    /// that a press is a point rather than the start of the text selection.
+    fn measure_or_stop(&mut self) {
+        let on = self.measuring.toggle();
+        self.measured = viewer_host::measuring::switched(on);
+        tell!("note: {}", self.measured);
+        self.retitle();
+    }
+
     /// The half of the key table that is this window's rather than the document's.
     ///
     /// Matched exhaustively and with no catch-all arm, which is `doc/ui-boundary.md`'s rule
@@ -1364,14 +1373,7 @@ impl App {
                 self.about.toggle();
                 self.redraw();
             }
-            // §12.9's measuring. No pixel of the page is different: what the mode changes is that
-            // a press is a point rather than the start of the text selection.
-            viewer_host::WindowAct::Measure => {
-                let on = self.measuring.toggle();
-                self.measured = viewer_host::measuring::switched(on);
-                tell!("note: {}", self.measured);
-                self.retitle();
-            }
+            viewer_host::WindowAct::Measure => self.measure_or_stop(),
             viewer_host::WindowAct::Restrictions => {
                 self.put_up_the_settings(viewer_host::settings_dialogue::Which::ThisDocument, 0);
             }

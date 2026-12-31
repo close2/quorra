@@ -295,6 +295,13 @@ impl Host {
         }
     }
 
+    /// The tools put in sight, and the keyboard in their field for a page.
+    fn ask_for_a_page(&mut self) {
+        self.state.tools.hidden = false;
+        self.update.chrome = true;
+        self.update.type_a_page = true;
+    }
+
     /// What *Black Out…* and its like do, and the dialogue one of them asks for.
     fn black_out(&mut self, act: viewer_host::blackout::Act) {
         self.put_the_bar_away();
@@ -386,11 +393,7 @@ impl Host {
             }
             viewer_host::WindowAct::Notices => self.update.notices = true,
             viewer_host::WindowAct::FindCommand => self.update.find_command = true,
-            viewer_host::WindowAct::GoToPage => {
-                self.state.tools.hidden = false;
-                self.update.chrome = true;
-                self.update.type_a_page = true;
-            }
+            viewer_host::WindowAct::GoToPage => self.ask_for_a_page(),
             viewer_host::WindowAct::Restrictions => self.update.menu = true,
             viewer_host::WindowAct::Present | viewer_host::WindowAct::LeaveFullScreen => {
                 self.present_or_stop();

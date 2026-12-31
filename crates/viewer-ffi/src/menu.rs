@@ -174,7 +174,7 @@ pub(crate) fn states(window: Option<&Window>) -> Vec<u8> {
 
 /// Whether the row takes what is marked out of the file, whose dialogue the header has no act for.
 fn wants_the_remover(entry: &Entry) -> bool {
-    entry.does == Does::BlackOut(viewer_host::blackout::Act::TakeOut)
+    entry.does == menu::Does::BlackOut(viewer_host::blackout::Act::TakeOut)
 }
 
 /// Why the row can do nothing now, or nothing where it can.

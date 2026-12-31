@@ -1756,6 +1756,10 @@ impl Open {
     }
 
     /// [`Self::around`], for a document already shared — a parent §12.6.4.4's walk returned to.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one line for each field, which read as the table they are"
+    )]
     pub(crate) fn around_shared(document: Arc<Document>) -> Self {
         let allowance = crate::viewer::allowance::Allowance::of(&document);
         let pages = Pages::new(&document);
