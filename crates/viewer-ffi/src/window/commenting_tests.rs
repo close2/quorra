@@ -147,7 +147,8 @@ fn the_rows_come_once_the_list_is_in_sight() {
 
     window.comments_in_sight(true);
     assert!(told(&mut window));
-    assert!(window.interval().is_some_and(|wait| wait <= 100));
+    // A document this small may have been read by now, and then no other look is wanted.
+    assert!(window.interval().is_none_or(|wait| wait <= 100));
     let caller = Caller::of(&mut window);
     assert_eq!(caller.rows.len(), 5);
     let heading = window.comment(0).expect("a row");
@@ -265,7 +266,7 @@ fn several_are_deleted_in_one_step() {
     let mut window = opened("several", &[&["one", "two"], &["three"]]);
     window.comments_in_sight(true);
     let mut caller = Caller::of(&mut window);
-    let comments = crate::tabs::number(viewer_host::Tab::Comments);
+    let comments = crate::tabs::number(viewer_host::Tab::Comments).expect("the header names it");
     assert_eq!(window.why_empty(comments), Err(Status::NoAnswer));
     window.comments_choose(&[Run { first: 1, many: 1 }]);
     window.comments_act(CommentActKind::Reply);

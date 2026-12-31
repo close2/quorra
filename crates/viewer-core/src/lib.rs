@@ -106,6 +106,7 @@ mod query;
 mod questions;
 mod readback;
 mod recipient;
+mod redaction;
 mod report;
 mod saves;
 mod script_question;
@@ -117,6 +118,7 @@ mod signed;
 mod submitted;
 mod told;
 mod viewer;
+mod words;
 
 pub mod transition;
 
@@ -164,6 +166,7 @@ pub use query::{
 pub use questions::{A_READ_ONLY_PRESS, ONE_QUESTION_AT_A_TIME, QuestionNumber, Wanted};
 pub use readback::ReadbackCache;
 pub use recipient::RecipientSecret;
+pub use redaction::{MOST_PLACES_AT_ONCE, MarkedPage, Marking, Marks, Place};
 pub use saves::SaveNumber;
 pub use script_question::{AlertButton, AlertButtons, AlertIcon, ScriptAnswer, ScriptQuestion};
 pub use scripting::{ScriptAsks, ScriptRunners, Scripting};
@@ -177,9 +180,10 @@ pub use told::{Told, Topic, Word};
 pub use pdf_syntax::Secret;
 /// §7.5.6's update as the bytes it appends, and what they are appended to: [`Event::Appended`]'s.
 pub use pdf_syntax::write::{Appended, Prefix};
-pub use select::find_in_text;
+pub use select::{Matching, find_in_text};
 pub use viewer::{
     AheadRead, Allowed, Anticipated, Anticipating, Arrived, Did, DocumentId, EarlierState,
     Foreseen, InFront, Listed, MAX_PIXELS, NOTHING_TO_SAVE, ReadAhead, ReadOut, Reader,
     RenderToken, SIGNATURES_BEING_CHECKED, Viewer,
 };
+pub use words::{Around, PageWords, Unsearched, WordsReader};

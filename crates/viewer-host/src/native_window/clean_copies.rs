@@ -69,11 +69,7 @@ pub(super) fn look(window: &mut (impl NativeWindow + ?Sized)) {
         return;
     };
     let (document, saying) = (finished.document, crate::clean::landed(&finished));
-    // The line that says it is being made has the subject of the one that says it is.
-    window
-        .state_mut()
-        .messages
-        .withdraw(Some(document), saying.subject);
+    crate::clean::withdraw_the_answered(&mut window.state_mut().messages, document, &saying);
     window.say(&format!("{} {}", saying.sentence, saying.longer));
     window.raise(Some(document), saying);
 }

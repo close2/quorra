@@ -77,8 +77,8 @@ A is Acrobat, F Foxit, X PDF-XChange, N Nitro, W PDFelement, T Power PDF, S Suma
 | Lay two drawings over each other | p | – | – | – | – | – | y | missing | as above | 10951 |
 | Recognise text in scans | p | y | p | y | y | y | y | missing | invisible text under a picture is written, for archives: `crates/pdf-archive-convert/src/fonts/photographed/text_layer.rs:1` | 10952 |
 | Correct what was recognised | p | y | – | – | – | y | – | missing | | 10953 |
-| Mark and apply redaction | p | p | y | y | y | p | y | partly | applying: `crates/pdf-transform/src/redact.rs:368`; no entry in `crates/viewer-host/src/menu.rs` | 10954 |
-| Find words and redact them | p | p | y | – | – | p | y | missing | | 10955 |
+| Mark and apply redaction | p | p | y | y | y | p | y | there | marking and removal into a new file in every window but the confined ones; `crates/viewer-host/src/blackout.rs` | 10954, 11410 to 11413, 11449 to 11452, 11495 |
+| Find words and redact them | p | p | y | – | – | p | y | partly | every place of a word; no patterns such as account numbers; `crates/viewer-host/src/blackout/every_place.rs` | 10955, 11412 |
 | Remove hidden information | p | y | y | y | y | y | – | missing | | 10956 |
 | Comment on a page | y | y | y | y | y | y | y | partly | highlight, strike out, free text: `menu.rs:239` to `:241`; note, reply and state in the core only, `crates/viewer-core/src/command.rs:1566` | 10957 |
 | List of all comments | y | y | y | y | y | y | y | there | the panel *Comments*, `crates/viewer-host/src/comment_list.rs` | 10957, 11378 |
@@ -110,7 +110,7 @@ A is Acrobat, F Foxit, X PDF-XChange, N Nitro, W PDFelement, T Power PDF, S Suma
 | Page as flowing text | y | y | – | – | p | – | y | missing | named as not had: `crates/pdf-model/src/view/script_model.rs:1352` | 10980 |
 | Tabs, full screen, two pages | y | y | y | y | y | y | y | there | `crates/viewer-host/src/documents.rs:91`, `presentation.rs:26`, `crates/viewer-core/src/layout.rs:82` | |
 | Two documents side by side | – | y | y | – | y | – | y | missing | | 10981 |
-| Find in one document | y | y | y | y | y | y | y | there | `crates/viewer-core/src/select.rs:545`, capitals ignored; no options, no list | 10982 |
+| Find in one document | y | y | y | y | y | y | y | there | whole words, same capitals, the number, and the list `crates/viewer-host/src/find_list.rs`; no pattern | 10982, 11479 to 11482 |
 | Find in a folder | – | y | y | – | – | y | y | missing | | 10982 |
 | Recover unsaved work | – | y | y | – | – | – | – | partly | after a worker's death only, `crates/viewer-host/src/kept_edits.rs:1` | 10983 |
 | Cloud stores | y | y | y | y | y | y | – | missing | | 10984 |

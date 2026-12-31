@@ -78,6 +78,7 @@ const fn has(act: WindowAct) -> bool {
         | WindowAct::Note
         | WindowAct::InTheBox(_)
         | WindowAct::Decide(_)
+        | WindowAct::BlackOut(_)
         | WindowAct::SignatureLayer
         | WindowAct::IsThisSigned
         | WindowAct::NextDocument
@@ -301,6 +302,9 @@ impl Host {
             | Needs::HeldThing
             | Needs::OpenBox
             | Needs::AnotherDocument
+            | Needs::AWord
+            | Needs::Marks
+            | Needs::AnyMark
             | Needs::LargeTools => true,
         })
     }

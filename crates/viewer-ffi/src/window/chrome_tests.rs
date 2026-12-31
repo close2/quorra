@@ -445,7 +445,8 @@ fn a_standing_print_holds_the_clock_and_the_tabs_until_it_ends() {
 #[test]
 fn a_collection_asks_for_its_files_as_it_opens() {
     let files =
-        i32::try_from(crate::tabs::number(viewer_host::Tab::Files)).expect("a small number");
+        i32::try_from(crate::tabs::number(viewer_host::Tab::Files).expect("the header names it"))
+            .expect("a small number");
     for (name, catalog, asked) in [
         ("none", "", -1),
         ("outline", "/PageMode /UseOutlines", 0),

@@ -98,7 +98,12 @@ fn panels_named(window: &mut Window) -> Vec<Tab> {
     crate::TABS
         .iter()
         .copied()
-        .filter(|tab| owed.panel_remade(record, crate::tabs::number(*tab)) == Ok(true))
+        .filter(|tab| {
+            owed.panel_remade(
+                record,
+                crate::tabs::number(*tab).expect("the header names it"),
+            ) == Ok(true)
+        })
         .collect()
 }
 

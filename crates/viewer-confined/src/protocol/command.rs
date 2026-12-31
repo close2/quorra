@@ -738,10 +738,18 @@ pub(crate) fn encode_command(command: &Command) -> Result<Vec<u8>, Uncarried> {
             writer.u8(k::REPORT);
         }
         Command::Select(selection) => {
-            writer.u8(k::SELECT).u8(match selection {
-                Selection::All => 0,
-                Selection::None => 1,
-            });
+            writer.u8(k::SELECT);
+            match selection {
+                Selection::All => {
+                    writer.u8(0);
+                }
+                Selection::None => {
+                    writer.u8(1);
+                }
+                Selection::Between { from, to } => {
+                    writer.u8(2).point(*from).point(*to);
+                }
+            }
         }
         Command::Find(find) => {
             writer.u8(k::FIND);
@@ -754,6 +762,14 @@ pub(crate) fn encode_command(command: &Command) -> Result<Vec<u8>, Uncarried> {
                 }
                 Find::Continue => {
                     writer.u8(1);
+                }
+                Find::Show { .. } => {
+                    return Err(Uncarried {
+                        message: "Find::Show",
+                        reason: "the list of finds is made beside the viewer, and a confined \
+                                 window has none",
+                        cause: None,
+                    });
                 }
                 Find::Stop => {
                     writer.u8(2);
@@ -1466,6 +1482,10 @@ pub(crate) fn decode_command_holding(
         k::SELECT => Command::Select(match reader.u8("a selection")? {
             0 => Selection::All,
             1 => Selection::None,
+            2 => Selection::Between {
+                from: reader.point("where the marking of words begins")?,
+                to: reader.point("where the marking of words ends")?,
+            },
             value => {
                 return Err(ProtocolError::Unrecognised {
                     what: "a selection",

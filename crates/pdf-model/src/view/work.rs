@@ -150,6 +150,7 @@ impl ViewState {
             in_file: _,
             first_look: _,
             pale: _,
+            marks: _,
         } = self;
         Work {
             edited: (**edited).clone(),

@@ -106,6 +106,8 @@ impl ViewState {
         match self.pointer {
             Some((id, Pointer::Over)) if id == annotation => Appearance::Rollover,
             Some((id, Pointer::Down)) if id == annotation => Appearance::Down,
+            // The keyboard on a mark for removal is what the pointer on it is (ADR 11410).
+            _ if self.marks.aimed == Some(annotation) => Appearance::Rollover,
             _ => Appearance::Normal,
         }
     }

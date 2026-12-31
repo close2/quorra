@@ -1,7 +1,8 @@
 //! What is typed over the list, and what it may go on as (ADR 11379).
 //!
 //! Plain words, each of which must be somewhere in the comment, its answers, the marked words or a
-//! name; `by:Ada` or `by:"Ada Lovelace"`; `kind:highlight`; `is:open` and `is:done`. All must hold.
+//! name; `by:Ada` or `by:"Ada Lovelace"`; `kind:highlight`; `is:open` and `is:done`,
+//! neither of which is said of a place to be blacked out. All must hold.
 
 use std::collections::BTreeMap;
 
@@ -74,7 +75,8 @@ impl Sought {
 
     /// Whether `entry` is what is looked for.
     pub(super) fn finds(&self, entry: &Entry) -> bool {
-        self.open.is_none_or(|open| open == entry.open)
+        self.open
+            .is_none_or(|open| !entry.to_black_out && open == entry.open)
             && self.words.iter().all(|word| entry.sought.contains(word))
             && self.by.iter().all(|by| folded(&entry.who).contains(by))
             && self

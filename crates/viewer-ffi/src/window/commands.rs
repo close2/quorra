@@ -540,7 +540,7 @@ mod tests {
         for _ in 0..8 {
             window.tick();
         }
-        assert_eq!(window.find_standing(), "Not in this document");
+        assert_eq!(window.find_standing(), "Not in this document's text");
     }
 
     /// A copy goes where the person said, the document keeps its own bytes, and a document that has

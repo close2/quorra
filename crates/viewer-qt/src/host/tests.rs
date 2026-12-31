@@ -7,6 +7,7 @@ mod closing;
 mod deep_names;
 mod ef_host_route;
 mod file_select_reads;
+mod finds;
 mod kept_settings;
 mod language_question;
 mod launch_refusals;
@@ -103,8 +104,9 @@ fn every_panel_the_list_states_has_a_widget_in_this_toolkit() {
         let tree = match tab {
             Tab::Contents | Tab::Layers | Tab::Files | Tab::Articles | Tab::Document => true,
             Tab::Pages => false,
-            // `cpp/comments.cpp`'s own list, at `Host::comments_panel`.
-            Tab::Comments => continue,
+            // `cpp/comments.cpp`'s and `cpp/finds.cpp`'s own lists, at `Host::comments_panel` and
+            // `Host::finds_panel`.
+            Tab::Comments | Tab::Finds => continue,
         };
         if !tree {
             assert_eq!(
@@ -662,7 +664,7 @@ fn a_document_with_no_layers_and_no_files_says_so_rather_than_showing_nothing() 
 
 /// A panel's place in the shared list, as the C++ side spells one.
 fn index(tab: Tab) -> u8 {
-    u8::try_from(tab.index()).expect("seven panels fit in a byte")
+    u8::try_from(tab.index()).expect("eight panels fit in a byte")
 }
 
 /// §12.7's form becomes controls, and the count is the one both native hosts place.

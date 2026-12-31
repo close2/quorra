@@ -34,6 +34,7 @@
 #include <QVector>
 #include <QWidget>
 
+#include "early_keys.h"
 #include "message_line.h"
 #include "ribbon.h"
 #include "settings.h"
@@ -106,6 +107,7 @@ private:
 };
 
 class CommentsPanel;
+class FindsPanel;
 
 /// One of `viewer-core`'s three panel answers, as a Qt item model.
 ///
@@ -954,6 +956,9 @@ private:
     std::vector<PanelModel*> models_;
     /// The list of all comments, which is a panel of its own.
     CommentsPanel* comments_ = nullptr;
+    /// The list of every find, which is another, and what stands of it beside the words in the bar.
+    FindsPanel* finds_ = nullptr;
+    QLabel* foundLabel_ = nullptr;
     /// §12.3.4's panel, which is the one that is not a tree.
     QListView* pageView_ = nullptr;
     /// §12.3.5's panel, which is a tree or a scatter depending on what the document asked for.
@@ -1031,6 +1036,8 @@ private:
     std::vector<QMenu*> commands_;
     /// The string in it.
     QLineEdit* needle_;
+    /// What is typed while a field asked for by a key is on its way, and none is otherwise.
+    std::unique_ptr<EarlyKeys> earlyKeys_;
     std::vector<QWidget*> controls_;
     /// ISO 32000-2 §12.5.6.14's open windows, in the order the host answered them.
     std::vector<QWidget*> popups_;

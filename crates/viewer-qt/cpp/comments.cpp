@@ -67,46 +67,46 @@ void say(QLabel* label, const QString& words)
 
 } // namespace
 
-// CommentModel
+// RowModel
 
-CommentModel::CommentModel(const Host& host, QObject* parent)
-    : QAbstractListModel(parent), host_(host)
+RowModel::RowModel(std::function<RowName(int)> name, QObject* parent)
+    : QAbstractListModel(parent), name_(std::move(name))
 {
 }
 
-int CommentModel::rowCount(const QModelIndex& parent) const
+int RowModel::rowCount(const QModelIndex& parent) const
 {
     return parent.isValid() ? 0 : rows_;
 }
 
-QVariant CommentModel::data(const QModelIndex& index, int role) const
+QVariant RowModel::data(const QModelIndex& index, int role) const
 {
     if (!index.isValid()
         || (role != Qt::AccessibleTextRole && role != Qt::DisplayRole)) {
         return {};
     }
-    return text(host_.comment_row(static_cast<std::size_t>(index.row())).spoken);
+    return name_(index.row()).spoken;
 }
 
-Qt::ItemFlags CommentModel::flags(const QModelIndex& index) const
+Qt::ItemFlags RowModel::flags(const QModelIndex& index) const
 {
     if (!index.isValid()) {
         return Qt::NoItemFlags;
     }
     // A page's name is passed over by the keyboard and chosen by nobody.
-    return host_.comment_row(static_cast<std::size_t>(index.row())).heading
+    return name_(index.row()).heading
         ? Qt::ItemFlags(Qt::ItemIsEnabled)
         : Qt::ItemIsEnabled | Qt::ItemIsSelectable;
 }
 
-void CommentModel::startOver(int rows)
+void RowModel::startOver(int rows)
 {
     beginResetModel();
     rows_ = rows;
     endResetModel();
 }
 
-void CommentModel::replace(int at, int removed, int added)
+void RowModel::replace(int at, int removed, int added)
 {
     // As many as there were, which is a page read again: the rows stay, and what is chosen with them.
     if (removed == added) {
@@ -275,7 +275,12 @@ CommentsPanel::CommentsPanel(Host& host, std::function<void(std::function<void()
     list_->setRootIsDecorated(false);
     list_->setIndentation(0);
     list_->setItemsExpandable(false);
-    model_ = new CommentModel(host_, list_);
+    model_ = new RowModel(
+        [this](int row) {
+            const QtCommentRow shown = host_.comment_row(static_cast<std::size_t>(row));
+            return RowName{text(shown.spoken), shown.heading};
+        },
+        list_);
     delegate_ = new CommentDelegate(host_, list_);
     list_->setModel(model_);
     list_->setItemDelegate(delegate_);

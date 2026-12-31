@@ -404,6 +404,38 @@ pub mod ffi {
         added: usize,
     }
 
+    /// The list of every find (`viewer_host::find_list`) as it stands, without its rows.
+    #[derive(Debug, Default)]
+    struct QtFinds {
+        /// What the rows shown have to change, in this order.
+        changes: Vec<QtCommentChange>,
+        /// How many rows there are after them.
+        rows: usize,
+        /// The row to bring into sight, or -1.
+        top: i32,
+        /// The row a person is on, or -1.
+        current: i32,
+        /// The line over the list.
+        status: String,
+        /// The line under it: what could not be searched.
+        last_line: String,
+    }
+
+    /// One row of the list of every find.
+    #[derive(Debug, Default)]
+    struct QtFindRow {
+        /// The name of a page, which is in `before`, rather than a find.
+        heading: bool,
+        /// The words before the find.
+        before: String,
+        /// The find.
+        found: String,
+        /// The words after it.
+        after: String,
+        /// The whole row, for a screen reader.
+        spoken: String,
+    }
+
     /// One way the search may go on.
     #[derive(Debug)]
     struct QtCommentOffer {
@@ -1510,6 +1542,32 @@ pub mod ffi {
         fn comments_act(self: &mut Host, which: u8);
         /// Enter on a row.
         fn comments_open(self: &mut Host);
+        /// Which of the panels is the list of every find (ADR 11481).
+        fn finds_panel(self: &Host) -> u8;
+        /// The names of the two switches and of the way to the list, each before its tip.
+        fn finds_words(self: &Host) -> Vec<String>;
+        /// Whether there is something in the bar, or something found is still to be let go.
+        fn finds_asked(self: &Host) -> bool;
+        /// Brought up to the document and to the words in the bar. Whether anything shown changed.
+        fn finds_look(self: &mut Host) -> bool;
+        /// Whether to look again in a tenth of a second.
+        fn finds_want_a_look(self: &Host) -> bool;
+        /// What stands beside the words in the bar.
+        fn finds_beside(self: &Host) -> String;
+        /// The list as it stands; `whole`, for a list that begins again.
+        fn finds(self: &mut Host, whole: bool) -> QtFinds;
+        /// The row at `at`.
+        fn find_row(self: &Host, at: usize) -> QtFindRow;
+        /// The page goes to the find in this row.
+        fn finds_choose(self: &mut Host, at: usize);
+        /// The keyboard goes `by` finds on. The row it is then on, or -1.
+        fn finds_step(self: &mut Host, by: i32) -> i32;
+        /// The row the keyboard comes into the list at, or -1.
+        fn finds_entrance(self: &Host) -> i32;
+        /// The two switches beside the words.
+        fn finds_match(self: &mut Host, whole_words: bool, same_capitals: bool);
+        /// The panel with the list is asked for.
+        fn finds_show(self: &mut Host);
         /// A comment's window was pressed: its box comes in its place (ADR 11354).
         fn open_note(self: &mut Host, number: u32, generation: u16);
         /// The box of a note as it is now. Asked when `QtUpdate::note_box` says so.

@@ -26,17 +26,23 @@
 //! window, whose viewer is across a pipe, keeps the same state with the answers its worker sent:
 //! one gesture, whichever side of the boundary the document is on.
 
+mod blacking;
 mod colours;
 mod in_a_window;
 
+pub use blacking::{BLACK_OUT_IN_THE_HAND, FRAME_BY_KEY, Keyed, the_selected};
 pub use colours::{Colours, colours_of};
-pub use in_a_window::{Pointed, box_by_key, carry_out, delete_the_held, held_outline, pointed};
+pub use in_a_window::{
+    Pointed, box_by_key, carry_out, delete_the_held, held_outline, pointed, tool_key,
+};
 
+use pdf_model::view::MarkFill;
 use pdf_syntax::ObjectId;
 use viewer_core::{Answer, AttachHome, Command, Edit, Holding, PointerAction, Query};
 
 use crate::answering::Answering;
 use crate::attaching::Chosen;
+use blacking::Blacking;
 
 /// The colour a free text annotation's text is written in when a window creates one, as
 /// `DeviceRGB` in Table 177's `/DA`.
@@ -52,6 +58,10 @@ pub struct Annotating {
     state: State,
     /// Whether the text box is armed again after each one drawn.
     kept: bool,
+    /// What *Black Out…* paints over the places it marks, in this document.
+    fill: MarkFill,
+    /// Whether Ctrl is down, as the window last said.
+    ctrl: bool,
 }
 
 /// The gesture's states.
@@ -74,6 +84,8 @@ enum State {
     Arranging(Option<ObjectId>),
     /// The held annotation is being dragged by its body or by a corner.
     Dragging(Drag),
+    /// *Black Out…* is in the hand (ADR 11410).
+    BlackingOut(Blacking),
 }
 
 /// A drag of the held annotation, in device pixels of the viewport.
@@ -125,6 +137,9 @@ pub enum Placed {
     /// What is held, or where it is, changed: send `command` if there is one — `Edit::Move` or
     /// `Edit::Resize` — then draw [`Annotating::outline`] again.
     Arranged(Option<Command>),
+    /// *Black Out…* marks words or a place: send these in their order, then draw
+    /// [`Annotating::outline`] again.
+    BlackedOut(Vec<Command>),
     /// The press landed on a free text annotation, the file's or this session's: put the editor up
     /// on it.
     Retype {
@@ -146,6 +161,7 @@ impl Annotating {
             | State::NoteArmed
             | State::Swallowing
             | State::Arranging(_)
+            | State::BlackingOut(_)
             | State::Dragging(_) => {
                 self.state = State::FreeTextArmed;
                 TOOL_IN_THE_HAND
@@ -261,6 +277,9 @@ impl Annotating {
     /// the drag would put it. `None` where nothing is held or it is on no page now placed.
     #[must_use]
     pub fn outline(&self, viewer: &dyn Answering) -> Option<[f32; 8]> {
+        if let State::BlackingOut(blacking) = self.state {
+            return blacking.frame().map(|(from, to)| spanned(from, to));
+        }
         let (annotation, drag) = match self.state {
             State::Arranging(Some(annotation)) => (annotation, None),
             State::Dragging(drag) => (drag.annotation, Some(drag)),
@@ -313,6 +332,12 @@ impl Annotating {
             self.state = State::FreeTextArmed;
             return true;
         }
+        if let State::BlackingOut(blacking) = self.state
+            && blacking != Blacking::Ready
+        {
+            self.state = State::BlackingOut(Blacking::Ready);
+            return true;
+        }
         self.put_down();
         false
     }
@@ -334,6 +359,7 @@ impl Annotating {
                 | State::Carrying(_)
                 | State::Arranging(_)
                 | State::Dragging(_)
+                | State::BlackingOut(_)
         )
     }
 
@@ -361,6 +387,7 @@ impl Annotating {
             (_, PointerAction::Pressed) => Some(at),
             (State::FreeTextFrom(from), PointerAction::Released) => Some(*from),
             (State::Dragging(drag), PointerAction::Released) => Some(drag.pressed),
+            (State::BlackingOut(blacking), PointerAction::Released) => blacking.began(),
             _ => None,
         }
     }
@@ -392,6 +419,7 @@ impl Annotating {
             State::FreeTextFrom(_) => self.state = State::FreeTextArmed,
             State::Dragging(drag) => self.state = State::Arranging(Some(drag.annotation)),
             State::Swallowing => self.state = State::Idle,
+            State::BlackingOut(_) => self.state = State::BlackingOut(Blacking::Ready),
             _ => {}
         }
     }
@@ -496,6 +524,11 @@ impl Annotating {
                     }),
                 };
                 Placed::Arranged(command.map(Command::Edit))
+            }
+            State::BlackingOut(blacking) => {
+                let (next, placed) = blacking.pointer(viewer, at, action, (self.ctrl, self.fill));
+                self.state = State::BlackingOut(next);
+                placed
             }
             kept => {
                 self.state = kept;

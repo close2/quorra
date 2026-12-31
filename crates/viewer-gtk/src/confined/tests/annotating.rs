@@ -20,6 +20,7 @@ use super::arranging::{a_page_with_a_note, agree, bounds, hovered, pointer, pres
 use super::pointer::{both_sides, on_page_one};
 use super::written;
 use crate::confined::ConfinedWindow;
+use crate::scratch_dir::ScratchFile;
 
 /// The free text editor's title, which the shared dialogue gives it.
 const EDITOR: &str = "Text Box";
@@ -164,11 +165,11 @@ fn a_free_text_is_drawn_typed_and_typed_again_through_the_worker() {
 fn a_carried_file_is_placed_where_the_next_press_is_through_the_worker() {
     let path = written("annotating-attach", &a_page_with_a_note());
     let (window, mut viewer) = both_sides(&path);
-    let file = std::env::temp_dir().join(format!(
-        "viewer-gtk-confined-{}-carried.txt",
-        std::process::id()
-    ));
-    std::fs::write(&file, b"carried across the pipe\n").expect("the test's file writes");
+    let file = ScratchFile::holding(
+        "viewer-gtk-confined",
+        "carried.txt",
+        b"carried across the pipe\n",
+    );
     window.borrow_mut().attach_chosen(&file, true);
     assert!(window.borrow().arranging.annotating.is_armed());
     let at = on_page_one(&viewer, (220.0, 60.0));
@@ -188,7 +189,6 @@ fn a_carried_file_is_placed_where_the_next_press_is_through_the_worker() {
             home: AttachHome::Page { at },
         }))
         .count();
-    let _ = std::fs::remove_file(&file);
     // A point inside the icon, whichever way from the press it is drawn.
     let (inside, placed) = [(4.0, 4.0), (4.0, -4.0), (-4.0, 4.0), (-4.0, -4.0)]
         .into_iter()
@@ -231,14 +231,13 @@ fn a_carried_file_is_placed_where_the_next_press_is_through_the_worker() {
 fn an_attached_file_is_removed_through_the_worker_as_in_process() {
     let path = written("annotating-detach", &a_page_with_a_note());
     let (window, mut viewer) = both_sides(&path);
-    let file = std::env::temp_dir().join(format!(
-        "viewer-gtk-confined-{}-filed.txt",
-        std::process::id()
-    ));
-    std::fs::write(&file, b"filed across the pipe\n").expect("the test's file writes");
+    let file = ScratchFile::holding(
+        "viewer-gtk-confined",
+        "filed.txt",
+        b"filed across the pipe\n",
+    );
     window.borrow_mut().attach_chosen(&file, false);
     let chosen = attaching::read_to_attach(&file).expect("the test's file reads");
-    let _ = std::fs::remove_file(&file);
     let _ = viewer
         .handle(chosen.into_command(AttachHome::Document))
         .count();

@@ -53,6 +53,8 @@ mod searches;
 mod a_box_and_a_question;
 #[path = "headless/about_the_document.rs"]
 mod about_the_document;
+#[path = "headless/blacking_out.rs"]
+mod blacking_out;
 #[path = "headless/closing.rs"]
 mod closing;
 #[path = "headless/context_menu.rs"]

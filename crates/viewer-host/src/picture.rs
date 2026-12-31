@@ -7,7 +7,7 @@
 //!
 //! A picture takes the colour of the text beside it (ADR 11128 point 5), so this module states
 //! shapes and never a colour. The one exception is [`Shapes::destructive`]: what is destroyed for
-//! good (*Redact…*) has a part the window paints red.
+//! good (*Black Out…*) has a part the window paints red.
 
 use pdf_render::{Path, PathCommand, Point};
 

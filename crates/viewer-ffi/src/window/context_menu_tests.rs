@@ -16,7 +16,7 @@ const COMMENT: ObjectId = ObjectId::new(8, 0);
 
 /// Two pages of 400 by 400 points; on the first a line of words, a link to the second (ISO 32000-2
 /// §12.5.6.5), a square somebody drew (§12.5.6.8) and a text field (§12.7.5.3).
-fn document(name: &str) -> std::path::PathBuf {
+pub(super) fn document(name: &str) -> std::path::PathBuf {
     let shown = "BT /F0 20 Tf 50 300 Td (harbour lights) Tj ET";
     let objects = [
         "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [9 0 R] /DA (/F0 0 Tf 0 g) \
@@ -161,7 +161,7 @@ fn marked_words_go_into_the_find_bar() {
                 "Strike Out",
                 "Note"
             ],
-            vec!["Find…"]
+            vec!["Find…", "Black Out…"]
         ]
     );
     assert_eq!(pictured, 2);

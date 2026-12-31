@@ -58,6 +58,9 @@ pub enum State {
     Reject,
 }
 
+/// Why a place to be blacked out is neither answered nor settled nor given another colour.
+const NOT_A_COMMENT: &str = "A black-out mark is no comment: it can only be deleted here.";
+
 /// Something done to what is chosen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Act {
@@ -181,8 +184,10 @@ impl CommentList {
             on: Some(!chosen.is_empty() && chosen.iter().all(|entry| entry.is_done_by(reader))),
             dimmed: all,
         };
+        let marks = chosen.iter().filter(|entry| entry.to_black_out).count();
         match chosen.as_slice() {
             [] => Vec::new(),
+            [one] if one.to_black_out => vec![shown(Act::Delete, locked(Some(one.annotation)))],
             [one] => {
                 let mut acts = vec![shown(Act::Reply, all), done];
                 if let Some(note) = one.note {
@@ -203,6 +208,12 @@ impl CommentList {
                     .chain(Swatch::ALL.map(Act::Colour))
                     .map(|act| shown(act, all)),
                 )
+                .map(|shown| ShownAct {
+                    dimmed: shown
+                        .dimmed
+                        .or((marks > 0 && shown.act != Act::Delete).then_some(NOT_A_COMMENT)),
+                    ..shown
+                })
                 .collect(),
         }
     }
@@ -217,7 +228,14 @@ impl CommentList {
             .acts(viewer, reader)
             .iter()
             .find(|shown| shown.act == act)
-            .and_then(|shown| shown.dimmed)
+            .map_or_else(
+                // Asked for by a key, where its button is not there.
+                || {
+                    (act != Act::Delete && chosen.iter().any(|entry| entry.to_black_out))
+                        .then_some(NOT_A_COMMENT)
+                },
+                |shown| shown.dimmed,
+            )
         {
             return Came::saying(why.to_owned());
         }

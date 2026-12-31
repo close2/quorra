@@ -1,7 +1,8 @@
 //! The dialogues that are a list, for a caller to put up: the ticks of *Save a Clean Copy…* (ADR
 //! 11330), the states of *Earlier States…* (ADR 11332), the lines of *Save a Copy with a Password…* and
-//! what one without it means (ADRs 11375 and 11420), the last files of *Open Recent…* (ADR 11442), and the rows of *Settings…* and of *What This
-//! Document May Do…* (ADRs 11346 and 11419). Their words and what an answer means are
+//! what one without it means (ADRs 11375 and 11420), the last files of *Open Recent…* (ADR 11442), what
+//! *Take Out What Is Marked…* says before it does it (ADR 11495), and the rows of *Settings…* and of
+//! *What This Document May Do…* (ADRs 11346 and 11419). Their words and what an answer means are
 //! `viewer_host::list_dialogue`'s and `viewer_host::settings_dialogue`'s.
 
 use viewer_core::{Answer, Query, Secret};
@@ -541,8 +542,8 @@ impl Window {
     /// # Errors
     ///
     /// [`Status::WrongKind`] for an act that asks none, and [`Status::NoAnswer`] where no document is
-    /// open, where the one in front is not to be changed and its reader obeys that, and where no file is
-    /// remembered, the last two of which are said.
+    /// open, and, each of them said, where the one in front is not to be changed and its reader obeys
+    /// that, where no file is remembered and where nothing is marked to be taken out.
     pub fn list_of(&mut self, act: ActKind) -> Result<AskedList, Status> {
         match act {
             ActKind::Preferences => return Ok(self.settings_list(Which::Settings)),
@@ -551,7 +552,8 @@ impl Window {
             | ActKind::EarlierStates
             | ActKind::LockedCopy
             | ActKind::UnlockedCopy
-            | ActKind::OpenRecent => {}
+            | ActKind::OpenRecent
+            | ActKind::TakeOut => {}
             _ => return Err(Status::WrongKind),
         }
         if !matches!(
@@ -567,6 +569,14 @@ impl Window {
                 let recent = self.remembered(viewer_host::remembered::Wants::List);
                 self.settle();
                 recent.ok_or(Status::NoAnswer)?
+            }
+            ActKind::TakeOut => {
+                let marked = viewer_host::blackout::in_a_window::act(
+                    self,
+                    viewer_host::blackout::Act::TakeOut,
+                );
+                self.settle();
+                marked.ok_or(Status::NoAnswer)?
             }
             ActKind::LockedCopy | ActKind::UnlockedCopy => {
                 let locked = self.locked_copy_of_the_front(act == ActKind::UnlockedCopy);

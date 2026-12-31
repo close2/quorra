@@ -101,6 +101,7 @@ impl App {
     pub(crate) fn first_page_seen(&mut self) {
         self.messages.page_seen(self.documents.focused());
         self.say_what_stands();
+        self.mind_the_marks();
         self.ask_what_was_left();
         self.remember_the_file_in_front();
     }
@@ -233,7 +234,9 @@ impl App {
     /// Where the bar of the task begins: beneath the strip of documents and what lies over it.
     pub(crate) fn above_the_bar(&self, scale: f32) -> f32 {
         let above = self.above_the_line(scale);
-        if self.find.shown || self.typed_line_is_up() {
+        if self.find.shown {
+            above.max(self.tools_height() + self.find_covers(scale))
+        } else if self.typed_line_is_up() {
             above.max(self.tools_height() + viewer_ui::chrome::find_height(scale))
         } else {
             above
@@ -448,7 +451,10 @@ impl App {
                 match act {
                     ActDoes::Command(entry) => {
                         if let Some(entry) = ENTRIES.get(entry) {
-                            self.do_the_command(entry);
+                            match self.command_dimmed(entry) {
+                                Some(why) => self.raise(about::why_not(why)),
+                                None => self.do_the_command(entry),
+                            }
                         }
                     }
                     ActDoes::Reply(reply) => self.replied(reply),

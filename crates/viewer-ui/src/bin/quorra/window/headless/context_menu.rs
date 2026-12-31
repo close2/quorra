@@ -96,6 +96,7 @@ fn the_marked_words_are_asked_about() {
         "Strike Out",
         "Note",
         "Find…",
+        "Black Out…",
     ];
     right_click(&mut app, 40.0, 368.0);
     assert_eq!(lines(&app), of_the_words);
@@ -106,6 +107,7 @@ fn the_marked_words_are_asked_about() {
     app.pressed(&Key::Named(NamedKey::ContextMenu));
     assert_eq!(lines(&app), of_the_words);
     app.pressed(&Key::Named(NamedKey::End));
+    app.pressed(&Key::Named(NamedKey::ArrowUp));
     app.pressed(&Key::Named(NamedKey::Enter));
     assert!(app.find.shown);
     assert_eq!(app.find.needle, "Words");

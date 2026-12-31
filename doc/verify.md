@@ -761,6 +761,8 @@ tools/drive-windows.sh [--out DIR] [--window NAME]... [--step FUNCTION]... [--bi
   # steps: one more than the table says is `wrong`, one without a command `not offered` (ADR 11298).
   # `--step files_after_page_one` watches with `strace` that the list of the last files is not looked
   # for before the first frame, and is no file before a yes (ADR 11402).
+  # `--step finds_counted` reads the find bar's number off the accessibility bus, turns *Whole words*
+  # on and off, opens the list of finds and goes to its last row (ADRs 11479 to 11481).
   # **Release binaries first, the helper programs among them, and `pikepdf` for the fixtures** — the
   # script's header names all of them and its first lines say which are missing (ADR 11120),
   # its verdict line into `results.tsv` (a `seconds` column, which `tools/state.sh drive` reads for

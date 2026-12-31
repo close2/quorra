@@ -17,7 +17,7 @@ Status: **study**, read on 2026-12-28. Keys in square brackets are in [editing-s
 | drawn by hand, and an eraser | 12.5.6.13 | Acrobat, Firefox | no |
 | stamp | 12.5.6.12 | Acrobat, from a picture or a PDF [A-stamp]; PDF-XChange, from a selection [X-stamp] | no |
 | file on a page | 12.5.6.15 | Acrobat | yes, Ctrl+Shift+D |
-| redaction mark | 12.5.6.23 | | 3461 |
+| redaction mark | 12.5.6.23 | yes: *Black Out…* | 11410 |
 
 PDF-XChange's correction tool [X-correct] is the most natural thing found in this file: a person simply types over the text, as in a word processor, and what
 appears is not a change but a proposal, a stroke through the old and a mark with the new. It joins editing and commenting in one gesture.

@@ -183,6 +183,9 @@ pub const CUT_SHORT: &str =
 /// What a step of the search for `needle` says: where it found the needle, that the document does
 /// not hold it, or how many pages are left to read.
 ///
+/// **It speaks of the document's text and not of the document**: a page that is only a picture holds
+/// words nobody here can read, and this sentence is said by windows that do not know of one (ADR 11482).
+///
 /// An empty needle is Annex O's `search`, which a document's address began and whose words stay
 /// with the core, so the sentence says where they came from.
 #[must_use]
@@ -198,7 +201,7 @@ pub fn searched(needle: &str, found: Option<&Found>, remaining: usize, wrapped: 
             found.page.saturating_add(1),
             if wrapped { " (wrapped)" } else { "" }
         ),
-        None if remaining == 0 => format!("{named} is not in this document"),
+        None if remaining == 0 => format!("{named} is not in this document's text"),
         None => format!("searching for {named}: {remaining} page(s) left"),
     }
 }
@@ -211,8 +214,8 @@ pub fn searched(needle: &str, found: Option<&Found>, remaining: usize, wrapped: 
 /// them, from 0. `page` is the page's place, from 0. `search` is the document's, whose words are
 /// the ones last looked for.
 ///
-/// **The count is the page's and not the document's**: the pages after it are read only until one
-/// holds the words, and counting them all would read every page of the document at each word.
+/// For a window without [`crate::find_list`], which counts the document's: **the count here is the
+/// page's**, since the pages after it are read only until one holds the words.
 #[must_use]
 pub fn beside_the_words(
     needle: &str,
@@ -229,7 +232,7 @@ pub fn beside_the_words(
         return format!("Looking, {} page(s) left", search.pages_left);
     }
     match (on_the_page, standing) {
-        (0, _) if searched && search.nowhere => "Not in this document".to_owned(),
+        (0, _) if searched && search.nowhere => "Not in this document's text".to_owned(),
         (0, _) => format!("Not on page {page}. Enter looks further"),
         (of, Some(at)) => format!("{} of {of} on page {page}", at.saturating_add(1)),
         (of, None) => format!("{of} on page {page}"),
@@ -258,7 +261,7 @@ mod tests {
         assert_eq!(said(&search, (0, None)), "Looking, 40 page(s) left");
         search.heard(0);
         search.found_nowhere();
-        assert_eq!(said(&search, (0, None)), "Not in this document");
+        assert_eq!(said(&search, (0, None)), "Not in this document's text");
         let other = Search::of("another");
         assert_eq!(
             said(&other, (0, None)),
@@ -386,7 +389,7 @@ mod tests {
         );
         assert_eq!(
             searched("word", None, 0, false),
-            "\"word\" is not in this document"
+            "\"word\" is not in this document's text"
         );
         assert_eq!(
             searched("word", None, 7, false),
@@ -400,7 +403,7 @@ mod tests {
     fn a_search_the_address_asked_for_is_named_as_one() {
         assert_eq!(
             searched("", None, 0, false),
-            "what the document's address searches for is not in this document"
+            "what the document's address searches for is not in this document's text"
         );
     }
 

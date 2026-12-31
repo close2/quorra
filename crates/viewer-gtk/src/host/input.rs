@@ -104,11 +104,10 @@ impl Host {
                 return true;
             }
         }
-        // Enter with the *Text Box* tool in the hand puts a box in the middle of the page (ADR 11313).
-        if matches!(stated, viewer_host::Key::Enter)
-            && held == viewer_host::Modifiers::default()
-            && !self.a_control_has_the_keyboard()
-            && let Some(pointed) = viewer_host::annotating::box_by_key(self)
+        // Enter with the *Text Box* tool in the hand puts a box in the middle of the page (ADR 11313), and
+        // the frame of *Black Out…* moves by the arrows (ADR 11410).
+        if !self.a_control_has_the_keyboard()
+            && let Some(pointed) = viewer_host::annotating::tool_key(self, stated, held)
         {
             return self.after_the_gesture(pointed);
         }
@@ -445,6 +444,15 @@ impl Host {
         focused.is_ancestor(&self.ui.fixed)
     }
 
+    /// What *Black Out…* and its like do, and the dialogue one of them asks for.
+    fn black_out(&mut self, act: viewer_host::blackout::Act) {
+        self.put_the_bar_away();
+        if let Some(of) = viewer_host::blackout::in_a_window::act(self, act) {
+            self.ask_a_list(of);
+        }
+        self.refresh_chrome();
+    }
+
     /// The page moves by a distance the key table states.
     ///
     /// GTK draws in logical pixels and `Command::Scroll` speaks device ones, which is why the table
@@ -470,6 +478,9 @@ impl Host {
             } else {
                 self.give_the_comments_the_keyboard();
             }
+        }
+        if tab == viewer_host::Tab::Finds {
+            self.give_the_finds_the_keyboard();
         }
     }
 
@@ -522,15 +533,8 @@ impl Host {
             // The find bar is revealed by a key this host binds rather than by
             // `gtk_search_bar_set_key_capture_widget`, which forwards *every* letter to the entry
             // and would take `a`, `s`, `z` and `y` away from the rest of the table.
-            viewer_host::WindowAct::Find => self.ui.find.set_search_mode(true),
-            // With nothing typed there is nothing to look for again, so the bar asks what.
-            viewer_host::WindowAct::FindAgain { backward } => {
-                if self.state.needle.is_empty() {
-                    self.ui.find.set_search_mode(true);
-                } else {
-                    self.find(backward);
-                }
-            }
+            viewer_host::WindowAct::Find => self.show_the_find_bar(),
+            viewer_host::WindowAct::FindAgain { backward } => self.find_again(backward),
             // Table 29's "any other window visible" is a *permission*, and this is the reader's
             // wish beside it: the panel is on the screen when the clause allows one and the
             // person asked for one. `apply_chrome` composes the two.
@@ -540,6 +544,7 @@ impl Host {
             }
             viewer_host::WindowAct::ShowPanel(tab) => self.show_the_panel(tab),
             viewer_host::WindowAct::ShowChanges => self.show_the_changes(),
+            viewer_host::WindowAct::BlackOut(act) => self.black_out(act),
             // §12.9's measuring. Nothing is drawn differently: what the mode changes is that a
             // press on the page is a point rather than the start of the text selection.
             viewer_host::WindowAct::Measure => {

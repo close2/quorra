@@ -134,6 +134,12 @@ pub(crate) fn link_at(open: &Open, page: usize, x: f32, y: f32) -> Option<Object
 /// Both are `pdf_model`'s to answer: each is several clauses rather than one lookup, and this
 /// crate reading an `/AP` for itself is how the hovering half missed §12.5.3's `ToggleNoView`.
 pub(crate) fn has_appearance(open: &Open, annotation: ObjectId, pointer: Pointer) -> bool {
+    if open
+        .view
+        .redaction_answers_the_pointer(&open.document, annotation)
+    {
+        return true;
+    }
     let view = open.view.annotation(annotation);
     match pointer {
         Pointer::Down => {

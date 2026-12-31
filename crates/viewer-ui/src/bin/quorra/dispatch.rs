@@ -22,7 +22,7 @@ impl App {
     /// password supplied, a file read — and a chain of those is a loop rather than a stack.
     pub(crate) fn dispatch(&mut self, command: Command) {
         let waits = match command {
-            Command::Save => self.asks_where(),
+            Command::Save => self.asks_about_the_marks() || self.asks_where(),
             Command::Print(Printing::Start(sheet)) => self.is_not_what_was_signed(sheet),
             _ => false,
         };
@@ -387,6 +387,7 @@ impl App {
         let page_moved = moves.peek().is_some();
         let scrolled = page_moved && moves.all(room::scrolls);
         self.pump_what_waited(queue, VecDeque::new());
+        self.mind_the_marks();
         if page_moved {
             self.settle_the_room(scrolled);
         }

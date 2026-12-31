@@ -1074,6 +1074,8 @@ pub fn field_changed(edit: &Edit) -> Option<&QualifiedName> {
         | Edit::Turn { field, .. }
         | Edit::ChooseFile { field, .. } => Some(field),
         Edit::Markup { .. }
+        | Edit::Redact { .. }
+        | Edit::DiscardRedactions
         | Edit::FreeText { .. }
         | Edit::SetFreeText { .. }
         | Edit::SetNoteText { .. }

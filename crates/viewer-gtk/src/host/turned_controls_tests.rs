@@ -60,8 +60,7 @@ fn stands(host: &Host) -> (String, bool) {
 
 #[gtk4::test]
 fn a_check_box_turned_in_the_window_runs_its_action() {
-    let path = std::env::temp_dir().join(format!("viewer-gtk-turned-{}.pdf", std::process::id()));
-    std::fs::write(&path, a_form()).expect("the temporary directory takes a document");
+    let path = crate::scratch_dir::ScratchFile::holding("viewer-gtk-turned", "it.pdf", a_form());
     let host = a_window_on(&path);
     let the_box = |host: &Host| {
         host.placed
@@ -76,7 +75,6 @@ fn a_check_box_turned_in_the_window_runs_its_action() {
     let mut host = host.borrow_mut();
     host.state.viewer.handle(Command::Undo).for_each(drop);
     assert_eq!(stands(&host), ("stated".to_owned(), false), "one step");
-    let _ = std::fs::remove_file(&path);
 }
 
 /// `command` waits behind a page's read, given as the window stands.
@@ -90,7 +88,7 @@ fn waits(host: &mut Host, command: Command) {
 /// 10262).
 #[gtk4::test]
 fn a_box_whose_click_waits_keeps_its_tick() {
-    let (host, control, path) = a_window_with("box", RestrictionLevel::Off);
+    let (host, control, _path) = a_window_with("box", RestrictionLevel::Off);
     let mut host = host.borrow_mut();
     host.suppress.set(true);
     control.set_active(true);
@@ -109,7 +107,6 @@ fn a_box_whose_click_waits_keeps_its_tick() {
     host.state.behind_the_turn.clear();
     host.refresh();
     assert!(!control.is_active(), "the control: nothing waits");
-    let _ = std::fs::remove_file(&path);
 }
 
 /// Whether §12.5.1's focus is on the box, which is object 5.
@@ -125,7 +122,7 @@ fn box_has_the_focus(host: &Host) -> bool {
 #[gtk4::test]
 fn a_key_behind_what_waits_is_kept_and_decided_or_given_up() {
     use viewer_host::native_window::NativeWindow as _;
-    let (host, control, path) = a_window_with("box", RestrictionLevel::Off);
+    let (host, control, _path) = a_window_with("box", RestrictionLevel::Off);
     let mut host = host.borrow_mut();
     let is_on = |host: &Host| stands(host).1;
     for given_up in [true, false] {
@@ -149,7 +146,6 @@ fn a_key_behind_what_waits_is_kept_and_decided_or_given_up() {
         assert_eq!(is_on(&host), !given_up);
         assert_eq!(control.is_active(), !given_up);
     }
-    let _ = std::fs::remove_file(&path);
 }
 
 /// A change made in a control that waits behind a page's read is not in the viewer's answer yet: the
@@ -157,8 +153,7 @@ fn a_key_behind_what_waits_is_kept_and_decided_or_given_up() {
 /// (ADR 10192).
 #[gtk4::test]
 fn a_control_whose_change_waits_keeps_what_was_typed() {
-    let path = std::env::temp_dir().join(format!("viewer-gtk-waits-{}.pdf", std::process::id()));
-    std::fs::write(&path, a_form()).expect("the temporary directory takes a document");
+    let path = crate::scratch_dir::ScratchFile::holding("viewer-gtk-waits", "it.pdf", a_form());
     let host = a_window_on(&path);
     let the_line = |host: &Host| {
         host.placed
@@ -183,7 +178,6 @@ fn a_control_whose_change_waits_keeps_what_was_typed() {
     host.state.behind_the_turn.clear();
     host.refresh();
     assert_eq!(line.text(), "stated", "the control: nothing waits");
-    let _ = std::fs::remove_file(&path);
 }
 
 /// The control placed over the button of this name, and the window over [`a_form`], with filling in a
@@ -191,12 +185,16 @@ fn a_control_whose_change_waits_keeps_what_was_typed() {
 fn a_window_with(
     name: &str,
     level: RestrictionLevel,
-) -> (Rc<RefCell<Host>>, gtk4::CheckButton, std::path::PathBuf) {
-    let path = std::env::temp_dir().join(format!(
-        "viewer-gtk-clicked-{name}-{level:?}-{}.pdf",
-        std::process::id()
-    ));
-    std::fs::write(&path, a_form()).expect("the temporary directory takes a document");
+) -> (
+    Rc<RefCell<Host>>,
+    gtk4::CheckButton,
+    crate::scratch_dir::ScratchFile,
+) {
+    let path = crate::scratch_dir::ScratchFile::holding(
+        &format!("viewer-gtk-clicked-{name}-{level:?}"),
+        "it.pdf",
+        a_form(),
+    );
     let host = a_window_on(&path);
     let placed = |host: &Host| {
         host.placed
@@ -235,7 +233,7 @@ fn click(host: &Rc<RefCell<Host>>, control: &gtk4::CheckButton) {
 /// the press and the release that reach the control are not told to the page as well (ADR 10147).
 #[gtk4::test]
 fn a_check_box_clicked_with_the_mouse_runs_its_action_once() {
-    let (host, control, path) = a_window_with("box", RestrictionLevel::Off);
+    let (host, control, _path) = a_window_with("box", RestrictionLevel::Off);
     click(&host, &control);
     assert_eq!(stands(&host.borrow()), (String::new(), true));
     host.borrow_mut()
@@ -248,13 +246,12 @@ fn a_check_box_clicked_with_the_mouse_runs_its_action_once() {
         ("stated".to_owned(), false),
         "the click is one step"
     );
-    let _ = std::fs::remove_file(&path);
 }
 
 /// The level for filling in a form is asked before anything a click on the box does.
 #[gtk4::test]
 fn a_check_box_clicked_with_the_mouse_waits_for_the_reader_s_answer() {
-    let (host, control, path) = a_window_with("box", RestrictionLevel::Ask);
+    let (host, control, _path) = a_window_with("box", RestrictionLevel::Ask);
     click(&host, &control);
     assert_eq!(stands(&host.borrow()), ("stated".to_owned(), false));
     host.borrow_mut()
@@ -266,15 +263,13 @@ fn a_check_box_clicked_with_the_mouse_waits_for_the_reader_s_answer() {
         })
         .for_each(drop);
     assert_eq!(stands(&host.borrow()), ("stated".to_owned(), false));
-    let _ = std::fs::remove_file(&path);
 }
 
 /// Table 229's `NoToggleToOff` keeps the value of a button that is on, and it was clicked all the same.
 #[gtk4::test]
 fn a_radio_button_that_stays_on_runs_its_action() {
-    let (host, control, path) = a_window_with("stays", RestrictionLevel::Off);
+    let (host, control, _path) = a_window_with("stays", RestrictionLevel::Off);
     click(&host, &control);
     assert!(control.is_active(), "it stays on");
     assert_eq!(stands(&host.borrow()).0, "", "its action ran");
-    let _ = std::fs::remove_file(&path);
 }

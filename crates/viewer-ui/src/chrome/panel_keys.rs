@@ -87,6 +87,7 @@ impl Sidebar {
             }
             Tab::Articles => content.articles.is_empty(),
             Tab::Comments => self.no_comments,
+            Tab::Finds => self.no_finds,
             Tab::Pages | Tab::Document => false,
         };
         tab.nothing().filter(|_| empty)

@@ -1336,6 +1336,10 @@ pub struct Placed {
     /// and the feet of two fonts on one line stand apart. What asks whether two glyphs stand on one
     /// line asks for the baseline (ADR 11418).
     pub baseline: f32,
+    /// Whether the code was shown in a rendering mode that paints nothing, ISO 32000-2 §9.3.6's 3 and
+    /// 7: the text layer of a scanned page, whose words a person sees in the picture under it. A mark
+    /// for removal over such a word has to take the picture's part too (ADR 11449).
+    pub unpainted: bool,
 }
 
 /// Whether a code's content is on the page as far as ISO 32000-2 §8.11's optional content

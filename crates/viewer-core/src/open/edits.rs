@@ -5,7 +5,6 @@
 
 use std::collections::BTreeMap;
 
-use pdf_render::Point;
 use pdf_syntax::ObjectId;
 
 use super::past::{Before, Noted};
@@ -198,6 +197,8 @@ impl Open {
                 })
             }
             crate::command::Edit::Markup { kind, colour } => self.marked_up(kind, colour),
+            crate::command::Edit::Redact { at, fill } => self.marked_out(at, fill, drag),
+            crate::command::Edit::DiscardRedactions => Some(Done::DiscardRedactions),
         }
     }
 
@@ -220,7 +221,15 @@ impl Open {
             }
             | Edit::Note { .. } => dropped.map(|(index, _)| index).into_iter().collect(),
             Edit::FreeText { .. } => drag.map(|(index, _)| index).into_iter().collect(),
-            Edit::Markup { .. } => self.spans().into_iter().map(|(index, _)| index).collect(),
+            Edit::Redact {
+                at: crate::Marking::Area { .. },
+                ..
+            } => drag.map(|(index, _)| index).into_iter().collect(),
+            Edit::Markup { .. }
+            | Edit::Redact {
+                at: crate::Marking::Selected,
+                ..
+            } => self.spans().into_iter().map(|(index, _)| index).collect(),
             _ => return None,
         };
         let index = pages
@@ -236,51 +245,95 @@ impl Open {
     /// [`crate::Edit::Markup`] resolved against the selection as it is now: one entry per page
     /// the selection crosses, each with its quadrilaterals in default user space.
     fn marked_up(&self, kind: pdf_model::view::Markup, colour: [f32; 3]) -> Option<Done> {
-        // The *selection's* pages rather than the current one: a mark-up is over what is
-        // selected, and Table 29's continuous arrangements let a person scroll on after
-        // selecting without having changed what they chose — and select across a row
-        // boundary in the first place, which is why this is a page at a time.
-        let mut marked: Vec<(ObjectId, Vec<[f32; 8]>)> = Vec::new();
+        let pages = self.selected_places(|page, placed, range| {
+            crate::redaction::in_user_space(page, crate::select::quads_for(placed, range))
+        })?;
+        (!pages.is_empty()).then_some(Done::Markup {
+            pages,
+            kind,
+            colour,
+        })
+    }
+
+    /// The pages the selection crosses, each with the quadrilaterals of its part, in default user space.
+    ///
+    /// The *selection's* pages rather than the current one: a mark is over what is selected, and Table
+    /// 29's continuous arrangements let a person scroll on after selecting without having changed what
+    /// they chose — and select across a row boundary in the first place, which is why this is a page at
+    /// a time.
+    ///
+    /// `shaped` says what stands over a page's part: a markup covers its lines, and a mark for removal
+    /// covers what asks for those letters alone ([`crate::redaction::over_the_words`]).
+    fn selected_places(
+        &self,
+        shaped: impl Fn(
+            &pdf_model::Page,
+            &[pdf_model::content::Placed],
+            (usize, usize),
+        ) -> Option<Vec<[f32; 8]>>,
+    ) -> Option<Vec<(ObjectId, Vec<[f32; 8]>)>> {
+        let mut marked = Vec::new();
         for (index, range) in self.spans() {
             let Some(readback) = self.readback(index) else {
                 continue;
             };
-            let quads = crate::select::quads_for(&readback.placed, range);
             let page = self.page(index)?;
-            // §12.5.6.10's `/QuadPoints` is in default user space and everything this
-            // crate answers with is in the display list's, so the shapes go back through
-            // the transform that put them there. A page transform is a similarity with a
-            // flip and is always invertible; the `?` is the type system's rather than a
-            // case.
-            let back = pdf_model::content::page_transform(&page).invert()?;
-            let quads = quads
-                .into_iter()
-                .map(|quad| {
-                    let mut mapped = [0.0; 8];
-                    for (corner, out) in quad
-                        .as_chunks::<2>()
-                        .0
-                        .iter()
-                        .zip(mapped.as_chunks_mut::<2>().0)
-                    {
-                        let point = back.apply(Point {
-                            x: corner[0],
-                            y: corner[1],
-                        });
-                        out[0] = point.x;
-                        out[1] = point.y;
-                    }
-                    mapped
-                })
-                .collect::<Vec<[f32; 8]>>();
+            let quads = shaped(&page, &readback.placed, range)?;
             if !quads.is_empty() {
                 marked.push((page.id?, quads));
             }
         }
-        (!marked.is_empty()).then_some(Done::Markup {
-            pages: marked,
-            kind,
-            colour,
+        Some(marked)
+    }
+
+    /// [`crate::Edit::Redact`] resolved: one mark for each page of a selection, for an area, or for each
+    /// place found, less those that are marked so already.
+    fn marked_out(
+        &self,
+        at: crate::Marking,
+        fill: pdf_model::view::MarkFill,
+        drag: Option<(usize, [(f32, f32); 2])>,
+    ) -> Option<Done> {
+        let (words, mut places) = match at {
+            crate::Marking::Selected => (
+                crate::Viewer::copied_text(self).unwrap_or_default(),
+                self.selected_places(crate::redaction::over_the_words)?,
+            ),
+            crate::Marking::Area { .. } => {
+                let (index, [from, to]) = drag?;
+                let quad = crate::redaction::rectangle(from, to)?;
+                (String::new(), vec![(self.page(index)?.id?, vec![quad])])
+            }
+            crate::Marking::Places { words, places } => {
+                let mut pages: BTreeMap<usize, Option<ObjectId>> = BTreeMap::new();
+                let mut found = Vec::with_capacity(places.len());
+                for place in places.iter() {
+                    let page = *pages
+                        .entry(place.page)
+                        .or_insert_with(|| self.page(place.page).and_then(|page| page.id));
+                    if let Some(page) = page
+                        && !place.quads.is_empty()
+                    {
+                        found.push((page, place.quads.clone()));
+                    }
+                }
+                (words, found)
+            }
+        };
+        // Bits, because a place is the same one only where every corner is.
+        let corners = |quads: &[[f32; 8]]| -> Vec<u32> {
+            quads.iter().flatten().map(|edge| edge.to_bits()).collect()
+        };
+        let marked: std::collections::HashSet<(ObjectId, Vec<u32>)> = self
+            .view
+            .redaction_places()
+            .map(|(page, quads)| (page, corners(&quads)))
+            .collect();
+        places.retain(|(page, quads)| !marked.contains(&(*page, corners(quads))));
+        (!places.is_empty()).then_some(Done::Redact {
+            places,
+            fill,
+            words,
         })
     }
 
@@ -644,6 +697,10 @@ impl Open {
     /// later edit — and run again only where an undo or a redo rebuilds the state (ADR 1787).
     ///
     /// Answers whether anything took it: a field's value may be one no widget of the field takes.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm for each kind of entry, which read as the table they are"
+    )]
     fn apply(&mut self, edit: &Done) -> bool {
         match edit {
             // An attach the log holds was accepted when it was made, and the name it was
@@ -711,6 +768,14 @@ impl Open {
                     self.view
                         .add_markup(&self.document, *page, *kind, *colour, quads);
                 }
+            }
+            Done::Redact { places, fill, .. } => {
+                for (page, quads) in places {
+                    self.view.add_redaction(&self.document, *page, *fill, quads);
+                }
+            }
+            Done::DiscardRedactions => {
+                self.view.discard_redactions();
             }
             Done::FreeText { page, rect, colour } => {
                 self.view

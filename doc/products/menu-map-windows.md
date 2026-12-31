@@ -33,6 +33,8 @@ Since ADR [11421](../adr/11421-the-box-of-a-note-and-the-bar-cross-the-c-interfa
 
 Since ADR [11422](../adr/11422-the-list-of-comments-crosses-the-c-interface-row-by-row.md) the panel has the list of every comment, with its search, the switch that draws the others pale on the page, and what is done to one or several at once (`CommentsPanel.cs`). Its rows have no menu of their own yet: *Reply*, *Done* and *Delete* are buttons over them.
 
+The panel has no *Finds*: the C interface carries neither the number of finds nor their list, and ADR [11481](../adr/11481-every-find-stands-in-a-list-beside-the-page.md) says what a list of them is.
+
 ## The menus
 
 A letter alone keeps the meaning it has today (ADR 10756); the column *key* names the system's own chord, or where it has none the one most programs share, *key today* what works now. Where both stand, both will work.
@@ -94,7 +96,11 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Move or Resize |  | E | there elsewhere: by its key | E | ADR 10810 |
 | Link… |  | Ctrl+K | missing beneath |  | ADR 10818 |
 | Crop |  |  | missing beneath |  | ADR 10824 |
-| Redact… |  |  | missing; beneath only partly: the remover is in `quorra-transform` |  | ADR 10954, 10955 |
+| Black Out… |  |  | there elsewhere: in *Find a Command…*, and in the menu of a right click |  | ADR 10954, 11410 |
+| Black Out Every Place… |  |  | there elsewhere: in *Find a Command…* |  | ADR 10955, 11412 |
+| Take Out What Is Marked… |  |  | there elsewhere: in *Find a Command…*, and as *Take Them Out…* on the line above the page while marks stand |  | ADR 10954, 11411, 11451, 11495 |
+| Discard the Marks |  |  | there elsewhere: in *Find a Command…*, and on the line above the page while marks stand |  | ADR 11411 |
+| Black Out With ▸ | Black; White; Grey |  | there elsewhere: in *Find a Command…* |  | ADR 11410 |
 | Check Spelling… |  | F7 | missing beneath |  | ADR 10807 |
 
 ### View
@@ -117,7 +123,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Read Aloud |  |  | missing beneath |  | ADR 10973 |
 | · | | | | | |
 | Side Panel |  | F4 | there | O |  |
-| Panel ▸ | Contents, Pages, Comments, Signatures, Layers, Files, Read, Things, About |  | there elsewhere: by its key only | tabs of the panel | ADR 10758, 11378, 11422 |
+| Panel ▸ | Contents, Pages, Comments, Finds, Signatures, Layers, Files, Read, Things, About |  | there elsewhere: by its key only | tabs of the panel | ADR 10758, 11378, 11422 |
 | All Pages |  |  | missing beneath |  | ADR 10822 |
 | Tool Bar |  |  | there |  | ADR 10752 |
 | Tools ▸ | Large with Words; Small in One Row; Fold the Tools Away | Ctrl+F1 folds | there |  | ADR 11188 |
@@ -273,7 +279,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 |---|---|---|
 | Read | no bar | |
 | Comment | Highlight, Underline, Strike Out, Suggest Changes, Note, Text Box, Draw ▸, Stamp ▸, Measure ▸, My Tools; look of the tool in the hand | ADR 10828 to 10831 |
-| Edit | Edit Page Text, Add Text to the Page, Add a Picture…, Move or Resize, Link…, Crop, Redact…; look of what is held | ADR 10800 to 10818, 10954 |
+| Edit | Edit Page Text, Add Text to the Page, Add a Picture…, Move or Resize, Link…, Crop, Black Out…; look of what is held | ADR 10800 to 10818, 10954 |
 | Pages | the grid instead of the page: Insert ▸, Rotate Pages ▸, Delete Pages, Save These Pages as…, Split…, Crop Pages… | ADR 10822 to 10827 |
 | Form | Highlight Fields, Fill a Form without Fields, Import, Export; Build a Form shows the kinds of field | ADR 10834, 10835, 10960 |
 | Sign | Sign…, Place to Sign…, Put My Handwriting Here… | ADR 10917 to 10926 |
@@ -283,12 +289,12 @@ All bars are missing today; the tools that exist are reached as the tables above
 
 ## Context menus
 
-Right click, or the menu key opens the menu of what lies under the pointer. **Five of the cases are there** (ADR 11232): the page (*Select All · Note · Text Box · Fit Page · Fit Width · Rotate View Left · Rotate View Right*), marked words (*Copy · Highlight · Underline · Wavy Underline · Strike Out · Note* as small pictures, then *Find…*), a comment (*Reply · Done · Accepted · Rejected · Cancelled · Undecided · Move or Resize · Delete*), a link (*Follow the Link · Delete*) and a field (Windows' own lines, then *Fit Fields*). A tab's *Close Tab* waits for the strip of tabs. The other entries and cases come with their commands and panels. Every entry also stands in a menu above or in its panel, so each has its state from there; entries that make no sense at that place are left out. ADR 10755.
+Right click, or the menu key opens the menu of what lies under the pointer. **Five of the cases are there** (ADR 11232): the page (*Select All · Note · Text Box · Fit Page · Fit Width · Rotate View Left · Rotate View Right*), marked words (*Copy · Highlight · Underline · Wavy Underline · Strike Out · Note* as small pictures, then *Find… · Black Out…*), a comment (*Reply · Done · Accepted · Rejected · Cancelled · Undecided · Move or Resize · Delete*), a link (*Follow the Link · Delete*) and a field (Windows' own lines, then *Fit Fields*). A tab's *Close Tab* waits for the strip of tabs. The other entries and cases come with their commands and panels. Every entry also stands in a menu above or in its panel, so each has its state from there; entries that make no sense at that place are left out. ADR 10755.
 
 | under the pointer | entries |
 |---|---|
 | the page, nothing marked | Paste · Select All · — · Note · Text Box · — · Fit Page · Fit Width · Rotate View ▸ |
-| marked words | Copy · Copy as ▸ · — · Highlight · Underline · Strike Out · Note · Suggest Changes · — · Link… · Add to Contents · Find in the Document · Redact… |
+| marked words | Copy · Copy as ▸ · — · Highlight · Underline · Strike Out · Note · Suggest Changes · — · Link… · Add to Contents · Find in the Document · Black Out… |
 | a comment | Reply · Done · Copy Its Words · — · Look… · Keep This Look · Send Back, Bring Forward · — · Delete |
 | a link | Follow · Copy the Address · — · Edit… · Delete |
 | a field | Cut · Copy · Paste · — · Reset This Field · Fit Fields |

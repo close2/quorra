@@ -2,11 +2,14 @@
 
 use std::time::{Duration, Instant};
 
+use pdf_transform::Secret;
 use pdf_transform::clean::Without;
+use pdf_transform::redact::Obstacle;
 use viewer_core::DocumentId;
 
 use super::{Cleaner, Finished, command_line};
 use crate::clean::{CopyTo, Copying};
+use crate::list_dialogue::{ListAnswer, Typed};
 
 const ONE_PAGE: &[u8] = b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n\
     << /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R \
@@ -104,4 +107,110 @@ fn the_ticks_are_flags() {
         command_line(&Copying::Clean(Without::default()), false),
         ["clean", "document.pdf", "-o", "copy.pdf"]
     );
+}
+
+/// Two words on a page, and a mark over the first of them; `more` is in the content too.
+fn marked(more: &str) -> Vec<u8> {
+    use std::fmt::Write as _;
+
+    let content = format!("BT {more} /F1 16 Tf 20 100 Td (Miller) Tj 0 60 Td (Dear) Tj ET");
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << /Font \
+         << /F1 5 0 R >> >> /Annots [6 0 R] >>"
+            .to_owned(),
+        format!(
+            "<< /Length {} >>\nstream\n{content}\nendstream",
+            content.len()
+        ),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
+        "<< /Type /Annot /Subtype /Redact /Rect [18 95 82 112] /IC [0 0 0] >>".to_owned(),
+    ];
+    let mut out = String::from("%PDF-1.7\n");
+    let mut offsets = Vec::new();
+    for (object, number) in objects.iter().zip(1..) {
+        offsets.push(out.len());
+        write!(out, "{number} 0 obj\n{object}\nendobj\n").expect("a string takes it");
+    }
+    let table = out.len();
+    out.push_str("xref\n0 7\n0000000000 65535 f \n");
+    for offset in offsets {
+        writeln!(out, "{offset:010} 00000 n ").expect("the same");
+    }
+    write!(
+        out,
+        "trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n{table}\n%%EOF\n"
+    )
+    .expect("the same");
+    out.into_bytes()
+}
+
+/// `bytes` made into the copy `copying` names, in the worker.
+fn made(copying: Copying, bytes: Vec<u8>, password: Option<&str>) -> (Cleaner, Finished) {
+    let mut cleaner = Cleaner::default();
+    let to = CopyTo {
+        copying: Some(copying),
+        ..asked()
+    };
+    let password = password.map(|password| Secret::from(password.to_owned()));
+    cleaner
+        .start(to, bytes.into(), password, None)
+        .expect("started");
+    let finished = until_done(&mut cleaner);
+    (cleaner, finished)
+}
+
+/// What was marked is gone from the new file, the account of it came back, and the new file is the one
+/// *Open the New File* opens.
+#[test]
+fn what_is_marked_is_taken_out_in_the_worker() {
+    let (cleaner, finished) = made(Copying::BlackedOut, marked(""), None);
+    let bytes = finished.made.expect("made").expect("not stopped").bytes;
+    let holds = |word: &[u8]| bytes.windows(word.len()).any(|part| part == word);
+    assert!(!holds(b"Miller") && holds(b"Dear"));
+    let [page] = finished.account.taken.as_slice() else {
+        panic!("one page: {:?}", finished.account);
+    };
+    assert_eq!((page.page, page.places, page.letters), (1, 1, 6));
+    assert_eq!(finished.account.sought, Some(1));
+    assert_eq!(
+        cleaner.new_file_of(DocumentId(7)),
+        Some(std::path::PathBuf::from("copy.pdf"))
+    );
+    assert_eq!(cleaner.new_file_of(DocumentId(8)), None);
+}
+
+/// Text that clips cannot be cut for certain (ISO 32000-2 §9.3.6): no file, and the page is named.
+#[test]
+fn what_cannot_be_taken_out_is_no_file_and_has_its_page() {
+    let (cleaner, finished) = made(Copying::BlackedOut, marked("7 Tr"), None);
+    assert!(finished.made.is_err(), "{:?}", finished.made);
+    assert_eq!(finished.account.kept, [(1, Obstacle::Letters)]);
+    assert_eq!(cleaner.new_file_of(DocumentId(7)), None);
+}
+
+/// A document that opens with a password makes a new file that opens with the same one, and only so.
+#[test]
+fn the_new_file_keeps_the_password() {
+    let secret = "a long password";
+    let lock = crate::locked::chosen(&ListAnswer {
+        ticked: vec![false; 4],
+        row: 0,
+        typed: Typed(
+            [secret, secret, "", ""]
+                .map(|line| Secret::from(line.to_owned()))
+                .into(),
+        ),
+        other: false,
+    })
+    .expect("a password");
+    let (_, locked) = made(Copying::Locked(lock), marked(""), None);
+    let locked = locked.made.expect("made").expect("not stopped").bytes;
+    let (_, finished) = made(Copying::BlackedOut, locked, Some(secret));
+    let bytes = finished.made.expect("made").expect("not stopped").bytes;
+    assert_eq!(finished.account.taken.len(), 1, "{:?}", finished.account);
+    let limits = pdf_syntax::Limits::DEFAULT;
+    assert!(pdf_syntax::Document::open_with_limits(bytes.clone(), limits).is_err());
+    assert!(pdf_syntax::Document::open_with_password(bytes, limits, secret).is_ok());
 }

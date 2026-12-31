@@ -51,6 +51,9 @@ impl Host {
         let entry = gtk4::SearchEntry::new();
         entry.set_placeholder_text(Some(PROMPT));
         entry.update_property(&[gtk4::accessible::Property::Label("Find a Command")]);
+        // The window under this one has the keyboard until the desktop has moved it, and what a person
+        // types meanwhile comes here (ADR 11457).
+        dialog.add_controller(brings_early_keys_to(&dialog, &entry));
         column.append(&entry);
         let closing = dialog.clone();
         column.append(&self.list_for(&entry, Rc::new(move || closing.close())));
@@ -149,6 +152,16 @@ impl Host {
         // At once, and not after `search-changed`'s wait: a person who types and presses Enter means the
         // words that stand there.
         entry.connect_changed(move |entry| {
+            // The key that brings the keyboard to the field empties it while the window is still at that
+            // key: the list is filled when the window is free.
+            if me
+                .upgrade()
+                .is_some_and(|host| host.try_borrow_mut().is_err())
+            {
+                let entry = entry.clone();
+                glib::idle_add_local_once(move || entry.emit_by_name::<()>("changed", &[]));
+                return;
+            }
             let typed = entry.text();
             with(&me, |host| fill(host.command_lines(&typed), &typed));
         });
@@ -185,6 +198,33 @@ impl Host {
         entry.add_controller(moves_in(&list));
         scroller
     }
+}
+
+/// Brings a key that comes to `dialog` before it is the active window to `entry`, as if it had been typed
+/// there: GTK gives a modal window the keys of the one beneath it, and to none of its fields.
+fn brings_early_keys_to(
+    dialog: &gtk4::Window,
+    entry: &gtk4::SearchEntry,
+) -> gtk4::EventControllerKey {
+    let keys = gtk4::EventControllerKey::new();
+    keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    let (dialog, entry) = (dialog.downgrade(), entry.downgrade());
+    keys.connect_key_pressed(move |keys, _, _, _| {
+        let (Some(dialog), Some(entry)) = (dialog.upgrade(), entry.upgrade()) else {
+            return glib::Propagation::Proceed;
+        };
+        if dialog.is_active() {
+            return glib::Propagation::Proceed;
+        }
+        let inside = entry.delegate();
+        let taken = keys.forward(&entry) || inside.is_some_and(|inside| keys.forward(&inside));
+        if taken {
+            glib::Propagation::Stop
+        } else {
+            glib::Propagation::Proceed
+        }
+    });
+    keys
 }
 
 /// The arrows and the page keys of the entry move the choice in `list`, and the keyboard stays in the

@@ -910,6 +910,7 @@ fn the_keyboard(expected: &mut BTreeMap<String, i64>) {
         ("LOCKED_COPY", ActKind::LockedCopy),
         ("UNLOCKED_COPY", ActKind::UnlockedCopy),
         ("OPEN_RECENT", ActKind::OpenRecent),
+        ("TAKE_OUT", ActKind::TakeOut),
     ] {
         expected.insert(format!("QUORRA_ACT_{name}"), i64::from(kind.code()));
     }
@@ -1210,7 +1211,9 @@ fn the_tabs(expected: &mut BTreeMap<String, i64>) {
     ] {
         expected.insert(
             format!("QUORRA_TAB_{name}"),
-            i64::try_from(viewer_ffi::number_of_a_tab(tab)).unwrap_or(i64::MAX),
+            viewer_ffi::number_of_a_tab(tab)
+                .and_then(|at| i64::try_from(at).ok())
+                .expect("the header names it"),
         );
     }
     expected.insert(

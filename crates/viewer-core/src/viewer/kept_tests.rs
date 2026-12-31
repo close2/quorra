@@ -244,6 +244,8 @@ const fn kind(edit: &Edit) -> &'static str {
         Edit::SetField { .. } => "a value",
         Edit::Turn { .. } => "a box turned",
         Edit::Markup { .. } => "a markup",
+        Edit::Redact { .. } => "places marked for removal",
+        Edit::DiscardRedactions => "marks discarded",
         Edit::FreeText { .. } => "a text box",
         Edit::SetFreeText { .. } => "a text box retyped",
         Edit::SetNoteText { .. } => "a note retyped",
@@ -263,7 +265,7 @@ const fn kind(edit: &Edit) -> &'static str {
 }
 
 /// How many arms [`kind`] has.
-const KINDS: usize = 18;
+const KINDS: usize = 20;
 
 /// One edit of every kind, each of them one this document takes.
 fn every_edit() -> Vec<Edit> {
@@ -345,6 +347,11 @@ fn every_edit() -> Vec<Edit> {
             deed: crate::CommentDeed::Colour([0.0, 0.5, 1.0]),
         },
         Edit::Delete { annotation: BOX },
+        Edit::Redact {
+            at: crate::Marking::Selected,
+            fill: pdf_model::view::MarkFill::Black,
+        },
+        Edit::DiscardRedactions,
         Edit::SetInformation {
             key: "Title".to_owned(),
             value: Some("A title".to_owned()),
@@ -373,7 +380,7 @@ fn what_is_kept_over_an_edit_is_what_a_fresh_reading_gives() {
     for edit in every_edit() {
         let name = kind(&edit);
         kinds.insert(name);
-        if matches!(edit, Edit::Markup { .. }) {
+        if matches!(edit, Edit::Markup { .. } | Edit::Redact { .. }) {
             does(&mut viewer, Command::Select(Selection::All));
         }
         let logged = open(&viewer).log.len();
@@ -491,7 +498,7 @@ fn what_is_kept_over_the_rest_is_what_a_fresh_reading_gives() {
 fn what_is_kept_over_the_list_of_what_was_done_is_what_a_fresh_reading_gives() {
     let mut viewer = opened(1000);
     for edit in every_edit() {
-        if matches!(edit, Edit::Markup { .. }) {
+        if matches!(edit, Edit::Markup { .. } | Edit::Redact { .. }) {
             does(&mut viewer, Command::Select(Selection::All));
         }
         does(&mut viewer, Command::Edit(edit));

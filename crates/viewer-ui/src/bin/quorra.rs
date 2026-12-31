@@ -91,6 +91,8 @@ mod app;
 mod arguments;
 #[path = "quorra/arrivals.rs"]
 mod arrivals;
+#[path = "quorra/blackout.rs"]
+mod blackout;
 #[path = "quorra/cadence.rs"]
 mod cadence;
 #[path = "quorra/commands.rs"]
@@ -109,6 +111,8 @@ mod files;
 mod filing;
 #[path = "quorra/find.rs"]
 mod find;
+#[path = "quorra/finds.rs"]
+mod finds;
 #[path = "quorra/lists.rs"]
 mod lists;
 #[path = "quorra/media_window.rs"]

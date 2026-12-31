@@ -493,6 +493,10 @@ pointer (ADR 11355). A note is read, written, answered and decided in one box be
 The panel *Comments* lists every comment by page and reads along with it; it is searched in one line, and one or several are answered, ticked off, coloured or deleted from it (ADRs 11378 to 11380,
 `viewer_host::comment_list`). A document of thousands of pages fills it page by page, beside the reading.
 
+**A find is one of a number, and all of them stand in a list**, in `quorra-qt`, `quorra-gtk` and `quorra`. The bar has *Whole words* and *Same capitals* (ADR 11479), says *3 of 41*, and *at least* until every
+page is read by a thread beside the drawing (ADR 11480). The panel *Finds* lists them by page with the words around them, and a press goes there (ADR 11481). Pages that are only pictures, and letters
+the file does not name, are said and never counted as *not found* (ADR 11482). The confined windows dim all of it with the reason, and the Windows window has none of it.
+
 ### A save into the file, and what was not saved
 
 **Ctrl+S writes into the open file or beside it, as the person says once** (ADR 11288): §7.5.6's update behind the producer's
@@ -1417,6 +1421,13 @@ the report and the file's history, and the verb's `--to 2b --or-else-to 4` is on
 part 4 only where 2b refuses and says which part it wrote (ADRs 2498, 2499).
 
 ### Redaction
+
+**A window marks what is to be taken out**: words, a frame drawn round a place, or every place a word stands
+at, in black, white or grey, with a red frame that turns to its fill under the pointer. While marks stand a
+line says that nothing is removed yet, and a save and a close ask. *Take Them Out…* on that line writes a new
+file without what is marked, in the locked worker, after a dialogue that says what goes and what stays; the
+new file is opened and searched for the words that went before the line says so. Every window has it, the
+Windows window through the C interface's lists (ADRs 11410 to 11413, 11449 to 11452, 11495).
 
 **And it applies a redaction.** §12.5.6.23's `/Redact` annotation names a region — `/QuadPoints`
 else `/Rect`, and *within* is bounding-box intersection, a documented choice — and `redact` writes a

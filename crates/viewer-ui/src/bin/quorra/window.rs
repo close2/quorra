@@ -44,8 +44,14 @@ impl App {
 
     /// [`Self::arrange`], for an event whose turn has come.
     pub(crate) fn arrange_now(&mut self, at: (f32, f32), action: PointerAction) {
+        self.arranging.hold_ctrl(self.control);
         match self.arranging.pointer(&self.viewer, at, action) {
             viewer_host::Placed::Arranged(Some(command)) => self.dispatch(command),
+            viewer_host::Placed::BlackedOut(commands) => {
+                for command in commands {
+                    self.dispatch(command);
+                }
+            }
             viewer_host::Placed::NoteAt(at) => {
                 self.dragging = false;
                 self.note_at(at);
@@ -63,10 +69,15 @@ impl App {
     }
 
     /// The pointer moved: while `e`'s mode holds a drag, the outline follows it.
-    pub(crate) fn arranging_dragged(&mut self) {
-        if self.dragging && self.arranging.is_arranging() {
+    ///
+    /// Answers whether the drag is one of *Black Out…*'s, of which the page hears nothing: the words it
+    /// marks are asked for by themselves.
+    pub(crate) fn arranging_dragged(&mut self) -> bool {
+        let blacks_out = self.arranging.blacks_out();
+        if self.dragging && (blacks_out || self.arranging.is_arranging()) {
             self.arrange(self.on_page(self.cursor), PointerAction::Dragged);
         }
+        self.dragging && blacks_out
     }
 
     /// `e`, and Delete: the mode toggled, or the held annotation deleted.
@@ -154,6 +165,7 @@ impl App {
         self.arranging.is_arranging()
             || self.arranging.is_carrying()
             || self.arranging.places_a_note()
+            || self.arranging.blacks_out()
     }
 
     /// [`Self::click`], for one whose turn has come.
@@ -357,8 +369,26 @@ impl ApplicationHandler for App {
             };
             event_loop.set_control_flow(flow);
         }
+        // A search for every place of a word is looked at.
+        if let Some(due) = self.look_for_places() {
+            let flow = match event_loop.control_flow() {
+                ControlFlow::Poll => ControlFlow::Poll,
+                ControlFlow::Wait => ControlFlow::WaitUntil(due),
+                ControlFlow::WaitUntil(wake) => ControlFlow::WaitUntil(wake.min(due)),
+            };
+            event_loop.set_control_flow(flow);
+        }
         // The list of comments takes in what was read since.
         if let Some(due) = self.look_at_the_comments() {
+            let flow = match event_loop.control_flow() {
+                ControlFlow::Poll => ControlFlow::Poll,
+                ControlFlow::Wait => ControlFlow::WaitUntil(due),
+                ControlFlow::WaitUntil(wake) => ControlFlow::WaitUntil(wake.min(due)),
+            };
+            event_loop.set_control_flow(flow);
+        }
+        // And so do the finds, whose number stands in the bar.
+        if let Some(due) = self.look_at_the_finds() {
             let flow = match event_loop.control_flow() {
                 ControlFlow::Poll => ControlFlow::Poll,
                 ControlFlow::Wait => ControlFlow::WaitUntil(due),
@@ -837,7 +867,7 @@ impl App {
         if element == ElementState::Pressed
             && !self.menu.shown
             && self.card_up().is_none()
-            && self.pressed_the_signatures(at)
+            && (self.pressed_the_find_bar(at) || self.pressed_the_signatures(at))
         {
             return;
         }
@@ -962,6 +992,7 @@ impl App {
                 || self.commands_key(key)
                 || self.about_key(key)
                 || self.comments_key(key)
+                || self.finds_key(key)
                 || self.signatures_key(key)
                 || self.tools_key(key)
                 || self.line_key(key)
@@ -995,6 +1026,25 @@ impl App {
             || self.typed_line_is_up()
             || self.note_takes_the_keys()
             || self.signatures.has_the_keyboard()
+    }
+
+    /// Whether a sound or a picture that plays, or waits to, takes `key`.
+    fn a_sound_takes(&mut self, key: &Key<&str>) -> bool {
+        // **A sound held at its start takes Space**, which plays it: Table 291's `/A` false
+        // pauses it "when activated", and this is the control that resumes it (ADR 3351).
+        if matches!(key, Key::Named(NamedKey::Space)) {
+            let pictures = self.resume_the_pictures();
+            if self.resume_the_sound() || pictures {
+                return true;
+            }
+        }
+        // **A synchronous sound or movie holds the reader** until it ends: every other key is
+        // refused and said (Table 212's `/Synchronous`, ADR 3343; Table 307's, ADR 3853).
+        if let Some(held) = self.held() {
+            tell!("note: {held}");
+            return true;
+        }
+        false
     }
 
     /// [`Self::pressed_at`], for a key that no question and no print panel takes and whose turn has come,
@@ -1035,18 +1085,13 @@ impl App {
         {
             return;
         }
-        // **A sound held at its start takes Space**, which plays it: Table 291's `/A` false
-        // pauses it "when activated", and this is the control that resumes it (ADR 3351).
-        if matches!(key, Key::Named(NamedKey::Space)) {
-            let pictures = self.resume_the_pictures();
-            if self.resume_the_sound() || pictures {
-                return;
-            }
+        // The frame of *Black Out…* moves by the arrows and marks at Enter (ADR 11410).
+        if let Some(stated) = viewer_ui::winit_input::stated(key)
+            && self.black_out_key(stated, self.held_now())
+        {
+            return;
         }
-        // **A synchronous sound or movie holds the reader** until it ends: every other key is
-        // refused and said (Table 212's `/Synchronous`, ADR 3343; Table 307's, ADR 3853).
-        if let Some(held) = self.held() {
-            tell!("note: {held}");
+        if self.a_sound_takes(key) {
             return;
         }
         // **And the up and down arrows, which move its selection** (ADR 1786): the keys a native
@@ -1279,12 +1324,34 @@ impl App {
         }
     }
 
+    /// The panel comes up at the list a person asked for by name, with the keyboard in it.
+    fn show_the_panel(&mut self, tab: viewer_host::Tab) {
+        self.panel.show(tab);
+        if tab == viewer_host::Tab::Finds && self.find.needle.is_empty() {
+            // There is nothing in the list before words stand in the bar.
+            self.open_the_find_bar();
+        } else {
+            // Nothing but a key or a click can reach the list here.
+            self.panel.take_the_keyboard();
+        }
+        self.resize_page();
+    }
+
+    /// §12.9's measuring taken up or put down. No pixel of the page is different: what the mode changes is
+    /// that a press is a point rather than the start of the text selection.
+    fn measure_or_stop(&mut self) {
+        let on = self.measuring.toggle();
+        self.measured = viewer_host::measuring::switched(on);
+        tell!("note: {}", self.measured);
+        self.retitle();
+    }
+
     /// The half of the key table that is this window's rather than the document's.
     ///
     /// Matched exhaustively and with no catch-all arm, which is `doc/ui-boundary.md`'s rule
     /// applied one layer out: a binding added to [`viewer_host::keys`] has to fail to compile in
     /// all three hosts, or the level-hosts decision is a sentence with no instrument again.
-    fn window_act(&mut self, act: viewer_host::WindowAct) {
+    pub(crate) fn window_act(&mut self, act: viewer_host::WindowAct) {
         match act {
             // Logical pixels out of the table and device pixels into the command, which is the
             // whole reason the table states a scroll rather than building the message itself.
@@ -1312,13 +1379,9 @@ impl App {
             viewer_host::WindowAct::Remembered(wants) => self.wanted_of_the_files(wants),
             viewer_host::WindowAct::Find => self.open_the_find_bar(),
             viewer_host::WindowAct::FindAgain { backward } => self.find_again(backward),
-            viewer_host::WindowAct::ShowPanel(tab) => {
-                self.panel.show(tab);
-                // The list was asked for by name, and nothing but a key or a click can reach it here.
-                self.panel.take_the_keyboard();
-                self.resize_page();
-            }
+            viewer_host::WindowAct::ShowPanel(tab) => self.show_the_panel(tab),
             viewer_host::WindowAct::ShowChanges => self.show_the_changes(),
+            viewer_host::WindowAct::BlackOut(act) => self.black_out_act(act),
             viewer_host::WindowAct::Panel => {
                 self.panel.toggle();
                 self.resize_page();
@@ -1328,14 +1391,7 @@ impl App {
                 self.about.toggle();
                 self.redraw();
             }
-            // §12.9's measuring. No pixel of the page is different: what the mode changes is that
-            // a press is a point rather than the start of the text selection.
-            viewer_host::WindowAct::Measure => {
-                let on = self.measuring.toggle();
-                self.measured = viewer_host::measuring::switched(on);
-                tell!("note: {}", self.measured);
-                self.retitle();
-            }
+            viewer_host::WindowAct::Measure => self.measure_or_stop(),
             viewer_host::WindowAct::Restrictions => {
                 self.put_up_the_settings(viewer_host::settings_dialogue::Which::ThisDocument, 0);
             }

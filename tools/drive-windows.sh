@@ -181,6 +181,8 @@ WINDOW_STEPS+=(presentation_asked)
 WINDOW_STEPS+=(errands)
 # The list of the last files stays shut until page one is up, and is no file before a yes (ADR 11402).
 WINDOW_STEPS+=(files_after_page_one)
+# The find bar's number and *Whole words*, and the list of every find beside the page (ADRs 11479, 11481).
+WINDOW_STEPS+=(finds_counted)
 in_list() { # name item…
     local name=$1 item
     shift
@@ -1858,6 +1860,32 @@ controls_show() {
 }
 # bus_reads SEEN: whether reopened.py reads SEEN off the bus.
 bus_reads() { [ "$(timeout 30 python3 "$OUT/reopened.py" "$APP" "$WINDOW" 2>/dev/null)" = "$1" ]; }
+# named.py PID START: fails unless something showing has a name or a text that begins so: GTK's status
+# has its words as its text alone.
+cat > "$OUT/named.py" <<'PY'
+import sys
+import gi
+gi.require_version("Atspi", "2.0")
+from gi.repository import Atspi
+pid, start = int(sys.argv[1]), sys.argv[2]
+def named(node, depth):
+    if node is None or depth > 40:
+        return False
+    try:
+        words = [node.get_name() or ""]
+        if node.get_text_iface() is not None:
+            words.append(Atspi.Text.get_text(node.get_text_iface(), 0, -1) or "")
+        if any(said.startswith(start) for said in words) and node.get_state_set().contains(Atspi.StateType.SHOWING):
+            return True
+        return any(named(node.get_child_at_index(at), depth + 1) for at in range(node.get_child_count()))
+    except gi.repository.GLib.Error:
+        return False
+desktop = Atspi.get_desktop(0)
+applications = [desktop.get_child_at_index(at) for at in range(desktop.get_child_count())]
+sys.exit(not any(named(one, 0) for one in applications if one is not None and one.get_process_id() == pid))
+PY
+# named START: whether named.py finds it.
+named() { timeout 20 python3 "$OUT/named.py" "$APP" "$1" 2>/dev/null; }
 # extents_answer: whether extents.py answers anything at all for the field N.
 extents_answer() { [ -n "$(timeout 30 python3 "$OUT/extents.py" "$APP" "$WINDOW" 2>/dev/null)" ]; }
 # activity_is STATE: whether active.py says STATE of the window.
@@ -6116,7 +6144,7 @@ errands() {
     mkdir -p "$XDG_CONFIG_HOME/quorra"
     echo 'remember-files = off' > "$XDG_CONFIG_HOME/quorra/settings-more.txt"
     local field size width find command undo mark box line went found markup made typed
-    local panel listed at ticked rows
+    local panel listed at ticked rows mark_them to_the_line blackened take_out where gone
     local undone fits go_to_page bar bar_note above ada reply noted answered
     local asked_in clean go="" signed state opens beside='(read-only)'
     # Where each control is in a window of 1380 by 900, measured, since the row stands still there.
@@ -6125,8 +6153,10 @@ errands() {
                     undo="551 18"; mark="629 18"; box="663 18"; line=138
                     bar_note=145; above=37; ada="800 230"; reply="860 300"
                     signed="1200 58"; state="490 441"; opens="454 535"
-                    panel="18 18"; listed="139 50"
+                    panel="18 18"; listed="112 50"
                     rows=("180 216" "75 252" "180 336" "75 346" "180 430" "75 440")
+                    mark_them="1056 88"; to_the_line="F6 F6"
+                    take_out="1148 88"; where="487 540"
                     go_to_page=ctrl+shift+n ;;
         quorra-gtk) field="45 874"; size="1308 874"; width="1301 583"; find="974 27"
                     command="1012 873"; undo="240 873"; mark="371 873"; box="329 873"; line=144
@@ -6134,6 +6164,8 @@ errands() {
                     signed="1150 71"; state="111 118"; opens="473 245"
                     panel="26 27"; listed="53 165"
                     rows=("200 200" "185 233" "200 319" "185 325" "200 410" "185 416")
+                    mark_them="966 118"; to_the_line="F6"
+                    take_out="1086 118"; where="434 292"
                     go_to_page=ctrl+l ;;
         quorra-qt)  field="157 41"; size="464 41"; width="368 74"; find="1001 41"; command="1090 41"
                     undo="531 41"; mark="600 41"; box="630 41"; line=157
@@ -6141,15 +6173,17 @@ errands() {
                     signed="1176 85"; state="104 87"; opens="383 254"
                     panel="20 41"; listed="15 240"
                     rows=("180 182" "102 216" "180 289" "102 300" "180 373" "102 384")
+                    mark_them="1048 114"; to_the_line="F6"
+                    take_out="1159 109"; where="358 231"
                     go_to_page=ctrl+shift+n ;;
     esac
     case "$WINDOW" in
         quorra) went='go to Index(39)'; fits='zoom FitWidth'; markup='edit Markup'; undone='undo ->'
                 made='edit FreeText'; typed='text: "Look" }'; noted='edit Note'; answered='edit Reply'
-                ticked='edit State' ;;
+                ticked='edit State'; blackened='edit Redact' ;;
         *)      went='GoTo(Index(39))'; fits='zoom: FitWidth'; markup='Edit(Markup'; undone='Undo ->'
                 made='Edit(FreeText'; typed='text: "Look" }'; noted='Edit(Note'; answered='Edit(Reply'
-                ticked='Edit(State' ;;
+                ticked='Edit(State'; blackened='Edit(Redact' ;;
     esac
     found='found "quince" on page 7'
     bar='the bar at the marked words is up at'
@@ -6250,6 +6284,49 @@ errands() {
     for row in 1 2 3; do by_chord Down; by_chord space; done
     all_ticked all-comments-key
 
+    # A word marked to be blacked out wherever it stands: looked for, all its places counted, and then
+    # marked in one step (ADR 11412). It stands on every line of every page.
+    begin_at drive-errands.pdf
+    begin; by_click $find; by_typing fox
+    by_click $command; by_typing "every place"
+    sleep 4 # the line with the number has no counterpart in the log
+    by_click $mark_them
+    done_in black-out-everywhere-mouse 5 "$blackened"
+    begin_at drive-errands.pdf
+    begin; by_chord ctrl+f; by_typing fox; by_chord Escape
+    by_chord alt+q; by_typing "every place"
+    sleep 4 # the line with the number has no counterpart in the log
+    for at in $to_the_line; do by_chord $at; done
+    by_chord space
+    done_in black-out-everywhere-key 8 "$blackened"
+
+    # And taken out into a new file, which is looked through for the word before the line says that it is
+    # gone (ADRs 11451, 11452): from the line's button, through the dialogue and the place it offers.
+    in_front() { asked_in=$(xdotool search --onlyvisible --pid "$APP" 2>/dev/null | tail -1)
+                 xdotool windowfocus --sync "$asked_in" 2>/dev/null; sleep 0.5; }
+    by_enter() { in_front; one_step; xdotool key --delay 300 Return; sleep 1.5; }
+    gone='their words are nowhere else in the new file'
+    begin_at drive-errands.pdf
+    rm -f "$FIXTURES/drive-errands.blacked-out.pdf"
+    begin; by_click $find; by_typing fox
+    by_click $command; by_typing "every place"
+    sleep 4 # the line with the number has no counterpart in the log
+    by_click $mark_them; sleep 1; shot errand-black-out-marked
+    by_click $take_out; sleep 1; in_front; shot errand-black-out-asked
+    one_step; xdotool mousemove --window "$asked_in" $where click 1; sleep 1.5
+    by_enter
+    done_in black-out-mouse 8 "$gone"
+    begin_at drive-errands.pdf
+    rm -f "$FIXTURES/drive-errands.blacked-out.pdf"
+    begin; by_chord ctrl+f; by_typing fox; by_chord Escape
+    by_chord alt+q; by_typing "every place"
+    sleep 4 # the line with the number has no counterpart in the log
+    for at in $to_the_line; do by_chord $at; done
+    by_chord space
+    by_chord alt+q; in_front; by_typing "take out"; by_enter; by_enter
+    done_in black-out-key 12 "$gone"
+    rm -f "$FIXTURES/drive-errands.blacked-out.pdf"
+
     begin_at drive-errands.pdf
     begin; by_click $command; by_typing width; done_in a-command-mouse 2 "$fits"
     key ctrl+9
@@ -6257,9 +6334,6 @@ errands() {
 
     # Sent without its past (ADR 11330): the command, the dialogue with nothing ticked, the place it
     # offers. GNOME's one menu has the headings a click deeper than a row of menus has.
-    in_front() { asked_in=$(xdotool search --onlyvisible --pid "$APP" 2>/dev/null | tail -1)
-                 xdotool windowfocus --sync "$asked_in" 2>/dev/null; sleep 0.5; }
-    by_enter() { in_front; one_step; xdotool key --delay 300 Return; sleep 1.5; }
     clean='The clean copy is written'
     begin_at drive-errands.pdf
     rm -f "$FIXTURES/drive-errands.clean.pdf"
@@ -6374,7 +6448,7 @@ errands() {
     local gap
     for gap in "page-upright:a page the right way up, for good" "take-out-pages:three pages taken out" \
         "two-files:two files put together" "smaller:the file made smaller" \
-        "black-out:marked words blacked out" "scan-text:a scan's text read" "sign:signing with a file"; do
+        "scan-text:a scan's text read" "sign:signing with a file"; do
         verdict "errand-${gap%%:*}" "not offered" "no command yet: ${gap#*:}"
     done
     kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; APP=""
@@ -6423,6 +6497,35 @@ files_after_page_one() {
         fi
     done
     verdict "$step" works "nothing before a yes; with one, first named $((list - first)) calls after page one"
+}
+
+# finds_counted: part of a word that stands once on each of three pages is counted, is no whole word,
+# and is listed by page; a row of the list is then gone to, which the title says.
+finds_counted() {
+    local step=finds-counted tabs=(Tab)
+    if [ -z "$BUS" ]; then verdict "$step" manual "no accessibility bus"; return; fi
+    # Qt's bar has *Previous* and *Next* between the words and the switches.
+    [ "$WINDOW" = quorra-qt ] && tabs=(Tab Tab Tab)
+    launch "$FIXTURES/drive.pdf"
+    key Home; key f; type_in driv; key Return
+    if ! wait_for 20 named "1 of 3"; then
+        shot "$step"; verdict "$step" wrong "no \"1 of 3\" beside the words"; return
+    fi
+    key "${tabs[@]}"; key space
+    if ! wait_for 20 named "Not in this document"; then
+        shot "$step"; verdict "$step" wrong "*Whole words* still finds a part of one"; return
+    fi
+    key space; wait_for 20 named "1 of 3"
+    key Tab Tab; key space
+    if ! wait_for 20 named "Page 3: "; then
+        shot "$step"; verdict "$step" wrong "the list has no row of page 3"; return
+    fi
+    key End; key Return; shot "$step"
+    if wait_for 10 title_has "page 3 of 3"; then
+        verdict "$step" works "counted, held to whole words, listed, and gone to from the list"
+    else
+        verdict "$step" wrong "the last row does not go to page 3: $(title)"
+    fi
 }
 
 # A list can name a function that is not there; the drive stops before its first window rather

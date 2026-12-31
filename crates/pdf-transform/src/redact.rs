@@ -216,7 +216,8 @@
 //! annotation rectangle's lower-left corner (`overlay`, `doc/questions/A842`). `/IC`'s fill and
 //! `/OverlayText` would be marks this program composes, the far side of `CLAUDE.md`'s authoring
 //! line, so where no `/RO` makes the table ignore them they are not drawn, and that is reported
-//! as a per-page [`crate::Departure`] from §12.5.6.23's full application semantics.
+//! as a per-page [`crate::Departure`] from §12.5.6.23's full application semantics. A person at a
+//! window may ask for the fill ([`BlackOutPlan`], ADR 11450).
 //!
 //! # What else stops describing the content (§14.5, §12.3.4, ADR 3717)
 //!
@@ -274,6 +275,7 @@
 //! numbers as the page does, `traces` finds what else in the file describes the region, and
 //! `verify` reads the written file back before anything is reported (ADR 3945).
 
+mod account;
 mod annotations;
 mod certain;
 mod deep;
@@ -337,6 +339,8 @@ use crate::pattern::{Fill, Pattern};
 use crate::{Declined, Departure, Origin, Output, Protect, Refusal, Report, Sinks, Warning};
 use split::Split;
 
+pub use account::{Account, Obstacle, Still, Taken, Where};
+
 /// The deepest a reference chain is followed when carrying a replaced page's entries.
 const MAX_DEPTH: usize = 64;
 
@@ -391,6 +395,15 @@ pub struct RedactPlan {
     pub on_refusal: OnRefusal,
 }
 
+/// The marks of a document carried out for the person who set them at a window: [`RedactPlan`], with the
+/// colour of each mark painted over its emptied place, and the finished file read again for the words
+/// that went ([`Account`], in [`Report::redaction`]). ADRs 11450 and 11452.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BlackOutPlan {
+    /// What is taken out, and how the new file is named.
+    pub redaction: RedactPlan,
+}
+
 /// What a redaction writes when its walk refuses a page — when removal from that page cannot be
 /// shown to leave no trace, so its content would stand in the file under an unapplied `/Redact`
 /// cover.
@@ -437,7 +450,8 @@ pub fn partially_redacted_name(name: &str) -> String {
 
 /// Applies every `/Redact` annotation this document states and writes the redacted document.
 ///
-/// `at` is the document's position among the opened ones — one, for this verb.
+/// `at` is the document's position among the opened ones — one, for this verb. `black_out` is
+/// [`BlackOutPlan`]'s.
 ///
 /// # Errors
 ///
@@ -449,7 +463,7 @@ pub fn partially_redacted_name(name: &str) -> String {
     reason = "one ordered application: plan each page, remove, overlay, write, then report"
 )]
 pub(crate) fn run(
-    (plan, form_entries): (&RedactPlan, Option<u64>),
+    (plan, form_entries, black_out): (&RedactPlan, Option<u64>, bool),
     at: usize,
     documents: &[Document],
     sinks: &dyn Sinks,
@@ -457,6 +471,8 @@ pub(crate) fn run(
     report: &mut Report,
 ) -> Result<(), Refusal> {
     let said_before = report.warnings.len();
+    let refused_before = report.refused.len();
+    let mut account = black_out.then(Account::default);
     let ceilings = Ceilings {
         image_samples: plan.image_samples.unwrap_or(ORDINARY_JPX_SAMPLES),
         form_entries,
@@ -515,7 +531,7 @@ pub(crate) fn run(
         // A `/Redact` whose region cannot be read asks for content this verb cannot find, so its
         // page is refused by name; passing it over would write the content without the annotation
         // that asked for it to go (ADR 9664).
-        let regions = match redactions(document, &page) {
+        let regions = match redactions(document, &page, black_out) {
             Ok(regions) => regions,
             Err(why) => {
                 refused_pages.push(index.saturating_add(1));
@@ -604,6 +620,16 @@ pub(crate) fn run(
                 );
                 let at = index.saturating_add(1);
                 removals.extend(proxy_entries(document, &edit.forms).map(|what| (Some(at), what)));
+                if let Some(account) = &mut account {
+                    account.taken.push(Taken {
+                        page: at,
+                        places: regions.len(),
+                        letters: edit.removed,
+                        pictures: pictures.len().saturating_add(edit.inline_images),
+                        drawings: edit.paths,
+                        notes: removed.others.saturating_add(removed.direct.len()),
+                    });
+                }
                 if let Some(catalog) = catalog.as_dict() {
                     sources.add(document, catalog, (&page.dict, at));
                 }
@@ -763,6 +789,14 @@ pub(crate) fn run(
         }
     }
 
+    if let Some(account) = &mut account {
+        for declined in report.refused.iter().skip(refused_before) {
+            if let Some(page) = declined.page {
+                account.refused(page, &declined.detail);
+            }
+        }
+    }
+
     // A1188: a refused page's content would be written as the producer wrote it, under a
     // `/Redact` annotation that was not applied, so by default the output is not written at all.
     if !refused_pages.is_empty() && plan.on_refusal == OnRefusal::WriteNothing {
@@ -776,6 +810,11 @@ pub(crate) fn run(
                  a partial output is written only where one is asked for (--partial-output)",
                 page_list(&refused_pages)
             ),
+        });
+        report.redaction = account.map(|account| Account {
+            // Nothing went: the file that would lack it was not written.
+            taken: Vec::new(),
+            ..account
         });
         return Ok(());
     }
@@ -796,10 +835,11 @@ pub(crate) fn run(
         &mut applied,
         (&counts, &uses),
         (plan, ceilings, &checks, !refused_pages.is_empty()),
-        &unsigning,
+        (&unsigning, &mut account),
         sinks,
         protect,
     )?;
+    report.redaction = account;
     report_unsigning(document, root, &unsigning, plan.source, report);
     // What was marked and stays is said before every other note, the heaviest first: a partial
     // output, the objects that hold it, the places its words are repeated in, and what has its shape
@@ -1017,6 +1057,7 @@ fn removed_with(
         removals.push((Some(at), traces::removed_phrase(document, others)));
     }
     Removed {
+        others: removed_annotations.len().saturating_sub(redact_count),
         annotations: removed_annotations,
         direct: taken.direct,
         words: taken.words,
@@ -1644,6 +1685,8 @@ struct Removed {
     annotations: Vec<ObjectId>,
     /// The places in `/Annots` of the annotations written directly in it that the region takes.
     direct: HashSet<usize>,
+    /// How many of [`Self::annotations`] are no redaction's: those the region takes and the popups.
+    others: usize,
     /// The words the annotations taken were drawn in or state, which are looked for elsewhere.
     words: Vec<String>,
     /// How many annotations stay that this reader could not draw ([`annotations`]).
@@ -1659,8 +1702,8 @@ struct Redaction {
 }
 
 /// Every `/Redact` annotation on a page, with its region read from `/QuadPoints` or `/Rect`, or
-/// which of them states neither as numbers.
-fn redactions(document: &Document, page: &Page) -> Result<Vec<Redaction>, String> {
+/// which of them states neither as numbers. `fills` is [`overlay::stated`]'s.
+fn redactions(document: &Document, page: &Page, fills: bool) -> Result<Vec<Redaction>, String> {
     let annots = document.get_key(&page.dict, "Annots");
     let Some(items) = annots.as_array() else {
         return Ok(Vec::new());
@@ -1711,7 +1754,7 @@ fn redactions(document: &Document, page: &Page) -> Result<Vec<Redaction>, String
                  written without the annotation and with the content"
             ));
         }
-        let overlay = overlay::stated(document, dict, &removed);
+        let overlay = overlay::stated(document, dict, &removed, (&boxes, fills));
         out.push(Redaction { boxes, overlay });
     }
     Ok(out)
@@ -4891,7 +4934,7 @@ fn write_document(
     applied: &mut [AppliedPage],
     (counts, uses): (&HashMap<u32, usize>, &HashMap<ObjectId, BTreeSet<usize>>),
     (plan, ceilings, checks, partial): (&RedactPlan, Ceilings, &[verify::Check], bool),
-    unsigning: &Unsigning,
+    (unsigning, account): (&Unsigning, &mut Option<Account>),
     sinks: &dyn Sinks,
     protect: Option<&Protect>,
 ) -> Result<Written, Refusal> {
@@ -5223,6 +5266,11 @@ fn write_document(
             expanded.name
         ))
     })?;
+    if let Some(account) = account {
+        let stretches: Vec<&str> = went_in_words(applied, &values).collect();
+        account::look(&bytes, protect, &stretches, account)
+            .map_err(|found| Refusal::Assembly(format!("{}: {found}", expanded.name)))?;
+    }
     let mut writer = sinks.open(&expanded.name).map_err(|error| Refusal::Sink {
         name: expanded.name.clone(),
         error,
@@ -5262,6 +5310,19 @@ fn write_document(
     })
 }
 
+/// What went, as words: each page's removed runs and the words of the annotations that went with them,
+/// and `values`, those of the fields whose widgets did.
+fn went_in_words<'a>(
+    applied: &'a [AppliedPage],
+    values: &'a [String],
+) -> impl Iterator<Item = &'a str> {
+    applied
+        .iter()
+        .flat_map(|page| page.runs.iter().chain(&page.removed.words))
+        .chain(values)
+        .map(String::as_str)
+}
+
 /// Diligence (§12.5.6.23) as the duty to look: every object the output carries, unchanged or
 /// restated, is read for the text the removal took, and each place that holds it is answered
 /// (`traces`).
@@ -5275,10 +5336,7 @@ fn look_outside(
     (applied, values): (&[AppliedPage], &[String]),
     replaced: &HashSet<ObjectId>,
 ) -> traces::Survivors {
-    let stretches = applied
-        .iter()
-        .flat_map(|page| page.runs.iter().chain(&page.removed.words));
-    let sought = words::Sought::of(stretches.chain(values).map(String::as_str));
+    let sought = words::Sought::of(went_in_words(applied, values));
     let crossed = |id: ObjectId| match assembly.copied(0, id) {
         None => traces::Crossed::Not,
         Some(slot) if replaced.contains(&id) => assembly

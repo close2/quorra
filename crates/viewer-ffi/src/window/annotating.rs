@@ -36,6 +36,14 @@ impl Window {
         self.repaint();
     }
 
+    /// *Black Out…* and its like, but for the removal, whose words are a list ([`Self::list_of`]).
+    pub(super) fn black_out(&mut self, act: viewer_host::blackout::Act) {
+        self.put_the_bar_away();
+        let _ = viewer_host::blackout::in_a_window::act(self, act);
+        // What was held is let go of, and its outline goes with it.
+        self.repaint();
+    }
+
     /// One pointer event, `at` in device pixels of the viewport, offered to the gesture first: `true`
     /// where the gesture took it, so the page never sees it. In `e`'s mode it takes every one, since a
     /// press there holds rather than follows a link or selects text (ADR 8398).

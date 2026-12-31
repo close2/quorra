@@ -45,6 +45,24 @@ pub(super) struct Check {
     pub(super) removed_end: usize,
 }
 
+/// `region` less the rounding of its own coordinates.
+///
+/// A code that only touched the region stayed, and the codes after a gap are placed again by a number
+/// written for the gap, so one can come back a rounding inside the edge it touched. A code the region
+/// covered reaches in further than that, by all of its box or by what the removal measured (ADR 11449).
+fn drawn_in(region: [f32; 4]) -> [f32; 4] {
+    /// Steps of an `f32` at the coordinate: what the few sums that place a code can lose.
+    const STEPS: f32 = 16.0;
+    let room = |at: f32| STEPS * f32::EPSILON * at.abs().max(1.0);
+    let [left, bottom, right, top] = region;
+    [
+        left + room(left),
+        bottom + room(bottom),
+        right - room(right),
+        top - room(top),
+    ]
+}
+
 /// Reads the written bytes back and returns, for the first page that still holds what its region
 /// covered, what it holds.
 pub(super) fn written(
@@ -74,19 +92,25 @@ pub(super) fn written(
         let removed = content.get(..check.removed_end).ok_or_else(|| {
             format!("page {shown}'s written content is shorter than the content the removal wrote")
         })?;
-        let again = walk_page(
-            &document,
-            &page,
-            &check.boxes,
-            (&counts, ceilings),
-            (removed, true),
-        )
-        .map_err(|why| format!("page {shown} could not be walked again: {why}"))?;
+        let walk = |boxes: &[[f32; 4]]| {
+            walk_page(
+                &document,
+                &page,
+                boxes,
+                (&counts, ceilings),
+                (removed, true),
+            )
+            .map_err(|why| format!("page {shown} could not be walked again: {why}"))
+        };
+        let again = walk(&check.boxes)?;
         if again.removed > 0 {
-            return Err(format!(
-                "page {shown} still places {} code(s) in the region",
-                again.removed
-            ));
+            let inside: Vec<[f32; 4]> = check.boxes.iter().copied().map(drawn_in).collect();
+            let still = walk(&inside)?.removed;
+            if still > 0 {
+                return Err(format!(
+                    "page {shown} still places {still} code(s) in the region"
+                ));
+            }
         }
         if again.inline_held > 0 {
             return Err(format!(

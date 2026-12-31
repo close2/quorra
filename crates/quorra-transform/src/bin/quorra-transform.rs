@@ -84,7 +84,7 @@ use pdf_transform::passwords::PasswordList;
 use pdf_transform::pattern::Pattern;
 use pdf_transform::protect::{Lock, ProtectPlan, Withheld};
 use pdf_transform::range::Selection;
-use pdf_transform::redact::{OnRefusal, RedactPlan};
+use pdf_transform::redact::{BlackOutPlan, OnRefusal, RedactPlan};
 use pdf_transform::render::{ImageFormat, RenderPlan, Sizing, parse_boundary};
 use pdf_transform::repair::{COMPARE_FOR, RepairPlan};
 use pdf_transform::smaller::dots::{FewerDots, PicturePlan};
@@ -396,6 +396,7 @@ const KNOWN: &[&str] = &[
     "--lgc-pack",
     "--image-samples",
     "--partial-output",
+    "--black-out",
     "--delete",
     "--rotate",
     "--move",
@@ -532,7 +533,7 @@ fn options_of(verb: &str) -> Option<&'static [&'static str]> {
             "--draw-heavy",
             "--what",
         ],
-        "redact" => &["--image-samples", "--partial-output"],
+        "redact" => &["--black-out", "--image-samples", "--partial-output"],
         "repair" => &["--check", "--anyway"],
         "protect" => &["--none", "--owner", "--forbid"],
         "clean" => &[
@@ -936,6 +937,7 @@ fn run(io: &mut dyn World, given: Vec<String>) -> Result<Exit, Failure> {
     print_heavy_pages(io, &arguments, report)?;
     print_pictures(io, &arguments, report)?;
     print_the_clean_copy(io, report);
+    say_the_account(io, report);
     print_the_password(io, report);
     // A removed PDF/UA identification is a loss the output embodies, said where a warning is.
     for settled in &report.accessibility {
@@ -961,6 +963,17 @@ fn run(io: &mut dyn World, given: Vec<String>) -> Result<Exit, Failure> {
         arguments.switch("--strict"),
         arguments.switch("--quiet-warnings"),
     ))
+}
+
+/// What became of the marks of `redact --black-out`, a line each, which a window reads back.
+fn say_the_account(io: &mut dyn World, report: &Report) {
+    for line in report
+        .redaction
+        .iter()
+        .flat_map(pdf_transform::redact::Account::lines)
+    {
+        errln!(io, "{line}");
+    }
 }
 
 /// The report's warnings as a person reads them: a line each, and one line for what is true of many
@@ -1497,7 +1510,13 @@ fn job(io: &mut dyn World, arguments: &Arguments, output: Option<&str>) -> Resul
             names: names("pages")?,
         })),
         "optimize" => optimize_job(arguments, output, || names("optimize")),
-        "redact" => redact_plan(arguments, names("redact")?).map(Plan::Redact),
+        "redact" => redact_plan(arguments, names("redact")?).map(|redaction| {
+            if arguments.switch("--black-out") {
+                Plan::BlackOut(BlackOutPlan { redaction })
+            } else {
+                Plan::Redact(redaction)
+            }
+        }),
         "repair" => repair_plan(arguments, output, || names("repair")).map(Plan::Repair),
         "protect" => Ok(Plan::Protect(ProtectPlan {
             source: 0,
@@ -3469,6 +3488,7 @@ fn protection(
                 | Plan::Optimize(_)
                 | Plan::Smaller(_)
                 | Plan::Redact(_)
+                | Plan::BlackOut(_)
                 | Plan::Repair(_)
         )
     ) {
@@ -3759,6 +3779,10 @@ verbs:
                                      image is decoded to at full resolution; default
                                      67108864, the viewer's own. A larger one is refused,
                                      never reduced, since its grid is written back
+               --black-out           paint the colour each mark states over its emptied
+                                     place, black where it states none, and look for the
+                                     words that went in the new file: a line for each page
+                                     and for each place one still stands in
                --partial-output      where a page is refused, write the rest anyway, named
                                      out.NOT-FULLY-REDACTED.pdf: the refused pages keep
                                      their content under unapplied /Redact covers. Without

@@ -160,7 +160,7 @@ fn marked_words_have_a_row_of_pictures() {
             "Note"
         ]
     );
-    assert_eq!(lines(&menu), [vec![], vec!["Find…"]]);
+    assert_eq!(lines(&menu), [vec![], vec!["Find…", "Black Out…"]]);
     assert!(
         on_the_marking(&host.borrow()).is_some(),
         "the marking stays"
@@ -197,7 +197,10 @@ fn the_keyboard_opens_it() {
             .menu_key(Key::F10, ModifierType::SHIFT_MASK)
     );
     let menu = menus(&host).pop().expect("the menu is open");
-    assert_eq!(lines(&menu).last(), Some(&vec!["Find…".to_owned()]));
+    assert_eq!(
+        lines(&menu).last(),
+        Some(&vec!["Find…".to_owned(), "Black Out…".to_owned()])
+    );
 }
 
 /// A line of the page's menu does what it does in the menus of the window.

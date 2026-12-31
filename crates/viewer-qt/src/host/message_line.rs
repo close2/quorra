@@ -126,9 +126,9 @@ impl Host {
             .find(|message| message.number == number)
             .and_then(|message| {
                 let act = message.acts().nth(act)?;
-                Some((act.does, message.saying.sentence.clone()))
+                Some((act, message.saying.sentence.clone()))
             });
-        match asked {
+        match asked.map(|(act, sentence)| (act.does, sentence)) {
             Some((ActDoes::Command(entry), _)) => self.choose_command(entry),
             Some((ActDoes::Reply(reply), _)) => self.replied(reply),
             Some((ActDoes::Notices, sentence)) => {

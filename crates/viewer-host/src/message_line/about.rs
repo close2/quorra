@@ -5,15 +5,17 @@
 //! made harmless ([`crate::untrusted`]), and the rest is this program's.
 
 use pdf_model::restriction::Operation;
-use viewer_core::{Damage, Facts, SignedName};
+use viewer_core::{Damage, Facts, MOST_PLACES_AT_ONCE, Marks, Matching, SignedName};
 
 use super::{Act, Kind, Reply, Saying, Subject};
+use crate::blackout::every_place::Found;
+use crate::blackout::{DISCARD, TAKE_OUT};
 use crate::clean::Copying;
 use crate::saving::{Landed, SaveTo, Whither};
 use crate::untrusted::said;
 
 /// The most bytes of a name a document or a file system gives that a sentence takes in.
-const NAME_BYTES: usize = 80;
+pub(super) const NAME_BYTES: usize = 80;
 
 /// The command that shows what a document asks not to be done, and lets the person decide.
 const LEVELS: &str = "What This Document May Do…";
@@ -341,6 +343,201 @@ pub fn where_to_save() -> Saying {
     )
 }
 
+/// Why a button of the line can do nothing: said for as long as something done is.
+#[must_use]
+pub fn why_not(why: &str) -> Saying {
+    saying(Subject::NotYet, Kind::CanBeDone, why, "", [None, None])
+}
+
+/// `count` things of one kind, in words.
+pub(crate) fn counted(count: usize, one: &str, more: &str) -> String {
+    if count == 1 {
+        format!("1 {one}")
+    } else {
+        format!("{count} {more}")
+    }
+}
+
+/// What a mark is and is not, for *Notices*.
+const A_MARK: &str = "A mark shows where something is to be taken out. The text or the picture beneath it \
+                      is still in the file, where anybody can select, copy or find it, also after a save. \
+                      Rest the pointer on a mark, or go to it with Tab, and you see what will stand there.";
+
+/// There are `marks`: said for as long as there are any (ADR 11411).
+#[must_use]
+pub fn marked(marks: Marks) -> Saying {
+    let sentence = match (marks.mine, marks.in_file) {
+        (0, _) => {
+            "This file has places marked to be blacked out. Nothing is removed yet.".to_owned()
+        }
+        (1, false) => "1 place is marked. Nothing is removed yet.".to_owned(),
+        (mine, false) => format!("{mine} places are marked. Nothing is removed yet."),
+        (1, true) => {
+            "1 place is marked, beside those this file brought. Nothing is removed yet.".to_owned()
+        }
+        (mine, true) => format!(
+            "{mine} places are marked, beside those this file brought. Nothing is removed yet."
+        ),
+    };
+    let discard = (marks.mine > 0)
+        .then(|| Act::command("Discard the Marks", DISCARD))
+        .flatten();
+    saying(
+        Subject::Marks,
+        Kind::MayBeWrong,
+        sentence,
+        A_MARK,
+        [Act::command("Take Them Out…", TAKE_OUT), discard],
+    )
+}
+
+/// What is said of a save made while there are marks, in a window that cannot ask.
+pub const SAVED_WITH_MARKS: &str =
+    "What you save still has the text and the pictures under the marks: nothing is removed yet.";
+
+/// A save was asked for while there are `marks` (ADR 11411).
+#[must_use]
+pub fn save_with_marks(marks: Marks) -> Saying {
+    let places = if marks.mine == 1 && !marks.in_file {
+        "place"
+    } else {
+        "places"
+    };
+    saying(
+        Subject::SaveWithMarks,
+        Kind::Decide,
+        format!(
+            "What is under the marked {places} stays in the file, and anybody can read it. Save it so?"
+        ),
+        A_MARK,
+        [
+            Some(Act::reply("Save with the Marks", Reply::SaveMarked(true))),
+            Some(Act::reply("Do Not Save", Reply::SaveMarked(false))),
+        ],
+    )
+}
+
+/// The most bytes of a word looked for that a line repeats.
+const WORD_BYTES: usize = 48;
+
+/// `word` is looked for on all `pages` pages (ADR 11412).
+#[must_use]
+pub fn looking_everywhere(word: &str, matching: Matching, pages: usize) -> Saying {
+    saying(
+        Subject::EveryPlace,
+        Kind::Decide,
+        format!(
+            "Looking for \"{}\"{} on {}…",
+            said(word, WORD_BYTES),
+            read_as(matching),
+            counted(pages, "page", "pages")
+        ),
+        "Nothing is marked while it looks. You are told first how many places there are.",
+        [Some(Act::reply("Stop", Reply::MarkFound(false))), None],
+    )
+}
+
+/// How the switches of the find bar have a word read, behind the word; nothing where both are off.
+const fn read_as(matching: Matching) -> &'static str {
+    match (matching.whole_words, matching.same_capitals) {
+        (false, false) => "",
+        (true, false) => " as a whole word",
+        (false, true) => " in these capitals",
+        (true, true) => " as a whole word in these capitals",
+    }
+}
+
+/// What a search for every place counts and what it does not see, for *Notices*.
+fn not_looked_at(matching: Matching) -> String {
+    let counted = match (matching.whole_words, matching.same_capitals) {
+        (false, false) => {
+            "A place counts also where the word is part of a longer one, and capitals make no difference."
+        }
+        (true, false) => {
+            "Whole words is on in the find bar, so a place where the word is part of a longer one is not \
+             counted. Capitals make no difference."
+        }
+        (false, true) => {
+            "Same capitals is on in the find bar, so the word written in other capitals is not counted. A \
+             place counts also where the word is part of a longer one."
+        }
+        (true, true) => {
+            "Whole words and Same capitals are on in the find bar, so neither the word as part of a longer \
+             one nor the word in other capitals is counted."
+        }
+    };
+    format!(
+        "{counted} Not looked at are words that are part of a picture, as on a scanned page, and what \
+         stands in comments, fields, attached files and the document's own details. Look at the pages \
+         yourself before you rely on it."
+    )
+}
+
+/// What the search came to (ADR 11412).
+#[must_use]
+pub fn found_everywhere(found: &Found) -> Saying {
+    let word = said(&found.word, WORD_BYTES);
+    let read_as = read_as(found.matching);
+    let notices = Some(Act::notices("What Was Not Looked At"));
+    if found.places.is_empty() {
+        return saying(
+            Subject::EveryPlace,
+            Kind::Done,
+            format!(
+                "\"{word}\"{read_as} stands nowhere in the text here. Pictures were not looked at."
+            ),
+            not_looked_at(found.matching),
+            [notices, None],
+        );
+    }
+    if found.too_many {
+        return saying(
+            Subject::EveryPlace,
+            Kind::Decide,
+            format!(
+                "\"{word}\"{read_as} stands in more than {MOST_PLACES_AT_ONCE} places, too many to mark at once."
+            ),
+            "Look for a longer word, or for several one after another.",
+            [Some(Act::reply("Leave It", Reply::MarkFound(false))), None],
+        );
+    }
+    let (them, places) = (
+        if found.places.len() == 1 {
+            "Mark It"
+        } else {
+            "Mark Them"
+        },
+        counted(found.places.len(), "place", "places"),
+    );
+    let mut asked = saying(
+        Subject::EveryPlace,
+        Kind::Decide,
+        format!(
+            "\"{word}\"{read_as} stands in {places} on {}.",
+            counted(found.pages, "page", "pages")
+        ),
+        not_looked_at(found.matching),
+        [
+            Some(Act::reply(them, Reply::MarkFound(true))),
+            Some(Act::reply("Leave It", Reply::MarkFound(false))),
+        ],
+    );
+    asked.acts[2] = notices;
+    asked
+}
+
+/// The search for every place did not come to its end, and `why`.
+#[must_use]
+pub fn could_not_look(why: &str) -> Saying {
+    saying(
+        Subject::EveryPlace,
+        Kind::MayBeWrong,
+        "The document could not be looked through, so nothing is marked.",
+        why,
+        [Some(Act::notices("Why?")), None],
+    )
+}
+
 /// A save after something of the document's own was changed or taken away: §7.5.6's update leaves
 /// "its original contents intact" (ADR 10842 point 4). It says that the document was saved too, so a
 /// window takes [`Subject::Saved`]'s line down for it: that one would stand in front of this.
@@ -438,6 +635,7 @@ const fn called(copying: &Copying) -> &'static str {
         Copying::Clean(_) => "clean copy",
         Copying::Locked(_) => "copy with a password",
         Copying::Unlocked => "copy without a password",
+        Copying::BlackedOut => "file without what is marked",
     }
 }
 
@@ -466,9 +664,14 @@ pub fn copy_stopped(copying: &Copying) -> Saying {
     )
 }
 
-/// The copy is on the disk as `name` (ADRs 11330, 11375).
+/// The copy is on the disk as `name` (ADRs 11330, 11375, 11452).
 #[must_use]
-pub fn copy_made(copying: &Copying, name: &str, made: &crate::clean::Made) -> Saying {
+pub fn copy_made(
+    copying: &Copying,
+    name: &str,
+    made: &crate::clean::Made,
+    account: &pdf_transform::redact::Account,
+) -> Saying {
     let done = |sentence: &str, longer: &str| {
         let longer = format!("It is called {}. {longer}", said(name, NAME_BYTES));
         saying(
@@ -490,6 +693,7 @@ pub fn copy_made(copying: &Copying, name: &str, made: &crate::clean::Made) -> Sa
             "The copy without a password is written. Anybody can open it.",
             "It was opened again without one. This document keeps its password.",
         ),
+        Copying::BlackedOut => super::taken_out::done(name, account),
     }
 }
 
