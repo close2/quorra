@@ -155,6 +155,7 @@ mod compact_layout;
 mod compact_reals;
 mod component_counts;
 mod config;
+mod configuration_names;
 mod content_edits;
 mod decision;
 mod decisions;
@@ -223,6 +224,7 @@ mod sites;
 mod smoothing;
 mod spot_separation;
 mod statement;
+mod structure_destinations;
 mod supplied_cmyk;
 mod tagged;
 mod to_unicode;
@@ -257,7 +259,7 @@ use pdf_transform::{
 pub use actions::RemovedAction;
 pub use actual_text::RemovedActualText;
 pub use as_drawn::WrittenRun;
-pub use as_pictures::{Carried, DocumentAsPictures};
+pub use as_pictures::{Carried, DocumentAsPictures, Ways};
 pub use ascii_data::AsciiDataRestated;
 pub use base::ReadFrom;
 pub use base_standard::DamagedDataRestated;
@@ -3420,6 +3422,13 @@ fn apply_the_decisions(
     {
         wanted.insert(Rewrite::NormalBlendModeRemoved);
     }
+    // And a destination naming a structure element names that element's page (ADR 11583).
+    if version.major == 1
+        && document.version().is_some_and(lowering::answers)
+        && lowering::of(document).destinations().is_some()
+    {
+        wanted.insert(Rewrite::StructureDestinationAsPage);
+    }
     // And each key the lowering takes off the objects stating it, where a reader does without it
     // what it did with it (`doc/adr/6893`, `doc/adr/6894`, `doc/adr/6896`).
     if version.major == 1 && document.version().is_some_and(lowering::answers) {
@@ -3750,6 +3759,10 @@ fn apply_the_decisions(
         conversion
             .damaged_data_restated
             .clone_from(&answered.streams);
+    }
+    // ADR 11584: the same for a text string, also where only zero bytes at its end go.
+    if let Ok(answered) = &prepared.base_standard {
+        conversion.text_strings_restated = answered.strings.sentences();
     }
     // ADR 10628: every value past a bound, with what it is written as.
     if wanted.contains(&Rewrite::WithinTheLimits)
@@ -4651,7 +4664,7 @@ fn hold_the_output_to_the_target(
 ///   defines, ISO 32000-2 still defines; what changes is that some are deprecated, and ISO
 ///   19005-4 section 5.1's prohibition on deprecated features is a requirement the validator
 ///   reports as not checked either way, so the raise asserts nothing the report conceals.
-/// - **Lowering** (a PDF 2.x source to a part-2 target): 1.7 where [`lowering::of`] finds nothing
+/// - **Lowering** (a source stating PDF 2.0 or later to a part-2 target): 1.7 where [`lowering::of`] finds nothing
 ///   in the file past ISO 32000-1 but the structure namespaces, and those read alike by a PDF 1.7
 ///   reader; refused otherwise, naming each construct. Section 6 of
 ///   `doc/pdf-a-conversion-limits.md` states the cost — every PDF 2.0-only construct is
@@ -4670,8 +4683,9 @@ fn hold_the_output_to_the_target(
 ///   (`doc/adr/3748`). At part 4 it is raised to 2.0, as every 1.n is.
 /// - A source stating a version later than any §7.5.2 defines (`%PDF-3.1`): 2.0 at part 4, its
 ///   header kept the same way, because the output holds only what this reader of ISO 32000-2 read
-///   and ISO 19005-4 section 6.1.2 admits no other header; refused at part 2 as a 2.0 source is,
-///   since it states at least what 2.0 added (`doc/adr/2692`).
+///   and ISO 19005-4 section 6.1.2 admits no other header (`doc/adr/2692`). At part 2 it is
+///   answered as a 2.0 source is, by what the file holds: the number itself decides nothing, and a
+///   key no standard this tree reads defines is one every reader of today passes over (ADR 11581).
 fn version_for(document: &Document, target: Target) -> Result<Version, Because> {
     // ISO 19005-2 section 6.1.2 admits 1.0 to 1.7; ISO 19005-4 section 6.1.2 admits 2.0 to 2.9.
     let (major, top) = match target.part() {
@@ -4691,30 +4705,15 @@ fn version_for(document: &Document, target: Target) -> Result<Version, Because> 
         return Ok(Version { major, minor: 0 });
     }
     match target.part() {
-        pdf_archive::Part::Four if header::later_than_the_standard(stated) => {
-            Ok(header::target_version(target))
-        }
-        pdf_archive::Part::Two if lowering::answers(stated) => {
+        pdf_archive::Part::Four => Ok(header::target_version(target)),
+        pdf_archive::Part::Two => {
             match lowering::of(document).refusal(target.level().unwrap_or(pdf_archive::Level::A)) {
                 None => Ok(header::target_version(target)),
                 Some(because) => Err(Because::NotThisTarget(because)),
             }
         }
-        _ => Err(Because::NotThisTarget(LOWERED_TO_PART_TWO)),
     }
 }
-
-/// Why a source stating a version later than PDF 2.0 is not written as PDF/A-2.
-///
-/// Reached only at part 2: at part 4 such a source is written as 2.0 with its own header recorded,
-/// and a 2.n source at part 2 is [`lowering`]'s question. A later version states at least what PDF
-/// 2.0 added and whatever a standard this tree was not written against adds besides, which no
-/// survey over ISO 32000-2's model can rule out (`doc/adr/2692`).
-const LOWERED_TO_PART_TWO: &str = "this document states a version later than PDF 2.0 and PDF/A-2 \
-     requires a %PDF-1.n header (ISO 19005-2 section 6.1.2), so every construct PDF 2.0 and later \
-     added would have to be translated or refused one at a time — doc/pdf-a-conversion-limits.md \
-     section 6 — and nothing here reads a standard later than ISO 32000-2; PDF/A-4 admits its \
-     header";
 
 /// Each key the header's lowering to `%PDF-1.7` takes off at a loss a row states, with that row:
 /// the one [`config::row_stating`] finds, which is the row the loss is granted by (ADR 6949).

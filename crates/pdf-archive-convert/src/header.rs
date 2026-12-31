@@ -11,11 +11,11 @@
 //!
 //! - a header that names no version this tree reads (`%PDF1.4`, `%PDF-1.`, no header at all), so
 //!   the archive says what the producer wrote and does not pretend it named a version;
-//! - a version later than any §7.5.2 defines (`%PDF-3.1`), converted to PDF/A-4 only: ISO 19005-4
-//!   section 6.1.2 admits `%PDF-2.n` alone, the output holds only what this reader of ISO 32000-2
-//!   read, and Annex I's *should* that a file's version never be changed to an older one is
-//!   answered by the record rather than by a refusal (`doc/adr/2692`). PDF/A-2 refuses the source
-//!   as it refuses a PDF 2.0 one ([`super::version_for`]);
+//! - a version later than any §7.5.2 defines (`%PDF-3.1`): ISO 19005-4 section 6.1.2 admits
+//!   `%PDF-2.n` alone, the output holds only what this reader of ISO 32000-2 read, and Annex I's
+//!   *should* that a file's version never be changed to an older one is answered by the record
+//!   rather than by a refusal (`doc/adr/2692`). PDF/A-2 answers it as a PDF 2.0 source, by what
+//!   the file holds ([`super::lowering`], ADR 11581);
 //! - `%PDF-1.8` or `%PDF-1.9`, versions §7.5.2 does not define, converted to PDF/A-2: written
 //!   `%PDF-1.7`, the highest ISO 19005-2 section 6.1.2 admits, and recorded for the same *should*
 //!   (`doc/adr/3748`);
@@ -70,11 +70,10 @@ pub(super) fn later_than_the_standard(stated: Version) -> bool {
 /// a version the source did not.
 ///
 /// `Some` where the source's header and catalogs state no version ([`Document::version`]); where
-/// they state one later than ISO 32000-2's and the target is PDF/A-4, the only target such a
-/// source converts to; and where they state `1.8` or `1.9` and the target is PDF/A-2, which writes
+/// they state one later than ISO 32000-2's; and where they state `1.8` or `1.9` and the target is PDF/A-2, which writes
 /// `%PDF-1.7` — an older version than the source's, which Annex I.2 says a writer "should not"
-/// write, so the choice is recorded where the 3.x one is (ADR 3748); and where they state `2.n`
-/// and the target is PDF/A-2, which writes `%PDF-1.7` for the same reason where
+/// write, so the choice is recorded where the 3.x one is (ADR 3748); and where they state `2.n` or
+/// later and the target is PDF/A-2, which writes `%PDF-1.7` for the same reason where
 /// [`super::lowering`] finds nothing past ISO 32000-1 a PDF 1.7 reader reads otherwise (ADR
 /// 4774). `None` otherwise, since then
 /// the output's header follows what the producer said, or raises it, and nothing was lowered.
@@ -99,6 +98,11 @@ pub(super) fn history(
                 && matches!(target.part(), pdf_archive::Part::Two) =>
         {
             let lowering = super::lowering::of(document);
+            let past = if later_than_the_standard(stated) {
+                ", a version later than any ISO 32000-2 \u{a7}7.5.2 defines (doc/adr/11581)"
+            } else {
+                ""
+            };
             let reading = if lowering
                 .losses()
                 .contains(super::Loss::UnmappedStructureType)
@@ -134,10 +138,20 @@ pub(super) fn history(
             } else {
                 ""
             };
+            let destinations = lowering.destinations().map_or("", |_| {
+                "; a destination naming a structure element names the page that element identifies \
+                 (doc/adr/11583)"
+            });
+            let later = if lowering.losses().contains(super::Loss::LaterConstruct) {
+                "; past it too are keys PDF 2.0 added, kept as they are, which a PDF 1.7 reader does \
+                 not read, the loss later-construct (doc/adr/11581)"
+            } else {
+                ""
+            };
             format!(
-                "the source states PDF {stated}, and ISO 19005-2 section 6.1.2 admits only \
+                "the source states PDF {stated}{past}, and ISO 19005-2 section 6.1.2 admits only \
                  %PDF-1.0 to %PDF-1.7; nothing in it is past ISO 32000-1 \
-                 {reading}{intents}{blends}{removals}{associated}"
+                 {reading}{intents}{blends}{removals}{destinations}{associated}{later}"
             )
         }
         Some(stated)
@@ -250,7 +264,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_later_than_the_standard_is_recorded_at_part_four_only() {
+    fn a_version_later_than_the_standard_is_recorded_at_both_parts() {
         // §7.5.2's header is `%PDF-1.n` or `%PDF-2.n`; a `2.n` past 2.0 keeps the clause's shape
         // and is not counted, a `3.n` is (`doc/adr/2692`).
         assert!(!later_than_the_standard(Version { major: 2, minor: 9 }));
@@ -268,7 +282,14 @@ mod tests {
             recorded.ends_with(r#"the source's first line was "%PDF-3.4""#),
             "{recorded}"
         );
-        assert_eq!(history_of(&document, Target::Two(Level::B)), None);
+        // Part 2 writes 1.7 over it by what the file holds, and keeps the line too (ADR 11581).
+        let recorded = history_of(&document, Target::Two(Level::B)).expect("later than 1.7");
+        assert!(
+            recorded.starts_with("the header %PDF-1.7 written for PDF/A-2b")
+                && recorded.contains("a version later than any ISO 32000-2")
+                && recorded.ends_with(r#""%PDF-3.4""#),
+            "{recorded}"
+        );
         assert_eq!(
             history_of(&with_header(b"%PDF-2.4\n"), Target::Four(Flavour::Plain)),
             None

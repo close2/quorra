@@ -52,7 +52,7 @@ mod history_entries;
 mod metadata;
 mod named_rewrites;
 mod same_value;
-mod text_bytes;
+pub(super) mod text_bytes;
 mod value_saves;
 
 pub use annotations_and_attachments::WrittenAppearance;
@@ -2401,6 +2401,12 @@ impl Prepared {
             &self.hidden_annotations,
             Err(Because::NotBuiltYet(why)) if *why == NO_PLACE_TO_RECORD_HIDDEN_ON_SCREEN
         )
+    }
+
+    /// Whether an associated file states a `/Subtype` that is no media type, which the rewrite
+    /// writes over (ADR 11589).
+    pub(super) fn media_type_replaced(&self) -> bool {
+        self.owed.media_types.as_ref().is_ok_and(|sites| sites.bare)
     }
 
     /// Whether a `/BM` the blend-mode rows restate is a bare name the standard does not define,
@@ -5163,16 +5169,17 @@ pub(super) const SCHEMAS_REQUIREMENT: &str = "metadata/extension-schemas-embedde
 /// [`prepare_field_descriptions`] answers.
 pub(super) const FIELDS_SITE: &str = "metadata/extension-schema-structure-fields-are-described";
 
-/// The three requirements a fresh packet answers.
+/// The four requirements a fresh packet answers.
 ///
 /// ISO 19005-2 section 6.6.2.1 and ISO 19005-4 section 6.7.2.1. The data-model row is part 2's
 /// alone; its identifier from [`pdf_archive::PacketFault::requirement`] is absent from a part 4
 /// target's failed requirements because the rule does not bind there, and
 /// [`prepare_fresh_packets`] tests that set before replacing a packet for this fault.
-pub(super) const PACKET_REQUIREMENTS: [&str; 3] = [
+pub(super) const PACKET_REQUIREMENTS: [&str; 4] = [
     "metadata/xmp-packets-well-formed",
     "metadata/xmp-packets-state-one-rdf-element",
     "metadata/xmp-packets-meet-the-xmp-data-model",
+    "metadata/xmp-packets-use-only-the-rdf-xmp-presents",
 ];
 
 /// The packets this conversion replaces outright, because it cannot edit them.

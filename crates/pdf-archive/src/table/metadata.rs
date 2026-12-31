@@ -2818,7 +2818,7 @@ pub fn undescribed_schemas(packet: &[u8], described: Option<&[u8]>) -> Vec<Undes
 
 /// Which of ISO 19005-2 section 6.6.2.1's packet rules one metadata stream breaks.
 ///
-/// **A second reading of three rows' predicates, as a population rather than as a verdict**, and
+/// **A second reading of four rows' predicates, as a population rather than as a verdict**, and
 /// it is here for `doc/adr/1234`'s reason: a findings list is capped where a document's metadata
 /// streams are not, so a rewrite driven off findings half-edits a file carrying more bad packets
 /// than the bound keeps. The judgements themselves are the rows' own functions, called from here,
@@ -2838,6 +2838,9 @@ pub enum PacketFault {
     /// The packet breaks ISO 16684-1 clause 6's data model:
     /// `metadata/xmp-packets-meet-the-xmp-data-model`.
     BreaksTheDataModel,
+    /// The packet uses RDF syntax ISO 16684-1 clause 7 does not present:
+    /// `metadata/xmp-packets-use-only-the-rdf-xmp-presents`.
+    OutsideThePresentedRdf,
 }
 
 impl PacketFault {
@@ -2850,6 +2853,7 @@ impl PacketFault {
             }
             Self::ManyRdfElements => "metadata/xmp-packets-state-one-rdf-element",
             Self::BreaksTheDataModel => "metadata/xmp-packets-meet-the-xmp-data-model",
+            Self::OutsideThePresentedRdf => "metadata/xmp-packets-use-only-the-rdf-xmp-presents",
         }
     }
 }
@@ -2876,7 +2880,7 @@ pub fn metadata_streams(document: &Document) -> Vec<ObjectId> {
         .collect()
 }
 
-/// Which of the three packet rules one packet's bytes break, in [`PacketFault`] order.
+/// Which of the four packet rules one packet's bytes break, in [`PacketFault`] order.
 ///
 /// A packet that will not parse is reported as that and nothing else: the two rows after it read
 /// a parsed packet, so reporting them over one that did not parse would say a file broke rules
@@ -2906,6 +2910,9 @@ pub fn packet_faults(packet: &[u8]) -> Vec<PacketFault> {
         if findings.seen() > 0 {
             out.push(PacketFault::BreaksTheDataModel);
         }
+    }
+    if Xmp::rdf_serialisation(packet).is_ok_and(|read| !read.departures.is_empty()) {
+        out.push(PacketFault::OutsideThePresentedRdf);
     }
     out
 }

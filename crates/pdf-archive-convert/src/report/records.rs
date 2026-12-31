@@ -177,6 +177,7 @@ impl Conversion {
             within_the_limits: _,
             inks_renamed: _,
             damaged_data_restated: _,
+            text_strings_restated: _,
             unshown_programs_removed: _,
             shown_annotations: _,
             proxied_references: _,

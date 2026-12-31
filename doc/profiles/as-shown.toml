@@ -70,9 +70,9 @@ program-redrawn = "discard"
 # drawn once whichever row failed.
 picture-incomplete = "discard"
 # A document no answer of this file brings to its target may be written as a new file of one picture a page,
-# the loss `document-as-images` (doc/adr/11577), which costs its tags, layers, links, form fields, outline,
-# page labels, attached files and scripts. This profile refuses the document instead: a link followed, a
-# field filled and an outline opened are things its reader had on the screen. at-least-a-scan takes it.
+# the loss `document-as-images` (doc/adr/11577), which costs its tags, layers, form fields,
+# attached files and scripts; bookmarks, page labels and links are written for the new pages (doc/adr/11590). This profile refuses the document instead: a
+# field filled and a layer switched are things its reader had on the screen. at-least-a-scan takes it.
 # A PDF 2.0 source's associated files - /AF in the catalog or a structure element, /AFRelationship
 # and /Thumb in a file specification - are kept byte for byte when the file is written at PDF/A-2,
 # the loss `associated-file-relationship` (doc/questions/A2332, ADR 7029): what goes is a PDF 1.7
@@ -80,6 +80,13 @@ picture-incomplete = "discard"
 # which no window shows of a page. This profile discards what the window
 # would not have shown, so it takes the loss, named in the report and xmpMM:History.
 associated-file-relationship = "discard"
+# Any other key PDF 2.0 added that nothing here restates in PDF 1.7's terms - an annotation's blend
+# mode, a page's own output intent beside the catalog's, black point compensation switched on or off,
+# a language on an annotation - is kept as it is when the file is written at PDF/A-2, the loss
+# `later-construct` (ADR 11581). This viewer and every PDF 2.0 reader show the file as before; a reader
+# of PDF 1.7 passes over the key, so it may paint such an annotation or such a colour otherwise. The
+# alternative is a picture of every page, or no file. Named in the report and xmpMM:History.
+later-construct = "discard"
 
 # ---------------------------------------------------------------------------------------------
 # Attachments. The first step keeps the file wherever the target admits it or a page can carry it; it
@@ -105,7 +112,8 @@ placement = "attach"        # 4f holds the original unchanged; nothing is lost
 
 [site."embedded-files/associated-file-media-type"]
 remedy = "discard"         # a type nobody stated is written application/octet-stream, as
-                           # ISO 32000-2 14.13.2 says, losing nothing (ADR 3357)
+                           # ISO 32000-2 14.13.2 says, losing nothing (ADR 3357); so is a name
+                           # that is no media type, at damaged-data-as-decoded (ADR 11589)
 
 # ---------------------------------------------------------------------------------------------
 # Annotations. Table 167 is the anchor, read for the screen: Hidden and NoView are what the window
@@ -517,9 +525,12 @@ copyright = "This profile stated no copyright information; this text was supplie
 # requires one, nothing in the file is it, and the wording is this profile's, said in the report
 # and in xmpMM:History as the operator's rather than the producer's (ADR 1952). No page changes:
 # the name labels a variant in a user interface and decides nothing about what is drawn.
+# One that repeats an earlier one's Name keeps it with a number, "Print (2)", in the same way
+# (ADR 11580); without the second wording such a file has no answer here.
 [site."optional-content/configuration-names"]
 remedy = "supply"
 name-template = "Configuration {n}"
+repeated-name-template = "{name} ({n})"
 
 [site."file-structure/permissions-dictionary-keys"]
 remedy = "discard"
@@ -553,6 +564,12 @@ fresh-packet = true
 on-failure = "discard"
 
 [site."metadata/xmp-packets-meet-the-xmp-data-model"]
+remedy = "preserve"
+original = "page"
+fresh-packet = true
+on-failure = "discard"
+
+[site."metadata/xmp-packets-use-only-the-rdf-xmp-presents"]
 remedy = "preserve"
 original = "page"
 fresh-packet = true

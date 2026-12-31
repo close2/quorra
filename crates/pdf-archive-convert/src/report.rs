@@ -1551,6 +1551,9 @@ pub struct Conversion {
     /// the damage, what it reported and its length. Empty for every conversion whose streams
     /// decoded whole (ADR 3522).
     pub damaged_data_restated: Vec<super::DamagedDataRestated>,
+    /// Each text string written without the bytes its encoding defines no character for, as one
+    /// sentence (ADR 11584).
+    pub text_strings_restated: Vec<String>,
     /// The names, strings and numbers written within ISO 19005-2 section 6.1.13's bounds, a line for each
     /// name and for each kind of the others, with the places (ADR 10628).
     pub within_the_limits: Vec<String>,
@@ -1800,6 +1803,7 @@ impl Conversion {
             undecodable_streams: Vec::new(),
             ascii_data_restated: Vec::new(),
             damaged_data_restated: Vec::new(),
+            text_strings_restated: Vec::new(),
             within_the_limits: Vec::new(),
             inks_renamed: Vec::new(),
             unshown_programs_removed: Vec::new(),
@@ -2118,6 +2122,15 @@ impl Conversion {
                 "inks_renamed".to_owned(),
                 Value::Array(
                     self.inks_renamed
+                        .iter()
+                        .map(|line| Value::text(line.clone()))
+                        .collect(),
+                ),
+            ),
+            (
+                "text_strings_restated".to_owned(),
+                Value::Array(
+                    self.text_strings_restated
                         .iter()
                         .map(|line| Value::text(line.clone()))
                         .collect(),
@@ -3440,6 +3453,15 @@ impl Conversion {
             );
             for stream in &self.damaged_data_restated {
                 let _ = writeln!(out, "      {}", stream.sentence());
+            }
+        }
+        if !self.text_strings_restated.is_empty() {
+            let _ = writeln!(
+                out,
+                "  text strings holding bytes their encoding defines no character for:"
+            );
+            for line in &self.text_strings_restated {
+                let _ = writeln!(out, "      {line}");
             }
         }
         if !self.unshown_programs_removed.is_empty() {

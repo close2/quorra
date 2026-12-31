@@ -163,7 +163,8 @@ converter asks, so its answer can be written down in advance**, in a file. That 
    one sentence, and its `default` may only be `stop` — a default of anything else would authorise
    a loss at every site at once. A loss no one site takes, such as `unmapped-structure-type` or
    `associated-file-relationship`, which a PDF 2.0 source written at part 2 pays under its new
-   header, or `program-redrawn`, one act answering whichever row of a font's failed (ADR 9921), is a
+   header, or `later-construct`, which it pays for any other key PDF 2.0 added that nothing restates (ADR
+   11581), or `program-redrawn`, one act answering whichever row of a font's failed (ADR 9921), is a
    key of that table too, and so is `or-else-to`, the target to try where the one
    asked for refuses: `Configuration::fallback`, which the command line reads as it reads its own
    `--or-else-to` flag, the flag outranking it, while the plan still names one target (ADR 9016).
@@ -732,12 +733,20 @@ The remedies come in five shapes, and they differ by what happens to the documen
    (`crates/pdf-archive-convert/src/reader_resources.rs`, ADR 8733); a pattern name an `scn`
    selects, and a shading name an `sh` paints, which the window paints as nothing, are defined as
    a tiling pattern whose cell marks nothing and a mesh of no triangles under the same loss (ADR 8773).
+   A bookmark's title, a comment or a label is written without the bytes its encoding gives no character:
+   zero bytes at its end at no loss, any other under `damaged-data-as-decoded`
+   (`crates/pdf-archive-convert/src/base_standard/text_strings.rs`, ADR 11584).
+   A PDF 2.0 source written at part 2 goes the other way: what PDF 1.7 can say is restated, a destination
+   naming a structure element as its page's among it (`crates/pdf-archive-convert/src/structure_destinations.rs`,
+   ADR 11583), and any other key PDF 2.0 added stays under `later-construct`
+   (`crates/pdf-archive-convert/src/lowering.rs`, ADR 11581).
 3. **A fact supplied** — by the operator, never guessed: a font program named with `--font`, a press
    profile (`crates/pdf-archive-convert/src/supplied_cmyk.rs`, ADR 2130; with none supplied,
    the profile of this reader's own assumed inks stands in, which is no loss, so a press is always in
    hand, ADRs 2747 and 8878; a configuration may take the shipped press instead under the loss
    `press-assumed`, ADRs 2518 and 9846), a CJK
-   pack, an attachment's media type through a `supply` row.
+   pack, an attachment's media type through a `supply` row (with none, the value ISO 32000-2 §14.13.2 names
+   for a type not known, over a stated name that is no media type too, at a loss, ADR 11589).
 4. **A page.** `preserve` with `placement = "append"` lays the document's own content on a page
    appended to it — the one content stream this program writes that no clause specifies, and so the
    one that needed an amendment to the authoring exclusion (ADR 1014): nothing may be on it that did
@@ -945,8 +954,10 @@ new document in memory: each page upright, as large as the window shows it, hold
 annotations and its text invisible under that
 (`crates/pdf-archive-convert/src/fonts/photographed/whole.rs::every_page`). That document goes through
 `run_every_step` as a source does, so it is judged, decided and checked by everything above. It carries the
-document information, the packet and the language; where no file with them stands it is made again with the
-information alone, and then with none (`Carried`). PDF/A-2a is not offered it, for want of tags, nor
+document information, the packet and the language, and the ways through the document, its bookmarks, page
+labels and links, written anew for the new pages where each still leads somewhere
+(`crates/pdf-archive-convert/src/as_pictures/ways.rs::carry`, ADR 11590); where no file with them stands it is
+made again with the information and the ways, then with the ways alone, and then with none (`Carried`). PDF/A-2a is not offered it, for want of tags, nor
 PDF/A-4f, for want of an embedded file (ADR 11577).
 
 Then the last two checks. `stands_as_departed` is `conforms`, which is the strict verdict (a failure
@@ -1043,8 +1054,10 @@ caller through `crates/pdf-archive-convert/src/lib.rs::Converted`'s `conversion`
   (`PhotographedPage`, ADR 10173), and an envelope says first that the document was not converted and needs a person (ADR 10022).
   Each name, string and number written within a bound is listed with its place (`within_the_limits`, ADR 10628), and each
   ink of two definitions with the names they were given (`inks_renamed`, ADR 10630).
-  A document written as pictures says so before its pages, with how many there are, what they carry and
-  what stopped every other answer (`document_as_pictures`, ADR 11577); an annotation kept drawing nothing
+  A document written as pictures says so before its pages, with how many there are, what they carry, how many
+  bookmarks and links lead on and how many were left out, and what stopped every other answer
+  (`document_as_pictures`, ADRs 11577 and 11590); each text string written without a byte is named
+  (`text_strings_restated`, ADR 11584); an annotation kept drawing nothing
   is named with why (`undrawn`, ADR 11579).
   Each named loss the archive took is also a warning on the same stream (`warn_of_the_losses_taken`,
   ADR 9813), each step a site tried before the one that answered it is a line *tried first* with why
@@ -1059,7 +1072,7 @@ caller through `crates/pdf-archive-convert/src/lib.rs::Converted`'s `conversion`
   (a refused row's `because` word and `reason` instead, and its `cause` where a reader's own error
   stopped the step, ADR 6653; a `tolerated` object where the validator found a tolerance, ADR
   7789), `achieved`, `substituted_fonts`, `constructed_appearances`, `recorded_in_xmp_history`, `settled`,
-  `document_as_pictures`, `unmapped_structure_types`, `unknown_characters`, `within_the_limits`, `inks_renamed`, `enveloped`, `opened_by_password_list_line`, `tried`, `redrawn_fonts`, and `cuts`, of the source beside them and of the output inside `achieved`.
+  `document_as_pictures`, `text_strings_restated`, `unmapped_structure_types`, `unknown_characters`, `within_the_limits`, `inks_renamed`, `enveloped`, `opened_by_password_list_line`, `tried`, `redrawn_fonts`, and `cuts`, of the source beside them and of the output inside `achieved`.
   Beside it, the seam's `Report` says what became of a PDF/UA claim: `accessibility`, each entry's
   `loss` the sentence the error stream prints after *accessibility:*, and where the claim was cut
   because the source did not meet its part, `unmet` with each finding and `tolerated` with what

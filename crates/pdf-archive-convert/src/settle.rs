@@ -260,6 +260,7 @@ pub(super) fn fold(conversion: &mut Conversion, second: Conversion, joined: Join
         undecodable_streams,
         ascii_data_restated,
         damaged_data_restated,
+        text_strings_restated,
         within_the_limits,
         inks_renamed,
         unshown_programs_removed,
@@ -359,6 +360,9 @@ pub(super) fn fold(conversion: &mut Conversion, second: Conversion, joined: Join
     conversion
         .damaged_data_restated
         .extend(damaged_data_restated);
+    conversion
+        .text_strings_restated
+        .extend(text_strings_restated);
     conversion.within_the_limits.extend(within_the_limits);
     conversion.inks_renamed.extend(inks_renamed);
     conversion

@@ -841,7 +841,8 @@ fn a_pdf_two_source_holding_a_construct_past_iso_32000_1_is_refused_naming_it() 
     };
     assert!(
         sentence.starts_with(
-            "this document states PDF 2.0 and holds constructs ISO 32000-1 does not define"
+            "this document states PDF 2.0 or later and holds constructs ISO 32000-1 does not \
+             define"
         ),
         "{sentence}"
     );
@@ -968,9 +969,9 @@ fn an_output_intent_every_page_states_is_written_on_a_catalog_that_states_none()
 }
 
 #[test]
-fn a_page_output_intent_over_a_catalog_stating_its_own_stays_refused_naming_why() {
+fn a_page_output_intent_over_a_catalog_stating_its_own_asks_the_loss_of_keeping_it() {
     // §14.11.5 reads the page under its own array in place of the catalog's, so taking the page's
-    // off would put the page under the catalog's: the key stays refused, and says so.
+    // off would put the page under the catalog's: the key is kept at the loss `later-construct` (ADR 11581).
     let source = a_page_stating_an_output_intent(
         "GTS_PDFX",
         "/OutputIntents [<< /Type /OutputIntent /S /GTS_PDFX /OutputConditionIdentifier (Other) \
@@ -983,8 +984,7 @@ fn a_page_output_intent_over_a_catalog_stating_its_own_stays_refused_naming_why(
         [
             "the key /OutputIntents in a PageObject, which the catalog's own OutputIntents array \
              would replace for that page if it were taken off it, since a page's array is used \
-             for its page in place of the catalog's (ISO 32000-2 14.11.5) (1): no restatement \
-             reaches it"
+             for its page in place of the catalog's (ISO 32000-2 14.11.5) (1): kept as it is, since ISO 32000-1 does not forbid a key it does not define; what it says is read by a PDF 2.0 reader and not by a PDF 1.7 one (the loss later-construct)"
         ]
     );
 }
@@ -1012,7 +1012,7 @@ fn an_annotation_blending_in(mode: &str) -> Vec<u8> {
 }
 
 #[test]
-fn an_annotation_s_normal_blend_mode_is_taken_off_and_any_other_stays_refused() {
+fn an_annotation_s_normal_blend_mode_is_taken_off_and_any_other_asks_the_loss_of_keeping_it() {
     // ISO 32000-2 Table 166's `/BM` is "(PDF 2.0)", and the row paints an annotation stating none
     // in the Normal blend mode: `/Normal` taken off is drawn alike, and the file is written as 1.7
     // (doc/adr/6870). `/Multiply` is one a PDF 1.7 reader would paint as Normal, and stays refused.
@@ -1068,7 +1068,7 @@ fn an_annotation_s_normal_blend_mode_is_taken_off_and_any_other_stays_refused() 
         [
             "the key /BM in a AnnotSquare, which names a blend mode other than Normal, and a PDF \
              1.7 reader, which reads no blend mode in an annotation, would paint it in Normal \
-             (ISO 32000-2 Table 166) (1): no restatement reaches it"
+             (ISO 32000-2 Table 166) (1): kept as it is, since ISO 32000-1 does not forbid a key it does not define; what it says is read by a PDF 2.0 reader and not by a PDF 1.7 one (the loss later-construct)"
         ]
     );
 }
@@ -1139,10 +1139,10 @@ fn a_structure_destination_beside_the_same_page_destination_is_taken_off() {
 }
 
 #[test]
-fn a_structure_destination_elsewhere_or_alone_stays_refused_naming_why() {
+fn a_structure_destination_elsewhere_is_kept_at_a_loss_and_one_alone_is_its_page_s() {
     // Where `/D` names another view, a PDF 2.0 reader, which Table 202 has prefer `/SD`, and a PDF
     // 1.7 reader would go to different places; where a destination's own first element is the
-    // structure element, nothing says where a PDF 1.7 reader goes (doc/adr/6893).
+    // structure element, its page is where a PDF 2.0 reader goes (doc/adr/6893, ADR 11583).
     let target = Target::Two(Level::B);
     let elsewhere = a_structure_element_on_the_page(
         "/OpenAction 6 0 R",
@@ -1156,8 +1156,7 @@ fn a_structure_destination_elsewhere_or_alone_stays_refused_naming_why() {
         [
             "the key /SD in a ActionGoTo, whose structure destination this reader does not read \
              as the page and view the D beside it names, and a PDF 2.0 reader should go to the \
-             structure destination (ISO 32000-2 Table 202) where a PDF 1.7 reader goes to D (1): \
-             no restatement reaches it"
+             structure destination (ISO 32000-2 Table 202) where a PDF 1.7 reader goes to D (1): kept as it is, since ISO 32000-1 does not forbid a key it does not define; what it says is read by a PDF 2.0 reader and not by a PDF 1.7 one (the loss later-construct)"
         ]
     );
     let alone = a_structure_element_on_the_page(
@@ -1166,15 +1165,12 @@ fn a_structure_destination_elsewhere_or_alone_stays_refused_naming_why() {
         "<< /Type /Annot /Subtype /Link /Rect [0 0 10 10] /F 4 /Dest [8 0 R /Fit] >>",
     );
     let (report, output) = convert(&alone, target, Authorisations::default());
-    assert!(output.is_none(), "no file is written");
-    assert_eq!(
-        conversion(&report).past_iso_32000_1,
-        [
-            "a Dest0StructArray, reached through a AnnotLink's /Dest, a structure destination \
-             with no page destination beside it: a PDF 1.7 reader reads a destination's first \
-             element as a page object (ISO 32000-1 12.3.2.2), and this one names a structure \
-             element (1): no restatement reaches it"
-        ]
+    assert!(output.is_some(), "{}", conversion(&report).render());
+    let said = &conversion(&report).past_iso_32000_1;
+    assert!(
+        said.iter()
+            .any(|line| line.contains("(ISO 32000-2 12.3.2.3)")),
+        "{said:?}"
     );
 }
 
@@ -1190,7 +1186,7 @@ fn a_graphics_state_stating(entries: &str) -> Vec<u8> {
 }
 
 #[test]
-fn a_default_black_point_compensation_is_taken_off_and_a_stated_one_stays_refused() {
+fn a_default_black_point_compensation_is_taken_off_and_a_stated_one_asks_the_loss_of_keeping_it() {
     // ISO 32000-2 Table 57's `/UseBlackPtComp` is "(PDF 2.0)"; Table 51 makes `Default` its
     // initial value, and §8.6.5.9 leaves `Default` to the processor, as a PDF 1.7 reader leaves
     // it. `ON` asks for ISO 18619's compensation, which a PDF 1.7 reader decides for itself
@@ -1237,8 +1233,7 @@ fn a_default_black_point_compensation_is_taken_off_and_a_stated_one_stays_refuse
         [
             "the key /UseBlackPtComp in a GraphicsStateParameter, which states ON or OFF, \
              deciding whether a CIE-based colour conversion compensates for black point, which a \
-             PDF 1.7 reader decides for itself (ISO 32000-2 8.6.5.9) (1): no restatement reaches \
-             it"
+             PDF 1.7 reader decides for itself (ISO 32000-2 8.6.5.9) (1): kept as it is, since ISO 32000-1 does not forbid a key it does not define; what it says is read by a PDF 2.0 reader and not by a PDF 1.7 one (the loss later-construct)"
         ]
     );
 }
@@ -1844,36 +1839,45 @@ fn a_source_later_than_the_standard_is_written_as_part_four_with_its_header_kept
 }
 
 #[test]
-fn a_source_later_than_the_standard_is_refused_at_part_two_by_a_sentence_true_of_part_two() {
-    // ISO 19005-2 section 6.1.2 requires `%PDF-1.n`, and a source stating 3.1 states at least what
-    // PDF 2.0 added and whatever a later standard adds, which no survey over ISO 32000-2's model
-    // can rule out; the sentence names the part it is true of and the part that admits the header
-    // (`doc/adr/2692`).
+fn a_source_later_than_the_standard_is_answered_at_part_two_by_what_it_holds() {
+    // ISO 19005-2 section 5.1 has the version number decide nothing about conformance, so a 3.1
+    // over a file that holds nothing past ISO 32000-1 is written `%PDF-1.7` with its line kept; one
+    // holding a PDF 2.0 key no other answer reaches asks the loss `later-construct`, as a 2.0
+    // source does (ADR 11581). Annex I's *should* is answered by the record.
+    let target = Target::Two(Level::B);
     for header in ["%PDF-3.1", "%PDF-4.0"] {
         let source = Conforming {
             header: Some(header),
             ..Conforming::part_two()
         }
         .build();
-        let (report, output) = convert(&source, Target::Two(Level::B), Authorisations::default());
-        assert!(output.is_none(), "{header}: no file is written");
-        let Decision::Refused(Because::NotThisTarget(sentence)) =
-            decision(&report, "file-structure/file-header")
-        else {
-            panic!("{header}: the header is refused as not this target's");
-        };
-        assert!(
-            sentence.starts_with(
-                "this document states a version later than PDF 2.0 and PDF/A-2 requires a \
-                 %PDF-1.n header (ISO 19005-2 section 6.1.2)"
-            ),
-            "{sentence}"
-        );
-        assert!(
-            sentence.ends_with("PDF/A-4 admits its header"),
-            "{sentence}"
-        );
-        assert!(conversion(&report).recorded.is_none(), "{header}");
+        let (report, output) = convert(&source, target, Authorisations::default());
+        let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+        assert!(output.starts_with(b"%PDF-1.7\n"));
+        assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+        let recorded = conversion(&report).recorded.as_deref().expect("recorded");
+        for said in ["a version later than any ISO 32000-2", header] {
+            assert!(recorded.contains(said), "{recorded}");
+        }
+        let source = Conforming {
+            header: Some(header),
+            page: "/Annots [6 0 R]".to_owned(),
+            objects: vec![
+                "<< /Type /Annot /Subtype /Square /Rect [20 30 60 70] /F 4 /BM /Multiply \
+                 /AP << /N 7 0 R >> >>"
+                    .to_owned(),
+                "<< /Type /XObject /Subtype /Form /BBox [0 0 40 40] /Length 0 >>\nstream\n\nendstream"
+                    .to_owned(),
+            ],
+            ..Conforming::part_two()
+        }
+        .build();
+        let (report, output) = convert(&source, target, Authorisations::default());
+        assert!(output.is_none(), "{header}");
+        assert!(matches!(
+            decision(&report, "file-structure/file-header"),
+            Decision::Unauthorised { losses, .. } if losses == Losses::one(Loss::LaterConstruct)
+        ));
     }
 }
 
@@ -2446,6 +2450,7 @@ fn a_property_its_own_schema_does_not_define_is_removed_only_with_authorisation(
     );
 
     let authorised = Authorisations {
+        later_construct: false,
         image_smoothing: false,
         metadata_property: true,
         annotation_printing: false,
@@ -9600,6 +9605,7 @@ fn two_specifications_marked_best_that_this_viewer_draws_neither_of_stay_refused
         jp2_colour(4, 1, b"another vendor colour method"),
     ]);
     let authorised = Authorisations {
+        later_construct: false,
         image_smoothing: false,
         metadata_property: false,
         annotation_printing: false,
@@ -9698,6 +9704,7 @@ fn one_specification_with_a_method_the_part_forbids_stays_refused() {
     // methods in its place — which states a colour space the box did not.
     let source = a_jpx_image_with(&[jp2_colour(4, 1, b"a vendor colour method")]);
     let authorised = Authorisations {
+        later_construct: false,
         image_smoothing: false,
         metadata_property: false,
         annotation_printing: false,
@@ -11711,25 +11718,6 @@ fn an_associated_file_stating_no_media_type_states_the_one_the_clause_names_for_
 }
 
 #[test]
-fn an_associated_file_stating_a_subtype_that_is_no_media_type_keeps_the_requirement_refused() {
-    // The producer wrote something there, and §14.13.2's value is for a type nobody stated:
-    // writing it over `/Subtype /csv` would decide that what the producer wrote meant nothing.
-    let target = Target::Four(Flavour::F);
-    let source = a_part_four_document_with_an_attachment(Some("csv"));
-    let (report, output) = convert(&source, target, Authorisations::default());
-    assert!(output.is_none(), "no file is written");
-    assert!(
-        matches!(
-            decision(&report, "embedded-files/associated-file-media-type"),
-            Decision::Refused(Because::NotBuiltYet(why))
-                if why.contains("meant nothing")
-        ),
-        "{:?}",
-        decision(&report, "embedded-files/associated-file-media-type")
-    );
-}
-
-#[test]
 fn a_tool_that_fails_leaves_the_requirement_refused_and_the_report_says_what_happened() {
     // `doc/rfc/0007` section 4.1's third exit class, and section 4.2's net: what comes back is not
     // trusted, so a program that could not be run answers nothing and the file is not written.
@@ -13538,6 +13526,7 @@ fn an_annotation_of_a_forbidden_subtype_goes_only_with_authorisation() {
     );
 
     let authorised = Authorisations {
+        later_construct: false,
         image_smoothing: false,
         metadata_property: false,
         annotation_printing: false,
@@ -13979,6 +13968,7 @@ fn an_annotation_drawn_from_its_movie_refuses_a_preserve_by_name() {
 /// Everything this conversion may lose, for a test whose subject is not which loss.
 fn every_loss() -> Authorisations {
     Authorisations {
+        later_construct: false,
         image_smoothing: true,
         metadata_property: true,
         annotation_printing: true,
@@ -17862,26 +17852,82 @@ fn the_profiles_wording_names_each_configuration_uniquely_and_the_output_validat
     assert_eq!(supplied.len(), 2, "{supplied:?}");
 }
 
+/// The names of `document`'s configurations: `/D`, then `/Configs`.
+fn configuration_names_of(output: &[u8]) -> Vec<String> {
+    let document = Document::open(output.to_vec()).expect("it opens");
+    let catalog = document.catalog().expect("a catalog");
+    let properties = document.get_key(&catalog, "OCProperties");
+    let properties = properties.as_dict().expect("the properties are kept");
+    let configs = document.get_key(properties, "Configs");
+    std::iter::once(document.get_key(properties, "D"))
+        .chain(configs.as_array().unwrap_or_default().iter().cloned())
+        .map(|configuration| {
+            let configuration = document.resolve(&configuration);
+            let name = document.get_key(configuration.as_dict().expect("a dictionary"), "Name");
+            pdf_syntax::text_string(name.as_string().expect("a name"))
+        })
+        .collect()
+}
+
 #[test]
-fn two_configurations_of_one_name_keep_their_refusal_under_a_wording() {
-    // Renaming either of the producer's two labels would be rewriting text they did write.
-    let source = Conforming {
-        catalog: "/OCProperties << /OCGs [6 0 R] /D << /Name (Same) >> \
-                   /Configs [<< /Name (Same) >>] >>"
-            .to_owned(),
-        objects: vec!["<< /Type /OCG /Name (Layer) >>".to_owned()],
-        ..Conforming::default()
+fn a_configuration_repeating_a_name_keeps_it_with_a_number_and_one_listed_twice_is_listed_once() {
+    // ISO 19005-2 section 6.9 and ISO 19005-4 section 6.10: each states a Name no other does. The
+    // first keeps the producer's word, the later ones keep it with a number no name already uses,
+    // and the entry naming object 7 a second time is the same configuration (ADR 11580). The
+    // array is an object of its own and holds one configuration directly.
+    let source = |target: Target| {
+        Conforming {
+            catalog: "/OCProperties << /OCGs [6 0 R] /D 7 0 R /Configs 8 0 R >>".to_owned(),
+            objects: vec![
+                "<< /Type /OCG /Name (Layer) >>".to_owned(),
+                "<< /Name (Same {n}) /Order [] >>".to_owned(),
+                "[7 0 R << /Name (Same {n}) /Order [] >> 9 0 R << /Name 4 /Order [6 0 R] >> \
+                 9 0 R]"
+                    .to_owned(),
+                "<< /Name (Same {n}) /Order [6 0 R] >>".to_owned(),
+            ],
+            ..match target.part() {
+                pdf_archive::Part::Two => Conforming::part_two(),
+                pdf_archive::Part::Four => Conforming::default(),
+            }
+        }
+        .build()
+    };
+    let row = "[site.\"optional-content/configuration-names\"]\nremedy = \"supply\"\n\
+               name-template = \"Configuration {n}\"\n";
+    let both = format!("{row}repeated-name-template = \"{{name}} ({{n}})\"\n");
+    for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
+        let source = source(target);
+        let (report, output) = convert_with_plan(&source, &plan_from(&both, target));
+        let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+        let held = holds(&output, target);
+        assert_eq!(held.verdict(), Verdict::Conforms, "{}", held.render());
+        assert_eq!(
+            configuration_names_of(&output),
+            [
+                "Same {n}",
+                "Same {n} (2)",
+                "Same {n} (3)",
+                "Configuration 1"
+            ],
+            "{target}"
+        );
+        for_verapdf(
+            &format!(
+                "repeated-names-{}.pdf",
+                target.to_string().replace('/', "-")
+            ),
+            &output,
+        );
+        assert_eq!(conversion(&report).supplied.len(), 4);
+        // Without the second wording the profile has not said what a repeat is called.
+        let (report, output) = convert_with_plan(&source, &plan_from(row, target));
+        assert!(output.is_none());
+        assert!(matches!(
+            decision(&report, "optional-content/configuration-names"),
+            Decision::Refused(_)
+        ));
     }
-    .build();
-    let text = "[site.\"optional-content/configuration-names\"]\nremedy = \"supply\"\n\
-                name-template = \"Configuration {n}\"\n";
-    let plan = plan_from(text, Target::Four(Flavour::Plain));
-    let (report, output) = convert_with_plan(&source, &plan);
-    assert!(matches!(
-        decision(&report, "optional-content/configuration-names"),
-        Decision::Refused(_)
-    ));
-    assert!(output.is_none());
 }
 
 #[test]
@@ -22685,6 +22731,8 @@ mod deep_field_trees;
 mod every_place_failed;
 #[path = "archive/hidden_marks.rs"]
 mod hidden_marks;
+#[path = "archive/later_constructs.rs"]
+mod later_constructs;
 #[path = "archive/marks_no_page_carries.rs"]
 mod marks_no_page_carries;
 #[path = "archive/named_value_types.rs"]
@@ -22705,6 +22753,8 @@ mod refusal_sentences;
 mod relocated_by_default;
 #[path = "archive/reset_of_no_form.rs"]
 mod reset_of_no_form;
+#[path = "archive/smaller_answers.rs"]
+mod smaller_answers;
 #[path = "archive/states_drawn_as_normal.rs"]
 mod states_drawn_as_normal;
 #[path = "archive/text_kept_before_a_photograph.rs"]

@@ -730,6 +730,12 @@ pub enum Loss {
     /// reader draws every page the same; what is lost is that reader's reading of the keys — which
     /// attached file is the document's source or data, and the attachment's thumbnail.
     AssociatedFileRelationship,
+    /// A key PDF 2.0 added that no other answer reaches, kept in a file written at PDF/A-2 (ADR 11581).
+    ///
+    /// Every byte is kept, since ISO 32000-1 does not forbid a key it does not define, so this viewer
+    /// and any other PDF 2.0 reader show the file as before; what is lost is a PDF 1.7 reader's
+    /// reading of it, an annotation's blend mode or a page's own output intent among them.
+    LaterConstruct,
     /// An annotation whose appearance dictionary selects no stream, written showing the nothing
     /// this reader draws for it (Q2328 option c, ADR 7093).
     ///
@@ -838,8 +844,9 @@ pub enum Loss {
     /// did not stand, or a requirement has no other answer.
     ///
     /// The pages look as the window shows them and their text lies invisible under the pictures. What
-    /// is lost is everything else a document holds: tags, layers, links, form fields, the outline,
-    /// page labels, attached files and scripts.
+    /// is lost is everything else a document holds: tags, layers, form fields, attached files and
+    /// scripts. Bookmarks, page labels and links are written again for the new pages, but for those
+    /// that led to something the new file does not hold (ADR 11590).
     DocumentAsImages,
     /// ISO 32000-2 §12.5.2's Table 166 requires an appearance of an annotation whose subtype's own
     /// clause states no artwork for it, and the file gives none, so the window draws nothing: it is
@@ -852,7 +859,7 @@ pub enum Loss {
 
 impl Loss {
     /// Every loss this converter knows how to ask about.
-    pub const ALL: [Self; 69] = [
+    pub const ALL: [Self; 70] = [
         Self::ImageSmoothing,
         Self::MetadataProperty,
         Self::MetadataPacket,
@@ -909,6 +916,7 @@ impl Loss {
         Self::PostscriptForPrint,
         Self::UnmappedStructureType,
         Self::AssociatedFileRelationship,
+        Self::LaterConstruct,
         Self::UnselectedAppearance,
         Self::CidToGidMapAsRead,
         Self::UnshownCodesReSplit,
@@ -984,6 +992,7 @@ impl Loss {
             Self::PostscriptForPrint => "postscript-for-print",
             Self::UnmappedStructureType => "unmapped-structure-type",
             Self::AssociatedFileRelationship => "associated-file-relationship",
+            Self::LaterConstruct => "later-construct",
             Self::UnselectedAppearance => "unselected-appearance",
             Self::CidToGidMapAsRead => "cid-to-gid-map-as-read",
             Self::UnshownCodesReSplit => "unshown-codes-re-split",
@@ -1378,7 +1387,9 @@ impl Loss {
                 "a stream whose data decodes only in part is written as the bytes this viewer \
                  decoded from it; the encoded bytes past the damage are gone, which another reader \
                  may have recovered differently, and the report and the file's history name each \
-                 stream"
+                 stream; a text string holding a byte its encoding defines no character for is \
+                 written without it, named in the same places; and an associated file whose \
+                 Subtype is no media type states application/octet-stream instead"
             }
             Self::FontMapsAsRead => {
                 "a font whose ToUnicode is not a stream, whose Encoding or BaseEncoding names no \
@@ -1427,6 +1438,12 @@ impl Loss {
                  a PDF 1.7 header; a PDF 1.7 reader draws every page the same and does not read \
                  which attached file is the document's source or data, nor the attachment's \
                  thumbnail"
+            }
+            Self::LaterConstruct => {
+                "a key PDF 2.0 added that no other answer reaches is kept as it is under a PDF 1.7 \
+                 header; a PDF 2.0 reader shows the file as before, and a PDF 1.7 reader passes over \
+                 the key: it paints an annotation's blend mode as Normal and reads no output intent \
+                 of a page's own"
             }
             Self::UnselectedAppearance => {
                 "an annotation whose appearance dictionary selects no stream - no AS where N is a \
@@ -1512,8 +1529,8 @@ impl Loss {
                 "the document cannot be brought to the target in any way that keeps more, so it is \
                  written as a new file of one picture a page, drawn with its annotations as this \
                  viewer draws them; its text lies invisible under the pictures, to be searched and \
-                 copied, and its tags, layers, links, form fields, outline, page labels, attached \
-                 files and scripts are gone"
+                 copied, and its tags, layers, form fields, attached files and scripts are gone, with \
+                 every bookmark and link that led to one of them"
             }
             Self::UndrawnAnnotation => {
                 "an annotation that states no appearance, and whose kind the standard describes no \
@@ -1758,6 +1775,8 @@ pub struct Authorisations {
     pub unmapped_structure_type_stated: bool,
     /// Whether [`Loss::AssociatedFileRelationship`] was authorised.
     pub associated_file_relationship: bool,
+    /// Whether [`Loss::LaterConstruct`] was authorised.
+    pub later_construct: bool,
     /// Whether [`Loss::UnselectedAppearance`] was authorised.
     pub unselected_appearance: bool,
     /// Whether [`Loss::CidToGidMapAsRead`] was authorised.
@@ -1857,6 +1876,7 @@ impl Authorisations {
             Loss::PostscriptForPrint => self.postscript_for_print,
             Loss::UnmappedStructureType => self.unmapped_structure_type,
             Loss::AssociatedFileRelationship => self.associated_file_relationship,
+            Loss::LaterConstruct => self.later_construct,
             Loss::UnselectedAppearance => self.unselected_appearance,
             Loss::CidToGidMapAsRead => self.cid_to_gid_map_as_read,
             Loss::UnshownCodesReSplit => self.unshown_codes_re_split,
@@ -1955,6 +1975,7 @@ impl Authorisations {
             Loss::PostscriptForPrint => self.postscript_for_print = true,
             Loss::UnmappedStructureType => self.unmapped_structure_type = true,
             Loss::AssociatedFileRelationship => self.associated_file_relationship = true,
+            Loss::LaterConstruct => self.later_construct = true,
             Loss::UnselectedAppearance => self.unselected_appearance = true,
             Loss::CidToGidMapAsRead => self.cid_to_gid_map_as_read = true,
             Loss::UnshownCodesReSplit => self.unshown_codes_re_split = true,
@@ -3687,6 +3708,15 @@ fn answer_of(answer: Answer, authorised: Authorisations, prepared: &Prepared) ->
         // of it. `Prepared::obstacle` is where that question is asked, once.
         Answer::Mechanical(Rewrite::RunWrittenAsDrawn) => {
             content_stream_fences::run_written_as_drawn(authorised, prepared)
+        }
+        // A `/Subtype` that is no media type names nothing a reader can use, so the value for a type
+        // not known is written over it at the loss of the producer's own name (ADR 11589).
+        Answer::Mechanical(Rewrite::AssociatedFileMediaType) if prepared.media_type_replaced() => {
+            answer_of(
+                Answer::Loses(Loss::DamagedDataAsDecoded, Rewrite::AssociatedFileMediaType),
+                authorised,
+                prepared,
+            )
         }
         // A bare `/BM` name is restated as the `Normal` this reader draws (ADR 3643).
         Answer::Stated(_, Rewrite::BlendModeNormal, _) if prepared.bare_blend_modes() => {

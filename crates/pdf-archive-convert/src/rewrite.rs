@@ -1466,8 +1466,8 @@ pub enum Rewrite {
     /// ISO 19005-2 section 6.9 and ISO 19005-4 section 6.10 require each configuration to carry
     /// a `/Name` unique within the file; §8.11.4.3's Table 99 makes it a label for a user
     /// interface. A `supply`, because no name exists in the file to be found: the text is the
-    /// operator's, the report and `xmpMM:History` say so, and a configuration that states a name
-    /// another one also states keeps its refusal (`doc/adr/1952`).
+    /// operator's, and the report and `xmpMM:History` say so (`doc/adr/1952`). One that repeats an
+    /// earlier one's name keeps it with a number, and one listed twice is listed once (ADR 11580).
     ConfigurationNamed,
     /// Every graphics state stating `/TR /Identity` loses the entry, where no graphics state in
     /// the file states any other transfer function.
@@ -1589,6 +1589,10 @@ pub enum Rewrite {
     /// behave as a destination on the page its element identifies, so a PDF 2.0 reader and a PDF
     /// 1.7 reader go to the same place.
     StructureDestinationRemoved,
+    /// A destination naming a structure element names the page that element identifies (ADR 11583).
+    ///
+    /// ISO 32000-2 §12.3.2.3 has the two behave identically, and ISO 32000-1 knows only the second.
+    StructureDestinationAsPage,
     /// A graphics state's `/UseBlackPtComp /Default`, which a PDF 2.0 source states, is taken off
     /// (ADR 6894).
     ///
@@ -1740,7 +1744,7 @@ impl Rewrite {
                  ISO 32000-2 Table 43 gives as the entry's own default"
             }
             Self::AssociatedFileMediaType => {
-                "an associated file's stream that stated no media type states \
+                "an associated file's stream that stated no media type, or a name that is none, states \
                  application/octet-stream, the value ISO 32000-2 \u{a7}14.13.2 names for a type \
                  that is not known"
             }
@@ -2298,8 +2302,9 @@ impl Rewrite {
                  cross-reference stream not written"
             }
             Self::ConfigurationNamed => {
-                "an optional content configuration stating no Name is given the one the \
-                 operator's name-template makes, numbered past every name the file already uses"
+                "an optional content configuration stating no Name, or the Name of an earlier one, \
+                 is given the one the operator's wording makes, numbered past every name the file \
+                 already uses, and one listed twice is listed once"
             }
             Self::IdentityTransferFunctionRemoved => {
                 "a graphics state's TR entry naming the identity is removed and a TR2 naming it \
@@ -2352,6 +2357,10 @@ impl Rewrite {
             Self::NormalBlendModeRemoved => {
                 "an annotation's /BM /Normal is taken off, since an annotation stating none is \
                  painted in the Normal blend mode, so it is drawn as before"
+            }
+            Self::StructureDestinationAsPage => {
+                "a destination naming a structure element names the page that element identifies, so \
+                 every reader goes where a PDF 2.0 reader went"
             }
             Self::StructureDestinationRemoved => {
                 "a go-to action's /SD is taken off where the D beside it names the same page and \
@@ -2578,6 +2587,7 @@ impl Rewrite {
             Self::OutputIntentsFromPages => "output-intents-from-pages",
             Self::NormalBlendModeRemoved => "normal-blend-mode-removed",
             Self::StructureDestinationRemoved => "structure-destination-removed",
+            Self::StructureDestinationAsPage => "structure-destination-as-page",
             Self::DefaultCompensationRemoved => "default-compensation-removed",
             Self::ProfileReferenceBesideEmbeddedRemoved => {
                 "profile-reference-beside-embedded-removed"
@@ -4297,8 +4307,38 @@ impl Rewriter<'_> {
         if named.is_some() {
             count(applied, Rewrite::InkRenamed);
         }
+        let named = self
+            .destinations_as_pages(id, named.as_ref().unwrap_or(value), applied)
+            .or(named);
+        // Part of section 5.1's whole-file rewrite, as a descriptor's extent is.
+        let named = self
+            .damaged_data
+            .and_then(|answered| {
+                answered
+                    .strings
+                    .written(id, named.as_ref().unwrap_or(value))
+            })
+            .or(named);
         self.within_the_limits(id, named.as_ref().unwrap_or(value), applied)
             .or(named)
+    }
+
+    /// `value` with each structure destination as the page destination it behaves as
+    /// (`super::structure_destinations`); `None` where it holds none.
+    fn destinations_as_pages(
+        &self,
+        id: ObjectId,
+        value: &Object,
+        applied: &mut BTreeMap<Rewrite, usize>,
+    ) -> Option<Object> {
+        if !self.wants(Rewrite::StructureDestinationAsPage) {
+            return None;
+        }
+        let written = super::lowering::of(self.document)
+            .destinations()?
+            .written(id, value)?;
+        count(applied, Rewrite::StructureDestinationAsPage);
+        Some(written)
     }
 
     /// `value` with every name, string and number past a bound written so that the part admits it, last
@@ -4651,9 +4691,12 @@ impl Rewriter<'_> {
         }
         if self.wants(Rewrite::AssociatedFileMediaType)
             && self.media_types.is_some_and(|sites| sites.at.contains(&id))
-            && out.get("Subtype").is_none()
+            && !out
+                .get("Subtype")
+                .is_some_and(|stated| sites::states_a_media_type(&self.document.resolve(stated)))
         {
-            // §14.13.2's value for a type the writer does not know, where the producer stated none.
+            // §14.13.2's value for a type the writer does not know, where the producer stated none
+            // or a name that is none.
             out.insert(
                 Name::new(&b"Subtype"[..]),
                 Object::Name(Name::new(super::attach::MEDIA_TYPE.as_bytes())),

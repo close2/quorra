@@ -507,8 +507,8 @@ pub(super) fn not_held_entry(
 /// The one line the `document-as-images` loss is described by on the page.
 const PICTURED_LOSS: &str = "the document could not be written again as it was, so each page is one \
      picture of itself as this program drew it, with its text invisible under the picture; tags, \
-     layers, links, form fields, the outline, page labels, attached files and scripts are not in \
-     this document";
+     layers, form fields, attached files and scripts are not in this document, nor a bookmark or a \
+     link that leads nowhere in it";
 
 /// Appends the entry for the loss [`super::Loss::DocumentAsImages`] to a statement's `text`, numbered
 /// `index` from zero, or the bound it would pass (ADR 11577).
@@ -524,10 +524,13 @@ pub(super) fn pictured_entry(
     let _ = write!(
         out,
         "\n{}. Loss: document-as-images, {PICTURED_LOSS}\n   Pages drawn: {}\n   Carried: {}\n   \
-         Because: {}\n",
+         Bookmarks, page labels and links: {}\n   Because: {}\n",
         index.saturating_add(1),
         note.pages,
         note.carried.words(),
+        Some(note.ways.sentence())
+            .filter(|ways| !ways.is_empty())
+            .unwrap_or_else(|| "none".to_owned()),
         escaped(&note.because),
     );
     if let Some(held) = note.not_held {

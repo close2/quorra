@@ -260,3 +260,127 @@ fn a_form_whose_pages_are_built_when_it_opens_is_not_archived_as_the_page_it_hol
         Decision::Refused(Because::Declined(_))
     ));
 }
+
+/// Two pages, the first turned a quarter and cropped by its media box to an origin of (10, 20), under
+/// the form field that makes the file pictures: bookmarks, labels and links that still lead somewhere
+/// beside ones that do not.
+fn with_ways_through_it() -> Vec<u8> {
+    file(
+        &[
+            "<< /Type /Catalog /Pages 2 0 R /Lang (en) /AcroForm << /Fields [7 0 R] >> \
+             /Outlines 9 0 R /PageLabels << /Nums [0 << /S /r /St 4 >> 1 << /S /D /P (A-) >>] >> >>",
+            "<< /Type /Pages /Kids [3 0 R 8 0 R] /Count 2 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [10 20 210 320] /Rotate 90 /Contents 4 0 R \
+             /Resources << /Font << /F 5 0 R >> >> /Annots [7 0 R 13 0 R 14 0 R 15 0 R 16 0 R \
+             17 0 R << /Type /Annot /Subtype /Link /Rect [20 30 60 70] /Dest [8 0 R /FitH 70] >>] >>",
+            CONTENT,
+            FONT,
+            "<< /Title (Its title) >>",
+            "<< /Type /Annot /Subtype /Widget /FT /Tx /T (a) /V <FEFFDBFFDFFD> /DA (/Helv 9 Tf) \
+             /Rect [100 100 150 120] /F 4 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] /Contents 4 0 R \
+             /Resources << /Font << /F 5 0 R >> >> >>",
+            "<< /Type /Outlines /First 10 0 R /Last 12 0 R /Count 3 >>",
+            "<< /Title (Part) /Parent 9 0 R /Next 12 0 R /First 11 0 R /Last 11 0 R /Count 1 /F 2 >>",
+            "<< /Title (Here) /Parent 10 0 R /Dest [3 0 R /FitH 70] >>",
+            "<< /Title (Runs) /Parent 9 0 R /Prev 10 0 R /A << /S /JavaScript /JS (1) >> >>",
+            // The first page itself, a web address, a script, a page the tree does not hold, and a
+            // link the window does not show.
+            "<< /Type /Annot /Subtype /Link /Rect [20 30 60 70] /Dest [3 0 R /XYZ 20 70 null] >>",
+            "<< /Type /Annot /Subtype /Link /Rect [20 30 60 70] \
+             /A << /S /URI /URI (https://example.org/) >> >>",
+            "<< /Type /Annot /Subtype /Link /Rect [20 30 60 70] /A << /S /JavaScript /JS (1) >> >>",
+            "<< /Type /Annot /Subtype /Link /Rect [20 30 60 70] /Dest [5 0 R /Fit] >>",
+            "<< /Type /Annot /Subtype /Link /Rect [20 30 60 70] /F 2 /Dest [3 0 R /Fit] >>",
+        ],
+        "1 0 R",
+    )
+}
+
+#[test]
+fn bookmarks_labels_and_links_that_still_lead_somewhere_are_written_for_the_new_pages() {
+    use pdf_model::destination::View;
+
+    let source = with_ways_through_it();
+    for target in TARGETS {
+        let (report, output) = convert_with_plan(&source, &shipped("at-least-a-scan", target));
+        let said = conversion(&report);
+        let output = output.unwrap_or_else(|| panic!("{target}: {}", said.render()));
+        let held = holds(&output, target);
+        assert_eq!(held.verdict(), Verdict::Conforms, "{}", held.render());
+        for_verapdf(
+            &format!(
+                "pictures-with-ways-{}.pdf",
+                target.to_string().replace('/', "-")
+            ),
+            &output,
+        );
+        let ways = said.document_as_pictures.as_ref().expect("the note").ways;
+        assert_eq!(
+            ways,
+            pdf_archive_convert::Ways {
+                links: 3,
+                links_left_out: 2,
+                bookmarks: 2,
+                headings: 1,
+                bookmarks_left_out: 1,
+                labels: true,
+            }
+        );
+        assert!(
+            said.render()
+                .contains("3 link(s) are kept and 2 whose page")
+        );
+
+        let document = Document::open(output).expect("it opens");
+        let pages = pdf_model::Pages::new(&document);
+        let first = pages.get(0).expect("a page");
+        // The turned page's space: (x, y) of the source is (y - 20, 210 - x), so the rectangle
+        // (20, 30, 60, 70) is (10, 150, 50, 190) and the point (20, 70) is (50, 190).
+        let links = pdf_model::link::links(&document, &first);
+        assert_eq!(links.len(), 3);
+        for link in &links {
+            assert_eq!(link.rect, [10.0, 150.0, 50.0, 190.0]);
+        }
+        let leads = |link: &pdf_model::link::Link| {
+            let there = link.destination?;
+            Some((there.page_index(&document, &pages)?, there.view))
+        };
+        assert_eq!(
+            leads(&links[0]),
+            Some((
+                0,
+                View::Xyz {
+                    left: Some(50.0),
+                    top: Some(190.0),
+                    zoom: None
+                }
+            ))
+        );
+        assert!(matches!(
+            links[1].actions.as_slice(),
+            [pdf_model::action::Action::Uri(address)] if address.uri == "https://example.org/"
+        ));
+        assert_eq!(leads(&links[2]), Some((1, View::FitH { top: Some(70.0) })));
+
+        let outline = pdf_model::outline::Outline::read(&document, &pages);
+        let [part] = outline.items.as_slice() else {
+            panic!("{outline:?}");
+        };
+        assert_eq!(
+            (part.title.as_str(), part.bold, part.open, part.destination),
+            ("Part", true, true, None)
+        );
+        let here = part.children.first().expect("a child");
+        assert_eq!(here.title, "Here");
+        // A line across the page is a line down it once the page is turned.
+        let there = here.destination.expect("it leads somewhere");
+        assert_eq!(there.page_index(&document, &pages), Some(0));
+        assert_eq!(there.view, View::FitV { left: Some(50.0) });
+        assert_eq!(outline.stated_count, Some(2));
+
+        let labels = pdf_model::page_label::PageLabels::read(&document);
+        assert_eq!(labels.label(0).as_deref(), Some("iv"));
+        assert_eq!(labels.label(1).as_deref(), Some("A-1"));
+    }
+}

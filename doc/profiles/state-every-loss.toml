@@ -65,6 +65,9 @@
 name = "state-every-loss"
 sentence = "Convert whatever the window can show: keep what can be kept, and state every loss taken on an appended page."
 default = "stop"
+# Not taken here: `later-construct` (doc/adr/11581). A key PDF 2.0 added that nothing restates in PDF 1.7's
+# terms could be kept at PDF/A-2, and no appended page lists such keys, so the loss could not be stated.
+# as-shown and at-least-a-scan take it; here the file is refused, and PDF/A-4 holds the key as it is.
 # Six kinds of file give a conversion nothing to draw: one encrypted under a password nobody gave, one encrypted
 # for a certificate whose key nobody gave, one encrypted by a method this program does not know, one that is no
 # PDF, one whose list of pages cannot be read, and one that holds no page. What can be done, by what each costs
@@ -119,9 +122,9 @@ program-redrawn = "append-statement"
 # failed.
 picture-incomplete = "append-statement"
 # A document no answer of this file brings to its target may be written as a new file of one picture a page,
-# the loss `document-as-images` (doc/adr/11577), which costs its tags, layers, links, form fields, outline,
-# page labels, attached files and scripts. This profile refuses the document instead: an information site
-# keeps or stops here, and a file that stopped over one value would lose every link and field to it.
+# the loss `document-as-images` (doc/adr/11577), which costs its tags, layers, form fields,
+# attached files and scripts; bookmarks, page labels and links are written for the new pages (doc/adr/11590). This profile refuses the document instead: an information site
+# keeps or stops here, and a file that stopped over one value would lose every field and tag to it.
 # A profile of a person's own that wants both writes `document-as-images = "append-statement"`, and the
 # appended page then lists the loss, what stopped every other answer, and each page.
 
@@ -683,6 +686,22 @@ remedy = "preserve"
 fresh-packet = true
 original = "attach"
 
+[site."metadata/xmp-packets-use-only-the-rdf-xmp-presents"]
+remedy = "preserve"
+fresh-packet = true
+original = "page"
+on-failure = "append-statement"
+
+[site."metadata/xmp-packets-use-only-the-rdf-xmp-presents".target."4f"]
+remedy = "preserve"
+fresh-packet = true
+original = "attach"
+
+[site."metadata/xmp-packets-use-only-the-rdf-xmp-presents".target."4e"]
+remedy = "preserve"
+fresh-packet = true
+original = "attach"
+
 # ISO 19005-4 section 6.1.3: the document information dictionary moves into the packet, each
 # Table 349 key under the property its NOTE names (doc/adr/1269), and a key Table 349 does not
 # define is carried into the packet unchanged under this converter's namespace for a dictionary
@@ -808,6 +827,7 @@ write-mode = "program"
 [site."optional-content/configuration-names"]
 remedy = "supply"
 name-template = "Configuration {n}"
+repeated-name-template = "{name} ({n})"
 
 # A CMap the file neither embeds nor may name is embedded where this program ships it, which loses
 # nothing. Where it does not, the page is kept as its picture: the text is drawn as this viewer drew

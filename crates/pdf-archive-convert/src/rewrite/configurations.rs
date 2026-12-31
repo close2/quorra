@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
 
+use super::super::configuration_names::ConfigurationNames;
 use super::{Rewrite, Rewriter, count, name_string};
 
 impl Rewriter<'_> {
@@ -28,7 +29,7 @@ impl Rewriter<'_> {
             return true;
         }
         if names.properties == Some(id) {
-            return Self::name_direct_configurations(out, &names.direct, applied);
+            return Self::name_direct_configurations(out, names, applied);
         }
         false
     }
@@ -47,7 +48,7 @@ impl Rewriter<'_> {
             return false;
         };
         let mut properties = properties.clone();
-        if !Self::name_direct_configurations(&mut properties, &names.direct, applied) {
+        if !Self::name_direct_configurations(&mut properties, names, applied) {
             return false;
         }
         catalog.insert(
@@ -60,11 +61,12 @@ impl Rewriter<'_> {
     /// Each configuration written in place inside one `/OCProperties` dictionary, named.
     fn name_direct_configurations(
         properties: &mut Dictionary,
-        direct: &BTreeMap<Option<usize>, String>,
+        names: &ConfigurationNames,
         applied: &mut BTreeMap<Rewrite, usize>,
     ) -> bool {
         let mut changed = false;
-        if let Some(name) = direct.get(&None)
+        state_configs_in_place(properties, names.configs.as_ref());
+        if let Some(name) = names.direct.get(&None)
             && let Some(Object::Dictionary(default)) = properties.get("D")
         {
             let mut default = default.clone();
@@ -78,7 +80,7 @@ impl Rewriter<'_> {
             let mut any = false;
             for (index, item) in rebuilt.iter_mut().enumerate() {
                 if let (Some(name), Object::Dictionary(configuration)) =
-                    (direct.get(&Some(index)), &*item)
+                    (names.direct.get(&Some(index)), &*item)
                 {
                     let mut configuration = configuration.clone();
                     configuration.insert(Name::new(&b"Name"[..]), name_string(name));
@@ -86,6 +88,12 @@ impl Rewriter<'_> {
                     count(applied, Rewrite::ConfigurationNamed);
                     any = true;
                 }
+            }
+            if !names.again.is_empty() {
+                let mut index = 0..;
+                rebuilt.retain(|_| index.next().is_none_or(|at| !names.again.contains(&at)));
+                count(applied, Rewrite::ConfigurationNamed);
+                any = true;
             }
             if any {
                 properties.insert(Name::new(&b"Configs"[..]), Object::Array(rebuilt.into()));
@@ -125,5 +133,15 @@ impl Rewriter<'_> {
             return true;
         }
         false
+    }
+}
+
+/// States `configs`, the array `properties` names as an object of its own, in place, where an
+/// earlier step has not.
+pub(super) fn state_configs_in_place(properties: &mut Dictionary, configs: Option<&Object>) {
+    if let Some(configs) = configs
+        && let Some(Object::Reference(_)) = properties.get("Configs")
+    {
+        properties.insert(Name::new(&b"Configs"[..]), configs.clone());
     }
 }

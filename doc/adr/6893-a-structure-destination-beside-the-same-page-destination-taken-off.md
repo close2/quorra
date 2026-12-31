@@ -1,5 +1,6 @@
 # 6893 — A structure destination beside the same page destination taken off
 
+Superseded in part by ADR 11583 (a structure destination with none beside it).
 Session 2836. Status: **accepted**. Context: ADRs 4718, 6853, 6870. Clauses: ISO 32000-2
 §12.3.2.3, Table 202's `/SD` "(PDF 2.0)"; ISO 32000-1 section 12.3.2.2 and Table 199; ISO 19005-2 sections
 5.1 and 6.1.2 (paraphrased, ADR 0187). Code: `crates/pdf-archive-convert/src/lowering.rs`

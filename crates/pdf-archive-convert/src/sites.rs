@@ -59,8 +59,8 @@ pub(super) struct Sites {
     /// by [`rendering_intents`].
     pub(super) tables: BTreeSet<ObjectId>,
     /// Whether any of them states a blend mode as a bare name the standard does not define, which
-    /// is restated under the loss `content-as-drawn` (`doc/adr/3643`). Filled only by
-    /// [`blend_modes`].
+    /// is restated under the loss `content-as-drawn` (`doc/adr/3643`), filled by [`blend_modes`];
+    /// or a `/Subtype` that is no media type (ADR 11589), filled by [`media_types`].
     pub(super) bare: bool,
     /// The `/ToUnicode` stream each of them is to name, and the stream, where the rewrite ends an
     /// exemption ISO 19005-2 section 6.2.11.7.2 granted (ADR 4917). Filled only by
@@ -2169,10 +2169,14 @@ pub(super) fn completed_orders(document: &Document) -> Result<CompletedOrders, B
         };
         let replacement = match (key, entry) {
             ("D", entry) => one_configuration(document, entry, &groups, &mut found)?,
-            (_, Object::Array(items)) => {
+            // A `/Configs` that is an object of its own is stated in place where a configuration
+            // written directly inside it changes.
+            (_, entry) => {
+                let resolved = document.resolve(entry);
+                let items = resolved.as_array().unwrap_or_default();
                 let mut out = Vec::with_capacity(items.len());
                 let mut changed = false;
-                for item in items.iter() {
+                for item in items {
                     match one_configuration(document, item, &groups, &mut found)? {
                         Some(value) => {
                             out.push(value);
@@ -2182,19 +2186,6 @@ pub(super) fn completed_orders(document: &Document) -> Result<CompletedOrders, B
                     }
                 }
                 changed.then_some(Object::Array(out.into()))
-            }
-            (_, entry) => {
-                // A `/Configs` stated as another object. Every configuration it names by
-                // reference is rewritten in its own object; one written directly inside an array
-                // this walk does not reach is what the refusal is for.
-                let resolved = document.resolve(entry);
-                let items = resolved.as_array().map_or_default(<[Object]>::to_vec);
-                for item in &items {
-                    if one_configuration(document, item, &groups, &mut found)?.is_some() {
-                        return Err(Because::NotBuiltYet(ORDER_NOT_REACHABLE));
-                    }
-                }
-                None
             }
         };
         if let Some(value) = replacement {
@@ -2212,133 +2203,10 @@ pub(super) fn completed_orders(document: &Document) -> Result<CompletedOrders, B
     Ok(found)
 }
 
-/// The `/Name` each optional content configuration stating none is given, and where it is.
-///
-/// The three places [`AutomaticStates`] reaches, for its reason: a configuration that is an
-/// object of its own, one written directly inside an `/OCProperties` object, and one inside an
-/// `/OCProperties` the catalog states directly. The rewrite edits the dictionary each is in after
-/// the `/Order` completion and the `/AS` removal, so the three compose (`doc/adr/1952`).
-#[derive(Debug, Default)]
-pub(super) struct ConfigurationNames {
-    /// Each configuration that is an object of its own, and its new name.
-    pub(super) at: BTreeMap<ObjectId, String>,
-    /// Each configuration written directly inside `/OCProperties`: `None` is `/D`, `Some(i)` the
-    /// `i`-th entry of `/Configs`.
-    pub(super) direct: BTreeMap<Option<usize>, String>,
-    /// The `/OCProperties` object holding the direct ones, where it is an object.
-    pub(super) properties: Option<ObjectId>,
-    /// Whether the catalog states that `/OCProperties` directly.
-    pub(super) in_catalog: bool,
-}
-
-impl ConfigurationNames {
-    /// Every name written, in the order the configurations were met: `/D`, then `/Configs`.
-    pub(super) fn written(&self) -> impl Iterator<Item = &String> {
-        self.direct.values().chain(self.at.values())
-    }
-}
-
-/// Every optional content configuration stating no `/Name`, each given `template`'s wording.
-///
-/// ISO 19005-2 section 6.9, ISO 19005-4 section 6.10. `{n}` becomes the first number from 1 that
-/// no configuration's name already is — compared as text, which is how the validator compares
-/// them — so the names are unique among themselves and among the producer's. `None` where the
-/// file states two configurations of one name, which this does not answer, or a configuration
-/// needing a name inside a `/Configs` array that is an object of its own, which this walk does not
-/// rewrite; the requirement keeps its refusal in both.
-pub(super) fn configuration_names(
-    document: &Document,
-    template: &str,
-) -> Option<ConfigurationNames> {
-    let catalog = document.catalog().ok()?;
-    let properties = document
-        .get_key(&catalog, "OCProperties")
-        .as_dict()
-        .cloned()?;
-    // Each configuration in the order the requirement meets them, with where it is written.
-    let mut configurations: Vec<(Option<ObjectId>, Option<usize>, Dictionary)> = Vec::new();
-    if let Some(entry) = properties.get("D")
-        && let Some(configuration) = document.resolve(entry).as_dict()
-    {
-        configurations.push((entry.as_reference(), None, configuration.clone()));
-    }
-    match properties.get("Configs") {
-        Some(Object::Array(items)) => {
-            for (index, item) in items.iter().enumerate() {
-                if let Some(configuration) = document.resolve(item).as_dict() {
-                    configurations.push((item.as_reference(), Some(index), configuration.clone()));
-                }
-            }
-        }
-        // A `/Configs` that is an object of its own: a configuration it names by reference is
-        // named in its own object, and one written directly inside it is past what this walk
-        // rewrites — `usize::MAX` marks it, and the loop below refuses where one needs a name.
-        Some(entry) => {
-            let resolved = document.resolve(entry);
-            for item in resolved.as_array().unwrap_or_default() {
-                if let Some(configuration) = document.resolve(item).as_dict() {
-                    configurations.push((
-                        item.as_reference(),
-                        Some(usize::MAX),
-                        configuration.clone(),
-                    ));
-                }
-            }
-        }
-        None => {}
-    }
-    let mut used: BTreeSet<String> = BTreeSet::new();
-    let mut unnamed = Vec::new();
-    for (at, place, configuration) in configurations {
-        match document.get_key(&configuration, "Name").as_string() {
-            Some(bytes) => {
-                if !used.insert(pdf_syntax::text_string(bytes)) {
-                    return None;
-                }
-            }
-            None if at.is_none() && place == Some(usize::MAX) => return None,
-            None => unnamed.push((at, place)),
-        }
-    }
-    if unnamed.is_empty() {
-        return None;
-    }
-    let mut found = ConfigurationNames::default();
-    let mut number = 0usize;
-    for (at, place) in unnamed {
-        let name = loop {
-            number = number.saturating_add(1);
-            let candidate = template.replacen("{n}", &number.to_string(), 1);
-            if !used.contains(&candidate) {
-                break candidate;
-            }
-        };
-        used.insert(name.clone());
-        match at {
-            Some(id) => {
-                found.at.insert(id, name);
-            }
-            None => {
-                found.direct.insert(place, name);
-            }
-        }
-    }
-    if !found.direct.is_empty() {
-        match catalog.get("OCProperties") {
-            Some(Object::Reference(at)) => found.properties = Some(*at),
-            Some(Object::Dictionary(_)) => found.in_catalog = true,
-            _ => return None,
-        }
-    }
-    Some(found)
-}
-
 /// Why an `/AS` entry could not be removed.
 const AUTOMATIC_STATE_NOT_REACHABLE: &str = "an optional content configuration here states the AS \
      entry ISO 19005-2 section 6.9 forbids, and the configuration is not in a place this \
-     conversion can rewrite \u{2014} the catalog states no OCProperties dictionary, or a Configs \
-     array is an object of its own holding the configuration directly inside it, where this walk \
-     rewrites dictionaries rather than arrays";
+     conversion can rewrite \u{2014} the catalog states no OCProperties dictionary";
 
 /// The optional content configurations whose `/AS` entry goes, and where each one is.
 ///
@@ -2355,6 +2223,17 @@ pub(super) struct AutomaticStates {
     pub(super) properties: Option<ObjectId>,
     /// Whether the catalog states such an `/OCProperties` dictionary directly.
     pub(super) in_catalog: bool,
+    /// [`configs_of_its_own`].
+    pub(super) configs: Option<Object>,
+}
+
+/// The `/Configs` array of `properties` where it is an object of its own: the rewrite states it in
+/// place, so that a configuration written directly inside it is edited as one in place is.
+pub(super) fn configs_of_its_own(document: &Document, properties: &Dictionary) -> Option<Object> {
+    let entry = properties.get("Configs")?;
+    entry.as_reference()?;
+    let resolved = document.resolve(entry);
+    resolved.as_array().is_some().then_some(resolved)
 }
 
 /// Every optional content configuration that states the `/AS` ISO 19005-2 section 6.9 forbids.
@@ -2380,24 +2259,15 @@ pub(super) fn automatic_states(document: &Document) -> Result<AutomaticStates, B
         };
         match (key, entry) {
             ("D", entry) => any_direct |= one_automatic_state(document, entry, &mut found),
-            (_, Object::Array(items)) => {
-                for item in items.iter() {
-                    any_direct |= one_automatic_state(document, item, &mut found);
-                }
-            }
             (_, entry) => {
-                // A `/Configs` stated as another object. A configuration it names by reference is
-                // rewritten in its own object; one written directly inside that array is what the
-                // refusal is for, because this walk edits dictionaries and the array is neither.
                 let resolved = document.resolve(entry);
-                for item in resolved.as_array().map_or_default(<[Object]>::to_vec) {
-                    if one_automatic_state(document, &item, &mut found) {
-                        return Err(Because::NotBuiltYet(AUTOMATIC_STATE_NOT_REACHABLE));
-                    }
+                for item in resolved.as_array().unwrap_or_default() {
+                    any_direct |= one_automatic_state(document, item, &mut found);
                 }
             }
         }
     }
+    found.configs = configs_of_its_own(document, &properties);
     if any_direct {
         match catalog.get("OCProperties") {
             Some(Object::Reference(at)) => found.properties = Some(*at),
@@ -4409,8 +4279,8 @@ pub(super) fn embedded_files(
     // A place naming an object that is not itself a file specification names the object a
     // specification is written in place inside (`pdf_archive`'s embedded-file walk reports it so).
     // Where that holder is an annotation section 6.3.1's removal takes off the page, the
-    // specification leaves with it; anywhere else the specification is taken out where it stands
-    // (`in_place`, ADR 3847).
+    // specification leaves with it, answered as any other file is where files become pages; anywhere
+    // else the specification is taken out where it stands (`in_place`, ADR 3847).
     let mut specifications = BTreeSet::new();
     let mut in_place = InPlace::default();
     for id in at {
@@ -4422,6 +4292,11 @@ pub(super) fn embedded_files(
             specifications.insert(id);
         } else if !removed_annotations.is_some_and(|removed| removed.contains(&id)) {
             in_place.holder(document, id, dict, input.target)?;
+        } else if as_pages {
+            // The file leaves with the annotation, a media clip's most often, and it is one file
+            // more the row answers: a page carries it, or the report names it (ADR 11589).
+            // not a repair: a shape this walk does not take out goes with the annotation all the same.
+            let _ = in_place.holder(document, id, dict, input.target);
         }
     }
     let mut found = EmbeddedFiles {
@@ -4718,10 +4593,10 @@ const MEDIA_TYPE_ROW: &str = "embedded-files/associated-file-media-type";
 /// 2046 makes `application/octet-stream` a body of arbitrary binary data, which every file is.
 ///
 /// The population is the specifications the requirement's findings name, and each stream under
-/// their `/EF` that states no `/Subtype` at all. **A stream that states one that is not a media
-/// type refuses the row**: the producer wrote something there, and replacing it would be deciding
-/// that what they wrote meant nothing. So does a specification the findings name no object for, or
-/// a stream written directly into `/EF`, because this verb rewrites objects.
+/// their `/EF` that states no `/Subtype` at all. A stream that states one that is not a media
+/// type is among them and sets [`Sites::bare`]: the value is written over it at a loss (ADR 11589).
+/// A specification the findings name no object for, or a stream written directly into `/EF`, refuses
+/// the row, because this verb rewrites objects.
 pub(super) fn media_types(
     document: &Document,
     input: &pdf_archive::Report,
@@ -4752,15 +4627,9 @@ pub(super) fn media_types(
                 continue;
             };
             let stated = document.get_key(&stream.dict, "Subtype");
-            if stated.is_null() {
+            if !states_a_media_type(&stated) {
                 out.at.insert(stream_id);
-                continue;
-            }
-            let valid = stated.as_name().is_some_and(|name| {
-                std::str::from_utf8(name.as_bytes()).is_ok_and(super::config::is_media_type)
-            });
-            if !valid {
-                return Err(Because::NotBuiltYet(MEDIA_TYPE_STATED_OTHERWISE));
+                out.bare |= !stated.is_null();
             }
         }
     }
@@ -4774,12 +4643,12 @@ const MEDIA_TYPE_NOT_AN_OBJECT: &str = "ISO 19005-4 section 6.9 asks an associat
      the file specification or its stream directly inside another object, and this verb rewrites \
      objects, so the stream has no object number for the entry to be written into";
 
-/// Why an associated file stating a `/Subtype` that is not a media type is not given one.
-const MEDIA_TYPE_STATED_OTHERWISE: &str = "ISO 19005-4 section 6.9 asks an associated file's \
-     embedded file stream for a Subtype that is a MIME media type, and this one states a Subtype \
-     that is not one. ISO 32000-2 \u{a7}14.13.2's application/octet-stream is the value for a \
-     type nobody stated; writing it over the producer's own entry would be deciding that what the \
-     producer wrote meant nothing";
+/// Whether `stated`, a `/Subtype` as it resolves, is a name that spells a media type.
+pub(super) fn states_a_media_type(stated: &Object) -> bool {
+    stated.as_name().is_some_and(|name| {
+        std::str::from_utf8(name.as_bytes()).is_ok_and(super::config::is_media_type)
+    })
+}
 
 #[cfg(test)]
 mod tests {

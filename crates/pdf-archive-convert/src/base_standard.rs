@@ -11,6 +11,9 @@
 //!   key repeated, an `endobj` missing, a number spelled with an exponent in a dictionary — is
 //!   answered by the whole-file rewrite: the output is the repaired reading written in the
 //!   serializer's own syntax, so the departure is not in it.
+//! - **A text string holding a byte its encoding leaves undefined** is written as the characters this
+//!   reader reads in it: at no loss where only zero bytes at its end go, and otherwise at
+//!   [`super::Loss::DamagedDataAsDecoded`] ([`text_strings`], ADR 11584).
 //! - **A repair of a page object's or page tree node's own entries** — a `/Rotate` of 45, a
 //!   `/MediaBox` that is a name, a `/Resources` the page's ancestry never states — is left to the
 //!   rewrites that already restate such a page (a box with no width written as the box this viewer
@@ -57,6 +60,7 @@ use super::decision::{Because, Loss, Losses};
 use super::rewrite::{Cut, reencoded_through_flate, written_through_flate};
 
 pub(crate) mod descriptor_extents;
+pub(super) mod text_strings;
 
 /// One stream written as the bytes this reader decoded, as the report names it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,6 +112,9 @@ pub(super) struct Answered {
     /// whole-file rewrite writes into it as the font states them, which loses nothing
     /// ([`descriptor_extents`], ADR 6494).
     pub(super) descriptors: descriptor_extents::Restated,
+    /// The text strings written without the bytes their encoding defines no character for
+    /// ([`text_strings`], ADR 11584).
+    pub(super) strings: text_strings::Restated,
     /// Whether the log's damaged streams include a font program no page shows text with, which
     /// leaves the output at the loss `unshown-damaged-program` (`super::unshown_programs`, ADR
     /// 9815).
@@ -132,7 +139,7 @@ impl Answered {
     /// no page shows text with (ADR 9815).
     pub(super) fn losses(&self) -> Losses {
         let mut losses = Losses::default();
-        if !self.costs_nothing() {
+        if !self.costs_nothing() || self.strings.lossy {
             losses = losses.with(Loss::DamagedDataAsDecoded);
         }
         if self.operators_written_out {
@@ -144,17 +151,16 @@ impl Answered {
         losses
     }
 
-    /// The `xmpMM:History` parameters naming every stream restated, the report's sentences
+    /// The `xmpMM:History` parameters naming every stream and text string restated, the report's sentences
     /// joined; `None` where none is (ADR 3494's rule, for this loss).
     pub(super) fn history(&self) -> Option<String> {
-        (!self.streams.is_empty()).then(|| {
-            let sentences: Vec<String> = self
-                .streams
-                .iter()
-                .map(DamagedDataRestated::sentence)
-                .collect();
-            sentences.join("; ")
-        })
+        let sentences: Vec<String> = self
+            .streams
+            .iter()
+            .map(DamagedDataRestated::sentence)
+            .chain(self.strings.sentences())
+            .collect();
+        (!sentences.is_empty()).then(|| sentences.join("; "))
     }
 }
 
@@ -184,6 +190,7 @@ pub(super) fn answer(
     let mut undecodable = false;
     let mut content = Vec::new();
     let mut extents = false;
+    let mut strings = false;
     for logged in document.repairs() {
         if !pdf_archive::repairs::breaches_row(logged.class.name, BASE_STANDARD) {
             continue;
@@ -192,6 +199,7 @@ pub(super) fn answer(
             content.push((logged.class, holder));
             continue;
         }
+        strings |= logged.class.name == repair::TEXT_STRING_UNDECODABLE.name;
         extents |= EXTENT_DEPARTURES.contains(&logged.class.name);
         damaged |= logged.class.name == repair::STREAM_DATA_DAMAGED.name;
         unpaired |= logged.class.name == repair::DECODE_PARMS_MISMATCHED.name;
@@ -203,6 +211,9 @@ pub(super) fn answer(
         Answered::default()
     };
     answered.content = content;
+    if strings {
+        answered.strings = text_strings::Restated::of(document);
+    }
     if extents {
         answered.descriptors = descriptor_extents::restated(document);
     }

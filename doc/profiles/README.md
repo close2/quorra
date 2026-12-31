@@ -82,9 +82,10 @@ At PDF/A-2a, which asks for structure, the step is passed over; at PDF/A-2u it i
 value, and the report names the level that converts.
 
 A problem that sits on no page, or a document whose own structure defeats every rebuilding, is answered by the document as
-pictures: a new file of one picture a page, each drawn with its annotations, with the text under it (ADR 11577). A profile takes
+pictures: a new file of one picture a page, each drawn with its annotations, with the text under it (ADR 11577), and with the
+bookmarks, page labels and links that still lead somewhere (ADR 11590). A profile takes
 it once, in its `[profile]` table, with `document-as-images = "discard"` or `= "append-statement"`; left out, the document stops.
-It costs every tag, layer, link, form field, outline entry, page label, attached file and script, so of the shipped profiles
+It costs every tag, layer, form field, attached file and script, so of the shipped profiles
 `at-least-a-scan` alone takes it. It comes after everything else, never where a problem says `stop` or a kept signature would
 go, and at neither PDF/A-2a, which asks for structure, nor PDF/A-4f, which asks for an attached file.
 

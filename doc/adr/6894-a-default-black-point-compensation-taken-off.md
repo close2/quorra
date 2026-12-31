@@ -1,5 +1,6 @@
 # 6894 — A default black point compensation taken off
 
+Superseded in part by ADR 11581 (what is not restated is kept at a loss).
 Session 2836. Status: **accepted**. Context: ADRs 4718, 6853, 6870. Clauses: ISO 32000-2 Table 57's
 `/UseBlackPtComp` "(PDF 2.0)", Table 51 and §8.6.5.9; ISO 19005-2 sections 5.1 and 6.1.2
 (paraphrased, ADR 0187). Code: `crates/pdf-archive-convert/src/lowering.rs`

@@ -101,6 +101,7 @@ pub(super) fn bearing(rewrite: Rewrite, photographed: bool) -> Option<Unshown> {
         // each taken off where a reader does without it what it did with it (ADRs 6893, 6894,
         // 6896).
         Rewrite::StructureDestinationRemoved
+        | Rewrite::StructureDestinationAsPage
         | Rewrite::DefaultCompensationRemoved
         | Rewrite::ProfileReferenceBesideEmbeddedRemoved => None,
         // The file's syntax and its streams' encodings: every object and every decoded byte a

@@ -1,5 +1,6 @@
 # 11577 — A document nothing else answers is written as pictures
 
+Superseded in part by ADR 11590 (the third option is built).
 Status: accepted, 2026-12-31; built in `as_pictures.rs`, `fonts/photographed/whole.rs` and
 `decision.rs` (`Loss::DocumentAsImages`). Context: ADRs 2502, 2516, 9979, 9980, 9981, 10017.
 Tests: `tests/archive/a_document_as_pictures.rs`, `tests/archive/whole_population.rs`.

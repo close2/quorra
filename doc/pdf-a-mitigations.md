@@ -710,7 +710,11 @@ Not a requirement of ISO 19005: the last answer to every one of them · **built*
   mode 3 (ISO 32000-2 §9.3.6). The document information, the metadata packet and the language are
   carried; where a file with them does not stand it is written with the information alone, and then with
   none. The new file is converted as any source is, so the target is met by the same rows and checked again.
-- **Lost** — tags, layers, links, form fields, the outline, page labels, attached files and scripts. The
+- **The ways through it** (ADR 11590) — bookmarks, page labels and links are written anew for the new pages:
+  a destination as its page and its place in the new page's space, a web address, a place in another file and
+  a page turn as they were. A link or a bookmark that led to anything else, or to a page the file does not
+  hold, is left out and counted; a bookmark that leads nowhere and heads others is kept as their heading.
+- **Lost** — tags, layers, form fields, attached files and scripts. The
   report, the JSON (`document_as_pictures`) and `xmpMM:History` say so, with what stopped every other answer.
 - **By target** — 2b, 2u, 4 and 4e. Not 2a, whose tags a picture has not, and not 4f: ISO 19005-4 Annex A.2
   asks an embedded file, and this file has none.
@@ -719,8 +723,8 @@ Not a requirement of ISO 19005: the last answer to every one of them · **built*
 - **Still refused, by name** — a row a profile answers `stop`; a conversion that would lose a signature the
   profile keeps; a file whose tools' answers are awaited; a document no page of which can be drawn; a form that states
   `/NeedsRendering true`, whose pages in the file are not the ones it shows.
-- **Not built** — the outline, the page labels, the links' areas and the attached files carried into the new
-  file (ADR 11577 says what each needs).
+- **Not built** — the attached files carried into the new file (ADR 11577): each has to meet the target's
+  own rules for an attachment.
 - **Departure** — not needed.
 
 ---
@@ -3041,7 +3045,8 @@ ISO 19005-4 6.6.3 · PDF/A-4, 4f, 4e · **built** (`discard`, ADR 1175)
 #### `metadata/xmp-packets-well-formed`
 #### `metadata/xmp-packets-state-one-rdf-element`
 #### `metadata/xmp-packets-meet-the-xmp-data-model`
-ISO 19005-2 6.6.2.1, ISO 19005-4 6.7.2.1 · all six / part 2 for the third · **built**: `discard`, `preserve` by page (ADR 1245) and `original = "attach"` (ADR 1270)
+#### `metadata/xmp-packets-use-only-the-rdf-xmp-presents`
+ISO 19005-2 6.6.2.1, ISO 19005-4 6.7.2.1 · all six / part 2 for the third · **built** (the fourth by ADR 11589): `discard`, `preserve` by page (ADR 1245) and `original = "attach"` (ADR 1270)
 
 - **Mitigation** — **`preserve`, and it is the owner's own example arriving exactly where it is most
   needed.** The converter writes into the producer's packet by span, so a packet it cannot parse has
@@ -3055,7 +3060,7 @@ ISO 19005-2 6.6.2.1, ISO 19005-4 6.7.2.1 · all six / part 2 for the third · **
 - **By target** — the attach answer is 4f and 4e; the page answer is all six; the fresh packet is
   needed everywhere.
 - **Built** (ADR 1245), as the loss and the page the catalogue argued for. `pdf_archive::packet_faults`
-  and `metadata_streams` are the three rows' own judgements read as a population, so a packet this
+  and `metadata_streams` are the four rows' own judgements read as a population, so a packet this
   replaces is exactly one they reported; `Rewrite::FreshMetadataPacket` puts a conforming packet in
   its place, stating no property of its own — the catalog's gaining the identification schema and
   this conversion's recorded actions beside it — and it is the *first* of four writers over a packet, with the
@@ -3523,7 +3528,8 @@ ISO 19005-4 6.9 · PDF/A-4, 4f, 4e · **built** (`supply`, ADR 1019; `mechanical
 - **Default** — ISO 32000-2 §14.13.2 names the value for a type the writer does not know,
   `application/octet-stream`, and this converter does not read an attachment to learn its type, so
   a stream stating no `/Subtype` is given it, losing nothing. A stream stating a `/Subtype` that is
-  no media type stays refused: the clause's value is for a type nobody stated. The `supply` below
+  no media type is given it too, at the loss `damaged-data-as-decoded`: the name it stated is gone (ADR
+  11589). The `supply` below
   outranks the default, and its `unlisted = "stop"` keeps an unnamed attachment refused.
 
 - **Mitigation** — `supply`. The clause asks an associated file stream for a `/Subtype` that is a
@@ -3589,6 +3595,9 @@ was not taken, because `A48`'s line forbids the converter filling an absence on 
   supplier — the one place in this catalogue where that is defensible, and it should say so out loud
   in the file's history.
 - **By target** — none.
+- **Repeated names** (ADR 11580) — `repeated-name-template = "{name} ({n})"` answers the other half of the
+  clause: the first configuration of a name keeps it and each later one is told apart by a number. A
+  configuration the array lists twice is listed once, which loses nothing.
 - **From a configuration** — `name-template = "Configuration {n}"` so an operator can choose their
   own wording, or `remedy = "stop"` for an archive that wants no converter-written text in its files
   at all. Both are one line, and the second is a real position.

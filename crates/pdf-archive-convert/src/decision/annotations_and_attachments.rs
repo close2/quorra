@@ -354,6 +354,12 @@ pub(super) const REMEDIES: &[Remedy] = &[
 
 /// This family's rows of [`super::CONDITIONAL`].
 pub(super) const CONDITIONAL: &[(&str, Conditional)] = &[
+    // A type nobody stated is written as the unknown one at no loss, and a name that is no media
+    // type is written over at the loss of that name (ADR 11589).
+    (
+        "embedded-files/associated-file-media-type",
+        Conditional::PerDocument(Losses::one(Loss::DamagedDataAsDecoded)),
+    ),
     (
         "forms/need-appearances-absent-or-false",
         Conditional::PerConfiguration(Losses::one(Loss::FieldAppearances)),
