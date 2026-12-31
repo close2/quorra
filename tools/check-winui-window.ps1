@@ -1338,10 +1338,13 @@ function Show-Look([string]$look) {
       Type-Keys '{ESC}'
       Type-Keys '^a'
       Push $id 120 248 -Right
-      # One line of words beneath a picture, or none, is lower than two lines of large ones.
+      # A name of two words stands in two lines, "Wavy Underline", and makes its whole row 61 high: a picture of
+      # 20 and lines of 16 with their edges. A word broken in two would be a third line, 77. Large text has no
+      # room for any words there, and two lines of it would be higher than 60.
+      $most = if ($look -eq 'large-text') { 60 } else { 70 }
       $high = @((Read-Under $id 'For the marked words').Lines | Where-Object Name -in 'Copy', 'Highlight', 'Underline' |
           ForEach-Object { $_.Element.Current.BoundingRectangle.Height })
-      Verdict ($high.Count -eq 3 -and -not ($high | Where-Object { $_ -gt 60 })) `
+      Verdict ($high.Count -eq 3 -and -not ($high | Where-Object { $_ -gt $most })) `
         "no word beneath a small picture is broken in $look" "the buttons are $($high -join ', ') high"
       Shoot "$look-menu-words"
       Type-Keys '{ESC}'
