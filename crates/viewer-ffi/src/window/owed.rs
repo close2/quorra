@@ -248,6 +248,8 @@ pub(crate) enum Owed {
         number: u64,
         /// What the dialogue is called (ADR 9793).
         title: &'static str,
+        /// What its two buttons say.
+        answers: viewer_host::restriction::Answers,
         /// What it says.
         text: String,
     },
@@ -620,8 +622,8 @@ impl Owing {
     }
 
     /// One of the labels of the question at `index`: its title, and the two buttons' words, which
-    /// are every window's (`viewer_host::restriction::GO_AHEAD`, `DO_NOT`), because the question's
-    /// own text explains the buttons by them (ADR 9793).
+    /// are every window's ([`viewer_host::Subject::answers`]), because the question's own text goes with
+    /// them (ADR 9793).
     ///
     /// # Errors
     ///
@@ -634,10 +636,10 @@ impl Owing {
         use crate::kinds::QuestionLabelKind;
         match self.records.get(index) {
             None => Err(crate::Status::OutOfRange),
-            Some(Owed::Question { title, .. }) => Ok(match part {
+            Some(Owed::Question { title, answers, .. }) => Ok(match part {
                 QuestionLabelKind::Title => title,
-                QuestionLabelKind::GoAhead => viewer_host::restriction::GO_AHEAD,
-                QuestionLabelKind::DoNot => viewer_host::restriction::DO_NOT,
+                QuestionLabelKind::GoAhead => answers.yes,
+                QuestionLabelKind::DoNot => answers.no,
             }),
             Some(_) => Err(crate::Status::WrongKind),
         }
@@ -786,6 +788,7 @@ mod tests {
             OwedKind::Question => Owed::Question {
                 number: 1,
                 title: "title",
+                answers: viewer_host::restriction::Answers::GO_AHEAD_OR_NOT,
                 text: words(),
             },
             OwedKind::Clipboard => Owed::Clipboard(words()),

@@ -7,6 +7,10 @@
 //! above and below; between two letters moved together it would ask for the next one. A mark's edge
 //! therefore gives way to a letter that was not marked, as long as the middle of every letter that was
 //! stays inside: then all of those go, and only those.
+//!
+//! The same letters drawn a second time where the marked ones stand, which is how some programs make a
+//! word bold or give it a shadow, are marked with them (ADR 11496): a person sees one word there, and it
+//! would still be there to be read.
 
 use pdf_model::Page;
 use pdf_model::content::Placed;
@@ -29,6 +33,11 @@ const STEPS: f32 = 8.0 * f32::EPSILON;
 /// and no more. Such text stands on a picture of the words, and what a mark leaves out stays in the
 /// picture.
 const OF_A_PICTURE: f32 = 0.03;
+
+/// How much of a slanted letter's upright box has to stay under a mark, in each direction. Those boxes
+/// reach over each other's middles, so an edge that had to keep the middle could not leave the next word
+/// alone; and the letter goes whole however little of its box is marked.
+const OF_A_SLANTED_BOX: f32 = 0.25;
 
 /// One letter in default user space.
 #[derive(Debug, Clone, Copy)]
@@ -61,17 +70,37 @@ impl Letter {
         }
     }
 
-    fn middle(&self) -> [f32; 2] {
-        let [left, bottom, right, top] = self.bounds;
-        [f32::midpoint(left, right), f32::midpoint(bottom, top)]
-    }
-
     /// Whether its sides are the page's: a slanted letter's are not.
     fn is_upright(&self) -> bool {
         let [x0, y0, x1, y1, ..] = self.quad;
         let [left, bottom, right, top] = self.bounds;
         let near = CLEAR * (right - left).max(top - bottom);
         (x1 - x0).abs() <= near || (y1 - y0).abs() <= near
+    }
+
+    /// Whether a mark from `low` to `high` along `axis` still has this letter in it.
+    fn is_kept(&self, axis: usize, low: f32, high: f32) -> bool {
+        let (from, to) = along(self.bounds, axis);
+        if self.is_upright() {
+            let middle = f32::midpoint(from, to);
+            low < middle && middle < high
+        } else {
+            high.min(to) - low.max(from) > OF_A_SLANTED_BOX * (to - from)
+        }
+    }
+
+    /// How far `other` stands from this letter, where the two are of one shape.
+    fn way_to(&self, other: &Self) -> Option<[f32; 2]> {
+        let [left, bottom, right, top] = self.bounds;
+        let near = CLEAR * (right - left).max(top - bottom);
+        let way = [other.quad[0] - self.quad[0], other.quad[1] - self.quad[1]];
+        let is_one_shape = self
+            .quad
+            .iter()
+            .zip(&other.quad)
+            .zip(way.iter().cycle())
+            .all(|((here, there), by)| (there - here - by).abs() <= near);
+        is_one_shape.then_some(way)
     }
 }
 
@@ -128,9 +157,47 @@ impl Run {
         self.letters.push(letter);
     }
 
-    /// Moves the edge that costs least away from `other`, a letter nobody marked, where the middle of
-    /// every marked letter stays inside. Where none can, the two stand on one spot, and what is marked
-    /// goes with what is over it.
+    /// Takes out of `others`, the letters nobody marked with what each reads as, every copy of this run:
+    /// the same letters one after another, all moved by the same way, which is less than half of the
+    /// run along and across. A word after this one or on the next line stands further off.
+    fn take_the_copies(&mut self, words: &[&str], others: &mut Vec<(Letter, &str)>) {
+        let [left, bottom, right, top] = self.bounds;
+        let room = [0.5 * (right - left), 0.5 * (top - bottom)];
+        let marked = std::mem::take(&mut self.letters);
+        let mut copies = Vec::new();
+        let mut at = 0_usize;
+        while let Some(those) = others.get(at..at.saturating_add(marked.len())) {
+            let way = marked[0].way_to(&those[0].0);
+            let is_a_copy = way.is_some_and(|[along, up]| {
+                along.abs() < room[0]
+                    && up.abs() < room[1]
+                    && those.iter().map(|(_, word)| word).eq(words)
+                    && marked.iter().zip(those).all(|(here, (there, _))| {
+                        here.way_to(there).is_some_and(|[x, y]| {
+                            let near = CLEAR * (top - bottom).max(right - left);
+                            (x - along).abs() <= near && (y - up).abs() <= near
+                        })
+                    })
+            });
+            if is_a_copy {
+                copies.extend(
+                    others
+                        .drain(at..at.saturating_add(marked.len()))
+                        .map(|(letter, _)| letter),
+                );
+            } else {
+                at = at.saturating_add(1);
+            }
+        }
+        self.letters = marked;
+        for copy in copies {
+            self.take(copy);
+        }
+    }
+
+    /// Moves the edge that costs least away from `other`, a letter nobody marked, where every marked
+    /// letter is kept inside. Where none can, the two stand on one spot, and what is marked goes with
+    /// what is over it.
     fn give_way(&mut self, other: Upright) {
         let mut least: Option<(f32, usize, f32)> = None;
         for axis in 0..2 {
@@ -164,14 +231,11 @@ impl Run {
                     // Clear of it on this side already.
                     return;
                 }
-                let keeps_all = self.letters.iter().all(|letter| {
-                    let middle = letter.middle()[axis];
-                    if is_low {
-                        moved < middle
-                    } else {
-                        moved > middle
-                    }
-                });
+                let (low, high) = if is_low { (moved, to) } else { (from, moved) };
+                let keeps_all = self
+                    .letters
+                    .iter()
+                    .all(|letter| letter.is_kept(axis, low, high));
                 let loss = taken_off / size;
                 let is_a_picture = self.letters.iter().any(|letter| letter.unpainted);
                 if keeps_all
@@ -189,40 +253,49 @@ impl Run {
 }
 
 /// The boxes that ask for the letters of `range` on `page`, in its default user space, as the
-/// quadrilaterals an annotation states.
+/// quadrilaterals an annotation states. `text` is what `placed` reads as.
 ///
 /// A page's transform is a similarity with a flip and can always be turned round; the `Option` is the
 /// type's.
 pub(crate) fn over_the_words(
     page: &Page,
+    text: &str,
     placed: &[Placed],
     range: (usize, usize),
 ) -> Option<Vec<[f32; 8]>> {
     let back = pdf_model::content::page_transform(page).invert()?;
-    let mut runs: Vec<Run> = Vec::new();
-    let mut others: Vec<Upright> = Vec::new();
+    let mut runs: Vec<(Run, Vec<&str>)> = Vec::new();
+    let mut others: Vec<(Letter, &str)> = Vec::new();
     for entry in placed.iter().filter(|entry| reachable(entry)) {
         let letter = Letter::of(entry, back);
+        let reads = text.get(entry.span.clone()).unwrap_or_default();
         if !is_asked_for(entry, range) {
-            others.push(letter.bounds);
+            others.push((letter, reads));
             continue;
         }
-        match runs.last_mut().filter(|run| run.goes_on(&letter)) {
-            Some(run) => run.take(letter),
-            None => runs.push(Run {
-                bounds: letter.bounds,
-                letters: vec![letter],
-            }),
+        match runs.last_mut().filter(|(run, _)| run.goes_on(&letter)) {
+            Some((run, words)) => {
+                run.take(letter);
+                words.push(reads);
+            }
+            None => runs.push((
+                Run {
+                    bounds: letter.bounds,
+                    letters: vec![letter],
+                },
+                vec![reads],
+            )),
         }
     }
-    for run in &mut runs {
-        for other in &others {
-            run.give_way(*other);
-        }
+    for (run, words) in &mut runs {
+        run.take_the_copies(words, &mut others);
     }
     Some(
         runs.into_iter()
-            .map(|run| {
+            .map(|(mut run, _)| {
+                for (other, _) in &others {
+                    run.give_way(other.bounds);
+                }
                 let [left, bottom, right, top] = run.bounds;
                 [left, bottom, right, bottom, right, top, left, top]
             })

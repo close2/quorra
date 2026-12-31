@@ -82,10 +82,10 @@ impl Host {
     /// `viewer_host::native_window`'s for every window (ADR 2105). The question is held beside the
     /// dialogue and taken by the first answer, so a window answered and then closed answers once.
     pub(super) fn put_the_question(&mut self, about: Asked, words: &viewer_host::Question) {
-        let title = about.subject().title();
+        let subject = about.subject();
         let held = Cell::new(Some(about));
         self.put_a_question(
-            title,
+            (subject.title(), subject.answers()),
             words,
             Rc::new(move |host: &mut Self, proceed| {
                 if let Some(about) = held.take() {
@@ -95,11 +95,11 @@ impl Host {
         );
     }
 
-    /// One question, two buttons, and whatever the person pressed handed to `answer`: the
+    /// One question under its title, two buttons, and whatever the person pressed handed to `answer`: the
     /// dialogue [`question_window`] puts up over this window, answered on this host.
     pub(super) fn put_a_question(
         &mut self,
-        title: &str,
+        (title, answers): (&str, viewer_host::restriction::Answers),
         words: &viewer_host::Question,
         answer: Answered,
     ) {
@@ -108,7 +108,7 @@ impl Host {
             &self.ui.window,
             title,
             words,
-            viewer_host::restriction::Answers::GO_AHEAD_OR_NOT,
+            answers,
             Rc::new(move |proceed| with(&me, |host| answer(host, proceed))),
         );
     }

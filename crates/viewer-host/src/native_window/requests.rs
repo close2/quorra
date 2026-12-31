@@ -178,6 +178,8 @@ pub enum Asked {
         /// The document that was in front, which is the one [`crate::unsaved::Closing::Tab`]
         /// closes.
         document: DocumentId,
+        /// What it would leave behind, which has the question's title and its buttons.
+        subject: crate::Subject,
     },
 }
 
@@ -201,7 +203,7 @@ impl Asked {
             Self::FullScreen { .. } => crate::Subject::FullScreen,
             Self::Reach { unreached, .. } => unreached.subject(),
             Self::Unconfined { .. } => crate::Subject::Unconfined,
-            Self::Close { .. } => crate::Subject::Close,
+            Self::Close { subject, .. } => *subject,
         }
     }
 
@@ -408,7 +410,9 @@ pub(super) fn answer<W: NativeWindow + ?Sized>(window: &mut W, about: Asked, pro
         // The conversion is the window's own act, so the answer decides whether it runs here
         // at all (ADR 4443).
         Asked::Unconfined { .. } => window.unconfined_answered(proceed),
-        Asked::Close { closing, document } => {
+        Asked::Close {
+            closing, document, ..
+        } => {
             super::closing::answered(window, closing, document, proceed);
         }
         Asked::LaunchedDocument { name, path, .. } => {

@@ -75,55 +75,50 @@ fn named(documents: &[String]) -> String {
 /// work, and `marked`, those holding such places, are both empty, and the close goes ahead.
 ///
 /// One question for the whole close however many documents hold work, naming them, since most of
-/// them stand behind the one in front whose title alone carries the mark. Its two answers are every
-/// question's: go ahead closes and writes nothing, so a person can always close; the other leaves
-/// everything open, where Control + S writes the file.
+/// them stand behind the one in front whose title alone carries the mark. With it comes what it is about,
+/// which has its title and names its two buttons ([`crate::Subject::answers`]): the yes closes and writes
+/// nothing, so a person can always close; the other leaves everything open.
 #[must_use]
 pub fn question(
     closing: Closing,
     unsaved: &[String],
     marked: &[String],
-) -> Option<crate::Question> {
-    if unsaved.is_empty() && marked.is_empty() {
-        return None;
-    }
-    let (closes, what) = match closing {
-        Closing::Window => ("the window", "the window closes"),
-        Closing::Tab => ("the document", "the document closes"),
+) -> Option<(crate::Subject, crate::Question)> {
+    let subject = match (unsaved, marked) {
+        ([], []) => return None,
+        ([], _) => crate::Subject::CloseWithMarks,
+        _ => crate::Subject::Close,
+    };
+    let closes = match closing {
+        Closing::Window => "the window",
+        Closing::Tab => "the document",
     };
     let mut reasons = Vec::new();
     if !marked.is_empty() {
         reasons.push(format!(
-            "places are marked to be blacked out and nothing is removed yet, so anybody can still read \
-             what is under them: {}",
+            "Places are marked to be blacked out and nothing is removed yet, so anybody can still read \
+             what is under them: {}.",
             named(marked)
         ));
     }
     if !unsaved.is_empty() {
         reasons.push(format!(
-            "changes made here are in no file, and closing {closes} loses them: {}",
+            "Changes made here are in no file, and closing {closes} loses them: {}.",
             named(unsaved)
         ));
     }
-    let (goes, stays) = if unsaved.is_empty() {
-        (
-            "and the file stays as it was saved, with the text under the marks",
-            "nothing closes, and the marks are still here",
-        )
+    let choice = if unsaved.is_empty() {
+        "What is marked goes with Take Them Out\u{2026}, on the line above the page."
     } else {
-        (
-            "and the changes are not written",
-            "nothing closes, and Control + S saves the changes",
-        )
+        "Keep it open to save them first."
     };
-    Some(crate::Question {
-        reasons: reasons.join("; "),
-        choice: format!(
-            "\"{}\" — {what} {goes}. \"{}\" — {stays}",
-            crate::restriction::GO_AHEAD,
-            crate::restriction::DO_NOT,
-        ),
-    })
+    Some((
+        subject,
+        crate::Question {
+            reasons: reasons.join(" "),
+            choice: choice.to_owned(),
+        },
+    ))
 }
 
 /// Whether the document holds work that is not in its file.
@@ -196,9 +191,37 @@ mod tests {
         assert_eq!(question(Closing::Window, &[], &[]), None);
         let names = |count: usize| (0..count).map(|at| format!("{at}.pdf")).collect::<Vec<_>>();
         let asked =
-            |count| question(Closing::Window, &names(count), &[]).map(|asked| asked.reasons);
-        assert!(asked(2).is_some_and(|said| said.ends_with("\"0.pdf\", \"1.pdf\"")));
-        assert!(asked(10).is_some_and(|said| said.ends_with("\"7.pdf\" and 2 more")));
+            |count| question(Closing::Window, &names(count), &[]).map(|(_, asked)| asked.reasons);
+        assert!(asked(2).is_some_and(|said| said.ends_with("\"0.pdf\", \"1.pdf\".")));
+        assert!(asked(10).is_some_and(|said| said.ends_with("\"7.pdf\" and 2 more.")));
+    }
+
+    /// A close names what each of its buttons does, and one over a saved file with marks in it does not
+    /// speak of saving. Every sentence is a whole one.
+    #[test]
+    fn a_close_names_its_buttons_and_says_whole_sentences() {
+        let one = ["a.pdf".to_owned()];
+        let asked = |unsaved: &[String], marked: &[String]| {
+            question(Closing::Tab, unsaved, marked).expect("a question")
+        };
+        for (unsaved, marked, yes) in [
+            (&one[..], &[][..], "Close Without Saving"),
+            (&one[..], &one[..], "Close Without Saving"),
+            (&[][..], &one[..], "Close Anyway"),
+        ] {
+            let (subject, words) = asked(unsaved, marked);
+            assert_eq!(
+                (subject.answers().yes, subject.answers().no),
+                (yes, "Keep Open")
+            );
+            for said in [&words.reasons, &words.choice] {
+                assert!(
+                    said.starts_with(char::is_uppercase) && said.ends_with('.'),
+                    "{said}"
+                );
+            }
+        }
+        assert!(!asked(&[], &one).1.choice.contains("save"));
     }
 
     /// The mark goes on once and is said once; a save takes it off in silence.

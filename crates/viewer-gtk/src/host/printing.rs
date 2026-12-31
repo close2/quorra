@@ -1017,7 +1017,10 @@ fn answered_now(me: &std::rc::Weak<RefCell<Host>>, question: &viewer_host::Quest
         let said = Rc::clone(&answer);
         let over = turning.clone();
         host.put_a_question(
-            viewer_host::printing::PRINT_LOSSES_TITLE,
+            (
+                viewer_host::printing::PRINT_LOSSES_TITLE,
+                viewer_host::restriction::Answers::GO_AHEAD_OR_NOT,
+            ),
             question,
             Rc::new(move |_, proceed| {
                 said.set(Some(proceed));

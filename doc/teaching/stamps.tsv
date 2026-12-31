@@ -199,7 +199,7 @@ how-a-form-field-is-filled.md	Stage 6	crates/pdf-syntax/src/xref.rs	d6c04982ef70
 how-a-form-field-is-filled.md	Stage 6	crates/viewer-core/src/viewer/editing.rs	280d159946252726
 how-a-form-field-is-filled.md	Stage 6	crates/viewer-core/src/viewer/signed_revision.rs	8456cb7e2a24e1f0
 how-a-form-field-is-filled.md	Stage 6	crates/viewer-host/src/blackout.rs	0ec217756c48a18a
-how-a-form-field-is-filled.md	Stage 6	crates/viewer-host/src/blackout/taking_out.rs	c5a784e5d2896934
+how-a-form-field-is-filled.md	Stage 6	crates/viewer-host/src/blackout/taking_out.rs	c056d467fb33f317
 how-a-form-field-is-filled.md	Stage 6	crates/viewer-host/src/message_line/about.rs	24035f61df831546
 how-a-form-field-is-filled.md	Stage 6	crates/viewer-host/src/native_window.rs	210b8168c7ff3012
 how-a-form-field-is-filled.md	Stage 6	crates/viewer-host/src/native_window/saves.rs	fa20e09f16c7124f
@@ -512,7 +512,7 @@ how-text-is-selected-and-copied.md	Stage 2	crates/viewer-core/src/open.rs	b880c2
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/accessibility.rs	5087b1edb74db54b
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/open.rs	b880c29f0b05a759
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/open/interpretation.rs	85aff1a85bc35bf1
-how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/redaction/places.rs	45e9bd1b0642f0a0
+how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/redaction/places.rs	af4022525847829d
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/select.rs	7ceb377cb0ba0161
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/viewer/accessibility.rs	5f5a2321d0a923ae
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/viewer/geometry.rs	36c1cd4294e6d41a
