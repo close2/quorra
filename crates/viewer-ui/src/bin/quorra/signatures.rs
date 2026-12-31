@@ -1,0 +1,286 @@
+//! The strip beside the page, who signed and what only looks signed, in the window that draws its own
+//! controls (ADRs 11102, 11106 and 11427).
+//!
+//! What stands in it and what a press comes to are [`viewer_host::signature_strip`]'s, its look
+//! [`viewer_ui::chrome::SignatureStrip`]'s. What is here is this window's half: the room it takes from
+//! the page, which plate the keyboard is on, and which presses and keys are its own.
+
+use viewer_core::{Command, PageTarget};
+use viewer_host::signature_strip::{self, NOTHING_TO_SHOW, Of, Room, Strip};
+use viewer_host::{WindowAct, tell};
+use viewer_ui::chrome::SignatureStrip;
+use winit::keyboard::{Key, NamedKey};
+
+use crate::app::App;
+
+/// The strip, and what this window keeps of it.
+#[derive(Debug, Default)]
+pub(crate) struct Signatures {
+    /// What stands in it.
+    pub(crate) strip: Strip,
+    /// The plate the keyboard is on.
+    chosen: Option<usize>,
+    /// The plate the pointer is on.
+    pointed: Option<usize>,
+}
+
+impl Signatures {
+    /// Whether the keyboard is in the strip.
+    pub(crate) const fn has_the_keyboard(&self) -> bool {
+        self.chosen.is_some()
+    }
+}
+
+impl App {
+    /// How much of a window `width` device pixels wide is the page's, between the panel and the strip.
+    pub(crate) fn page_width(&self, width: u32) -> u32 {
+        width
+            .saturating_sub(self.inset())
+            .saturating_sub(self.signatures.strip.width())
+            .max(1)
+    }
+
+    /// The strip brought up to the viewer as it stands. Whether its width is another one now.
+    pub(crate) fn follow_the_signatures(&mut self) -> bool {
+        self.window()
+            .is_some_and(|window| self.follow_the_signatures_in(window))
+    }
+
+    /// [`Self::follow_the_signatures`] in a window of this extent and scale.
+    pub(crate) fn follow_the_signatures_in(&mut self, window: (u32, u32, f32)) -> bool {
+        let (width, height, scale) = window;
+        if self.waits_for_its_document() {
+            return false;
+        }
+        let was = self.signatures.strip.width();
+        let room = Room {
+            viewport: (
+                self.page_width(width),
+                height.saturating_sub(self.room.row()).max(1),
+            ),
+            scale,
+            presents: self.presenting.full_screen(),
+        };
+        if self.signatures.strip.follow(&mut self.viewer, room) {
+            let plates = self
+                .signatures
+                .strip
+                .shown()
+                .map_or(0, |shown| shown.plates.len());
+            self.signatures.chosen = match (self.signatures.chosen, plates.checked_sub(1)) {
+                (Some(chosen), Some(last)) => Some(chosen.min(last)),
+                _ => None,
+            };
+            self.signatures.pointed = None;
+            self.redraw();
+        }
+        signature_strip::card_follows(&self.signatures.strip, &mut self.noting);
+        self.signatures.strip.width() != was
+    }
+
+    /// Before a frame: the strip follows the page, and the page makes room for it or has it back.
+    pub(crate) fn mind_the_signatures(&mut self) {
+        if self.follow_the_signatures() {
+            self.resize_page();
+        }
+    }
+
+    /// The strip as this window has it.
+    fn signature_strip(&self) -> Option<SignatureStrip<'_>> {
+        let (width, _, _) = self.window()?;
+        let corner = self.corner();
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "a page's width in pixels, which is thousands"
+        )]
+        let across = self.page_width(width) as f32;
+        Some(SignatureStrip {
+            shown: self.signatures.strip.shown()?,
+            corner: (corner.0 + across, corner.1),
+            chosen: self.signatures.chosen.or(self.signatures.pointed),
+        })
+    }
+
+    /// The strip, drawn.
+    pub(crate) fn signatures_list(&self) -> Option<pdf_render::DisplayList> {
+        Some(
+            self.signature_strip()?
+                .draw(self.chrome.as_ref()?, self.over()?),
+        )
+    }
+
+    /// The frames, leaders and shade over the page, drawn.
+    pub(crate) fn over_the_page_list(&self) -> Option<pdf_render::DisplayList> {
+        let (width, height, _) = self.window()?;
+        let over = self.signatures.strip.over(self.noting.told());
+        let corner = self.corner();
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "a page's extent in pixels, which is thousands"
+        )]
+        let page = (
+            corner.0,
+            corner.1,
+            self.page_width(width) as f32,
+            height as f32 - corner.1,
+        );
+        viewer_ui::chrome::over_the_page(&over, page, self.over()?)
+    }
+
+    /// The strip as a screen reader is told it, while the keyboard is in it.
+    pub(crate) fn signatures_aloud(&self) -> Option<viewer_accessibility::Asked> {
+        self.signatures.chosen?;
+        self.signature_strip().map(|strip| strip.aloud())
+    }
+
+    /// The first button was pressed at `at`, in device pixels of the window. Whether that was on the strip.
+    pub(crate) fn pressed_the_signatures(&mut self, at: (f32, f32)) -> bool {
+        let Some((_, _, scale)) = self.window() else {
+            return false;
+        };
+        let Some(strip) = self.signature_strip().filter(|strip| strip.is_under(at)) else {
+            return false;
+        };
+        let plate = strip.plate_at(at, scale);
+        self.signatures.chosen = None;
+        self.panel.leave_the_keyboard();
+        if let Some(nth) = plate {
+            self.press_a_plate(nth);
+        }
+        self.redraw();
+        true
+    }
+
+    /// The pointer moved. Whether the strip is beneath it.
+    pub(crate) fn pointed_at_the_signatures(&mut self, at: (f32, f32)) -> bool {
+        let Some((_, _, scale)) = self.window() else {
+            return false;
+        };
+        let (on, plate) = self
+            .signature_strip()
+            .filter(|strip| strip.is_under(at))
+            .map_or((false, None), |strip| (true, strip.plate_at(at, scale)));
+        if plate != self.signatures.pointed {
+            self.signatures.pointed = plate;
+            self.redraw();
+        }
+        if on {
+            self.arrow_for_the_pointer();
+        }
+        on
+    }
+
+    /// A key while the keyboard is in the strip. Whether it was the strip's: one that is not is the
+    /// page's, and the keyboard goes there with it.
+    pub(crate) fn signatures_key(&mut self, key: &Key<&str>) -> bool {
+        let Some(chosen) = self.signatures.chosen else {
+            return false;
+        };
+        let last = self
+            .signatures
+            .strip
+            .shown()
+            .map_or(0, |shown| shown.plates.len().saturating_sub(1));
+        let before = chosen.checked_sub(1).unwrap_or(last);
+        let after = if chosen >= last {
+            0
+        } else {
+            chosen.saturating_add(1)
+        };
+        self.redraw();
+        self.signatures.chosen = match key {
+            Key::Named(NamedKey::Tab) if self.shift => Some(before),
+            Key::Named(NamedKey::Tab | NamedKey::ArrowDown) => Some(after),
+            Key::Named(NamedKey::ArrowUp) => Some(before),
+            Key::Named(NamedKey::Home) => Some(0),
+            Key::Named(NamedKey::End) => Some(last),
+            Key::Named(NamedKey::Escape | NamedKey::F6) => None,
+            Key::Named(NamedKey::Enter | NamedKey::Space) => {
+                self.press_a_plate(chosen);
+                return true;
+            }
+            Key::Named(NamedKey::Shift) => return false,
+            _ => {
+                self.signatures.chosen = None;
+                return false;
+            }
+        };
+        true
+    }
+
+    /// F6 comes to the strip, after the tools and the line above the page. Whether there is one.
+    pub(crate) fn enter_the_signatures(&mut self) -> bool {
+        if self.signatures.strip.shown().is_none() {
+            return false;
+        }
+        self.signatures.chosen = Some(0);
+        self.redraw();
+        true
+    }
+
+    /// The plate `nth` from the top was pressed: its card is put up, and its place brought into sight.
+    fn press_a_plate(&mut self, nth: usize) {
+        let of = self
+            .signatures
+            .strip
+            .shown()
+            .and_then(|shown| shown.plates.get(nth))
+            .map(|plate| plate.of);
+        let Some(of) = of else {
+            return;
+        };
+        if of == Of::More {
+            self.signatures.strip.pass_on();
+            self.mind_the_signatures();
+            return;
+        }
+        let elsewhere = self
+            .signatures
+            .strip
+            .place(of)
+            .filter(|(_, quad)| quad.is_none())
+            .and_then(|(page, _)| page);
+        if let Some(page) = elsewhere {
+            self.dispatch(Command::GoTo(PageTarget::Index(page)));
+            self.mind_the_signatures();
+        }
+        if let Some(dy) = self.signatures.strip.way_to(of) {
+            self.dispatch(Command::Scroll { dx: 0.0, dy });
+            self.mind_the_signatures();
+        }
+        if let Some(card) = self.signatures.strip.card(of, self.viewer.signed(), None) {
+            self.noting.tell(card);
+            self.trace_the_card();
+            self.mind_the_note();
+        }
+        self.redraw();
+    }
+
+    /// The card that was just put up, in the window's trace.
+    pub(crate) fn trace_the_card(&self) {
+        if let Some(card) = self.noting.card_traced() {
+            self.trace
+                .say(crate::trace::Topic::Events, format_args!("{card}"));
+        }
+    }
+
+    /// *Signature Layer* or *Is This Signed?*.
+    pub(crate) fn about_the_signatures(&mut self, act: WindowAct) {
+        if act == WindowAct::SignatureLayer {
+            let said = signature_strip::turned(&mut self.signatures.strip);
+            self.mind_the_signatures();
+            let nothing = self.signatures.strip.is_on() && self.signatures.strip.shown().is_none();
+            if let Some(said) = said.or(nothing.then_some(NOTHING_TO_SHOW)) {
+                tell!("note: {said}");
+            }
+        } else if !self.waits_for_its_document()
+            && let Some(facts) = self.viewer.facts(self.documents.focused())
+        {
+            let card = signature_strip::asked(&self.signatures.strip, &facts);
+            self.noting.tell(card);
+            self.trace_the_card();
+            self.mind_the_note();
+        }
+        self.redraw();
+    }
+}

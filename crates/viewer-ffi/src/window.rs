@@ -815,9 +815,10 @@ impl Window {
     /// An event of the pointer that is the page's: it may bring up the box of a comment, and mark words.
     fn on_the_page(&mut self, at: (f32, f32), action: viewer_core::PointerAction) {
         use viewer_core::PointerAction;
+        let mut told = at;
         match action {
             PointerAction::Moved => self.the_pointer_leaves_the_bar(at),
-            PointerAction::Released => viewer_host::noting::clicked(&mut self.state, at),
+            PointerAction::Released => told = viewer_host::noting::clicked(&mut self.state, at),
             PointerAction::Pressed => self.marking.pressed = Some(at),
             PointerAction::Dragged => {
                 self.marking.pressed = self.marking.pressed.map(|_| at);
@@ -837,7 +838,7 @@ impl Window {
                 action: PointerAction::Dragged,
             });
         }
-        self.dispatch(Command::Pointer { at, action });
+        self.dispatch(Command::Pointer { at: told, action });
         if began.is_some() {
             self.words_were_marked(viewer_host::marked_bar::By::ThePointer(at));
         }
@@ -1434,6 +1435,9 @@ impl Window {
             WindowAct::FreeText => self.toggle_free_text(),
             WindowAct::DeleteHeld => self.delete_held(),
             WindowAct::Note | WindowAct::InTheBox(_) | WindowAct::Decide(_) => self.note_act(act),
+            WindowAct::SignatureLayer | WindowAct::IsThisSigned => {
+                self.say(crate::menu::NO_STRIP);
+            }
             // A toolkit's: a widget shown, a dialogue opened, a tab strip's order, a window put
             // full screen — handed back as `quorra_key_press` hands them back.
             WindowAct::Present | WindowAct::LeaveFullScreen => {

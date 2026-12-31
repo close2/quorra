@@ -1084,6 +1084,7 @@ fn the_box_of_a_note(expected: &mut BTreeMap<String, i64>) {
         ("BOX_BUTTON_CHANGE", BoxButtonKind::Change as i64),
         ("BOX_BUTTON_KEEP", BoxButtonKind::Keep as i64),
         ("BOX_BUTTON_CLOSE", BoxButtonKind::Close as i64),
+        ("BOX_BUTTON_SHOW_SIGNED", BoxButtonKind::ShowSigned as i64),
         ("MARKED_BAR_GOES", BarKind::Goes as i64),
         ("MARKED_BAR_COMES", BarKind::Comes as i64),
         ("MARKED_BAR_ENTERED", BarKind::Entered as i64),

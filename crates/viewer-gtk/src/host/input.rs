@@ -576,6 +576,9 @@ impl Host {
             | viewer_host::WindowAct::InTheBox(_)
             | viewer_host::WindowAct::Decide(_)
             | viewer_host::WindowAct::DeleteHeld => self.about_a_comment(act),
+            viewer_host::WindowAct::SignatureLayer | viewer_host::WindowAct::IsThisSigned => {
+                self.about_the_signatures(act);
+            }
             viewer_host::WindowAct::Print => self.ask_to_print(),
             viewer_host::WindowAct::Archive => self.ask_to_archive(),
             viewer_host::WindowAct::ChooseArchive => self.choose_the_archive_again(),
@@ -748,6 +751,7 @@ impl Host {
             }
             return;
         }
+        let mut told_at = at;
         // §12.5.6.14's popup "shall be used for editing the parent's text": a press on a comment's
         // window puts its box up in the window's place, and the press and its release go no further —
         // the window is over the page, and the page saw no press. The windows' layer takes no pointer
@@ -772,7 +776,9 @@ impl Host {
                 }
                 return;
             }
-            PointerAction::Released => viewer_host::noting::clicked(&mut self.state, at),
+            PointerAction::Released => {
+                told_at = viewer_host::noting::clicked(&mut self.state, at);
+            }
             PointerAction::Moved => self.the_pointer_leaves_the_bar(at),
             PointerAction::Dragged => {}
         }
@@ -785,7 +791,14 @@ impl Host {
                     self.on_a_control = OnAControl::ClickedABox(at);
                 }
             }
-            _ => self.dispatch(Command::Pointer { at, action }),
+            _ => self.dispatch(Command::Pointer {
+                at: told_at,
+                action,
+            }),
+        }
+        if action == PointerAction::Released && self.state.showing.noting.told().is_some() {
+            self.mind_the_popups();
+            self.refresh_chrome();
         }
         match action {
             PointerAction::Pressed => self.marks_words = true,

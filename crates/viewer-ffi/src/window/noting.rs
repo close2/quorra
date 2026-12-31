@@ -51,6 +51,8 @@ pub enum BoxButtonKind {
     Keep = 3,
     /// Closes the box.
     Close = 4,
+    /// Opens the document as the signature the box is about signed it.
+    ShowSigned = 5,
 }
 
 impl BoxButtonKind {
@@ -63,6 +65,7 @@ impl BoxButtonKind {
             2 => Self::Change,
             3 => Self::Keep,
             4 => Self::Close,
+            5 => Self::ShowSigned,
             _ => return None,
         })
     }
@@ -74,6 +77,7 @@ impl BoxButtonKind {
             Button::Change => Self::Change,
             Button::Keep => Self::Keep,
             Button::Close => Self::Close,
+            Button::ShowSigned => Self::ShowSigned,
         }
     }
 
@@ -84,6 +88,7 @@ impl BoxButtonKind {
             Self::Change => Button::Change,
             Self::Keep => Button::Keep,
             Self::Close => Button::Close,
+            Self::ShowSigned => Button::ShowSigned,
         }
     }
 }

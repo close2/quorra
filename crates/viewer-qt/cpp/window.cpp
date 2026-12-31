@@ -5,6 +5,7 @@
 #include "comments.h"
 #include "noting.h"
 #include "parts.h"
+#include "signature_strip.h"
 #include "tools.h"
 #include "window.h"
 
@@ -1089,10 +1090,16 @@ void ChromeOverlay::setShapes(QVector<QtQuad> selection, QVector<QtQuad> matches
     update();
 }
 
+void ChromeOverlay::setOver(QtOver over)
+{
+    over_ = std::move(over);
+    update();
+}
+
 void ChromeOverlay::paintEvent(QPaintEvent*)
 {
     if (selection_.isEmpty() && matches_.isEmpty() && highlights_.isEmpty() && focus_.isEmpty()
-        && measuring_.isEmpty() && held_.isEmpty()) {
+        && measuring_.isEmpty() && held_.isEmpty() && over_.strokes.empty() && over_.shade == 0) {
         return;
     }
     QPainter painter(this);
@@ -1187,6 +1194,18 @@ void ChromeOverlay::paintEvent(QPaintEvent*)
             painter.drawRect(QRectF(at.x() - side / 2.0, at.y() - side / 2.0, side, side));
         }
     }
+    // The signature layer is over all of it: a page is dark but for the signature that is spoken of, and
+    // the frames are drawn over the shade.
+    if (over_.shade != 0) {
+        QPainterPath dark;
+        dark.setFillRule(Qt::OddEvenFill);
+        dark.addRect(QRectF(rect()));
+        for (const QtQuad& quad : over_.light) {
+            dark.addPath(pathOf(quad, scale_));
+        }
+        painter.fillPath(dark, QColor(0, 0, 0, over_.shade));
+    }
+    drawStrokes(painter, over_.strokes, 1.0 / scale_);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -3669,6 +3688,7 @@ void MainWindow::applyUpdates()
         page_->chrome()->setShapes(std::move(selection), std::move(matches), std::move(highlights),
                                    std::move(focus), std::move(measuring), std::move(held),
                                    page_->devicePixelRatioF());
+        showTheStrip();
     }
     if (update.documents) {
         syncDocuments();
@@ -5444,6 +5464,40 @@ void MainWindow::rebuildPopups()
             over->raise();
         }
     }
+}
+
+void MainWindow::showTheStrip()
+{
+    page_->chrome()->setOver(host_->over_the_page());
+    const QtStrip shown = host_->strip(palette().color(QPalette::Window).lightness() < 128);
+    if (shown.width <= 0.0F) {
+        if (strip_ != nullptr && strip_->isVisible()) {
+            const bool had = strip_->isAncestorOf(QApplication::focusWidget());
+            strip_->hide();
+            room_->setStripWidth(0);
+            if (had) {
+                page_->setFocus(Qt::OtherFocusReason);
+            }
+        }
+        return;
+    }
+    if (strip_ == nullptr) {
+        strip_ = new StripView(
+            [this](std::size_t index) {
+                if (busy_) {
+                    return;
+                }
+                Busy guard(busy_);
+                host_->press_a_plate(index);
+                applyUpdates();
+            },
+            room_);
+        room_->setStrip(strip_);
+        // Tab goes from the page to its strip.
+        QWidget::setTabOrder(page_, strip_);
+    }
+    room_->setStripWidth(qRound(shown.width));
+    strip_->show(shown);
 }
 
 void MainWindow::placeNoteBox()

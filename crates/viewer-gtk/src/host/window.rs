@@ -31,6 +31,7 @@ impl Host {
             highlights,
             focus,
         } = viewer_host::answering::marked(&self.state.viewer, &self.state.needle);
+        let card = self.note_box_place();
         {
             let mut chrome = self.chrome.borrow_mut();
             chrome.selection = selection;
@@ -40,6 +41,8 @@ impl Host {
             chrome.focus = viewer_host::comment_list::in_a_window::ring(&self.state).or(focus);
             chrome.measuring = self.state.showing.measuring.points().to_vec();
             chrome.held = viewer_host::annotating::held_outline(&self.state);
+            chrome.over = self.state.strip.over(self.state.showing.noting.told());
+            chrome.card = card;
             chrome.scale = self.scale;
         }
         self.ui.chrome.queue_draw();
@@ -440,7 +443,12 @@ pub(super) fn build_window(
 
     let split = gtk4::Paned::new(gtk4::Orientation::Horizontal);
     // No start child yet: the panel goes in once the document names one to open on (ADR 5333).
-    let message = super::message_line::Place::new(&overlay);
+    // The strip that says who signed stands beside the page, and the line above both (ADR 11427).
+    let strip = super::signature_strip::StripWidgets::new();
+    let beside = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+    beside.append(&overlay);
+    beside.append(&strip.all);
+    let message = super::message_line::Place::new(&beside);
     split.set_end_child(Some(&message.around));
     split.set_position(PANEL_WIDTH);
     split.set_resize_start_child(false);
@@ -588,6 +596,8 @@ pub(super) fn build_window(
         documents,
         split,
         page_area: overlay,
+        beside,
+        strip,
         message,
         tools,
         commands,
@@ -878,6 +888,7 @@ fn draw_chrome(
     if let Some(quad) = chrome.held {
         draw_held(cr, colour, quad, scale)?;
     }
+    super::signature_strip::draw_over(area, cr, &chrome.over, chrome.card, scale)?;
     Ok(())
 }
 

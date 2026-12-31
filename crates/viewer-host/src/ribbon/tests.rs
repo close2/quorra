@@ -103,7 +103,12 @@ fn the_first_tab_is_for_reading() {
                 "Fit Fields"
             ),
             ("Layout", "Page Layout ▸", "Rotate View ▸, Present", ""),
-            ("Look", "", "", "Print Preview Aids ▸, Stop Drawing"),
+            (
+                "Look",
+                "",
+                "",
+                "Signature Layer, Print Preview Aids ▸, Stop Drawing"
+            ),
             ("Find", "Find…", "Find Next, Find Previous", ""),
             (
                 "Beside the page",

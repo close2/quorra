@@ -56,7 +56,7 @@ fn stepped(now: Option<usize>, forward: bool, many: usize) -> Option<usize> {
 
 impl App {
     /// The window the two are drawn over.
-    fn over(&self) -> Option<Over> {
+    pub(crate) fn over(&self) -> Option<Over> {
         let (width, height, scale) = self.window()?;
         let edge = self.corner();
         Some(Over {
@@ -173,6 +173,9 @@ impl App {
         if let Some(said) = came.said {
             tell!("note: {said}");
         }
+        if let Some(place) = came.show_signed {
+            self.show_as_signed(place);
+        }
         self.mind_the_note();
         self.redraw();
     }
@@ -206,14 +209,28 @@ impl App {
     }
 
     /// The first button is let go on the page at `at`, before the document is told: where that opens a
-    /// comment, its box is what comes.
-    pub(crate) fn clicked_for_a_note(&mut self, at: (f32, f32)) {
+    /// comment, its box is what comes, and where it is on a signature or on what only looks like one, its
+    /// card. Returns where the document is to be told so ([`viewer_host::signature_strip::clicked`]).
+    pub(crate) fn clicked_for_a_note(&mut self, at: (f32, f32)) -> (f32, f32) {
+        if !self.waits_for_its_document() {
+            let told = viewer_host::signature_strip::clicked(
+                &self.signatures.strip,
+                &mut self.noting,
+                &self.viewer,
+                at,
+            );
+            if self.noting.told().is_some() {
+                self.trace_the_card();
+                return told;
+            }
+        }
         let comment = match self.viewer.query(Query::Annotation(Holding::At(at))) {
             Answer::Annotation { annotation, .. } => Some(annotation),
             _ => None,
         };
         let open = viewer_host::popup::open(&self.viewer);
         self.noting.clicked(comment, &open);
+        at
     }
 
     /// Words were marked, or a press let go of them: the bar comes beside them where there is a place
@@ -238,7 +255,7 @@ impl App {
         let room = (
             0.0,
             0.0,
-            (width as f32 - corner.0).max(0.0),
+            self.page_width(width) as f32,
             (height as f32 - corner.1).max(0.0),
         );
         let size = MarkedButtons::size(commands.len(), scale);
@@ -531,7 +548,7 @@ impl App {
     }
 
     /// The plain arrow, over a thing of the window's own.
-    fn arrow_for_the_pointer(&self) {
+    pub(crate) fn arrow_for_the_pointer(&self) {
         if let Some(state) = self.state.as_ref() {
             state.window.set_cursor(winit::window::CursorIcon::Default);
         }
@@ -592,7 +609,7 @@ impl App {
             return false;
         };
         let viewport = (
-            width.saturating_sub(self.inset()),
+            self.page_width(width),
             height.saturating_sub(self.room.row()),
         );
         let Some((from, to)) = viewer_host::annotating::box_in_the_middle(&self.viewer, viewport)

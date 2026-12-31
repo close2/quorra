@@ -58,6 +58,7 @@ namespace quorra_qt {
 
 class NoteView;
 class NoteBox;
+class StripView;
 class MarkedBar;
 class ToolButton;
 class ToolStrip;
@@ -307,6 +308,8 @@ public:
     void setShapes(QVector<QtQuad> selection, QVector<QtQuad> matches, QVector<QtQuad> highlights,
                    QVector<QtQuad> focus, QVector<QPointF> measuring, QVector<QtQuad> held,
                    qreal scale);
+    /// The frames and leaders of the signature layer, and the shade while a card is open.
+    void setOver(QtOver over);
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -324,6 +327,7 @@ private:
     QVector<QPointF> measuring_;
     /// The annotation a person holds to delete, move or resize, with a handle at each corner.
     QVector<QtQuad> held_;
+    QtOver over_{};
     qreal scale_ = 1.0;
 };
 
@@ -567,6 +571,7 @@ public:
     friend rust::Vec<rust::String> menu_bar_shown(rust::Box<Host> host);
     friend rust::Vec<rust::String> form_checks(rust::Box<Host> host);
     friend rust::Vec<rust::String> message_checks(rust::Box<Host> host);
+    friend rust::Vec<rust::String> strip_checks(rust::Box<Host> host);
     /// Watches the window's `QWindow` for exposure once it exists, which is after `show`: §12.4.4's
     /// presentation parks while the window is not exposed (ADR 2300).
     void watchExposure();
@@ -651,6 +656,8 @@ private:
     /// The box of a note as the host has it now: built again where it says something else, moved where it
     /// stands, and taken away where there is none (ADR 11354).
     void placeNoteBox();
+    /// The strip beside the page, and what ties it to the page.
+    void showTheStrip();
     /// The bar at the marked words comes (1), goes (2) or takes the keyboard (3) (ADR 11355).
     void placeMarkedBar(unsigned char what);
     /// Tells the host the keyboard's Shift and Control before a pointer message (ADR 1771), and
@@ -807,7 +814,8 @@ private:
     bool toolEvent(QObject* watched, QEvent* event);
     /// The keys inside the tabs and the groups. Answers whether it is taken.
     bool keyInTheRibbon(QWidget* at, const QKeyEvent* event);
-    /// F6: the keyboard goes to the next of the tools, the side panel, the page and the line above it.
+    /// F6: the keyboard goes to the next of the tools, the side panel, the page, the line above it and the
+    /// strip beside it.
     void goRound(bool backwards);
     /// The first thing of the open tab, or the open tab itself, gets the keyboard.
     void focusTheOpenTab();
@@ -969,6 +977,8 @@ private:
     PageArea* page_;
     /// The page's area with the line above it.
     PageRoom* room_ = nullptr;
+    /// The strip beside the page, once a document has had something for it.
+    StripView* strip_ = nullptr;
     /// By which a line for something done goes; none before there was one.
     QTimer* lineClock_ = nullptr;
     /// The number of the line that was read aloud.

@@ -131,6 +131,8 @@ mod remembering;
 mod settings;
 #[path = "quorra/sidebar.rs"]
 mod sidebar;
+#[path = "quorra/signatures.rs"]
+mod signatures;
 #[path = "quorra/start.rs"]
 mod start;
 #[path = "quorra/surface.rs"]

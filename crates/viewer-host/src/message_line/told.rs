@@ -229,7 +229,7 @@ fn signature(name: &str, by: &SignedBy, word: Word) -> (Notice, Vec<String>) {
 }
 
 /// Whose name a signature is in, and the date it states.
-fn heading(by: &SignedBy, word: Word) -> String {
+pub(crate) fn heading(by: &SignedBy, word: Word) -> String {
     let named = by.name.as_ref().map(named);
     let mut heading = match (word, named, by.vouched_for) {
         // Whoever vouches for the certificate does not vouch for bytes it does not fit.

@@ -676,6 +676,7 @@ internal static partial class Native
     internal const uint QUORRA_BOX_BUTTON_CHANGE = 2;
     internal const uint QUORRA_BOX_BUTTON_KEEP = 3;
     internal const uint QUORRA_BOX_BUTTON_CLOSE = 4;
+    internal const uint QUORRA_BOX_BUTTON_SHOW_SIGNED = 5;
     internal const uint QUORRA_MARKED_BAR_GOES = 0;
     internal const uint QUORRA_MARKED_BAR_COMES = 1;
     internal const uint QUORRA_MARKED_BAR_ENTERED = 2;

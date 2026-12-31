@@ -3689,6 +3689,7 @@ int32_t quorra_window_command_used(quorra_window *window, size_t row);
 #define QUORRA_BOX_BUTTON_CHANGE 2u
 #define QUORRA_BOX_BUTTON_KEEP   3u
 #define QUORRA_BOX_BUTTON_CLOSE  4u
+#define QUORRA_BOX_BUTTON_SHOW_SIGNED 5u /* opens the document as the signature the box is about signed it */
 /* The box as it is now; QUORRA_NO_ANSWER while none is up. */
 int32_t quorra_window_note_box_read(const quorra_window *window, quorra_note_box **box);
 void quorra_note_box_free(quorra_note_box *box);

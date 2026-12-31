@@ -1,0 +1,48 @@
+%PDF-1.7
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R  >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [4 0 R 6 0 R] /Count 2 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F 3 0 R >> >> /Contents 5 0 R /Annots [] >>
+endobj
+5 0 obj
+<<  /Length 257 >>
+stream
+BT /F 16 Tf 60 740 Td (Test agreement: the amount is 100 euro.) Tj ET
+q 0.2 0.35 0.7 RG 1 w 60 300 210 64 re S Q
+BT /F 11 Tf 68 346 Td (Digitally signed by) Tj ET
+BT /F 11 Tf 68 331 Td (Jonas Vale) Tj ET
+BT /F 11 Tf 68 316 Td (Date: 2026.12.28 09:00) Tj ET
+
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F 3 0 R >> >> /Contents 7 0 R /Annots [] >>
+endobj
+7 0 obj
+<<  /Length 37 >>
+stream
+BT /F 16 Tf 60 740 Td (Page 2.) Tj ET
+endstream
+endobj
+xref
+0 8
+0000000000 65535 f 
+0000000009 00000 n 
+0000000059 00000 n 
+0000000122 00000 n 
+0000000219 00000 n 
+0000000355 00000 n 
+0000000664 00000 n 
+0000000800 00000 n 
+trailer
+<< /Size 8 /Root 1 0 R >>
+startxref
+888
+%%EOF

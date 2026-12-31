@@ -29,7 +29,7 @@ use crate::saving::SaveTo;
 pub mod about;
 pub mod kept;
 pub mod room;
-mod signed;
+pub(crate) mod signed;
 pub mod told;
 
 #[cfg(test)]

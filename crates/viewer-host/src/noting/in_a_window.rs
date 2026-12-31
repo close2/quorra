@@ -18,6 +18,9 @@ pub fn carry<W: NativeWindow + ?Sized>(window: &mut W, came: Came) {
     if let Some(said) = came.said {
         window.say(said);
     }
+    if let Some(place) = came.show_signed {
+        window.show_as_signed(place);
+    }
 }
 
 /// Something done at the box, and what comes of it carried out. A name given there is the setting's, and
@@ -54,8 +57,19 @@ pub fn pressed_beside<W: NativeWindow + ?Sized>(window: &mut W, at: Option<(f32,
 }
 
 /// The primary button is let go at `at`, before the viewer is told: where that opens a comment, its box
-/// is what comes.
-pub fn clicked(state: &mut WindowState, at: (f32, f32)) {
+/// is what comes, and where it is on a signature or on what only looks like one, its card. Returns where
+/// the viewer is to be told so ([`crate::signature_strip::clicked`]).
+pub fn clicked(state: &mut WindowState, at: (f32, f32)) -> (f32, f32) {
+    if state.waits_for_its_document() {
+        return at;
+    }
+    let showing = &mut state.showing;
+    let told =
+        crate::signature_strip::clicked(&state.strip, &mut showing.noting, &state.viewer, at);
+    if showing.noting.told().is_some() {
+        crate::signature_strip::traced(state);
+        return told;
+    }
     let comment = match state
         .viewer
         .query(Query::Annotation(viewer_core::Holding::At(at)))
@@ -65,6 +79,7 @@ pub fn clicked(state: &mut WindowState, at: (f32, f32)) {
     };
     let open = crate::popup::open(&state.viewer);
     state.showing.noting.clicked(comment, &open);
+    at
 }
 
 /// The popups to be drawn now, less the one the box stands for, and the box brought up to them.
@@ -73,6 +88,7 @@ pub fn beside_the_popups(state: &mut WindowState, popups: Vec<PopupWindow>) -> V
     if state.waits_for_its_document() {
         return popups;
     }
+    crate::signature_strip::follow(state);
     state.showing.noting.follow(&state.viewer, &popups);
     state.showing.noting.others(popups)
 }
@@ -98,6 +114,7 @@ pub fn named<W: NativeWindow + ?Sized>(window: &mut W, act: WindowAct) -> bool {
         _ if !noting.is_on_a_comment() => Came {
             send: Vec::new(),
             said: Some(NO_BOX),
+            show_signed: None,
         },
         WindowAct::InTheBox(button) => noting.press(viewer, preferences, button),
         WindowAct::Decide(state) => noting.set(preferences, state),

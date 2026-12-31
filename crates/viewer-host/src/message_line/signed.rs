@@ -232,6 +232,18 @@ const fn means(finding: Finding) -> &'static str {
     }
 }
 
+/// How the signature of `by` stands, in the few words there is room for beside its name.
+pub(crate) fn in_short(by: &SignedBy) -> &'static str {
+    match (by.outcome(), by.gravest().map(Finding::about)) {
+        (Outcome::DoNotRely, _) => result(Outcome::DoNotRely),
+        (_, None) if by.allows.is_some() => "Certified",
+        (_, None) => "Signed",
+        (_, Some(FindingAbout::WhatCameAfter)) => "Changed since",
+        (_, Some(FindingAbout::WhoSigned)) => "Signer not confirmed",
+        (_, Some(FindingAbout::WhatWasSigned)) => result(Outcome::CannotBeConfirmed),
+    }
+}
+
 /// `clause` as a sentence of its own.
 fn sentence(clause: &str) -> String {
     format!("{}.", sentence_start(clause))
@@ -458,7 +470,7 @@ fn all_good(signed: &[SignedBy]) -> String {
 }
 
 /// That there are places nobody has signed at.
-pub(super) fn places(count: usize) -> Option<String> {
+pub(crate) fn places(count: usize) -> Option<String> {
     match count {
         0 => None,
         1 => Some("A place for a signature is still empty.".to_owned()),
@@ -475,7 +487,7 @@ fn show(label: &'static str, by: &SignedBy) -> Option<Act> {
 
 /// The line on the signatures of a document (ADRs 10900 and 10901): one sentence for all, and which one
 /// is the trouble.
-pub(super) fn line(facts: &Facts) -> Option<Saying> {
+pub(crate) fn line(facts: &Facts) -> Option<Saying> {
     if let Some(shown) = &facts.shown_as_signed {
         return Some(as_signed(shown));
     }
@@ -659,7 +671,7 @@ fn as_signed(shown: &ShownAsSigned) -> Saying {
 
 /// The words of the entry of one signature: the result and its reason, what it means, and whose word it
 /// is; and the sentences of everything else that was found, for *Details*.
-pub(super) fn entry(by: &SignedBy, word: Word) -> (Kind, String, Vec<String>) {
+pub(crate) fn entry(by: &SignedBy, word: Word) -> (Kind, String, Vec<String>) {
     let outcome = by.outcome();
     let who = who(by);
     let kind = if outcome == Outcome::Confirmed {
