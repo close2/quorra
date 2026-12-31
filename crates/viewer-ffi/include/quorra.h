@@ -506,7 +506,8 @@ extern "C" {
 #define QUORRA_ACT_LOCKED_COPY        45u /* the lines for a copy's password put up, by the same call */
 #define QUORRA_ACT_UNLOCKED_COPY      46u /* what a copy without one means put up, by the same call */
 #define QUORRA_ACT_OPEN_RECENT        47u /* the list of the last files put up, by the same call */
-#define QUORRA_ACT_COUNT 48u
+#define QUORRA_ACT_TAKE_OUT           48u /* what goes with the marks and what stays put up, by the same call */
+#define QUORRA_ACT_COUNT 49u
 
 /* What quorra_menu_text reads of a row of the menus (ADR 11172). */
 #define QUORRA_MENU_HEADING     0u
@@ -3440,13 +3441,16 @@ int32_t quorra_window_menu_choose(quorra_window *window, size_t index, uint32_t 
 int32_t quorra_window_press_held(quorra_window *window, uint32_t key, bool shift, bool command,
                                  bool alt, uint32_t *act, float *by, bool *taken);
 /* THE DIALOGUES THAT ARE A LIST. For QUORRA_ACT_CLEAN_COPY, QUORRA_ACT_EARLIER_STATES,
- * QUORRA_ACT_LOCKED_COPY, QUORRA_ACT_UNLOCKED_COPY and QUORRA_ACT_OPEN_RECENT, for QUORRA_OWED_PREFERENCES, which reads QUORRA_ACT_PREFERENCES, and for QUORRA_ACT_RESTRICTIONS a caller puts
+ * QUORRA_ACT_LOCKED_COPY, QUORRA_ACT_UNLOCKED_COPY, QUORRA_ACT_OPEN_RECENT and QUORRA_ACT_TAKE_OUT, for
+ * QUORRA_OWED_PREFERENCES, which reads QUORRA_ACT_PREFERENCES, and for QUORRA_ACT_RESTRICTIONS a caller puts
  * up a dialogue with these words and these rows and decides nothing itself (ADRs 11330, 11332, 11346, 11389
- * 11419, 11420 and 11442). The first five have one answer, quorra_window_list_answer. The rows of the other two, the
+ * 11419, 11420, 11442 and 11495). The first six have one answer, quorra_window_list_answer; one of them may
+ * have words and no row, and the caller gives the keyboard to the words. The rows of the other two, the
  * settings and what the document in front may do until it closes, hold as they are changed, one at a time,
  * by quorra_window_list_give. quorra_window_list_read reads the list: QUORRA_WRONG_KIND for another act,
- * QUORRA_NO_ANSWER without a document for a list that is about one, where no file is remembered, and for the two about a password where
- * the document is not to be changed and its reader obeys that, which is said. */
+ * QUORRA_NO_ANSWER without a document for a list that is about one, where no file is remembered, where
+ * nothing is marked to be taken out, and for that one and the two about a password where the document is not
+ * to be changed and its reader obeys that. Each of these is said. */
 #define QUORRA_LIST_TITLE            0u /* the dialogue's title */
 #define QUORRA_LIST_ABOUT            1u /* the sentences over the list, one on a line */
 #define QUORRA_LIST_GO               2u /* what the button says that takes the one answer; else empty */

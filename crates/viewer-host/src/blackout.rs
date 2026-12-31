@@ -45,10 +45,6 @@ pub enum Act {
     Fill(MarkFill),
 }
 
-/// Why nothing can be taken out in a window that has not the dialogue for it.
-pub const NO_REMOVER: &str = "This window marks places but cannot take their content out of the file \
-                              yet.";
-
 /// Why *Take Out What Is Marked…* can do nothing. A file's own marks are known of the pages that were
 /// shown, since no page is read only to light a button.
 pub const NOTHING_MARKED: &str = "No place is marked on the pages you have seen. Mark one with Black \

@@ -247,8 +247,8 @@ fn the_word_is_what_find_was_last_given_where_nothing_is_marked() {
 
 #[test]
 fn a_button_that_can_do_nothing_has_its_reason_in_a_line() {
-    let saying = about::why_not(super::NO_REMOVER);
-    assert_eq!(saying.sentence, super::NO_REMOVER);
+    let saying = about::why_not(super::NOTHING_MARKED);
+    assert_eq!(saying.sentence, super::NOTHING_MARKED);
 }
 
 /// The reason is in front, whatever stands, and goes by itself; what stood is in front again.
@@ -257,7 +257,11 @@ fn the_reason_comes_in_front_and_goes() {
     let (mut viewer, mut messages, mut black_out) = opened();
     does(&mut viewer, an_area(100.0));
     black_out.attend(&mut here(&mut viewer, &mut messages));
-    messages.raise(Some(ONE), "letter.pdf", about::why_not(super::NO_REMOVER));
+    messages.raise(
+        Some(ONE),
+        "letter.pdf",
+        about::why_not(super::NOTHING_MARKED),
+    );
     let front = |messages: &Messages| {
         messages
             .front(ONE)

@@ -910,6 +910,7 @@ fn the_keyboard(expected: &mut BTreeMap<String, i64>) {
         ("LOCKED_COPY", ActKind::LockedCopy),
         ("UNLOCKED_COPY", ActKind::UnlockedCopy),
         ("OPEN_RECENT", ActKind::OpenRecent),
+        ("TAKE_OUT", ActKind::TakeOut),
     ] {
         expected.insert(format!("QUORRA_ACT_{name}"), i64::from(kind.code()));
     }

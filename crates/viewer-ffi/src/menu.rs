@@ -172,16 +172,8 @@ pub(crate) fn states(window: Option<&Window>) -> Vec<u8> {
         .collect()
 }
 
-/// Whether the row takes what is marked out of the file, whose dialogue the header has no act for.
-fn wants_the_remover(entry: &Entry) -> bool {
-    entry.does == menu::Does::BlackOut(viewer_host::blackout::Act::TakeOut)
-}
-
 /// Why the row can do nothing now, or nothing where it can.
 pub(crate) fn reason(window: Option<&Window>, entry: &Entry) -> Option<&'static str> {
-    if wants_the_remover(entry) {
-        return Some(viewer_host::blackout::NO_REMOVER);
-    }
     match window {
         Some(window) => entry.dimmed(&window.state),
         None => entry.without_a_document(SYSTEM).err(),
