@@ -18,7 +18,7 @@
 //!
 //! A message is a number, two small enumerations and strings, so that a C interface can carry it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 use viewer_core::DocumentId;
@@ -40,6 +40,10 @@ mod tests;
 
 /// How long a line about something done stands.
 pub const STANDS_FOR: Duration = Duration::from_secs(8);
+
+/// How long the signatures of a document may be under check before the line says so. A person waits this
+/// long without wondering what they wait for, and a check that takes less would only make a line blink.
+pub const A_MOMENT: Duration = Duration::from_secs(1);
 
 /// What a line is about, in the order lines stand in: what needs an answer first.
 ///
@@ -113,6 +117,8 @@ pub enum Subject {
     SignedAndChanged,
     /// What came of asking the issuers whether a certificate was withdrawn.
     Issuers,
+    /// The document's signatures are being checked.
+    Checking,
     /// How the document's signatures stand.
     Signatures,
     /// The file is damaged.
@@ -325,6 +331,14 @@ impl Saying {
     }
 }
 
+impl Saying {
+    /// Whether a line that was hidden can stand again later: it is about how the document is, and is said
+    /// once. What is said each time it happens, a save that failed or a question, was of that moment.
+    const fn can_come_back(&self) -> bool {
+        !self.subject.comes_again() && !matches!(self.subject, Subject::Checking)
+    }
+}
+
 impl Message {
     /// What a screen reader is told when the line comes.
     #[must_use]
@@ -381,6 +395,11 @@ pub struct Messages {
     expected: BTreeSet<DocumentId>,
     /// The documents of whose signatures a warning was hidden.
     warned: BTreeSet<DocumentId>,
+    /// The documents whose signatures are being checked and what each is called, with the moment the
+    /// window first waited for it; until [`A_MOMENT`] after that nothing is said (ADR 11528).
+    checking: BTreeMap<DocumentId, (String, Option<Instant>)>,
+    /// The lines a person hid that still hold and are said once only, for *Show Hidden Notices*.
+    hidden: Vec<Message>,
     /// Whether the pointer or the keyboard is on the line, which keeps it.
     held: bool,
 }
@@ -402,10 +421,15 @@ impl Messages {
             }
             return false;
         }
-        kept::keep_a_line(name, &saying);
-        self.standing.retain(|message| {
+        // *Notices* has it already, by the sentence the check began with.
+        if saying.subject != Subject::Checking {
+            kept::keep_a_line(name, &saying);
+        }
+        let another = |message: &Message| {
             message.document != document || message.saying.subject != saying.subject
-        });
+        };
+        self.standing.retain(another);
+        self.hidden.retain(another);
         self.numbered = self.numbered.saturating_add(1);
         self.changes = self.changes.saturating_add(1);
         self.standing.push(Message {
@@ -443,6 +467,13 @@ impl Messages {
         if self.said.contains(&(Some(document), subject))
             && (saying.kind != Kind::MayBeWrong || warned)
         {
+            // Brought back, it says what is known by then.
+            let hidden = self.hidden.iter_mut().find(|message| {
+                message.document == Some(document) && message.saying.subject == subject
+            });
+            if let Some(message) = hidden {
+                message.saying = saying;
+            }
             return false;
         }
         self.said.remove(&(Some(document), subject));
@@ -491,7 +522,43 @@ impl Messages {
             self.expected.insert(document);
         } else {
             self.expected.remove(&document);
+            self.checking.remove(&document);
+            self.withdraw(Some(document), Subject::Checking);
         }
+    }
+
+    /// `notes` were told of `document`, called `name`: where they say that its signatures are being
+    /// checked, the line says so too once that has taken [`A_MOMENT`], and until
+    /// [`Self::expect`] is told that nothing more is to come.
+    pub fn told(&mut self, document: DocumentId, name: &str, notes: &[String]) {
+        if self.expects(document) && notes == [viewer_core::SIGNATURES_BEING_CHECKED] {
+            self.checking.insert(document, (name.to_owned(), None));
+            // For the window to look at the clock.
+            self.changes = self.changes.saturating_add(1);
+        }
+    }
+
+    /// Says that the signatures of `document` are being checked, where that takes long. When to look
+    /// again, where that is not known yet, and whether it was said now.
+    fn say_that_it_checks(
+        &mut self,
+        document: DocumentId,
+        now: Instant,
+    ) -> (Option<Duration>, bool) {
+        let Some((name, since)) = self.checking.get_mut(&document) else {
+            return (None, false);
+        };
+        let due = since
+            .get_or_insert(now)
+            .checked_add(A_MOMENT)
+            .unwrap_or(now);
+        let left = due.saturating_duration_since(now);
+        if !left.is_zero() {
+            return (Some(left), false);
+        }
+        let name = std::mem::take(name);
+        self.checking.remove(&document);
+        (None, self.raise(Some(document), &name, about::checking()))
     }
 
     /// Whether something is still expected to be said of `document`.
@@ -521,12 +588,13 @@ impl Messages {
             // Why a button does nothing answers the press on it: behind another line it would be no
             // answer, and it goes by itself.
             let answers = message.saying.subject == Subject::NotYet;
-            (
-                !answers,
-                message.saying.kind,
-                message.saying.subject,
-                message.number,
-            )
+            // That an issuer is being asked stands where the answer will.
+            let kind = if message.saying == about::issuers_asked() {
+                Kind::Done
+            } else {
+                message.saying.kind
+            };
+            (!answers, kind, message.saying.subject, message.number)
         });
         shown
     }
@@ -555,17 +623,45 @@ impl Messages {
         {
             self.warned.insert(document);
         }
+        let comes_back = hidden
+            .filter(|message| message.document.is_some() && message.saying.can_come_back())
+            .cloned();
         self.take_away(|message| message.number == number);
+        self.hidden.extend(comes_back);
+    }
+
+    /// *Show Hidden Notices*: the lines about `document` a person hid stand again. Whether there were any.
+    pub fn bring_back(&mut self, document: DocumentId) -> bool {
+        let (back, rest) = std::mem::take(&mut self.hidden)
+            .into_iter()
+            .partition::<Vec<_>, _>(|message| message.document == Some(document));
+        self.hidden = rest;
+        let any = !back.is_empty();
+        for message in back {
+            self.numbered = self.numbered.saturating_add(1);
+            self.changes = self.changes.saturating_add(1);
+            // Another number, so that a screen reader is told of it.
+            self.standing.push(Message {
+                number: self.numbered,
+                ..message
+            });
+        }
+        any
     }
 
     /// What was to be said of `subject` holds no longer: a slow page that is there after all.
     pub fn withdraw(&mut self, document: Option<DocumentId>, subject: Subject) {
         self.take_away(|message| message.document == document && message.saying.subject == subject);
+        self.hidden
+            .retain(|message| message.document != document || message.saying.subject != subject);
     }
 
     /// `document` was closed, or another file stands under its number.
     pub fn forget(&mut self, document: DocumentId) {
         self.take_away(|message| message.document == Some(document));
+        self.hidden
+            .retain(|message| message.document != Some(document));
+        self.checking.remove(&document);
         self.said.retain(|(of, _)| *of != Some(document));
         self.seen.remove(&document);
         self.expected.remove(&document);
@@ -584,7 +680,7 @@ impl Messages {
     /// Looks at the clock while `document` is in front: a line about something done goes once it has
     /// stood in front for [`STANDS_FOR`], and one that waits behind another has not begun to.
     pub fn look(&mut self, document: DocumentId, now: Instant) -> Look {
-        let mut changed = false;
+        let (soon, mut changed) = self.say_that_it_checks(document, now);
         loop {
             let front = self.front(document).map(|front| {
                 let message = front.message;
@@ -593,7 +689,7 @@ impl Messages {
             let Some((number, true)) = front.filter(|_| !self.held) else {
                 return Look {
                     changed,
-                    again: None,
+                    again: soon,
                 };
             };
             let Some(message) = self
@@ -603,7 +699,7 @@ impl Messages {
             else {
                 return Look {
                     changed,
-                    again: None,
+                    again: soon,
                 };
             };
             let goes = *message
@@ -613,7 +709,7 @@ impl Messages {
             if !left.is_zero() {
                 return Look {
                     changed,
-                    again: Some(left),
+                    again: Some(soon.map_or(left, |soon| soon.min(left))),
                 };
             }
             self.hide(number);

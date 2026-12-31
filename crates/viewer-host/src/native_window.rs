@@ -3299,6 +3299,7 @@ pub trait NativeWindow {
         let name = state.documents.label_of(document);
         let Some(page) = page else {
             crate::message_line::told::keep(&state.viewer, document, &name, said);
+            self.state_mut().messages.told(document, &name, said);
             self.say_what_stands();
             return;
         };
@@ -4442,6 +4443,7 @@ pub trait NativeWindow {
             // with the `postSubmit` events after the sentence saying how (ADR 2764).
             let follow_up = returned.follow_up();
             let reached = self.state_mut().issuers.heard(&returned);
+            let of_an_issuer = matches!(returned.asked, crate::submit::Asked::Revocation);
             match returned.reply() {
                 crate::submit::Reply::Import {
                     answers,
@@ -4467,6 +4469,10 @@ pub trait NativeWindow {
                             self.speak(&note);
                         }
                     }
+                }
+                // What an issuer's server sent is said by the line above the page, in a person's words.
+                crate::submit::Reply::Say(note) if of_an_issuer && !note.warns() => {
+                    self.note(note.words());
                 }
                 crate::submit::Reply::Say(note) => self.speak(&note),
                 crate::submit::Reply::Ask(unreached) => {

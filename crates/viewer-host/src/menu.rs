@@ -317,6 +317,8 @@ pub enum Does {
     Panel(Tab),
     /// The side panel shown at the list of what was changed, which no key states (ADR 11280).
     WhatIChanged,
+    /// The lines above the page that were hidden in this document, shown again (ADR 11528).
+    HiddenNotices,
     /// The next comment, or the one before where not `onward`, in the list of comments, which is shown.
     StepComment {
         /// Whether it goes towards the end of the document.
@@ -476,6 +478,9 @@ impl Needs {
     }
 }
 
+/// What *Show Hidden Notices* says where there is none.
+pub const NOTHING_HIDDEN: &str = "No notice of this document is hidden.";
+
 /// One command: a row of the table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Entry {
@@ -555,6 +560,7 @@ impl Entry {
             | Does::Panel(_)
             | Does::WhatIChanged
             | Does::StepComment { .. }
+            | Does::HiddenNotices
             | Does::CleanCopy
             | Does::LockedCopy
             | Does::UnlockedCopy
@@ -598,6 +604,7 @@ impl Entry {
             | Does::Panel(_)
             | Does::WhatIChanged
             | Does::StepComment { .. }
+            | Does::HiddenNotices
             | Does::CleanCopy
             | Does::LockedCopy
             | Does::UnlockedCopy
@@ -704,6 +711,13 @@ pub fn chosen(system: System, window: &mut WindowState, entry: &Entry) -> Chosen
             notices: true,
             ..Decided::Nothing.into()
         },
+        Does::HiddenNotices => {
+            let document = window.documents.focused();
+            Chosen {
+                said: (!window.messages.bring_back(document)).then(|| NOTHING_HIDDEN.to_owned()),
+                ..Decided::Nothing.into()
+            }
+        }
         Does::StepComment { onward } => {
             window.showing.comments.step(onward);
             decided(system, &window.viewer, mode, entry).into()
@@ -827,6 +841,7 @@ pub fn decided(
         | Does::Tools(_)
         | Does::SavesTo(_)
         | Does::FoldTools
+        | Does::HiddenNotices
         | Does::NullFontSubstitute => Decided::Nothing,
     }
 }

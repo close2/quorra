@@ -238,6 +238,7 @@ impl Pending {
     pub(crate) const fn answers(&self) -> viewer_host::restriction::Answers {
         match self {
             Self::Close { subject, .. } => subject.answers(),
+            Self::Revocation { .. } => viewer_host::Subject::Revocation.answers(),
             _ => viewer_host::restriction::Answers::GO_AHEAD_OR_NOT,
         }
     }

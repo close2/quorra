@@ -324,3 +324,41 @@ fn the_line_asks_the_issuer_and_says_what_it_answered() {
     );
     assert_ne!(before[0], after[0], "{after:?}");
 }
+
+/// That an issuer is being asked stands until the answer comes, however long that takes, and not a
+/// moment after it: a server may be slower than a line that goes by itself (ADR 11529).
+#[test]
+fn an_issuer_is_being_asked_until_they_answer() {
+    let mut viewer = viewer();
+    viewer.handle(Command::Report).for_each(drop);
+    let mut messages = viewer_host::message_line::Messages::default();
+    let changes = viewer_host::signed_changes::SignedChanges::default();
+    messages.page_seen(DOCUMENT);
+    messages.raise(
+        Some(DOCUMENT),
+        "letter.pdf",
+        viewer_host::message_line::about::issuers_asked(),
+    );
+    let much_later = std::time::Instant::now() + viewer_host::message_line::STANDS_FOR * 9;
+    let look = messages.look(DOCUMENT, much_later);
+    assert!(!look.changed && look.again.is_none(), "{look:?}");
+    let asked = |messages: &viewer_host::message_line::Messages| {
+        standing(messages)
+            .iter()
+            .any(|(sentence, _)| sentence.contains("is being asked"))
+    };
+    assert!(asked(&messages));
+    let reached = viewer_host::issuers::Reached {
+        answered: 0,
+        silent: 1,
+    };
+    viewer_host::issuers::say(
+        &mut messages,
+        &changes,
+        &viewer,
+        DOCUMENT,
+        "letter.pdf",
+        reached,
+    );
+    assert!(!asked(&messages));
+}

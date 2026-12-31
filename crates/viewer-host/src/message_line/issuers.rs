@@ -22,12 +22,13 @@ pub(super) fn ask_now() -> Option<Act> {
     Act::command("Ask Now", ASKS)
 }
 
-/// The requests are on their way.
+/// The requests are on their way. Nothing is done before the answer, so it has no tick, and the line stays
+/// until the answer takes its place.
 #[must_use]
 pub fn asking() -> Saying {
     saying(
         Subject::Issuers,
-        Kind::Done,
+        Kind::CanBeDone,
         "The issuer is being asked whether the certificate was withdrawn.",
         "Whoever issued it learns that it is being checked now. The document is not sent.",
         [None, None],

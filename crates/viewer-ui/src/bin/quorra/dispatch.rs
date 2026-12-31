@@ -1929,7 +1929,7 @@ impl App {
                 } else {
                     viewer_host::tell!(
                         "note: revocation: not fetched — you answered \"{}\"",
-                        viewer_host::restriction::DO_NOT
+                        viewer_host::Subject::Revocation.answers().no
                     );
                 }
             }

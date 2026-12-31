@@ -48,6 +48,19 @@ pub use super::issuers::{
     asking as issuers_asked, not_asked as issuers_not_asked, reached as issuers_reached,
 };
 
+/// The signatures are being checked, and that takes long (ADR 11528).
+#[must_use]
+pub fn checking() -> Saying {
+    saying(
+        Subject::Checking,
+        Kind::CanBeDone,
+        "Signed. Checking the signature…",
+        "Everything that was signed is read for it, and a large file takes a while. What comes of it is \
+         said in this place.",
+        [None, None],
+    )
+}
+
 /// The line on the signatures once the document was compared with what was signed (ADR 11464).
 #[must_use]
 pub fn compared(facts: &Facts, report: &pdf_difference::Report) -> Option<Saying> {

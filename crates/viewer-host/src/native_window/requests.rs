@@ -717,7 +717,7 @@ fn revocation_answered<W: NativeWindow + ?Sized>(
     } else {
         window.say(&revocation_declined(&format!(
             "you answered \"{}\"",
-            crate::restriction::DO_NOT
+            crate::Subject::Revocation.answers().no
         )));
     }
 }
@@ -736,7 +736,8 @@ fn start_revocation_fetch<W: NativeWindow + ?Sized>(
     locations: Vec<String>,
     warned: Option<&crate::Warning>,
 ) {
-    window.say(&format!(
+    // The line above the page says it in a person's words.
+    window.note(&format!(
         "revocation: fetching {} location(s): {}",
         locations.len(),
         locations.join(", ")

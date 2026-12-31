@@ -148,6 +148,7 @@ pub fn may_fetch_revocation(locations: &RevocationLocations, level: Submissions)
 /// a person is owed a server's name before it is asked (ADR 1728's question, ADR 11487's words).
 #[must_use]
 pub fn asked_to_fetch_revocation(locations: &RevocationLocations) -> crate::restriction::Question {
+    let answers = crate::Subject::Revocation.answers();
     let beyond = if locations.beyond > 0 {
         format!(
             " {} more past the {} one request asks are not asked now.",
@@ -176,8 +177,8 @@ pub fn asked_to_fetch_revocation(locations: &RevocationLocations) -> crate::rest
         choice: format!(
             "\"{}\" asks them this once. \"{}\" asks nobody, and it stays open whether a certificate \
              was withdrawn. To be asked no more, or to let nothing be sent, change {} in the settings.",
-            crate::restriction::GO_AHEAD,
-            crate::restriction::DO_NOT,
+            answers.yes,
+            answers.no,
             crate::settings_dialogue::SENDING_AND_FETCHING,
         ),
     }

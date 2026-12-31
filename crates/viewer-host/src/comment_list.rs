@@ -440,6 +440,15 @@ impl CommentList {
         }
     }
 
+    /// How many of what is listed are places to be blacked out.
+    fn black_out_marks(&self) -> usize {
+        self.pages
+            .values()
+            .flat_map(|held| &held.entries)
+            .filter(|entry| entry.to_black_out)
+            .count()
+    }
+
     /// The line under the search: how many there are, how far the reading is, and which bound was met.
     #[must_use]
     pub fn status(&self) -> String {
@@ -448,12 +457,7 @@ impl CommentList {
             .iter()
             .filter(|row| matches!(row, RowId::Comment(..)))
             .count();
-        let marks = self
-            .pages
-            .values()
-            .flat_map(|held| &held.entries)
-            .filter(|entry| entry.to_black_out)
-            .count();
+        let marks = self.black_out_marks();
         let all = [
             (self.held.saturating_sub(marks), "comment", "comments"),
             (marks, "black-out mark", "black-out marks"),
@@ -696,7 +700,8 @@ impl CommentList {
             (None, false) => of < page,
         };
         let mut beyond = self.rows.iter().enumerate().filter_map(|(at, row)| {
-            let comment = matches!(row, RowId::Comment(..));
+            // A place to be blacked out stands in the list too, and is nobody's comment (ADR 11413).
+            let comment = self.entry(at).is_some_and(|entry| !entry.to_black_out);
             (comment && is_beyond(at, row.page())).then_some((at, row.page()))
         });
         let found = if onward {
@@ -713,7 +718,7 @@ impl CommentList {
         }
         self.step = None;
         let Some((at, _)) = found else {
-            return Some(Stepped::Nowhere(if self.held == 0 {
+            return Some(Stepped::Nowhere(if self.held == self.black_out_marks() {
                 crate::panel::NO_COMMENTS
             } else if onward {
                 "There is no comment after this one."

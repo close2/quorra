@@ -31,6 +31,15 @@ const FORESEEN: i32 = 44;
 /// list the last button opens.
 const ROOM_FOR_BUTTONS: i32 = 620;
 
+/// The narrowest page's area in which a question has its buttons beside its words. In a narrower one they
+/// stand beneath: beside them the words would have a column of a few letters, and a person has to know
+/// what they answer.
+const ROOM_BESIDE_A_QUESTION: i32 = 900;
+
+/// The most lines the words of a line take. The longest there is needs four beside its buttons at
+/// [`ROOM_FOR_BUTTONS`]; what is cut after these, a name of a hundred letters, is whole in *Notices*.
+const MOST_LINES: i32 = 5;
+
 const STYLE: &str = "\
     .quorra-message { background-color: @theme_bg_color; color: @theme_fg_color; \
       min-height: 43px; padding: 0 6px 0 12px; border-bottom: 1px solid alpha(currentColor, 0.25); }\
@@ -38,12 +47,37 @@ const STYLE: &str = "\
       linear-gradient(alpha(#e5a50a, 0.22), alpha(#e5a50a, 0.22)); }\
     .quorra-message.quorra-asks { background-image: \
       linear-gradient(alpha(#3584e4, 0.18), alpha(#3584e4, 0.18)); }\
+    .quorra-message.quorra-in-two { padding-top: 4px; padding-bottom: 6px; }\
     .quorra-toasted { background-color: @theme_bg_color; min-height: 44px; }\
     .quorra-toast { background-color: #303030; color: white; border-radius: 18px; \
       padding: 0 6px 0 14px; margin: 4px; }\
     .quorra-toast button { color: white; background: transparent; border-color: #808080; \
     box-shadow: none; text-shadow: none; }\
     .quorra-toast button:hover, .quorra-toast button:checked { background-color: #505050; }";
+
+/// How much room the page's area has for a line, which says where its buttons stand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Room {
+    /// Beside the words, whatever it says.
+    Wide,
+    /// Beside the words, and beneath those of a question.
+    Less,
+    /// Beneath a question, and in the list the last button opens for everything else.
+    Narrow,
+}
+
+impl Room {
+    /// The room in `width` logical pixels.
+    const fn of(width: i32) -> Self {
+        if width >= ROOM_BESIDE_A_QUESTION {
+            Self::Wide
+        } else if width >= ROOM_FOR_BUTTONS {
+            Self::Less
+        } else {
+            Self::Narrow
+        }
+    }
+}
 
 /// Where the line stands, and what stands there.
 #[derive(Debug)]
@@ -54,7 +88,7 @@ pub(super) struct Place {
     line: Option<gtk4::Box>,
     /// What [`viewer_host::message_line::Messages::changes`] was, of which document and in what width,
     /// when the line was made.
-    made_of: Option<(u64, viewer_core::DocumentId, bool, bool)>,
+    made_of: Option<(u64, viewer_core::DocumentId, Room, bool)>,
     /// How far the page is scrolled on once its area has its new height, in device pixels.
     scrolls: Option<i32>,
     /// The clock that looks at the line next.
@@ -97,12 +131,13 @@ impl Place {
     }
 }
 
-/// `sentence` as a label that takes two lines at most, with the whole of it as its tip.
+/// `sentence` as a label that takes the lines it needs, up to [`MOST_LINES`], with the whole of it as its
+/// tip.
 fn words(sentence: &str) -> gtk4::Label {
     let label = gtk4::Label::new(Some(sentence));
     label.set_xalign(0.0);
     label.set_wrap(true);
-    label.set_lines(2);
+    label.set_lines(MOST_LINES);
     label.set_ellipsize(pango::EllipsizeMode::End);
     label.set_natural_wrap_mode(gtk4::NaturalWrapMode::None);
     label.set_tooltip_text(Some(sentence));
@@ -187,9 +222,9 @@ impl Host {
     /// Shows the line that stands now, where another stands than was shown.
     pub(super) fn show_the_line(&mut self) {
         let document = self.state.documents.focused();
-        let wide = self.ui.message.around.width() >= ROOM_FOR_BUTTONS;
+        let room = Room::of(self.ui.message.around.width());
         let shown = !self.state.presenting.full_screen();
-        let made_of = (self.state.messages.changes(), document, wide, shown);
+        let made_of = (self.state.messages.changes(), document, room, shown);
         if self.ui.message.made_of == Some(made_of) {
             return;
         }
@@ -203,7 +238,7 @@ impl Host {
         let look = self.state.messages.look(document, Instant::now());
         self.look_again_in(look.again);
         if let Some(front) = shown.then(|| self.state.messages.front(document)).flatten() {
-            let line = self.line_of(front, wide);
+            let line = self.line_of(front, room);
             self.dress_the_line();
             self.ui.message.around.add_overlay(&line);
             self.ui.message.line = Some(line);
@@ -249,12 +284,15 @@ impl Host {
     }
 
     /// The widget of the line in front.
-    fn line_of(&self, front: viewer_host::message_line::Front<'_>, wide: bool) -> gtk4::Box {
+    fn line_of(&self, front: viewer_host::message_line::Front<'_>, room: Room) -> gtk4::Box {
         let message = front.message;
-        let line = row(&self.me, message, wide, gtk4::AccessibleRole::Alert);
+        let beneath = message.saying.kind == Kind::Decide && room != Room::Wide;
+        let beside = !beneath && room != Room::Narrow;
+        let line = row(&self.me, message, beside, gtk4::AccessibleRole::Alert);
         line.set_valign(gtk4::Align::Start);
         line.update_property(&[gtk4::accessible::Property::Label(&message.aloud())]);
-        let hidden = !wide && message.acts().next().is_some();
+        let hidden = !beneath && !beside && message.acts().next().is_some();
+        let mut more_of_it = None;
         if front.more > 0 || hidden {
             let more = gtk4::MenuButton::new();
             more.set_label(
@@ -263,10 +301,33 @@ impl Host {
                     .unwrap_or_else(|| "What to Do".to_owned()),
             );
             more.set_valign(gtk4::Align::Center);
-            more.set_popover(Some(&self.the_rest(!wide)));
-            line.append(&more);
+            more.set_popover(Some(&self.the_rest(hidden)));
+            more_of_it = Some(more);
         }
-        line.append(&hide_button(&self.me, message.number));
+        let hide = hide_button(&self.me, message.number);
+        let line = if beneath {
+            line.append(&hide);
+            let buttons = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+            buttons.set_halign(gtk4::Align::End);
+            for act in message.acts() {
+                buttons.append(&act_button(&self.me, act, &message.saying.sentence));
+            }
+            if let Some(more) = more_of_it {
+                buttons.append(&more);
+            }
+            let both = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
+            both.set_valign(gtk4::Align::Start);
+            both.add_css_class("quorra-in-two");
+            both.append(&line);
+            both.append(&buttons);
+            both
+        } else {
+            if let Some(more) = more_of_it {
+                line.append(&more);
+            }
+            line.append(&hide);
+            line
+        };
         match message.saying.kind {
             Kind::Done | Kind::CanBeDone => {}
             Kind::MayBeWrong => line.add_css_class("quorra-warns"),

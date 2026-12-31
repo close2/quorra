@@ -123,6 +123,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Tool Bar |  |  | missing in this window only | missing |  | ADR 10752 |
 | Tools ▸ | Large with Words; Small in One Row; Fold the Tools Away |  | missing in this window only: it has no tools | missing |  | ADR 11188 |
 | Signature Layer |  |  | there elsewhere: in *Find a Command…* | dimmed with its reason |  | ADR 11102, 11427 |
+| Show Hidden Notices |  |  | there elsewhere: in *Find a Command…* | dimmed with its reason |  | ADR 11528 |
 | · | | | | | | |
 | Print Preview Aids ▸ | Simulate the Separations; Page Boundary Guidelines; Substitute for Missing Fonts |  | there elsewhere: two by key; the substitute is missing in this window only | not in this window | Shift+S; B |  |
 | Stop Drawing |  | Esc | there elsewhere: by its key only | by its key | Esc while the bar warns |  |

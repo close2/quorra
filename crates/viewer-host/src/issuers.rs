@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use viewer_core::{DocumentId, Viewer};
 
-use crate::message_line::{Messages, about};
+use crate::message_line::{Messages, Subject, about};
 use crate::signed_changes::{self, SignedChanges};
 use crate::submit::{Asked, Returned};
 
@@ -73,6 +73,8 @@ pub fn say(
     name: &str,
     reached: Reached,
 ) {
+    // That they are being asked is over, whatever is said next.
+    messages.withdraw(Some(document), Subject::Issuers);
     signatures_anew(messages, changes, viewer, document, name);
     let facts = viewer.facts(document);
     let signed = facts.and_then(|facts| facts.signatures);

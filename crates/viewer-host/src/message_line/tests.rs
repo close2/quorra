@@ -15,7 +15,7 @@ use super::room::{Change, Room, moves_the_page, scrolls};
 use crate::clean::Copying;
 use crate::saving::{Landed, Whither};
 
-use super::{ActDoes, Kind, Messages, STANDS_FOR, Saying, Subject, about};
+use super::{A_MOMENT, ActDoes, Kind, Messages, STANDS_FOR, Saying, Subject, about};
 
 const ONE: DocumentId = DocumentId(1);
 const TWO: DocumentId = DocumentId(2);
@@ -232,6 +232,7 @@ fn every_saying() -> Vec<Saying> {
     let mut all: Vec<Saying> = facts.iter().flat_map(about::document).collect();
     all.extend(every_word_at_the_first_change());
     all.extend(everything_of_the_issuers());
+    all.push(about::checking());
     all.extend(of_the_copies());
     all.extend([
         about::not_opened("letter.pdf", "no header"),
@@ -289,7 +290,12 @@ fn what_needs_an_answer_stands_first() {
         raise(&mut messages, saying);
     }
     let shown = messages.all(ONE);
-    let kinds: Vec<Kind> = shown.iter().map(|message| message.saying.kind).collect();
+    let kinds: Vec<Kind> = shown
+        .iter()
+        // It has a place of its own; see `that_an_issuer_is_asked_stands_before_the_warning_it_was_asked_from`.
+        .filter(|message| message.saying != about::issuers_asked())
+        .map(|message| message.saying.kind)
+        .collect();
     assert!(kinds.is_sorted(), "{kinds:?}");
     for kind in Kind::ALL {
         assert!(kinds.contains(&kind), "no line of the kind {kind:?}");
@@ -458,7 +464,11 @@ fn a_slow_page_that_came_is_withdrawn() {
 fn nothing_is_lost() {
     let mut messages = Messages::default();
     let begun = SystemTime::now();
-    let sayings = every_saying();
+    // That signatures are being checked is there by the sentence the check began with (`told::keep`).
+    let sayings: Vec<Saying> = every_saying()
+        .into_iter()
+        .filter(|saying| saying.subject != Subject::Checking)
+        .collect();
     for (at, saying) in sayings.iter().enumerate() {
         // Each of a document of its own, so that each is new.
         let document = DocumentId(100 + at as u64);
@@ -606,7 +616,13 @@ fn every_line_offers_what_there_is() {
 fn every_line_is_for_a_person_who_knows_nothing_of_pdf() {
     for saying in every_saying() {
         let sentence = &saying.sentence;
-        assert!(sentence.ends_with('.'), "{sentence}");
+        // What still goes on ends in three dots.
+        let end = if saying.subject == Subject::Checking {
+            '…'
+        } else {
+            '.'
+        };
+        assert!(sentence.ends_with(end), "{sentence}");
         let longest = sentence.split(". ").map(|one| one.chars().count()).max();
         assert!(longest <= Some(110), "too long: {sentence}");
         assert!(sentence.matches(". ").count() <= 2, "too many: {sentence}");
@@ -781,4 +797,88 @@ fn a_line_said_again_stands_once_and_comes_back_only_as_an_answer() {
     assert_eq!(stands(&messages), Vec::<String>::new());
     messages.raise_anew(ONE, "a.pdf", line("Withdrawn."));
     assert_eq!(stands(&messages), ["Withdrawn."]);
+}
+
+/// The check of signatures is said once it takes longer than a moment, and no longer than until it is over;
+/// a quick one makes no line at all (ADR 11528).
+#[test]
+fn a_long_check_of_signatures_is_said_while_it_lasts() {
+    let notes = [viewer_core::SIGNATURES_BEING_CHECKED.to_owned()];
+    let start = Instant::now();
+    let soon = start + A_MOMENT / 2;
+    let late = start + A_MOMENT;
+    for is_long in [false, true] {
+        let mut messages = Messages::default();
+        messages.expect(ONE, true);
+        messages.told(ONE, "a.pdf", &notes);
+        messages.page_seen(ONE);
+        assert_eq!(messages.look(ONE, start).again, Some(A_MOMENT));
+        assert_eq!(messages.look(ONE, soon).again, Some(A_MOMENT / 2));
+        assert_eq!(messages.front(ONE), None);
+        if is_long {
+            assert!(messages.look(ONE, late).changed);
+            let front = messages.front(ONE).expect("it is said");
+            assert_eq!(front.message.saying.subject, Subject::Checking);
+            assert_eq!(messages.look(ONE, late + STANDS_FOR * 2).again, None);
+            assert!(messages.front(ONE).is_some(), "it does not go by itself");
+        }
+        messages.expect(ONE, false);
+        assert_eq!(messages.look(ONE, late + A_MOMENT).again, None);
+        assert_eq!(messages.front(ONE), None, "{is_long}");
+    }
+    let mut messages = Messages::default();
+    messages.told(ONE, "a.pdf", &notes);
+    assert_eq!(messages.look(ONE, start).again, None, "nothing is awaited");
+}
+
+/// *Show Hidden Notices* brings back what is said once and still holds, with what became known since; not
+/// what was of its moment, nor what another document had (ADR 11528).
+#[test]
+fn a_hidden_line_comes_back_when_it_is_asked_for() {
+    let line = |subject, sentence: &str| {
+        about::saying(subject, Kind::MayBeWrong, sentence, "Longer.", [None, None])
+    };
+    let mut messages = Messages::default();
+    messages.page_seen(ONE);
+    messages.page_seen(TWO);
+    assert!(!messages.bring_back(ONE));
+    messages.raise(Some(ONE), "a.pdf", line(Subject::Signatures, "First."));
+    messages.raise(Some(ONE), "a.pdf", line(Subject::NotSaved, "Not saved."));
+    let numbers: Vec<u64> = messages.all(ONE).iter().map(|line| line.number).collect();
+    assert_eq!(numbers.len(), 2);
+    for number in numbers {
+        messages.hide(number);
+    }
+    assert!(!messages.say_better(ONE, "a.pdf", line(Subject::Signatures, "Compared.")));
+    assert!(!messages.bring_back(TWO));
+    assert!(messages.bring_back(ONE));
+    let sentences: Vec<&str> = messages
+        .all(ONE)
+        .iter()
+        .map(|line| line.saying.sentence.as_str())
+        .collect();
+    assert_eq!(sentences, ["Compared."]);
+    assert!(!messages.bring_back(ONE), "once");
+}
+
+/// A person who sent the question to an issuer sees at once that it is under way: before the warning they
+/// pressed the button on, without a tick, and until the answer comes (ADR 11528).
+#[test]
+fn that_an_issuer_is_asked_stands_before_the_warning_it_was_asked_from() {
+    let start = Instant::now();
+    let mut messages = seen();
+    let warning = about::saying(
+        Subject::Signatures,
+        Kind::MayBeWrong,
+        "Not asked.",
+        "Longer.",
+        [None, None],
+    );
+    messages.raise(Some(ONE), "a.pdf", warning);
+    messages.raise(Some(ONE), "a.pdf", about::issuers_asked());
+    let _ = messages.look(ONE, start);
+    let _ = messages.look(ONE, start + Duration::from_secs(600));
+    let front = messages.front(ONE).expect("a line stands").message;
+    assert_eq!(front.saying, about::issuers_asked());
+    assert_ne!(front.saying.kind, Kind::Done, "nothing is done yet");
 }

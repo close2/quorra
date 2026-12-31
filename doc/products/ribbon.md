@@ -28,7 +28,7 @@ The bar of a task in the plain form holds the *large* commands of its tab and th
 | Page | Previous Page (Chevron Up), Next Page (Chevron Down) | First Page (Arrow Previous), Last Page (Arrow Next), Back (Arrow Left), Forward (Arrow Right) |  |
 | Size | Fit Page (Document Fit), Fit Width (Auto Fit Width) | Zoom In (Zoom In), Zoom Out (Zoom Out), Actual Size (Ratio One To One) | Fit Fields (words) |
 | Layout | Page Layout (Book Open) | Rotate View (Rotate Right), Split (Split Vertical), Present (Slide Play) | Full Screen (Full Screen Maximize) |
-| Look |  | Page Colours (Dark Theme), As Text (Text Align Left), Read Aloud (Read Aloud) | Signature Layer (words), Print Preview Aids (Color), Stop Drawing (Dismiss Circle) |
+| Look |  | Page Colours (Dark Theme), As Text (Text Align Left), Read Aloud (Read Aloud) | Signature Layer (words), Show Hidden Notices (words), Print Preview Aids (Color), Stop Drawing (Dismiss Circle) |
 | Find | Find… (Search) | Find Next (Arrow Down), Find Previous (Arrow Up), Find in a Folder… (Folder Search) | Compare with… (Column Double Compare), Next Change (words) |
 | Beside the page | Side Panel (Panel Left) | Panel (Apps List Detail), All Pages (Grid) |  |
 

@@ -536,6 +536,23 @@ fn a_place_to_be_blacked_out_is_named_as_one_and_is_no_comment() {
     );
     assert!(marks.iter().all(|(_, entry)| entry.colour.is_none()));
 
+    // Nor does *Next Comment* stop at one.
+    window.list.step(true);
+    window.read();
+    let Some(Stepped::To(command)) = window.list.take_step() else {
+        panic!("the note is gone to");
+    };
+    let gone_to = window.list.current().and_then(|at| window.list.entry(at));
+    assert!(gone_to.is_some_and(|entry| !entry.to_black_out));
+    window.does(command);
+    window.look();
+    window.list.step(true);
+    window.read();
+    assert!(matches!(
+        window.list.take_step(),
+        Some(Stepped::Nowhere("There is no comment after this one."))
+    ));
+
     let found = |window: &Window| {
         (0..window.list.rows().len())
             .filter(|at| window.list.entry(*at).is_some())

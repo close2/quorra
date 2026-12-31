@@ -2083,12 +2083,28 @@ function Show-LastFiles([string]$look, [switch]$Whole) {
       (Get-Pattern $name $value).SetValue('Ada')
       Type-Keys '{ENTER}'
       Shoot "$look-files-settings"
-      $kept = @(Get-ChildItem (Join-Path $at 'quorra') -Filter 'settings*.txt' | ForEach-Object { Get-Content $_.FullName }) -join '; '
-      Verdict ($up -and $kept -match 'Ada') "Settings$dots is there without a document, and a change is kept" $kept
+      for ($try = 0; $try -lt 10; $try++) {
+        $kept = @(Get-ChildItem (Join-Path $at 'quorra') -Filter 'settings*.txt' | ForEach-Object { Get-Content $_.FullName }) -join '; '
+        if ($kept -match 'Ada') { break }
+        Start-Sleep -Milliseconds 500
+      }
+      # What stands in the field now tells a change that was lost from one that never came to it.
+      $has = Get-Setting $one.Id 'Name on your comments'
+      $has = if ($has) { (Get-Pattern $has $value).Current.Value }
+      Verdict ($up -and $kept -match 'Ada') "Settings$dots is there without a document, and a change is kept" "the field has '$has', the keyboard at $(Get-Focus); $kept"
       $null = Close-Dialogue $one.Id
       Press (Get-Button $one.Id 'Open What Was Open Last Time')
       $title = Get-Title $one.Id '*harbour.pdf*'
       Verdict ($title -like '*harbour.pdf*') 'what was open the last time opens in this window' "'$title'"
+      # Closing the only tab leads back to where one opens the next (ADR 11488).
+      Wait-Paper $one.Id
+      Push-Paper $one.Id
+      Type-Keys '^w'
+      $row = Wait-For $one.Id { $_.Kind -eq 'Button' -and $_.Name -eq 'harbour.pdf' }
+      $never = Get-Button $one.Id 'Do Not Remember Files'
+      Verdict (-not $one.HasExited -and $null -ne $row -and $null -ne $never) 'closing the last tab leads back to the last files' "'$($row.Name)': $($row.Help); '$($never.Name)'"
+      Come-Forward $one.Id
+      Shoot "$look-files-back"
       Close-Window $one
       Wait-Until-Closed $one
     }
@@ -2297,6 +2313,103 @@ function Show-Changed([string]$look) {
     if (-not $about.HasExited) { Stop-Process -Id $id -Force }
   }
 }
+# What a line above the page asks (ADRs 11487, 11491, 11528, 11529). The issuer's addresses are names that
+# nobody has (RFC 6761's .test), so an answer never comes and nothing leaves this machine.
+$unasked = Join-Path $PSScriptRoot '..\crates\viewer-core\tests\fixtures\fetched_revocation'
+function Show-Asking([string]$look) {
+  $trust = Join-Path ([IO.Path]::GetTempPath()) 'quorra-trusted'
+  $null = New-Item -ItemType Directory -Force $trust
+  Copy-Item (Join-Path $unasked 'root.der') $trust
+  $about = Start-Window '--trust-anchors', "`"$trust`"", "`"$((Resolve-Path (Join-Path $unasked 'signed.pdf')).Path)`""
+  $id = $about.Id
+  try {
+    Step "the question to an issuer in $look" {
+      Wait-Paper $id
+      Set-Size $id $wide 760
+      Come-Forward $id
+      $ask = Get-Button $id 'Ask Now' 60
+      $line = Get-Text $id '*It was not asked whether the certificate of * was withdrawn.'
+      Verdict ($null -ne $ask -and $null -ne $line) 'the line on a signature offers to ask the issuer' "'$($line.Name)', '$($ask.Name)'"
+      Shoot "$look-issuer-line"
+      Press $ask
+      $no = Get-Button $id 'Do Not Ask'
+      $yes = Get-Button $id 'Ask the Issuer'
+      $says = Get-Text $id '*They do not get the document.*'
+      Verdict ($null -ne $no -and $null -ne $yes -and $null -ne $says) 'who is asked and what they learn is said first, and each button says what it does' "'$($yes.Name)', '$($no.Name)'"
+      Shoot "$look-issuer-asks"
+      Press $yes
+      $none = Get-Text $id '*could * be reached.' 60
+      $again = Get-Button $id 'Try Again'
+      Verdict ($null -ne $none -and $null -ne $again) 'a server that is not there is said, with Try Again' "'$($none.Name)', '$($again.Name)'"
+      Shoot "$look-issuer-not-reached"
+    }
+    Step "a line hidden and had back in $look" {
+      for ($line = 0; $line -lt 6; $line++) {
+        $hide = Read-Elements $id | Where-Object { $_.Kind -eq 'Button' -and $_.Name -eq 'Hide It' } | Select-Object -First 1
+        if (-not $hide) { break }
+        Press $hide
+        Start-Sleep -Milliseconds 700
+      }
+      $gone = Test-Gone $id 'MessageLine'
+      Push-Paper $id
+      Run-Command $id 'show hidden notices'
+      $back = Get-Text $id '*certificate of * was withdrawn*'
+      Verdict ($gone -and $null -ne $back) 'Show Hidden Notices brings a hidden line back' "gone: $gone, then '$($back.Name)'"
+      Shoot "$look-notices-back"
+    }
+  } finally {
+    if (-not $about.HasExited) { Stop-Process -Id $id -Force }
+    Remove-Item $trust -Recurse -ErrorAction SilentlyContinue
+  }
+  $about = Start-Window "`"$((Resolve-Path $changedSince).Path)`""
+  $id = $about.Id
+  try {
+    Step "the question before printing in $look" {
+      Wait-Paper $id
+      Set-Size $id 800 760
+      Come-Forward $id
+      # The comparison says it once the signature was checked; before that a print does not wait.
+      $null = Get-Text $id '*not what Anna Berg signed*' 90
+      Push-Paper $id
+      Type-Keys '^p'
+      $asks = Get-Text $id 'Nothing is printed yet: *Anna Berg*'
+      $show = Get-Button $id 'Show What Was Signed'
+      $print = Get-Button $id 'Print Anyway'
+      Verdict ($null -ne $asks -and $null -ne $show -and $null -ne $print) 'a print of what is no longer what was signed waits for a word' "'$($asks.Name)', '$($show.Name)', '$($print.Name)'"
+      $inside = Test-Inside $id
+      Verdict $inside.Whole 'and in a narrow window all of the question is inside it' $inside.Found
+      Shoot "$look-print-asks"
+      Press $show
+      $title = Get-Title $id '*sign*'
+      $offers = Get-Button $id "Print$dots" 30
+      Verdict ($null -ne $offers) 'what was signed is shown first, and offers to be printed' "'$title', '$($offers.Name)'"
+      Shoot "$look-print-what-was-signed"
+    }
+  } finally {
+    if (-not $about.HasExited) { Stop-Process -Id $id -Force }
+  }
+  $about = Start-Window "`"$commented`""
+  $id = $about.Id
+  try {
+    Step "from comment to comment in $look" {
+      Wait-Paper $id
+      Set-Size $id $wide 760
+      Come-Forward $id
+      Push-Paper $id
+      $went = @()
+      foreach ($command in 'next comment', 'next comment', 'previous comment') {
+        Run-Command $id $command
+        Start-Sleep -Seconds 1
+        $went += (Get-Marked $id | ForEach-Object Name) -join ', '
+      }
+      Verdict ($went[0] -like '*word 1' -and $went[1] -like '*word 2' -and $went[2] -like '*word 1') 'Next Comment and Previous Comment go through the list' ($went -join ' | ')
+      Shoot "$look-next-comment"
+    }
+  } finally {
+    if (-not $about.HasExited) { Stop-Process -Id $id -Force }
+  }
+}
+Show-Asking 'light'
 Show-Signatures 'light'
 Show-Changed 'light'
 
@@ -2509,6 +2622,7 @@ function Show-Look([string]$look) {
   Show-LastFiles $look
   Show-Signatures $look
   Show-Changed $look
+  Show-Asking $look
   Show-BlackOut $look
 }
 

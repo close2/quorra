@@ -110,6 +110,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Tool Bar |  |  | there, by *Find a Command…* | missing |  | ADR 11297 |
 | Tools ▸ | Large with Words; Small in One Row; Fold the Tools Away | Ctrl+F1 folds | not in this window: it has the small form alone | missing |  | ADR 11297 |
 | Signature Layer |  |  | there | dimmed with its reason |  | ADR 11102, 11427 |
+| Show Hidden Notices |  |  | there | dimmed with its reason |  | ADR 11528 |
 | · | | | | | | |
 | Print Preview Aids ▸ | Simulate the Separations; Page Boundary Guidelines; Substitute for Missing Fonts |  | there elsewhere: two by key; the substitute is missing in this window only | not in this window | Shift+S; B |  |
 | Stop Drawing |  | Esc | there elsewhere: by its key only | by its key | Esc while the bar warns |  |

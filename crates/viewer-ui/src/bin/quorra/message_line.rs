@@ -132,6 +132,7 @@ impl App {
         let name = self.documents.label_of(document);
         let Some(page) = page else {
             told::keep(&self.viewer, document, &name, notes);
+            self.messages.told(document, &name, notes);
             self.say_what_stands();
             return;
         };

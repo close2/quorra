@@ -130,6 +130,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Tools ▸ | Large with Words; Small in One Row; Fold the Tools Away | Ctrl+F1 folds | there |  | ADR 11188 |
 | All Pages |  |  | missing beneath |  | ADR 10822 |
 | Signature Layer |  |  | there: on as delivered, for as long as the window is open |  | ADR 11102, 11427 |
+| Show Hidden Notices |  |  | there |  | ADR 11528 |
 | · | | | | | |
 | Print Preview Aids ▸ | Simulate the Separations; Page Boundary Guidelines; Substitute for Missing Fonts |  | there | Shift+S; B |  |
 | Stop Drawing |  | Esc | there | Esc while the bar warns |  |

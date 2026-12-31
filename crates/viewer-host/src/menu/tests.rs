@@ -38,6 +38,7 @@ fn offered(system: System, entry: &Entry) -> Option<String> {
         Does::BlackOut(act) => Meaning::Window(WindowAct::BlackOut(act)),
         Does::FollowLink
         | Does::Notices
+        | Does::HiddenNotices
         | Does::ToolBar
         | Does::Tools(_)
         | Does::SavesTo(_)
@@ -109,6 +110,7 @@ fn every_entry_is_one_meaning_of_its_own() {
             entry.does,
             Does::FollowLink
                 | Does::Notices
+                | Does::HiddenNotices
                 | Does::ToolBar
                 | Does::Tools(_)
                 | Does::SavesTo(_)

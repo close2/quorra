@@ -129,6 +129,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Tools ▸ | Large with Words; Small in One Row; Fold the Tools Away | Ctrl+F1 folds | there |  | ADR 11188 |
 | Menu Bar |  | F9 | missing beneath |  | ADR 10750 |
 | Signature Layer |  |  | there |  | ADR 11102, 11427 |
+| Show Hidden Notices |  |  | there |  | ADR 11528 |
 | · | | | | | |
 | Print Preview Aids ▸ | Simulate the Separations; Page Boundary Guidelines; Substitute for Missing Fonts |  | there elsewhere: two by key; the substitute is missing in this window only | Shift+S; B |  |
 | Stop Drawing |  | Esc | there elsewhere: by its key only | Esc while the bar warns |  |

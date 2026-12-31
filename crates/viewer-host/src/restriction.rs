@@ -123,7 +123,7 @@ impl Subject {
             Self::Fetch => "Fetch this form data?",
             Self::Policy => "Fetch this signature policy?",
             Self::TrustedLists => "Update the trusted lists?",
-            Self::Revocation => "Fetch the revocation status?",
+            Self::Revocation => "Ask the issuer?",
             Self::Embedded => "Open this embedded document?",
             Self::Scripts => "Run this document's scripts?",
             Self::Media => "Play this media clip?",
@@ -147,6 +147,10 @@ impl Subject {
             Self::CloseWithMarks => Answers {
                 yes: "Close Anyway",
                 no: "Keep Open",
+            },
+            Self::Revocation => Answers {
+                yes: "Ask the Issuer",
+                no: "Do Not Ask",
             },
             _ => Answers::GO_AHEAD_OR_NOT,
         }
