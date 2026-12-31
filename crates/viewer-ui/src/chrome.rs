@@ -57,6 +57,7 @@ mod archive;
 mod commands;
 mod comments;
 mod context_menu;
+mod finds;
 mod list;
 mod listing;
 mod message_line;
@@ -74,6 +75,7 @@ pub use archive::{ArchiveCard, ArchivePress};
 pub use commands::{CommandCard, CommandPress};
 pub use comments::{CommentsPane, On, Seen};
 pub use context_menu::{ContextCard, ContextLine, ContextLineDoes, ContextPress};
+pub use finds::{FindPart, FindsPane, SeenFinds};
 pub use list::{ListCard, ListPress};
 pub use message_line::{
     LINE_HEIGHT, LineButton, LineDoes, LinePlace, LineRow, MessageLine, ROOM_FOR_BUTTONS,
@@ -2923,6 +2925,14 @@ pub struct FindBar {
     pub needle: String,
     /// What the last [`viewer_core::Event::Searched`] said, already worded.
     pub note: String,
+    /// Whether that was of a word found, whose page then stands after [`Self::count`].
+    pub went: bool,
+    /// Which find a person is on and how many there are (`viewer_host::find_list`).
+    pub count: String,
+    /// How strictly the words are compared.
+    pub matching: viewer_core::Matching,
+    /// What has the keyboard.
+    pub part: FindPart,
 }
 
 impl FindBar {
@@ -2935,6 +2945,8 @@ impl FindBar {
         if !self.shown {
             self.needle.clear();
             self.note.clear();
+            self.count.clear();
+            self.part = FindPart::Words;
         }
         self.shown
     }
@@ -2951,22 +2963,6 @@ impl FindBar {
         self.needle.pop().is_some()
     }
 
-    /// How much of the window's top the bar covers, in device pixels: nothing while it is hidden.
-    #[must_use]
-    pub fn covers(&self, scale: f32) -> f32 {
-        if self.shown { FIND_HEIGHT * scale } else { 0.0 }
-    }
-
-    /// The bar, in device pixels of the window.
-    ///
-    /// At the top, across the whole width including the sidebar's — a find bar is about the
-    /// document rather than about the page area, which is where both native hosts put theirs
-    /// (a `GtkSearchBar` above the pane, a `QToolBar` under the title).
-    #[must_use]
-    pub fn draw(&self, chrome: &Chrome, width: u32, scale: f32) -> Option<DisplayList> {
-        self.draw_labelled(chrome, width, scale, "Find:")
-    }
-
     /// The same bar with another word in front of the box.
     ///
     /// **One line a person types into, for two jobs**: the find bar's string, and the path Ctrl + O
@@ -2981,6 +2977,23 @@ impl FindBar {
         scale: f32,
         label: &str,
     ) -> Option<DisplayList> {
+        self.draw_with(
+            chrome,
+            (width, scale),
+            label,
+            (&self.note, f32::INFINITY, 1.0),
+        )
+    }
+
+    /// The bar `rows` rows tall, with this `note` beside the box, which ends where a place in logical
+    /// pixels says.
+    fn draw_with(
+        &self,
+        chrome: &Chrome,
+        (width, scale): (u32, f32),
+        label: &str,
+        (note, note_ends, rows): (&str, f32, f32),
+    ) -> Option<DisplayList> {
         if !self.shown {
             return None;
         }
@@ -2992,10 +3005,10 @@ impl FindBar {
         let tall = FIND_HEIGHT * scale;
         let mut list = DisplayList::new(pdf_render::Size {
             width: wide,
-            height: tall,
+            height: tall * rows,
         });
-        rectangle(&mut list, (0.0, 0.0, wide, tall), FIND_BACKGROUND);
-        rectangle(&mut list, (0.0, tall - scale, wide, scale), EDGE);
+        rectangle(&mut list, (0.0, 0.0, wide, tall * rows), FIND_BACKGROUND);
+        rectangle(&mut list, (0.0, tall * rows - scale, wide, scale), EDGE);
 
         let size = TEXT_SIZE * scale;
         let baseline = f32::midpoint(tall, size * 0.72);
@@ -3033,21 +3046,25 @@ impl FindBar {
         // its left end (ADR 1417).
         let after =
             x + 6.0 * scale + chrome.caret(&self.needle, self.needle.len(), size, Style::default());
-        rectangle(
-            &mut list,
-            (
-                after + scale,
-                7.0 * scale,
-                scale.max(1.0),
-                tall - 14.0 * scale,
-            ),
-            FIND_INK,
-        );
-        if !self.note.is_empty() {
+        if self.part == FindPart::Words {
+            rectangle(
+                &mut list,
+                (
+                    after + scale,
+                    7.0 * scale,
+                    scale.max(1.0),
+                    tall - 14.0 * scale,
+                ),
+                FIND_INK,
+            );
+        }
+        if !note.is_empty() {
+            let from = x + field + 10.0 * scale;
+            let room = note_ends * scale - from;
             chrome.text(
                 &mut list,
-                &self.note,
-                (x + field + 10.0 * scale, baseline),
+                &elide(chrome, note, size, Style::default(), room),
+                (from, baseline),
                 size,
                 Style::default(),
                 FIND_NOTE,

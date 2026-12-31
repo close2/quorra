@@ -38,7 +38,10 @@ impl App {
             self.panel
                 .draw_the_tabs(&mut panel, chrome, self.content(&layers), scale);
         }
-        Some(viewer_ui::chrome::moved_down(panel, self.tools_height()))
+        if self.finds_are_seen() {
+            self.draw_the_finds(&mut panel, height, scale);
+        }
+        Some(viewer_ui::chrome::moved_down(panel, self.panel_top()))
     }
 
     /// The About card's display list for this frame, or `None` when it is not shown.
@@ -348,6 +351,9 @@ impl App {
         if self.comments_are_seen() && self.panel.has_the_keyboard() {
             return Some(self.comments_pane.aloud(&self.comments, &self.viewer));
         }
+        if self.finds_are_seen() && self.panel.has_the_keyboard() {
+            return Some(self.finds_pane.aloud(&self.finds, &self.viewer));
+        }
         self.panel.aloud(self.content(&[]))
     }
 
@@ -420,7 +426,7 @@ impl App {
         if self.about.shown {
             return;
         }
-        if self.hover_the_comments() {
+        if self.hover_the_comments() || self.hover_the_finds() {
             self.redraw();
         }
         let scale = self.window().map_or(1.0, |(_, _, scale)| scale);
@@ -516,7 +522,7 @@ impl App {
 
     /// What a click inside the panel does.
     pub(crate) fn click_panel(&mut self) {
-        if self.press_the_comments() {
+        if self.press_the_comments() || self.press_the_finds() {
             return;
         }
         let scale = self.window().map_or(1.0, |(_, _, scale)| scale);
@@ -726,7 +732,7 @@ impl App {
             return;
         }
         if self.over_panel() {
-            if self.wheel_the_comments(by) {
+            if self.wheel_the_comments(by) || self.wheel_the_finds(by) {
                 return;
             }
             let Some((height, _)) = self.panel_extent() else {

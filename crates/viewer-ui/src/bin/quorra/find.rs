@@ -94,6 +94,7 @@ impl App {
         self.search = viewer_host::finding::Search::default();
         for parked in self.documents.every_parked_mut() {
             parked.search = viewer_host::finding::Search::default();
+            parked.finds.forget();
         }
         self.behind_the_turn
             .retain(|waiting| !matches!(waiting.command(), Some(Command::Find(_))));
@@ -122,13 +123,14 @@ impl App {
             return;
         }
         self.found_under_the_bar = found.is_some();
+        self.find.went = found.is_some();
         self.find.note = match found {
             Some(found) => format!(
                 "page {}{}",
                 found.page.saturating_add(1),
                 if wrapped { ", wrapped" } else { "" }
             ),
-            None if remaining == 0 => "not in this document".to_owned(),
+            None if remaining == 0 => "not in this document's text".to_owned(),
             None => format!("{remaining} page(s) left"),
         };
         if found.is_some() || remaining == 0 {
@@ -203,7 +205,7 @@ impl App {
         }
         let scale = self.window().map_or(1.0, |(_, _, scale)| scale);
         // The bar begins beneath the row of tools, and the page beneath whatever has a row.
-        let covered = self.find.covers(scale) + self.tools_height() - self.corner().1;
+        let covered = self.find_covers(scale) + self.tools_height() - self.corner().1;
         if top >= covered || top > bottom {
             return;
         }
@@ -243,6 +245,10 @@ impl App {
     /// *previous* — one keystroke for each direction, which is what every find bar has —
     /// and Escape closes the bar and forgets the plan.
     pub(crate) fn find_key(&mut self, key: &Key<&str>) -> bool {
+        if self.key_on_a_switch(key) {
+            self.redraw();
+            return true;
+        }
         match key {
             Key::Named(NamedKey::Escape) => {
                 self.close_the_find_bar();

@@ -493,6 +493,10 @@ pointer (ADR 11355). A note is read, written, answered and decided in one box be
 The panel *Comments* lists every comment by page and reads along with it; it is searched in one line, and one or several are answered, ticked off, coloured or deleted from it (ADRs 11378 to 11380,
 `viewer_host::comment_list`). A document of thousands of pages fills it page by page, beside the reading.
 
+**A find is one of a number, and all of them stand in a list**, in `quorra-qt`, `quorra-gtk` and `quorra`. The bar has *Whole words* and *Same capitals* (ADR 11479), says *3 of 41*, and *at least* until every
+page is read by a thread beside the drawing (ADR 11480). The panel *Finds* lists them by page with the words around them, and a press goes there (ADR 11481). Pages that are only pictures, and letters
+the file does not name, are said and never counted as *not found* (ADR 11482). The confined windows dim all of it with the reason, and the Windows window has none of it.
+
 ### A save into the file, and what was not saved
 
 **Ctrl+S writes into the open file or beside it, as the person says once** (ADR 11288): §7.5.6's update behind the producer's

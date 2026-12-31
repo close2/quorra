@@ -27,7 +27,7 @@ const ACTS: [Act; 10] = [
 ];
 
 /// A place in the list as C++ holds it, where -1 is none.
-fn place(at: Option<usize>) -> i32 {
+pub(super) fn place(at: Option<usize>) -> i32 {
     at.and_then(|at| i32::try_from(at).ok()).unwrap_or(-1)
 }
 

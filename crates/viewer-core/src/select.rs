@@ -663,11 +663,12 @@ pub struct Matching {
 /// Whether what stands at `range` is no part of a longer word: neither the character before it and its
 /// own first, nor its own last and the one after it, belong to one word.
 ///
-/// ISO 32000-2 says nothing of what a word on a page is, so this is a choice (ADR 11479). Letters,
-/// digits, marks and the low line make a word, and everything else ends one: an apostrophe and a hyphen
-/// too, so that "Miller" is found in "Miller's" and "eau" in "l'eau". What §8.11 hid is not there, and a
-/// word divided at a line's end is one word, as it is for [`find`]. The scripts written without spaces
-/// between words ([`is_written_unspaced`]) say nowhere where a word ends, so in them every find counts.
+/// ISO 32000-2 §14.8.2.6.2 leaves what a word is to each reader, "defined by script and context", so this
+/// is a choice (ADR 11479). Letters, digits, marks and the low line make a word, and everything else ends
+/// one: an apostrophe and a hyphen too, so that Miller is found in Miller's and eau in l'eau. What §8.11
+/// hid is not there, and a word divided at a line's end is one word, as it is for [`find`]. The scripts
+/// written without spaces between words ([`is_written_unspaced`]) say nowhere where a word ends, so in
+/// them every find counts.
 fn alone(text: &str, range: Range<usize>, order: &Order) -> bool {
     let shown = |from: usize, to: usize| {
         text.get(from..to)

@@ -304,6 +304,10 @@ pub(crate) struct Showing {
     pub(crate) comments: viewer_host::comment_list::CommentList,
     /// Where that list is scrolled and what is typed in.
     pub(crate) comments_pane: viewer_ui::chrome::CommentsPane,
+    /// The finds of the words in the bar, and where their list is scrolled.
+    pub(crate) finds: viewer_host::find_list::FindList,
+    /// Likewise.
+    pub(crate) finds_pane: viewer_ui::chrome::FindsPane,
     /// The free text rectangle being drawn on this document's page.
     pub(crate) drawing: Option<Drawing>,
     /// The line a file is attached to this document or removed from it by.
@@ -346,6 +350,8 @@ impl Showing {
             noting: viewer_host::noting::Noting::default(),
             comments: viewer_host::comment_list::CommentList::default(),
             comments_pane: viewer_ui::chrome::CommentsPane::default(),
+            finds: viewer_host::find_list::FindList::default(),
+            finds_pane: viewer_ui::chrome::FindsPane::default(),
             drawing: None,
             filing: crate::filing::Filing::default(),
             keeping: viewer_host::keeping::Keeping::default(),
@@ -940,6 +946,13 @@ pub(crate) struct App {
     pub(crate) comments: viewer_host::comment_list::CommentList,
     /// Where that list is scrolled and what is typed in.
     pub(crate) comments_pane: viewer_ui::chrome::CommentsPane,
+    /// The finds of the words in the bar (ADR 11481), when they are looked at again, and where their list
+    /// is scrolled.
+    pub(crate) finds: viewer_host::find_list::FindList,
+    /// Likewise.
+    pub(crate) finds_due: Option<std::time::Instant>,
+    /// Likewise.
+    pub(crate) finds_pane: viewer_ui::chrome::FindsPane,
     /// The bar at this document's marked words.
     pub(crate) marked_bar: viewer_host::marked_bar::MarkedBar,
     /// This window's half of the two: the caret, and what has the keyboard.
@@ -1350,6 +1363,9 @@ impl App {
             comments_pane: viewer_ui::chrome::CommentsPane::default(),
             marked_bar: viewer_host::marked_bar::MarkedBar::default(),
             comments_due: None,
+            finds: viewer_host::find_list::FindList::default(),
+            finds_due: None,
+            finds_pane: viewer_ui::chrome::FindsPane::default(),
             comments_moved: false,
             comments_pressed: None,
             at_the_note: crate::noting::AtTheNote::default(),
@@ -1467,13 +1483,19 @@ impl App {
     pub(crate) fn over_panel(&self) -> bool {
         let edge = self.corner().0;
         let (across, down) = at(self.cursor);
-        edge > 0.0 && across < edge && down >= self.tools_height()
+        edge > 0.0 && across < edge && down >= self.panel_top()
     }
 
-    /// The pointer as the panel has it, which begins beneath the row of tools.
+    /// Where the panel begins: beneath the row of tools and the find bar, which would cover its tabs.
+    pub(crate) fn panel_top(&self) -> f32 {
+        let scale = self.window().map_or(1.0, |(_, _, scale)| scale);
+        self.tools_height() + self.find_covers(scale)
+    }
+
+    /// The pointer as the panel has it.
     pub(crate) fn in_the_panel(&self) -> (f32, f32) {
         let (across, down) = at(self.cursor);
-        (across, down - self.tools_height())
+        (across, down - self.panel_top())
     }
 
     /// How tall the panel is and at which scale, once there is a window.
@@ -1482,9 +1504,9 @@ impl App {
         #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
-            reason = "the height of a row of buttons in whole pixels, which is tens"
+            reason = "the height of two rows of buttons in whole pixels, which is tens"
         )]
-        let row = self.tools_height() as u32;
+        let row = self.panel_top() as u32;
         Some((height.saturating_sub(row), scale))
     }
 
@@ -1581,6 +1603,8 @@ impl App {
             noting: std::mem::take(&mut self.noting),
             comments: std::mem::take(&mut self.comments),
             comments_pane: std::mem::take(&mut self.comments_pane),
+            finds: std::mem::take(&mut self.finds),
+            finds_pane: std::mem::take(&mut self.finds_pane),
             drawing: self.drawing.take(),
             filing: std::mem::take(&mut self.filing),
             keeping: std::mem::take(&mut self.keeping),
@@ -1617,6 +1641,8 @@ impl App {
             noting,
             comments,
             comments_pane,
+            finds,
+            finds_pane,
             drawing,
             filing,
             keeping,
@@ -1648,6 +1674,8 @@ impl App {
         self.noting = noting;
         self.comments = comments;
         self.comments_pane = comments_pane;
+        self.finds = finds;
+        self.finds_pane = finds_pane;
         self.drawing = drawing;
         self.filing = filing;
         self.keeping = keeping;

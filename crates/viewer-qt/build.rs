@@ -131,6 +131,7 @@ fn main() {
         .cpp_file("cpp/early_keys.cpp")
         .cpp_file("cpp/message_line.cpp")
         .cpp_file("cpp/comments.cpp")
+        .cpp_file("cpp/finds.cpp")
         .cpp_file("cpp/noting.cpp")
         .cpp_file("cpp/recent.cpp")
         .cpp_file("cpp/ribbon.cpp")
@@ -147,6 +148,8 @@ fn main() {
     println!("cargo::rerun-if-changed=cpp/message_line.h");
     println!("cargo::rerun-if-changed=cpp/comments.cpp");
     println!("cargo::rerun-if-changed=cpp/comments.h");
+    println!("cargo::rerun-if-changed=cpp/finds.cpp");
+    println!("cargo::rerun-if-changed=cpp/finds.h");
     println!("cargo::rerun-if-changed=cpp/noting.cpp");
     println!("cargo::rerun-if-changed=cpp/noting.h");
     println!("cargo::rerun-if-changed=cpp/parts.h");

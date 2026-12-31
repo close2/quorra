@@ -3,6 +3,7 @@
 // Read this beside `crates/viewer-gtk/src/host.rs`: the two files do the same job for the same
 // answers, and what differs between them is ADR 0246's subject.
 #include "comments.h"
+#include "finds.h"
 #include "noting.h"
 #include "parts.h"
 #include "signature_strip.h"
@@ -2084,6 +2085,26 @@ MainWindow::MainWindow(rust::Box<Host> host)
             trees_.push_back(nullptr);
             models_.push_back(nullptr);
             tabs_->addTab(comments_, label);
+        } else if (which == host_->finds_panel()) {
+            finds_ = new FindsPanel(
+                *host_,
+                [this](const std::function<void()>& done) {
+                    if (!busy_) {
+                        Busy guard(busy_);
+                        done();
+                        applyUpdates();
+                    }
+                },
+                tabs_);
+            finds_->told = [this](const QString& beside) {
+                foundLabel_->setText(beside);
+                foundLabel_->setToolTip(plainTip(beside));
+                dimTheEmpty(host_->finds_panel());
+            };
+            finds_->left = [this] { page_->setFocus(Qt::OtherFocusReason); };
+            trees_.push_back(nullptr);
+            models_.push_back(nullptr);
+            tabs_->addTab(finds_, label);
         } else {
             QTreeView* view = buildTree(which);
             if (which == filesPanel_) {
@@ -3643,6 +3664,9 @@ void MainWindow::applyUpdates()
     if (comments_ != nullptr) {
         comments_->lookSoon();
     }
+    if (finds_ != nullptr) {
+        finds_->lookSoon();
+    }
     if (update.panels != 0) {
         rebuildPanels(update.panels);
     }
@@ -4627,6 +4651,14 @@ void MainWindow::applyChrome()
         if (comments_ != nullptr && tabs_->currentWidget() == comments_) {
             comments_->takeTheKeyboard();
         }
+        if (finds_ != nullptr && tabs_->currentWidget() == finds_) {
+            if (needle_->text().isEmpty()) {
+                find_->show();
+                needle_->setFocus();
+            } else {
+                finds_->takeTheKeyboard();
+            }
+        }
     }
 }
 
@@ -4887,6 +4919,9 @@ void MainWindow::rebuildPanels(std::uint8_t asked)
     if (comments_ != nullptr && isAsked(host_->comments_panel())) {
         // From the loop: the list calls the host itself.
         QTimer::singleShot(0, comments_, [this] { comments_->startOver(); });
+    }
+    if (finds_ != nullptr && isAsked(host_->finds_panel())) {
+        QTimer::singleShot(0, finds_, [this] { finds_->startOver(); });
     }
     // The rows asked the machine for any character the compiled-in face lacks; this arms the look
     // for the answer, and leaves it stopped where nothing was asked (ADR 1418).
@@ -6436,7 +6471,7 @@ rust::Vec<rust::String> window_checks(rust::Box<Host> host, rust::Str chosen)
             fail(QStringLiteral("the Panel menu has no \"Layers\" entry"));
         } else {
             layers->trigger();
-            if (window.tabs_->currentIndex() != 3) {
+            if (window.tabs_->tabText(window.tabs_->currentIndex()) != QStringLiteral("Layers")) {
                 fail(QStringLiteral("the \"Layers\" entry left the panel on tab %1")
                          .arg(window.tabs_->currentIndex()));
             }

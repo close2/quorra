@@ -366,6 +366,15 @@ impl ApplicationHandler for App {
             };
             event_loop.set_control_flow(flow);
         }
+        // And so do the finds, whose number stands in the bar.
+        if let Some(due) = self.look_at_the_finds() {
+            let flow = match event_loop.control_flow() {
+                ControlFlow::Poll => ControlFlow::Poll,
+                ControlFlow::Wait => ControlFlow::WaitUntil(due),
+                ControlFlow::WaitUntil(wake) => ControlFlow::WaitUntil(wake.min(due)),
+            };
+            event_loop.set_control_flow(flow);
+        }
         // And the words about a button come in theirs.
         if let Some(due) = self.look_at_the_tip() {
             let flow = match event_loop.control_flow() {
@@ -837,7 +846,7 @@ impl App {
         if element == ElementState::Pressed
             && !self.menu.shown
             && self.card_up().is_none()
-            && self.pressed_the_signatures(at)
+            && (self.pressed_the_find_bar(at) || self.pressed_the_signatures(at))
         {
             return;
         }
@@ -962,6 +971,7 @@ impl App {
                 || self.commands_key(key)
                 || self.about_key(key)
                 || self.comments_key(key)
+                || self.finds_key(key)
                 || self.signatures_key(key)
                 || self.tools_key(key)
                 || self.line_key(key)
@@ -1279,12 +1289,25 @@ impl App {
         }
     }
 
+    /// The panel comes up at the list a person asked for by name, with the keyboard in it.
+    fn show_the_panel(&mut self, tab: viewer_host::Tab) {
+        self.panel.show(tab);
+        if tab == viewer_host::Tab::Finds && self.find.needle.is_empty() {
+            // There is nothing in the list before words stand in the bar.
+            self.open_the_find_bar();
+        } else {
+            // Nothing but a key or a click can reach the list here.
+            self.panel.take_the_keyboard();
+        }
+        self.resize_page();
+    }
+
     /// The half of the key table that is this window's rather than the document's.
     ///
     /// Matched exhaustively and with no catch-all arm, which is `doc/ui-boundary.md`'s rule
     /// applied one layer out: a binding added to [`viewer_host::keys`] has to fail to compile in
     /// all three hosts, or the level-hosts decision is a sentence with no instrument again.
-    fn window_act(&mut self, act: viewer_host::WindowAct) {
+    pub(crate) fn window_act(&mut self, act: viewer_host::WindowAct) {
         match act {
             // Logical pixels out of the table and device pixels into the command, which is the
             // whole reason the table states a scroll rather than building the message itself.
@@ -1312,12 +1335,7 @@ impl App {
             viewer_host::WindowAct::Remembered(wants) => self.wanted_of_the_files(wants),
             viewer_host::WindowAct::Find => self.open_the_find_bar(),
             viewer_host::WindowAct::FindAgain { backward } => self.find_again(backward),
-            viewer_host::WindowAct::ShowPanel(tab) => {
-                self.panel.show(tab);
-                // The list was asked for by name, and nothing but a key or a click can reach it here.
-                self.panel.take_the_keyboard();
-                self.resize_page();
-            }
+            viewer_host::WindowAct::ShowPanel(tab) => self.show_the_panel(tab),
             viewer_host::WindowAct::ShowChanges => self.show_the_changes(),
             viewer_host::WindowAct::Panel => {
                 self.panel.toggle();

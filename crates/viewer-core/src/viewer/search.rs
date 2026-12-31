@@ -219,7 +219,7 @@ impl Viewer {
 
     /// `page` in front, with `range` of its readback selected and in sight.
     ///
-    /// "[S]electing the first matching word in the document" — the annex's own verb, and this crate has
+    /// "\[S]electing the first matching word in the document" — the annex's own verb, and this crate has
     /// exactly one thing that means: the range a host draws its selection over. It waits for the page
     /// because the turn ends the selection that was on the old one.
     fn go_to_the_words(

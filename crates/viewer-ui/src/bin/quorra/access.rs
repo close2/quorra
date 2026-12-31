@@ -146,7 +146,8 @@ impl App {
                     .or_else(|| self.signatures_aloud())
                     .or_else(|| self.tools_aloud())
                     .or_else(|| self.line_aloud())
-                    .or_else(|| self.panel_aloud()),
+                    .or_else(|| self.panel_aloud())
+                    .or_else(|| self.find_aloud()),
             };
         };
         match card {

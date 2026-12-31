@@ -113,7 +113,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Read Aloud |  |  | missing beneath | missing |  | ADR 10973 |
 | · | | | | | | |
 | Side Panel |  | F4 | there elsewhere: by its key only | not in this window | O |  |
-| Panel ▸ | Contents, Pages, Comments, Signatures, Layers, Files, Read, Things, About |  | there elsewhere: by its key only | not in this window | tabs of the panel | ADR 10758 |
+| Panel ▸ | Contents, Pages, Comments, Finds, Signatures, Layers, Files, Read, Things, About |  | there elsewhere: by its key only | not in this window | tabs of the panel | ADR 10758 |
 | All Pages |  |  | missing beneath | missing |  | ADR 10822 |
 | Tool Bar |  |  | there, by *Find a Command…* | missing |  | ADR 11297 |
 | Tools ▸ | Large with Words; Small in One Row; Fold the Tools Away | Ctrl+F1 folds | not in this window: it has the small form alone | missing |  | ADR 11297 |

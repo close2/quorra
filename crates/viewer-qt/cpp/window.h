@@ -107,6 +107,7 @@ private:
 };
 
 class CommentsPanel;
+class FindsPanel;
 
 /// One of `viewer-core`'s three panel answers, as a Qt item model.
 ///
@@ -955,6 +956,9 @@ private:
     std::vector<PanelModel*> models_;
     /// The list of all comments, which is a panel of its own.
     CommentsPanel* comments_ = nullptr;
+    /// The list of every find, which is another, and what stands of it beside the words in the bar.
+    FindsPanel* finds_ = nullptr;
+    QLabel* foundLabel_ = nullptr;
     /// §12.3.4's panel, which is the one that is not a tree.
     QListView* pageView_ = nullptr;
     /// §12.3.5's panel, which is a tree or a scatter depending on what the document asked for.

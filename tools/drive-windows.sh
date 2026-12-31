@@ -181,6 +181,8 @@ WINDOW_STEPS+=(presentation_asked)
 WINDOW_STEPS+=(errands)
 # The list of the last files stays shut until page one is up, and is no file before a yes (ADR 11402).
 WINDOW_STEPS+=(files_after_page_one)
+# The find bar's number and *Whole words*, and the list of every find beside the page (ADRs 11479, 11481).
+WINDOW_STEPS+=(finds_counted)
 in_list() { # name item…
     local name=$1 item
     shift
@@ -1858,6 +1860,32 @@ controls_show() {
 }
 # bus_reads SEEN: whether reopened.py reads SEEN off the bus.
 bus_reads() { [ "$(timeout 30 python3 "$OUT/reopened.py" "$APP" "$WINDOW" 2>/dev/null)" = "$1" ]; }
+# named.py PID START: fails unless something showing has a name or a text that begins so: GTK's status
+# has its words as its text alone.
+cat > "$OUT/named.py" <<'PY'
+import sys
+import gi
+gi.require_version("Atspi", "2.0")
+from gi.repository import Atspi
+pid, start = int(sys.argv[1]), sys.argv[2]
+def named(node, depth):
+    if node is None or depth > 40:
+        return False
+    try:
+        words = [node.get_name() or ""]
+        if node.get_text_iface() is not None:
+            words.append(Atspi.Text.get_text(node.get_text_iface(), 0, -1) or "")
+        if any(said.startswith(start) for said in words) and node.get_state_set().contains(Atspi.StateType.SHOWING):
+            return True
+        return any(named(node.get_child_at_index(at), depth + 1) for at in range(node.get_child_count()))
+    except gi.repository.GLib.Error:
+        return False
+desktop = Atspi.get_desktop(0)
+applications = [desktop.get_child_at_index(at) for at in range(desktop.get_child_count())]
+sys.exit(not any(named(one, 0) for one in applications if one is not None and one.get_process_id() == pid))
+PY
+# named START: whether named.py finds it.
+named() { timeout 20 python3 "$OUT/named.py" "$APP" "$1" 2>/dev/null; }
 # extents_answer: whether extents.py answers anything at all for the field N.
 extents_answer() { [ -n "$(timeout 30 python3 "$OUT/extents.py" "$APP" "$WINDOW" 2>/dev/null)" ]; }
 # activity_is STATE: whether active.py says STATE of the window.
@@ -6125,7 +6153,7 @@ errands() {
                     undo="551 18"; mark="629 18"; box="663 18"; line=138
                     bar_note=145; above=37; ada="800 230"; reply="860 300"
                     signed="1200 58"; state="490 441"; opens="454 535"
-                    panel="18 18"; listed="139 50"
+                    panel="18 18"; listed="112 50"
                     rows=("180 216" "75 252" "180 336" "75 346" "180 430" "75 440")
                     go_to_page=ctrl+shift+n ;;
         quorra-gtk) field="45 874"; size="1308 874"; width="1301 583"; find="974 27"
@@ -6420,6 +6448,35 @@ files_after_page_one() {
         fi
     done
     verdict "$step" works "nothing before a yes; with one, first named $((list - first)) calls after page one"
+}
+
+# finds_counted: part of a word that stands once on each of three pages is counted, is no whole word,
+# and is listed by page; a row of the list is then gone to, which the title says.
+finds_counted() {
+    local step=finds-counted tabs=(Tab)
+    if [ -z "$BUS" ]; then verdict "$step" manual "no accessibility bus"; return; fi
+    # Qt's bar has *Previous* and *Next* between the words and the switches.
+    [ "$WINDOW" = quorra-qt ] && tabs=(Tab Tab Tab)
+    launch "$FIXTURES/drive.pdf"
+    key Home; key f; type_in driv; key Return
+    if ! wait_for 20 named "1 of 3"; then
+        shot "$step"; verdict "$step" wrong "no \"1 of 3\" beside the words"; return
+    fi
+    key "${tabs[@]}"; key space
+    if ! wait_for 20 named "Not in this document"; then
+        shot "$step"; verdict "$step" wrong "*Whole words* still finds a part of one"; return
+    fi
+    key space; wait_for 20 named "1 of 3"
+    key Tab Tab; key space
+    if ! wait_for 20 named "Page 3: "; then
+        shot "$step"; verdict "$step" wrong "the list has no row of page 3"; return
+    fi
+    key End; key Return; shot "$step"
+    if wait_for 10 title_has "page 3 of 3"; then
+        verdict "$step" works "counted, held to whole words, listed, and gone to from the list"
+    else
+        verdict "$step" wrong "the last row does not go to page 3: $(title)"
+    fi
 }
 
 # A list can name a function that is not there; the drive stops before its first window rather

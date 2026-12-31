@@ -45,6 +45,7 @@ pub use drawing::device_lane;
 mod comments;
 mod faces;
 mod find;
+mod finds;
 mod forms;
 mod input;
 mod lists;

@@ -233,7 +233,9 @@ impl App {
     /// Where the bar of the task begins: beneath the strip of documents and what lies over it.
     pub(crate) fn above_the_bar(&self, scale: f32) -> f32 {
         let above = self.above_the_line(scale);
-        if self.find.shown || self.typed_line_is_up() {
+        if self.find.shown {
+            above.max(self.tools_height() + self.find_covers(scale))
+        } else if self.typed_line_is_up() {
             above.max(self.tools_height() + viewer_ui::chrome::find_height(scale))
         } else {
             above

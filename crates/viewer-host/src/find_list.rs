@@ -7,7 +7,7 @@
 //! [`FindList::take_changes`] into its own, brings [`FindList::take_top`] into sight and shows
 //! [`FindList::status`] over it and [`FindList::last_line`] under it.
 //!
-//! **Nothing is read before words are typed.** A thread then reads page by page ([`walk`]), beside the
+//! **Nothing is read before words are typed.** A thread then reads page by page (`walk`), beside the
 //! one that draws, so neither the typing nor a page turned waits for it, and no number is said that is
 //! not known: *at least* stands before it until the last page is read.
 

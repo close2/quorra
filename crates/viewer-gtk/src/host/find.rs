@@ -202,12 +202,24 @@ impl Beside {
         // The words' own Escape closes the bar; the buttons beside them have none.
         let keys = gtk4::EventControllerKey::new();
         let bar = bar.downgrade();
-        keys.connect_key_pressed(move |_, key, _, _| match bar.upgrade() {
-            Some(bar) if key == gtk4::gdk::Key::Escape => {
-                bar.set_search_mode(false);
+        keys.connect_key_pressed(move |keys, key, _, _| {
+            // Tab goes through the bar before the window takes it for the links and fields of the page.
+            let next = match key {
+                gtk4::gdk::Key::Tab => gtk4::DirectionType::TabForward,
+                gtk4::gdk::Key::ISO_Left_Tab => gtk4::DirectionType::TabBackward,
+                gtk4::gdk::Key::Escape => {
+                    if let Some(bar) = bar.upgrade() {
+                        bar.set_search_mode(false);
+                    }
+                    return glib::Propagation::Stop;
+                }
+                _ => return glib::Propagation::Proceed,
+            };
+            if keys.widget().is_some_and(|row| row.child_focus(next)) {
                 glib::Propagation::Stop
+            } else {
+                glib::Propagation::Proceed
             }
-            _ => glib::Propagation::Proceed,
         });
         if let Some(row) = self.list.parent() {
             row.add_controller(keys);

@@ -27,6 +27,8 @@ pub(super) struct FindsPanel {
     list: gtk4::ListView,
     last_line: gtk4::Label,
     rows: Rc<RefCell<Vec<RowWords>>>,
+    /// How many rows were brought into sight: a row still on its way gives up for a later one.
+    brought: Rc<Cell<u64>>,
     /// The window is changing its own controls, which is nobody's doing.
     quiet: Rc<Cell<bool>>,
 }
@@ -128,6 +130,7 @@ impl FindsPanel {
             list,
             last_line,
             rows,
+            brought: Rc::default(),
             quiet: Rc::new(Cell::new(false)),
         };
         panel.listen(me);
@@ -170,9 +173,27 @@ impl FindsPanel {
         self.list.add_controller(keys);
     }
 
+    /// Whether row `at` is the chosen one and has the keyboard.
+    #[cfg(test)]
+    pub(super) fn has_the_keyboard_on(&self, at: u32) -> bool {
+        let rows = self.rows.borrow();
+        self.selection.selected() == at
+            && rows
+                .iter()
+                .filter(|(item, _)| item.upgrade().is_some_and(|item| item.position() == at))
+                .filter_map(|(_, label)| label.parent())
+                .any(|row| holds_the_focus(&row))
+    }
+
     fn bring(&self, at: usize, keyboard: bool) {
         let rows = Rc::clone(&self.rows);
+        let brought = Rc::clone(&self.brought);
+        let ours = brought.get().wrapping_add(1);
+        brought.set(ours);
         bring(&self.list, at, false, keyboard, move |place| {
+            if brought.get() != ours {
+                return None;
+            }
             rows.borrow()
                 .iter()
                 .find(|(item, _)| item.upgrade().is_some_and(|item| item.position() == place))
@@ -311,7 +332,7 @@ impl Host {
         self.show_the_finds();
     }
 
-    fn step_in_the_finds(&mut self, by: isize) {
+    pub(super) fn step_in_the_finds(&mut self, by: isize) {
         let Some(at) = in_a_window::step(self, by) else {
             return;
         };

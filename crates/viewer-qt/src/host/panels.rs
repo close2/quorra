@@ -137,6 +137,9 @@ impl Host {
         let Some(tab) = Tab::at(usize::from(tab)) else {
             return String::new();
         };
+        if tab == Tab::Finds {
+            return self.why_no_finds();
+        }
         let why = if tab == Tab::Pages {
             tab.nothing().filter(|_| self.page_count() == 0)
         } else {

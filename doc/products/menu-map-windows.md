@@ -33,6 +33,8 @@ Since ADR [11421](../adr/11421-the-box-of-a-note-and-the-bar-cross-the-c-interfa
 
 Since ADR [11422](../adr/11422-the-list-of-comments-crosses-the-c-interface-row-by-row.md) the panel has the list of every comment, with its search, the switch that draws the others pale on the page, and what is done to one or several at once (`CommentsPanel.cs`). Its rows have no menu of their own yet: *Reply*, *Done* and *Delete* are buttons over them.
 
+The panel has no *Finds*: the C interface carries neither the number of finds nor their list, and ADR [11481](../adr/11481-every-find-stands-in-a-list-beside-the-page.md) says what a list of them is.
+
 ## How much of it is there
 
 | | entries |
@@ -127,7 +129,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Read Aloud |  |  | missing beneath |  | ADR 10973 |
 | · | | | | | |
 | Side Panel |  | F4 | there | O |  |
-| Panel ▸ | Contents, Pages, Comments, Signatures, Layers, Files, Read, Things, About |  | there elsewhere: by its key only | tabs of the panel | ADR 10758, 11378, 11422 |
+| Panel ▸ | Contents, Pages, Comments, Finds, Signatures, Layers, Files, Read, Things, About |  | there elsewhere: by its key only | tabs of the panel | ADR 10758, 11378, 11422 |
 | All Pages |  |  | missing beneath |  | ADR 10822 |
 | Tool Bar |  |  | missing beneath |  | ADR 10752 |
 | Tools ▸ | Large with Words; Small in One Row; Fold the Tools Away | Ctrl+F1 folds | there |  | ADR 11188 |

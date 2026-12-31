@@ -26,11 +26,17 @@ namespace quorra_qt {
 struct Host;
 struct QtComments;
 
-/// The rows, by number.
-class CommentModel : public QAbstractListModel
+/// What a row is to a screen reader, and whether it is the name of a page.
+struct RowName {
+    QString spoken;
+    bool heading = false;
+};
+
+/// The rows of a long list, by number.
+class RowModel : public QAbstractListModel
 {
 public:
-    CommentModel(const Host& host, QObject* parent);
+    RowModel(std::function<RowName(int)> name, QObject* parent);
 
     int rowCount(const QModelIndex& parent = {}) const override;
     QVariant data(const QModelIndex& index, int role) const override;
@@ -42,7 +48,7 @@ public:
     void replace(int at, int removed, int added);
 
 private:
-    const Host& host_;
+    std::function<RowName(int)> name_;
     int rows_ = 0;
 };
 
@@ -115,7 +121,7 @@ private:
     QLabel* status_;
     QHBoxLayout* several_;
     QTreeView* list_;
-    CommentModel* model_;
+    RowModel* model_;
     CommentDelegate* delegate_;
     QTimer* timer_;
     /// The row the acts stand in, or -1; and what they are, so that they are built again only when they
