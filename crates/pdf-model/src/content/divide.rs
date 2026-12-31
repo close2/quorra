@@ -315,10 +315,11 @@ fn after_the_inflate<'r>(
     });
     // A plan cuts after a `Q` past the first piece's length. A scan for the letter costs a fraction of
     // the plan's lex of every token, and a stream with none is read through its window, which tells
-    // how far it has got. 200 MB of `0 g`: ADR 11183.
+    // how far it has got. 200 MB of `0 g`: ADR 11183. A stream whose text begins in the first piece has no
+    // cut in front of it either (ADR 11576).
     if pieces > 1
         && let Some(first) = bytes.len().checked_div(pieces)
-        && pipeline::cut_after(&bytes, first).is_none()
+        && (pipeline::cut_after(&bytes, first).is_none() || begins_with_text(&bytes, first))
     {
         drop(bytes);
         windowed_again(interpreter, reader, inputs, initial);
@@ -354,6 +355,20 @@ fn after_the_inflate<'r>(
             Some(reason)
         }
     }
+}
+
+/// Whether a text object begins in the first `first` bytes: every text object is the last piece's
+/// ([`Plan::of`]), so no cut follows one, and none is sought before `first`.
+///
+/// The letters are looked for before a token is lexed, because most streams of this size have none there;
+/// where they stand, in a string perhaps, the lex of this one piece decides. What that lex refuses is the
+/// plan's to say.
+fn begins_with_text(bytes: &[u8], first: usize) -> bool {
+    let Some(piece) = bytes.get(..first) else {
+        return false;
+    };
+    piece.windows(2).any(|letters| letters == b"BT")
+        && lex_chunk(bytes, 0, first, &[]).is_ok_and(|chunk| chunk.first_text.is_some())
 }
 
 /// Reads the stream from its whole bytes on this thread, as one piece.
@@ -737,10 +752,12 @@ impl Plan {
             use rayon::prelude::*;
             let mut starts: Vec<usize> = targets
                 .par_iter()
-                .map(|&target| sync_point(bytes, target))
-                .collect::<Result<Vec<_>, _>>()?
-                .into_iter()
-                .flatten()
+                .enumerate()
+                .filter_map(|(index, &target)| {
+                    let next = targets.get(index.saturating_add(1)).copied();
+                    // not a repair: the last of this reader's targets has the stream's end behind it.
+                    sync_point(bytes, target..next.unwrap_or(length))
+                })
                 .collect();
             starts.insert(0, 0);
             starts.dedup();
@@ -854,34 +871,35 @@ fn spine_of<'b>(composed: &Stack, statement: impl Fn(Range<usize>) -> &'b [u8]) 
     spine
 }
 
-/// The point after the first path-painting operator a lexer meets from the first line start at
-/// or after `target` — where a chunk begins — or `None` where the stream ends first.
+/// The point after the first path-painting operator a lexer meets from the first line start in
+/// `among` — where a chunk begins — or `None` where no such operator begins in it.
+///
+/// `among` ends at the next chunk's target, whose own search goes on from there. Without that end each
+/// target of a stream that paints nothing for long is a lex of all that follows it, and the plan costs as
+/// many lexes of the stream as it has pieces (ADR 11576).
 ///
 /// A painting operator ends the path object and any clip it set, so the chunk begins with no path
 /// open; the chunk before must end exactly there, on the same operator outside any array, which
 /// is what [`Plan::of`] checks before believing it.
-fn sync_point(bytes: &[u8], target: usize) -> Result<Option<usize>, Refusal> {
-    let Some(line) = bytes
-        .get(target..)
-        .and_then(|rest| rest.iter().position(|&byte| byte == b'\n'))
-        .map(|offset| target.saturating_add(offset).saturating_add(1))
-    else {
-        return Ok(None);
-    };
+fn sync_point(bytes: &[u8], among: Range<usize>) -> Option<usize> {
+    let line = bytes
+        .get(among.clone())?
+        .iter()
+        .position(|&byte| byte == b'\n')
+        .map(|offset| among.start.saturating_add(offset).saturating_add(1))?;
     let mut reader = ContentReader::over(bytes);
     reader.skip(line);
-    loop {
+    while reader.position()? < among.end {
         let operator = reader.with_token(|token| match token {
             None => None,
             Some(Token::Keyword(word)) => Some(Operator::of(word).is_some_and(Operator::paints)),
             Some(_) => Some(false),
         });
-        match operator {
-            None => return Ok(None),
-            Some(true) => return Ok(reader.position()),
-            Some(false) => {}
+        if operator? {
+            return reader.position();
         }
     }
+    None
 }
 
 /// What a token is, for the plan.

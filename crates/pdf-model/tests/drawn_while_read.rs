@@ -105,14 +105,31 @@ fn marks(count: usize) -> String {
 /// whole first, which counts its own.
 #[test]
 fn a_stream_with_nowhere_to_cut_is_read_through_its_window() {
-    let content = (0..200_000_u32).fold(String::new(), |mut content, at| {
+    is_read_through_its_window(&grays("", ""), 200_000);
+}
+
+/// So is one whose text begins in what would be the first piece: every text object is the last piece's, so
+/// no `Q` after it is a cut (ADR 11576).
+#[test]
+fn a_stream_that_begins_with_text_is_read_through_its_window() {
+    is_read_through_its_window(&grays("BT ET\n", " q Q"), 600_002);
+}
+
+/// Two hundred thousand shades of grey that no deflate makes little of, `first` before them and `each`
+/// after every one.
+fn grays(first: &str, each: &str) -> String {
+    (0..200_000_u32).fold(first.to_owned(), |mut content, at| {
         let _ = writeln!(
             content,
-            "0.{:06} g",
+            "0.{:06} g{each}",
             at.wrapping_mul(2_654_435_761) % 999_983
         );
         content
-    });
+    })
+}
+
+/// Holds a page of `content`, which states `operators` operators, to the figure its window tells.
+fn is_read_through_its_window(content: &str, operators: usize) {
     let encoded = pdf_syntax::serialize::flate_encode(content.as_bytes(), 6).expect("deflates");
     let mut stream = format!(
         "5 0 obj\n<< /Filter [/ASCIIHexDecode /FlateDecode] /Length {} >>\nstream\n",
@@ -130,7 +147,7 @@ fn a_stream_with_nowhere_to_cut_is_read_through_its_window() {
     let held = |division: Division| {
         let progress = pdf_model::progress::Progress::new();
         let read = progress.watch(|| division.during(|| interpret(&document, &page)));
-        assert_eq!(read.operators, 200_000);
+        assert_eq!(read.operators, operators);
         progress.read().held
     };
     let whole = held(Division::NEVER);
