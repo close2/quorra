@@ -465,13 +465,14 @@ how-a-signature-is-verified.md	Stage 5	crates/viewer-core/src/signed.rs	7f52ad68
 how-a-signature-is-verified.md	Stage 5	crates/viewer-core/src/told.rs	c04968da3dd00777
 how-a-signature-is-verified.md	Stage 5	crates/viewer-core/src/viewer.rs	014bd9f04d2507bf
 how-a-signature-is-verified.md	Stage 5	crates/viewer-core/src/viewer/navigation.rs	1e43e7f5b3aefa08
+how-a-signature-is-verified.md	Stage 5	crates/viewer-ffi/src/window/signatures.rs	20ac0c41e97f44a0
 how-a-signature-is-verified.md	Stage 5	crates/viewer-host/src/message_line/about.rs	1eb777852ec07814
 how-a-signature-is-verified.md	Stage 5	crates/viewer-host/src/message_line/signed.rs	e8479f213f2e59f1
 how-a-signature-is-verified.md	Stage 5	crates/viewer-host/src/message_line/told.rs	ff7ca71623f4f4f8
 how-a-signature-is-verified.md	Stage 5	crates/viewer-host/src/native_window.rs	c18e0ebdde298c1b
 how-a-signature-is-verified.md	Stage 5	crates/viewer-host/src/plain.rs	11bddee463018deb
 how-a-signature-is-verified.md	Stage 5	crates/viewer-host/src/report.rs	3ed490111034c940
-how-a-signature-is-verified.md	Stage 5	crates/viewer-host/src/signature_strip.rs	4c65b49fcb5a7eba
+how-a-signature-is-verified.md	Stage 5	crates/viewer-host/src/signature_strip.rs	712e378d42435abe
 how-a-signature-is-verified.md	Stage 5	crates/viewer-host/src/signature_strip/card.rs	3056a3eb0768aefb
 how-a-signature-is-verified.md	Stage 5	crates/viewer-ui/src/bin/quorra/dispatch.rs	3c13daafd7424175
 how-a-signature-is-verified.md	Stage 5	crates/viewer-ui/src/bin/quorra/surface.rs	d6b0816ed9271da6
@@ -510,7 +511,7 @@ how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/select.rs	deaa
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/viewer/accessibility.rs	5f5a2321d0a923ae
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/viewer/geometry.rs	36c1cd4294e6d41a
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/viewer/pointer.rs	6c49d71ba7c8c807
-how-text-is-selected-and-copied.md	Stage 3	crates/viewer-ffi/include/quorra.h	9f2eb8659aeacfd9
+how-text-is-selected-and-copied.md	Stage 3	crates/viewer-ffi/include/quorra.h	94287162634b8803
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-gtk/src/confined.rs	5acf90ee577245cb
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-gtk/src/host/input.rs	28cb671508cde45e
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-gtk/src/host/window.rs	bd2b668ed9760e91
@@ -536,7 +537,7 @@ how-text-is-selected-and-copied.md	Stage 5	crates/viewer-core/src/open.rs	65e19f
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-core/src/select.rs	deaadcf7669c2007
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-core/src/viewer/answers.rs	d7e58ace19b21fee
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-core/src/viewer/editing.rs	888b0db65bed1ce9
-how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ffi/include/quorra.h	9f2eb8659aeacfd9
+how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ffi/include/quorra.h	94287162634b8803
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ffi/src/abi/shared.rs	ed4a130505eb722e
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ffi/src/events.rs	b413f37fd389884f
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ffi/src/session/editing.rs	85d63d9484be3d1c

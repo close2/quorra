@@ -513,8 +513,8 @@ impl ActKind {
             WindowAct::StopArchive => Self::StopArchive,
             WindowAct::Arrange => Self::Arrange,
             WindowAct::DeleteHeld => Self::DeleteHeld,
-            // The window carries these out itself and owes the box (ADR 11421); the strip beside the page
-            // is nothing the header has an act for, and the window says so itself.
+            // The window carries these out itself and owes the box (ADR 11421); so does it with
+            // the strip beside the page and its cards (ADR 11471).
             WindowAct::Note
             | WindowAct::InTheBox(_)
             | WindowAct::Decide(_)

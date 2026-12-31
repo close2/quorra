@@ -21,10 +21,10 @@ namespace Quorra.App;
 /// <summary>The page area: the window's pictures, the marks and controls over them, its keyboard focus and its pointer.</summary>
 /// <remarks>
 /// A control rather than a bare panel, because a panel takes no keyboard focus and the cursor over
-/// a link is <c>ProtectedCursor</c>, which only a subclass can set. Five layers, in the order they
+/// a link is <c>ProtectedCursor</c>, which only a subclass can set. Six layers, in the order they
 /// are drawn: the pictures, the marks, which the pointer passes through to the page, the controls,
-/// which take the pointer and the keyboard themselves, and the popup windows and what lies over them,
-/// which do too.
+/// which take the pointer and the keyboard themselves, the popup windows, which do too, what is drawn for
+/// the signatures, which the pointer passes through, and what lies over all of them.
 /// </remarks>
 public sealed partial class PageArea : ContentControl
 {
@@ -49,6 +49,7 @@ public sealed partial class PageArea : ContentControl
     private readonly Canvas marks = new() { IsHitTestVisible = false };
     private readonly Canvas controls = new();
     private readonly Canvas notes = new();
+    private readonly Canvas signed = new() { IsHitTestVisible = false };
     private readonly Canvas over = new();
     private readonly UISettings colours = new();
     private readonly RectangleGeometry clip = new();
@@ -70,6 +71,7 @@ public sealed partial class PageArea : ContentControl
         canvas.Children.Add(marks);
         canvas.Children.Add(controls);
         canvas.Children.Add(notes);
+        canvas.Children.Add(signed);
         canvas.Children.Add(over);
         // The page keeps its white in every look, and what lies on it as a field is a part of the page. High
         // contrast has its own colours whatever is asked for here.
@@ -251,6 +253,50 @@ public sealed partial class PageArea : ContentControl
             }
         }
     }
+
+    /// <summary>
+    /// Draws the frames round what is signed or looks it and the lines that tie them to the strip; and, while
+    /// a card is up, everything darker but the place it is about and the card itself, which lies above this
+    /// (ADRs 11428, 11471).
+    /// </summary>
+    internal void ShowSignatures(SignaturesRead shown, double scale)
+    {
+        signed.Children.Clear();
+        if (scale <= 0)
+        {
+            return;
+        }
+        if (shown.Shade > 0)
+        {
+            // Larger than any window, so that one that grows is dark to its edge; the area cuts it off.
+            var dark = new GeometryGroup { FillRule = FillRule.EvenOdd };
+            dark.Children.Add(new RectangleGeometry { Rect = new Rect(0, 0, 16384, 16384) });
+            if (shown.Light is float[] light)
+            {
+                double Least(int from) => Math.Min(Math.Min(light[from], light[from + 2]), Math.Min(light[from + 4], light[from + 6]));
+                double Most(int from) => Math.Max(Math.Max(light[from], light[from + 2]), Math.Max(light[from + 4], light[from + 6]));
+                var place = new Rect(new Point(Least(0) / scale, Least(1) / scale), new Point(Most(0) / scale, Most(1) / scale));
+                place.Intersect(new Rect(0, 0, 16384, 16384));
+                if (!place.IsEmpty)
+                {
+                    dark.Children.Add(new RectangleGeometry { Rect = place });
+                }
+            }
+            signed.Children.Add(new Path
+            {
+                Data = dark,
+                Fill = new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(shown.Shade, 0, 0, 0)),
+            });
+        }
+        foreach (SignedLine line in shown.Over)
+        {
+            signed.Children.Add(SignatureStrip.Drawn(line, 1 / scale, 0, 0, new SolidColorBrush(Coloured(line.Colour))));
+        }
+    }
+
+    /// <summary>The colour <paramref name="colour"/> names, 0xRRGGBB.</summary>
+    internal static Windows.UI.Color Coloured(uint colour) =>
+        Microsoft.UI.ColorHelper.FromArgb(255, (byte)(colour >> 16), (byte)(colour >> 8), (byte)colour);
 
     /// <summary>The cursor every window changes over §12.5.6.5's activation region, and while a tool
     /// is in the hand: <paramref name="aim"/> 1 is a cross for a point, 2 a hand for a thing.</summary>

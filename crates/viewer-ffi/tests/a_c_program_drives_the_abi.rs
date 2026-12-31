@@ -891,7 +891,7 @@ fn what_the_window_owed(said: &str) {
     for expected in [
         // The counted kinds against the header's, and a path that names no file refused by its
         // own status rather than opened into a window that says nothing.
-        "owed kinds 31 (header 31), unknown is unknown",
+        "owed kinds 32 (header 32), unknown is unknown",
         // The host's opener refused an OPEN_URI record's URL; the window says it, and a null
         // argument is refused by status (ADRs 3217, 3219).
         "window open failed: \"https://example.org/clip.mp4\" was handed to the program hosting this \

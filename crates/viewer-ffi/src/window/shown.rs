@@ -49,6 +49,8 @@ pub(super) struct Shown {
     popups: Vec<viewer_core::PopupWindow>,
     /// The box of a note as the caller was last told of it.
     pub(super) note_box: Option<viewer_host::noting::Shown>,
+    /// The strip of signatures and what lies over the page for it, the same way.
+    pub(super) signatures: super::Signatures,
     /// The pictures and the marks over them, as the last repaint told them (ADR 2168).
     pub(super) painted: super::repainted::Painted,
     /// The magnification at which every control on the page fits its `/Rect`, from what the
@@ -481,6 +483,7 @@ impl Window {
         };
         let popups = viewer_host::noting::beside_the_popups(&mut self.state, popups);
         self.owe_the_box();
+        self.owe_the_signatures();
         if popups != self.shown.popups || another && !popups.is_empty() {
             self.shown.popups = popups;
             self.owing.owe(Owed::Popups);

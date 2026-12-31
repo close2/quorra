@@ -131,11 +131,14 @@ pub enum OwedKind {
     FileOpened = 29,
     /// The file at `quorra_owed_text` is to be gone from that list.
     FileForgotten = 30,
+    /// The strip beside the page that says who signed, or what is drawn over the page for it, is another:
+    /// `quorra_window_signature_strip_read` (ADR 11471).
+    Signatures = 31,
 }
 
 impl OwedKind {
     /// How many kinds this build defines: `QUORRA_OWED_KIND_COUNT`.
-    pub const COUNT: u32 = 31;
+    pub const COUNT: u32 = 32;
 
     /// The number the header declares, as C sees it.
     #[must_use]
@@ -178,6 +181,7 @@ impl OwedKind {
             28 => Self::Comments,
             29 => Self::FileOpened,
             30 => Self::FileForgotten,
+            31 => Self::Signatures,
             _ => return None,
         })
     }
@@ -213,6 +217,7 @@ impl OwedKind {
             Self::Close => "close\0",
             Self::Settings => "settings\0",
             Self::NoteBox => "note box\0",
+            Self::Signatures => "signatures\0",
             Self::MarkedBar => "marked bar\0",
             Self::Comments => "comments\0",
             Self::FileOpened => "file opened\0",
@@ -320,6 +325,8 @@ pub(crate) enum Owed {
     Settings,
     /// The box of a note read again.
     NoteBox,
+    /// See [`OwedKind::Signatures`].
+    Signatures,
     /// What becomes of the bar at the marked words.
     MarkedBar(super::noting::BarKind),
     /// The list of comments read again.
@@ -362,6 +369,7 @@ impl Owed {
             Self::Close => OwedKind::Close,
             Self::Settings => OwedKind::Settings,
             Self::NoteBox => OwedKind::NoteBox,
+            Self::Signatures => OwedKind::Signatures,
             Self::MarkedBar(_) => OwedKind::MarkedBar,
             Self::Comments => OwedKind::Comments,
             Self::FileOpened(_) => OwedKind::FileOpened,
@@ -402,6 +410,7 @@ impl Owed {
             | Self::Settings
             | Self::Strip
             | Self::NoteBox
+            | Self::Signatures
             | Self::MarkedBar(_)
             | Self::Comments => None,
         }
@@ -468,6 +477,7 @@ impl Owing {
             | Owed::Strip
             | Owed::Settings
             | Owed::NoteBox
+            | Owed::Signatures
             | Owed::Comments
                 if self.records.contains(&owed) => {}
             Owed::Title(title) => {
@@ -818,6 +828,7 @@ mod tests {
             OwedKind::Close => Owed::Close,
             OwedKind::Settings => Owed::Settings,
             OwedKind::NoteBox => Owed::NoteBox,
+            OwedKind::Signatures => Owed::Signatures,
             OwedKind::MarkedBar => Owed::MarkedBar(super::super::noting::BarKind::Comes),
             OwedKind::Comments => Owed::Comments,
             OwedKind::FileOpened => Owed::FileOpened(words()),

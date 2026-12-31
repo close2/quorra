@@ -12,7 +12,7 @@
 
 use pdf_render::{Path, PathCommand};
 use viewer_host::command_search::chord_words;
-use viewer_host::menu::{self, Does, Entry, Submenu};
+use viewer_host::menu::{self, Entry, Submenu};
 use viewer_host::picture::{PictureSize, picture};
 use viewer_host::ribbon::in_two_lines;
 use viewer_host::tools;
@@ -172,21 +172,8 @@ pub(crate) fn states(window: Option<&Window>) -> Vec<u8> {
         .collect()
 }
 
-/// Whether the row is about the strip beside the page or its cards, which a window of this library does
-/// not have (ADR 11427).
-const fn wants_the_strip(entry: &Entry) -> bool {
-    matches!(entry.does, Does::SignatureLayer | Does::IsThisSigned)
-}
-
-/// Why the strip is not in a window of this library: the header states no function for it.
-pub(crate) const NO_STRIP: &str = "This window does not show the signatures beside the page yet. The line \
-     above the page tells what matters of them.";
-
 /// Why the row can do nothing now, or nothing where it can.
 pub(crate) fn reason(window: Option<&Window>, entry: &Entry) -> Option<&'static str> {
-    if wants_the_strip(entry) {
-        return Some(NO_STRIP);
-    }
     match window {
         Some(window) => entry.dimmed(&window.state),
         None => entry.without_a_document(SYSTEM).err(),

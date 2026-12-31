@@ -2141,6 +2141,94 @@ function Show-LastFiles([string]$look, [switch]$Whole) {
 
 Show-LastFiles 'light' -Whole
 
+# The strip beside the page, the card of a plate and the two commands about it (ADRs 11427, 11471), on a file
+# that one person signed and in which the page draws the like of a second signature.
+$agreement = Join-Path $PSScriptRoot '..\crates\viewer-core\tests\fixtures\signature_marks\one-signed-one-drawn.pdf'
+function Get-Plates([int]$process) {
+  @(Read-Elements $process | Where-Object { try { $_.Element.Current.AutomationId -eq 'SignaturePlate' } catch { $false } })
+}
+function Get-Wide($one) { $one.Element.Current.BoundingRectangle.Width }
+function Show-Signatures([string]$look) {
+  $about = Start-Window "`"$((Resolve-Path $agreement).Path)`""
+  $id = $about.Id
+  try {
+    Step "the strip of signatures in $look" {
+      Set-Size $id $wide 760
+      $strip = Get-Over $id 'SignatureStrip' 60
+      Start-Sleep -Seconds 1
+      $plates = Get-Plates $id
+      $named = ($plates | ForEach-Object Name) -join ' | '
+      Verdict ($strip.Kind -eq 'Group' -and $strip.Name -eq 'Signatures on this document' -and $plates.Count -eq 2) `
+        'a strip beside the page has a plate for who signed and one for what only looks signed' "$($strip.Kind) '$($strip.Name)', $named"
+      Verdict ($plates[0].Name -like '*Anna Berg*' -and $plates[1].Name -like '*Jonas Vale*is part of the page and no signature.') `
+        'each says as a sentence what it is, from the top' $named
+      $inside = Test-Inside $id
+      Verdict $inside.Whole 'and all of it ends inside the window' $inside.Found
+      Shoot "$look-signatures"
+      $script:stripWas = Get-Wide $strip
+    }
+    Step "the card of a signature in $look" {
+      Press (Get-Plates $id)[0]
+      $card = Get-Over $id 'NoteBox'
+      $words = Get-Text $id '*in the name of Anna Berg*'
+      Start-Sleep -Milliseconds 500
+      $focus = Get-Focus
+      Verdict ($null -ne $card -and $null -ne $words) 'a plate that is pressed puts up its card' "'$($card.Name)': '$($words.Name)'"
+      Verdict ($focus -eq "Button 'Show What Was Signed'") 'with the keyboard on its first button' "the keyboard at $focus"
+      Shoot "$look-signature-card"
+      Type-Keys '{ESC}'
+      Verdict (Test-Gone $id 'NoteBox') 'and Escape closes it' "the keyboard at $(Get-Focus)"
+    }
+    Step "the card of a drawn one in $look" {
+      Press (Get-Plates $id)[1]
+      $words = Get-Text $id 'This is part of the page.*'
+      Verdict ($null -ne $words) 'the card of what only looks signed says that it is part of the page' "'$($words.Name)'"
+      Type-Keys '{ESC}'
+      $null = Test-Gone $id 'NoteBox'
+    }
+    Step "F6 and the strip in $look" {
+      $came = $false
+      for ($press = 0; $press -lt 6 -and -not $came; $press++) {
+        Type-Keys '{F6}'
+        $came = (Get-Focus) -like "Button '*Anna Berg*"
+      }
+      Verdict $came 'F6 comes to the strip' "the keyboard at $(Get-Focus)"
+      Type-Keys '{TAB}'
+      $focus = Get-Focus
+      Verdict ($focus -like "Button '*Jonas Vale*") 'and Tab goes on to its next plate' "the keyboard at $focus"
+    }
+    Step "Is This Signed? in $look" {
+      Run-Command $id 'is this signed'
+      $card = Get-Over $id 'NoteBox'
+      $words = Get-Text $id '*Jonas Vale*is part of the page and no signature.*'
+      Verdict ($card.Name -eq 'Is This Signed?' -and $null -ne $words) 'Is This Signed? answers in a card' "'$($card.Name)': '$($words.Name)'"
+      Shoot "$look-is-this-signed"
+      Type-Keys '{ESC}'
+      $null = Test-Gone $id 'NoteBox'
+    }
+    Step "Signature Layer in $look" {
+      Run-Command $id 'signature layer'
+      $gone = Test-Gone $id 'SignatureStrip'
+      $said = Get-Text $id 'The signature layer is off.*'
+      Verdict ($gone -and $null -ne $said) 'Signature Layer takes the strip away, and says so' "gone: $gone, '$($said.Name)'"
+      Run-Command $id 'signature layer'
+      Verdict ($null -ne (Get-Over $id 'SignatureStrip')) 'and brings it again' "$((Get-Plates $id).Count) plates"
+    }
+    Step "the narrow strip in $look" {
+      Set-Size $id 800 760
+      $strip = Get-Over $id 'SignatureStrip'
+      $now = Get-Wide $strip
+      $plates = Get-Plates $id
+      Verdict ($now -lt $script:stripWas -and $plates.Count -eq 2 -and $plates[0].Name -like '*Anna Berg*') `
+        'in a narrow window the strip has shapes alone, and the same sentences' "$now wide, was $($script:stripWas); $(($plates | ForEach-Object Name) -join ' | ')"
+      Shoot "$look-signatures-narrow"
+    }
+  } finally {
+    if (-not $about.HasExited) { Stop-Process -Id $id -Force }
+  }
+}
+Show-Signatures 'light'
+
 # The looks a person can choose in Windows: photographs of the ribbon, its letters, the list, two menus
 # under the pointer and the row in each, and one line, since a look is judged by looking.
 function Show-Look([string]$look) {
@@ -2216,6 +2304,7 @@ function Show-Look([string]$look) {
   Show-Papers $look
   Show-Comments $look
   Show-LastFiles $look
+  Show-Signatures $look
 }
 
 # A setting changed for one look and put back, taken away again where there was none.

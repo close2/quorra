@@ -1631,7 +1631,7 @@ last save says so (ADRs 11339, 11340).
 **And it says it at the place.** A strip beside the page holds a plate for each signature, with the name its certificate
 gives, tied to the box on the page; what only looks like a signature has a dashed one. A box or a plate pressed opens a
 card and darkens the rest of the page, and *Is This Signed?* always answers. In the GTK, the Qt and the own window
-(ADRs 11427, 11428); the places changed after signing are not marked yet.
+(ADRs 11427, 11428), and in the Windows window over the C interface, which hands a caller the lines to draw (ADR 11471); the places changed after signing are not marked yet.
 **All three of §12.8.2's transform methods are read, scoped by their own parameters, and ranked on
 that comparison** — `/DocMDP` against Table 257's `/P`, `FieldMDP` against Table 259's `/Action` and
 `/Fields`, and `UR` against Table 258's rights, which are a *grant* rather than a restriction, so a

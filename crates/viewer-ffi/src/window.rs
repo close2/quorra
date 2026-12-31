@@ -117,6 +117,9 @@ mod search_tests;
 mod shown;
 #[cfg(test)]
 mod signature_report_tests;
+mod signatures;
+#[cfg(test)]
+mod signatures_tests;
 #[cfg(test)]
 mod trusted_list_tests;
 #[cfg(test)]
@@ -159,6 +162,7 @@ pub use owed::{OwedKind, Owing};
 pub use pictures::PictureInfo;
 pub use placement::{WindowExtents, WindowPlacement};
 pub use repainted::Repainted;
+pub use signatures::{Signatures, SignaturesLine, SignaturesLineKind, SignaturesTextKind};
 pub use wheel::WheelKind;
 
 use crate::keyboard::ActKind;
@@ -1435,9 +1439,7 @@ impl Window {
             WindowAct::FreeText => self.toggle_free_text(),
             WindowAct::DeleteHeld => self.delete_held(),
             WindowAct::Note | WindowAct::InTheBox(_) | WindowAct::Decide(_) => self.note_act(act),
-            WindowAct::SignatureLayer | WindowAct::IsThisSigned => {
-                self.say(crate::menu::NO_STRIP);
-            }
+            WindowAct::SignatureLayer | WindowAct::IsThisSigned => self.about_the_signatures(act),
             // A toolkit's: a widget shown, a dialogue opened, a tab strip's order, a window put
             // full screen — handed back as `quorra_key_press` hands them back.
             WindowAct::Present | WindowAct::LeaveFullScreen => {
