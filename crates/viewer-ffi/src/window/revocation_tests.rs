@@ -27,15 +27,25 @@ const RESPONDER: &str = "http://127.0.0.1:47391/responder/";
 
 /// A window on the fixture whose reader named its root with `--trust-anchors`, at `level`.
 fn window(name: &str, level: Submissions) -> (Window, PathBuf, PathBuf) {
+    window_of(name, level, SIGNED, ROOT)
+}
+
+/// The same on the document `signed`, whose reader named `root`.
+fn window_of(
+    name: &str,
+    level: Submissions,
+    signed: &[u8],
+    root: &[u8],
+) -> (Window, PathBuf, PathBuf) {
     let base =
         std::env::temp_dir().join(format!("quorra-revocation-{}-{name}", std::process::id()));
     // A directory left by an earlier run is the one thing to clear; its absence is the usual case.
     let _ = std::fs::remove_dir_all(&base);
     let anchors = base.join("anchors");
     std::fs::create_dir_all(&anchors).expect("a temporary directory");
-    std::fs::write(anchors.join("root.der"), ROOT).expect("the anchor");
+    std::fs::write(anchors.join("root.der"), root).expect("the anchor");
     let path = base.join("signed.pdf");
-    std::fs::write(&path, SIGNED).expect("the document");
+    std::fs::write(&path, signed).expect("the document");
     let mut words = viewer_host::policy::Words::default();
     words
         .take(
@@ -158,6 +168,63 @@ fn send_refuses_a_location_on_this_machine_by_name() {
             .iter()
             .any(|line| line.contains("handed to the document's validation")),
         "{said:?}"
+    );
+    remove(&base);
+}
+
+/// An issuer's answer that an earlier window kept is used before a word is said of the signature: the line
+/// says from when it is and does not offer to ask, nobody is asked, and whoever asks again is asked for at
+/// the same place (ADR 11523). The answer is in force by the clock of whoever runs this, which
+/// `fixtures/kept_revocation/README.md` says until when.
+#[test]
+fn an_answer_that_is_kept_is_used_and_said_with_its_day() {
+    const LIST: &[u8] =
+        include_bytes!("../../../viewer-core/tests/fixtures/kept_revocation/crl.der");
+    const PLACE: &str = "http://crl.example.test/root.crl";
+    use viewer_host::remembered::{Files, Remember, seconds};
+    let (mut window, _path, base) = window_of(
+        "kept",
+        Submissions::Ask,
+        include_bytes!("../../../viewer-core/tests/fixtures/kept_revocation/signed.pdf"),
+        include_bytes!("../../../viewer-core/tests/fixtures/kept_revocation/root.der"),
+    );
+    let at = || Some(base.join("files.txt"));
+    let mut earlier = Files::kept_at(at(), false);
+    assert!(earlier.keep_answer_from(PLACE, LIST, Remember::On, seconds()));
+
+    window.state.files = Files::kept_at(at(), false);
+    window.state.look.remember = Remember::On;
+    let document = window.state.documents.focused();
+    let said = |window: &Window| -> Vec<String> {
+        let all = window.state.messages.all(document).into_iter();
+        all.map(|message| message.saying.sentence.clone()).collect()
+    };
+    let began = std::time::Instant::now();
+    while !said(&window).iter().any(|line| line.contains("igned by")) {
+        assert!(
+            began.elapsed() < std::time::Duration::from_mins(2),
+            "{:?}",
+            said(&window)
+        );
+        window.tick();
+        if !window.frames().is_empty() && !window.state.presented {
+            window.presented();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let lines = said(&window);
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("The issuer's answer is of 31 December 2026.")),
+        "{lines:?}"
+    );
+    let _ = owed(&mut window);
+    assert_eq!(press(&mut window), (ActKind::Nothing, 0.0));
+    let (_, asked) = owed(&mut window);
+    assert!(
+        matches!(asked.as_slice(), [question] if question.contains(PLACE)),
+        "{asked:?}"
     );
     remove(&base);
 }

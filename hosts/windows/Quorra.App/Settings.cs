@@ -208,7 +208,7 @@ internal sealed class SettingsDialogue
         };
         try
         {
-            await card.ShowAsync();
+            await Faces.WithWholeWords(card).ShowAsync();
         }
         finally
         {
@@ -288,6 +288,8 @@ internal sealed class SettingsDialogue
         AutomationProperties.SetName(names, asked.Title);
         AutomationProperties.SetName(namesAbove, asked.Title);
         names.SelectionChanged += (_, _) => TurnTo(names.SelectedIndex);
+        names.PreviewKeyDown += (_, pressed) => IntoTheRows(pressed);
+        namesAbove.PreviewKeyDown += (_, pressed) => IntoTheRows(pressed);
         namesAbove.SelectionChanged += (_, _) => TurnTo(namesAbove.SelectedIndex);
 
         string back = asked.Read(Native.QUORRA_LIST_BACK);
@@ -367,6 +369,19 @@ internal sealed class SettingsDialogue
         page = to;
         MakeRows();
         scroller.ChangeView(null, 0, null, disableAnimation: true);
+    }
+
+    // Tab from the names into the page's first row. WinUI passes over rows that were made a moment ago and are
+    // not laid out, so that a quick Down and Tab ended at the foot of the page.
+    private void IntoTheRows(KeyRoutedEventArgs pressed)
+    {
+        if (pressed.Key != VirtualKey.Tab || MainWindow.Held(VirtualKey.Shift) || MainWindow.Held(VirtualKey.Control)
+            || namesAbove.IsDropDownOpen || shown.FirstOrDefault()?.Control is not { IsEnabled: true } first)
+        {
+            return;
+        }
+        pressed.Handled = true;
+        Keyboard.Give(first, FocusState.Keyboard, guard);
     }
 
     private void Choose(int chosen)

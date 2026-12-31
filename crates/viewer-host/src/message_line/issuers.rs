@@ -1,6 +1,6 @@
 //! What is said of asking an issuer whether a certificate was withdrawn (ADRs 10912, 11487).
 
-use viewer_core::{Finding, SignedBy};
+use viewer_core::{Facts, Finding, FindingAbout, SignedBy};
 
 use super::about::saying;
 use super::{Act, Kind, Saying, Subject};
@@ -58,22 +58,99 @@ pub fn not_asked(nowhere: bool) -> Saying {
     )
 }
 
-/// What asking came to, where `signed` is how the signatures stand by it now. Nothing where a certificate
-/// was withdrawn: the line on the signatures says that, and nothing is to stand before it.
+/// Whether a certificate behind `signed` was withdrawn.
 #[must_use]
-pub fn reached(signed: &[SignedBy], reached: Reached) -> Option<Saying> {
-    let found =
-        |is: &dyn Fn(Finding) -> bool| signed.iter().any(|by| by.findings.iter().copied().any(is));
-    if found(&|finding| matches!(finding, Finding::Withdrawn { .. })) {
+pub(crate) fn withdrawn(signed: &[SignedBy]) -> bool {
+    signed
+        .iter()
+        .flat_map(|by| &by.findings)
+        .any(|finding| matches!(finding, Finding::Withdrawn { .. }))
+}
+
+/// The day of an instant in seconds since 1970, as a person writes it.
+fn day(at: i64) -> Option<String> {
+    crate::modification::at_unix_seconds(at).and_then(super::told::on_the_day)
+}
+
+/// From when the issuers' answers are that the signatures of `facts` rest on, and what they are worth: a
+/// sentence, and longer words. Nothing where none was needed, where who signed is still open, and where a
+/// certificate was withdrawn, which the line on the signatures says and which no later day changes.
+///
+/// It speaks of the answer and not of every certificate: what the file holds of others may be older.
+pub(super) fn word_of(facts: &Facts) -> Option<(String, String)> {
+    let answered = facts.issuers_answered?;
+    let signed = facts.signatures.as_deref()?;
+    let is_of_who = |finding: &Finding| finding.about() == FindingAbout::WhoSigned;
+    if withdrawn(signed) || signed.iter().flat_map(|by| &by.findings).any(is_of_who) {
         return None;
     }
-    if !found(&settles) {
+    let from = day(answered.from)?;
+    let until = answered.until.and_then(day).map_or_else(
+        || " It does not say how long it holds.".to_owned(),
+        |until| format!(" The issuer lets it hold until {until}."),
+    );
+    Some((
+        format!("The issuer's answer is of {from}."),
+        format!(
+            "The issuer answered that the certificate was not withdrawn. That is how it was on \
+             {from}.{until}"
+        ),
+    ))
+}
+
+/// What asking came to, where `facts` are how the document stands by it now. Nothing where a certificate was
+/// withdrawn: the line on the signatures says that, and nothing is to stand before it.
+#[must_use]
+pub fn reached(facts: &Facts, reached: Reached) -> Option<Saying> {
+    let signed = facts.signatures.as_deref()?;
+    if withdrawn(signed) {
+        return None;
+    }
+    let is_settled = !signed
+        .iter()
+        .flat_map(|by| &by.findings)
+        .any(|finding| settles(*finding));
+    let word = word_of(facts);
+    if is_settled
+        && reached.issued == 0
+        && let Some((word, longer)) = &word
+    {
+        // Who asked again hears first that nothing came, and then what still holds.
+        let (nothing, why) = if reached.answered == 0 {
+            (
+                "The issuer could not be reached now.",
+                "This computer may be offline, or the issuer's server may be.",
+            )
+        } else {
+            (
+                "What came back is no answer of the issuer.",
+                "Something else answered in its place, which happens where a network wants you to sign \
+                 in first.",
+            )
+        };
+        return Some(saying(
+            Subject::Issuers,
+            Kind::CanBeDone,
+            format!("{nothing} {word}"),
+            format!("{why} {longer}"),
+            [Act::command("Try Again", ASKS), None],
+        ));
+    }
+    if is_settled && reached.issued > 0 {
+        let how_it_was = word.map_or_else(String::new, |(_, longer)| format!("{longer} "));
+        let where_it_is = match reached.kept_until.and_then(day) {
+            Some(until) => format!(
+                "This computer keeps the answer until {until}, and asks nobody again before you want it. "
+            ),
+            None => "This window knows it until the document is closed. ".to_owned(),
+        };
         return Some(saying(
             Subject::Issuers,
             Kind::Done,
             "The issuer says that the certificate was not withdrawn.",
-            "That is its word of now. This window knows it until the document is closed. Kept in the \
-             document, it is there for whoever opens it next, and nobody has to be asked again.",
+            format!(
+                "{how_it_was}{where_it_is}Kept in the document, it is there for whoever opens it next."
+            ),
             [
                 Act::command("Keep It in the Document", "Save What Was Fetched"),
                 None,

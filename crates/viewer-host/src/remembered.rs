@@ -11,6 +11,13 @@
 //! **Page one does not wait for it.** The file is not opened, nor its directory asked for, before the
 //! first page of the document in front is up; the writing is a thread's.
 //!
+//! # What issuers answered
+//!
+//! Beside the list, and under the same rule, lie the answers of those who issued the certificates of the
+//! documents ([`Files::answer_from`], ADR 11523): they name no document, and yet whoever reads them learns
+//! whose signatures were looked at here. They go with the list, and when a file is forgotten, since which
+//! of them were that file's is written nowhere.
+//!
 //! # What has no file
 //!
 //! The tabs closed in this window ([`Files::reopen`]) are known for as long as it lives, whatever the
@@ -19,6 +26,7 @@
 //! A window hands in what it knows and says what it gets back: the windows on
 //! [`crate::native_window::NativeWindow`] and the one that draws itself use the same calls.
 
+mod answers;
 mod store;
 
 #[cfg(test)]
@@ -34,6 +42,7 @@ use sha2::Digest as _;
 use viewer_core::DocumentId;
 
 use crate::list_dialogue::{ListAsked, ListRow, Role};
+pub(crate) use answers::LONGEST as LONGEST_ANSWER;
 use store::{Change, WindowName};
 pub use store::{MOST, Sum};
 
@@ -463,6 +472,55 @@ impl Files {
         list
     }
 
+    /// Where the answers of issuers lie, in a window that has a list.
+    fn answers(&self) -> Option<PathBuf> {
+        self.at.as_ref().map(|at| at.with_file_name("issuers"))
+    }
+
+    /// What was answered at `url` when somebody asked there whether a certificate was withdrawn, where it is
+    /// kept and in force at `now`, in seconds since 1970. Nothing in a window that remembers no files.
+    #[must_use]
+    pub fn answer_from(&self, url: &str, remember: Remember, now: i64) -> Option<Vec<u8>> {
+        self.list(remember)?;
+        answers::find(&self.answers()?, url, now)
+    }
+
+    /// Keeps what was answered at `url` for as long as it is in force by its own word, which it is to be at
+    /// `now`. Whether it is kept.
+    pub fn keep_answer_from(
+        &mut self,
+        url: &str,
+        octets: &[u8],
+        remember: Remember,
+        now: i64,
+    ) -> bool {
+        let Some(directory) = self.answers().filter(|_| self.writes(remember)) else {
+            return false;
+        };
+        answers::keep(&directory, url, octets, now).unwrap_or_else(|error| {
+            self.went_wrong(Some(format!(
+                "what the issuer answered is not kept on this computer: {error}"
+            )));
+            false
+        })
+    }
+
+    /// The person wants no files remembered from now on: what issuers answered goes. The list stays until
+    /// they say *Forget All Files*, as it did before they said this.
+    pub fn ends(&mut self) {
+        let forgotten = self.forget_the_answers();
+        self.went_wrong(
+            forgotten.err().map(|error| {
+                format!("what issuers answered is still kept on this computer: {error}")
+            }),
+        );
+    }
+
+    fn forget_the_answers(&self) -> std::io::Result<()> {
+        self.answers()
+            .map_or(Ok(()), |directory| answers::forget(&directory))
+    }
+
     /// Forgets the document at `path`: the sentence for the person.
     pub fn forget(&mut self, path: &Path) -> String {
         self.closed.retain(|place| place.path != path);
@@ -473,6 +531,7 @@ impl Files {
             None => Ok(()),
             Some(at) => store::change(at, vec![Change::Forgotten { path }]),
         }
+        .and_then(|()| self.forget_the_answers())
         .map_or_else(
             |error| format!("{name} is not forgotten: {error}."),
             |()| format!("{name} is forgotten."),
@@ -483,7 +542,8 @@ impl Files {
     pub fn forget_all(&mut self) -> String {
         self.closed.clear();
         self.settle();
-        match self.at.as_deref().map_or(Ok(()), store::remove) {
+        let list = self.at.as_deref().map_or(Ok(()), store::remove);
+        match list.and_then(|()| self.forget_the_answers()) {
             Ok(()) => "All files are forgotten.".to_owned(),
             Err(error) => format!("The files are not forgotten: {error}."),
         }
@@ -604,6 +664,12 @@ fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_secs())
+}
+
+/// Now, in seconds since 1970 as an issuer's answer counts them.
+#[must_use]
+pub fn seconds() -> i64 {
+    i64::try_from(now()).unwrap_or(i64::MAX)
 }
 
 /// When something was, as a list says it. The last week is said by how long ago it was, which is the

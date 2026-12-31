@@ -407,7 +407,7 @@ pub(super) fn remove(path: &Path) -> io::Result<()> {
 
 /// The lock beside the file. It stays when the file goes: it says nothing, and one taken away while
 /// another window waits for it would let two write at once.
-fn hold(path: &Path) -> io::Result<File> {
+pub(super) fn hold(path: &Path) -> io::Result<File> {
     let lock = slot::for_its_owner(OpenOptions::new().create(true).truncate(false).write(true))
         .open(path.with_extension("lock"))?;
     let began = Instant::now();

@@ -105,3 +105,45 @@ fn what_is_forgotten_leaves_no_file() {
     app.remember_where_it_closed(Closing::Window);
     assert_eq!(room.list(), "");
 }
+
+/// An issuer's answer that an earlier window kept is used before a word is said of the signature, and goes
+/// with the files it was kept beside (ADR 11523). It is in force by the clock of whoever runs this, which
+/// `fixtures/kept_revocation/README.md` says until when.
+#[test]
+fn an_issuer_that_has_answered_is_not_asked_again() {
+    let room = Room::new("issuer");
+    let made = std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../viewer-core/tests/fixtures/kept_revocation"
+    ));
+    let anchors = room.0.join("anchors");
+    std::fs::create_dir(&anchors).expect("the directory is made");
+    std::fs::copy(made.join("root.der"), anchors.join("root.der")).expect("the anchor");
+    let list = std::fs::read(made.join("crl.der")).expect("the list");
+    let files = || Files::kept_at(Some(room.state().join("files.txt")), false);
+    let now = viewer_host::remembered::seconds();
+    let place = "http://crl.example.test/root.crl";
+    assert!(files().keep_answer_from(place, &list, Remember::On, now));
+
+    let reader = viewer_host::ReaderWords {
+        trust_anchors: Some(anchors),
+        ..viewer_host::ReaderWords::default()
+    };
+    let mut app = window_on(&made.join("signed.pdf"), reader);
+    app.remembered = files();
+    app.look.remember = Remember::On;
+    app.first_page_seen();
+    for command in viewer_host::report::owed() {
+        app.dispatch(command);
+    }
+    let began = std::time::Instant::now();
+    while app.viewer.report_waits() {
+        assert!(began.elapsed() < std::time::Duration::from_mins(2));
+        app.take_the_preparation();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(says(&app, "The issuer's answer is of 31 December 2026."));
+
+    app.remember_files(false);
+    assert_eq!(files().answer_from(place, Remember::On, now), None);
+}

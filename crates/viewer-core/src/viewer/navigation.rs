@@ -371,6 +371,7 @@ impl Viewer {
             .push(crate::notes::FetchedRevocation {
                 url,
                 kind,
+                in_force: pdf_signature::revocation::in_force(&material),
                 octets: material,
             });
         open.forget_about();

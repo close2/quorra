@@ -49,6 +49,8 @@ impl App {
         for tab in tabs {
             self.remember_one_behind(tab);
         }
+        // Its signatures may have been checked before its page was up.
+        self.use_kept_answers(front);
         self.say_what_went_wrong_with_the_files();
     }
 
@@ -102,9 +104,14 @@ impl App {
         for tab in tabs {
             self.messages.withdraw(Some(tab), Subject::RememberFiles);
         }
+        if remember == Remember::Off {
+            self.remembered.ends();
+        }
         if remember == Remember::On {
             // The desktop's own list is for windows that have one.
             let _open = self.remembered.begins();
+            // What another window kept is read from now on here too.
+            self.use_kept_answers(self.documents.focused());
         }
         self.say_what_went_wrong_with_the_files();
     }

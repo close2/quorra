@@ -348,7 +348,7 @@ pub use printing::Defaults as PrintDefaults;
 pub use reader::{ReaderSupply, ReaderWords, Trusting};
 pub use restriction::{
     Act, ActEntry, ActLevel, Chose, Entry, Question, Restrictions, Row, Scope, Subject, act_chosen,
-    asked, chosen, declined, told,
+    asked, chosen, declined, told, went_ahead,
 };
 pub use said::{Said, Warning};
 pub use status::{

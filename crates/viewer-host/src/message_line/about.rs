@@ -44,6 +44,7 @@ pub fn signatures(facts: &Facts) -> Option<Saying> {
     super::signed::line(facts)
 }
 
+pub(crate) use super::issuers::withdrawn as one_is_withdrawn;
 pub use super::issuers::{
     asking as issuers_asked, not_asked as issuers_not_asked, reached as issuers_reached,
 };

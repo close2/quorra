@@ -496,9 +496,11 @@ impl ConfinedWindow {
         proceed: bool,
         number: QuestionNumber,
     ) {
-        if !proceed {
-            self.say(&viewer_host::declined(operation));
-        }
+        self.say(&if proceed {
+            viewer_host::went_ahead(operation)
+        } else {
+            viewer_host::declined(operation)
+        });
         self.dispatch(Command::Answer { document, proceed }.in_answer_to(number));
     }
 }

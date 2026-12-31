@@ -911,6 +911,59 @@ pub enum CertStatus {
     Unknown,
 }
 
+/// From when an issuer's answer is, and how long it is in force, by its own statement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InForce {
+    /// `thisUpdate`: of a list, when it was issued (RFC 5280 section 5.1.2.4); of a response, the last
+    /// time its statement was known to be right (RFC 6960 section 4.2.2.1), of several the earliest.
+    pub from: Instant,
+    /// `nextUpdate`, when there will be a newer one, of several statements the earliest. `None` where a
+    /// statement has none: then newer information is to be had all the time (RFC 6960 section 4.2.2.1),
+    /// and what a list without one is worth later is not specified (RFC 5280 section 5.1.2.5).
+    pub until: Option<Instant>,
+}
+
+impl InForce {
+    /// Whether the answer is in force at `at`, both ends included.
+    #[must_use]
+    pub fn at(self, at: Instant) -> bool {
+        let at = at.unix_seconds();
+        self.from.unix_seconds() <= at && self.until.is_some_and(|until| at <= until.unix_seconds())
+    }
+}
+
+/// What the CRL or the OCSP response in `octets` says of its own time; `None` for octets that are
+/// neither, for a response that states nothing of a certificate, and for one longer than is read.
+///
+/// **It verifies nothing.** That an answer is its issuer's is found out where a status is asked for
+/// ([`status`]), each time anew.
+#[must_use]
+pub fn in_force(octets: &[u8]) -> Option<InForce> {
+    if let Ok(list) = certificate_list(octets) {
+        return Some(InForce {
+            from: list.this_update,
+            until: list.next_update,
+        });
+    }
+    let response = ocsp_response(octets).ok().filter(|read| !read.truncated)?;
+    let seconds = |at: &Instant| at.unix_seconds();
+    let of = |single: &SingleResponse<'_>| InForce {
+        from: single.this_update,
+        until: single.next_update,
+    };
+    response
+        .responses
+        .iter()
+        .map(of)
+        .reduce(|one, other| InForce {
+            from: std::cmp::min_by_key(one.from, other.from, seconds),
+            until: one
+                .until
+                .zip(other.until)
+                .map(|(one, other)| std::cmp::min_by_key(one, other, seconds)),
+        })
+}
+
 /// RFC 6960 section 4.2.1's `OCSPResponse`, read out of `bytes`.
 ///
 /// # Errors

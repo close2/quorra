@@ -74,6 +74,8 @@ pub(super) fn first_page_is_up(window: &mut (impl NativeWindow + ?Sized)) {
     for tab in tabs {
         opened(window, tab);
     }
+    // Its signatures may have been checked before its page was up.
+    window.use_kept_answers(front);
     say_what_went_wrong(window);
 }
 
@@ -135,6 +137,9 @@ pub(super) fn stands(window: &mut (impl NativeWindow + ?Sized), remember: Rememb
     for tab in tabs {
         state.messages.withdraw(Some(tab), Subject::RememberFiles);
     }
+    if remember == Remember::Off {
+        state.files.ends();
+    }
     let open = if remember == Remember::On {
         state.files.begins()
     } else {
@@ -143,6 +148,9 @@ pub(super) fn stands(window: &mut (impl NativeWindow + ?Sized), remember: Rememb
     for path in open {
         window.on_the_desktop(OnTheDesktop::Opened(path));
     }
+    // What another window kept is read from now on here too.
+    let front = window.state().documents.focused();
+    window.use_kept_answers(front);
     say_what_went_wrong(window);
 }
 

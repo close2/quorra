@@ -21,6 +21,9 @@ script_dir=$(cd "$(dirname "$0")" && pwd)
 # loopback names its own (`../fetched_revocation_loopback/`).
 crl_url=${CRL_URL:-http://crl.example.test/root.crl}
 ocsp_url=${OCSP_URL:-http://ocsp.example.test/responder}
+# How long the CRL and the OCSP response are in force; a window judges by its own clock, so what is tested
+# there is made for years (`../kept_revocation/`).
+days=${DAYS:-60}
 workdir=$(mktemp -d "${TMPDIR:-/tmp}/signature-fetched-revocation.XXXXXX")
 
 cleanup() {
@@ -32,11 +35,11 @@ trap 'exit 1' HUP INT TERM
 cd "$workdir"
 
 # The fixed host instant is 30 minutes after construction; the CRL and the OCSP response are
-# issued one minute before it and are current for sixty days after.
+# issued one minute before it and are current for `days` after.
 host_epoch=$(($(date -u +%s) + 1800))
 host_time=$(date -u -d "@$host_epoch" '+%Y%m%d%H%M%SZ')
 crl_before=$(date -u -d "@$((host_epoch - 60))" '+%Y%m%d%H%M%SZ')
-crl_next=$(date -u -d "@$((host_epoch + 60 * 60 * 24 * 60))" '+%Y%m%d%H%M%SZ')
+crl_next=$(date -u -d "@$((host_epoch + 60 * 60 * 24 * days))" '+%Y%m%d%H%M%SZ')
 
 mkdir ca-db
 : > ca-db/index.txt
@@ -91,7 +94,7 @@ openssl x509 -in leaf.pem -outform DER -out leaf.der
 # RFC 6960's request as OpenSSL composes it (SHA-1 CertID, no nonce), and the root's answer to it.
 openssl ocsp -issuer root.pem -cert leaf.pem -no_nonce -reqout ocsp-request.der
 openssl ocsp -index ca-db/index.txt -rsigner root.pem -rkey root.key -CA root.pem \
-  -reqin ocsp-request.der -respout ocsp-response.der -ndays 60
+  -reqin ocsp-request.der -respout ocsp-response.der -ndays "$days"
 
 python3 "$script_dir/make_pades.py" layout layout.pdf input.bin
 openssl cms -sign -binary -cades -md sha256 -in input.bin \

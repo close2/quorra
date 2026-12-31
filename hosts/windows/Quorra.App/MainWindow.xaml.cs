@@ -1016,7 +1016,7 @@ public sealed partial class MainWindow : Window
             CloseButtonText = "Close",
             DefaultButton = Microsoft.UI.Xaml.Controls.ContentDialogButton.Close,
         };
-        await dialogs.Alone(async () => await card.ShowAsync());
+        await dialogs.Alone(async () => await Faces.WithWholeWords(card).ShowAsync());
         ToThePage();
     }
 
@@ -1064,7 +1064,7 @@ public sealed partial class MainWindow : Window
                 DefaultButton = Microsoft.UI.Xaml.Controls.ContentDialogButton.Close,
             };
             var result = Microsoft.UI.Xaml.Controls.ContentDialogResult.None;
-            await dialogs.Alone(async () => result = await card.ShowAsync());
+            await dialogs.Alone(async () => result = await Faces.WithWholeWords(card).ShowAsync());
             int index = list.SelectedIndex;
             if (result == Microsoft.UI.Xaml.Controls.ContentDialogResult.Primary && index >= 0)
             {

@@ -83,6 +83,7 @@ impl App {
     /// there before page one is drawn.
     pub(crate) fn expect_a_line(&mut self, document: DocumentId, queue: &mut VecDeque<Command>) {
         let expected = self.viewer.may_have_something_to_say(document);
+        self.issuers.forget(document);
         self.messages.forget(document);
         self.messages.expect(document, expected);
         self.line = LineState::default();
@@ -109,6 +110,7 @@ impl App {
     /// The lines the document's own state makes, each once.
     pub(crate) fn say_what_stands(&mut self) {
         let document = self.documents.focused();
+        self.use_kept_answers(document);
         let Some(facts) = self.viewer.facts(document) else {
             return;
         };
@@ -126,6 +128,32 @@ impl App {
             self.messages.expect(document, false);
             self.ask_what_was_changed(document);
         }
+    }
+
+    /// Hands `document` what is kept of the issuers' answers it wants (ADR 11523). Before anything is said of
+    /// its signatures, so that nobody reads that an issuer was not asked who has answered.
+    pub(crate) fn use_kept_answers(&mut self, document: DocumentId) {
+        let kept = self.issuers.recall(
+            &self.viewer,
+            document,
+            &self.remembered,
+            self.look.remember,
+            viewer_host::remembered::seconds(),
+        );
+        if kept.is_empty() {
+            return;
+        }
+        for answer in kept {
+            self.dispatch(answer);
+        }
+        let name = self.documents.label_of(document);
+        viewer_host::issuers::signatures_better(
+            &mut self.messages,
+            &self.signatures.changes,
+            &self.viewer,
+            document,
+            &name,
+        );
     }
 
     /// What `Event::Reported` told of a page or of the document.

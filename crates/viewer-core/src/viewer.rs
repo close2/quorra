@@ -1411,6 +1411,21 @@ impl Viewer {
         self.documents.get(&document).map(crate::facts::facts)
     }
 
+    /// Where the certificates behind the signatures of `document` say their status is to be asked for, as
+    /// far as nothing at hand answers it; none until [`Command::Report`] was answered, and for a document
+    /// that is not open. [`crate::Query::RevocationLocations`] is the same of the document in front, and
+    /// checks the signatures for it.
+    #[must_use]
+    pub fn revocation_wanted(
+        &self,
+        document: DocumentId,
+    ) -> &[pdf_signature::revocation::wanted::Wanted] {
+        self.documents
+            .get(&document)
+            .and_then(|open| open.about.get())
+            .map_or(&[], |about| about.revocation.as_slice())
+    }
+
     /// How each signature somebody made of the document in front stands, in the order they were made; none
     /// until [`Command::Report`] was answered. [`Self::facts`] has the same beside everything else, and
     /// walks the form for it: this costs nothing, so a window may ask at every frame.
