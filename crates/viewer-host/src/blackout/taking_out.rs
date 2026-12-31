@@ -37,7 +37,7 @@ impl TakingOut {
     pub fn asked(&self) -> ListAsked {
         let mut about = vec![
             self.places(),
-            "What is under them is removed and not only covered: letters, pictures and lines. Each place \
+            "What stands there is removed and not only covered: letters, pictures and lines. Each place \
              then gets the colour you saw under the pointer."
                 .to_owned(),
             "With it go the notes, links and fields that stand there, what a screen reader is told of \

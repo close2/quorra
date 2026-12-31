@@ -1149,6 +1149,7 @@ fn the_close_button_asks_about_unsaved_work() {
     let about = Asked::Close {
         closing: viewer_host::unsaved::Closing::Window,
         document,
+        subject: viewer_host::Subject::Close,
     };
     host.borrow_mut().answer_the_question(about.clone(), false);
     assert!(window.is_visible() && !host.borrow().state.close_asked);

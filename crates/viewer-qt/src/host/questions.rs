@@ -48,13 +48,17 @@ impl Host {
 
     /// What the question's window is called, by what the question is about.
     pub(crate) fn question_title(&self) -> String {
-        let subject = self
-            .question
+        self.question_subject().title().to_owned()
+    }
+
+    /// What the question is about, or an operation the document restricts where none is up: the title and
+    /// the buttons of a dialogue go by it.
+    fn question_subject(&self) -> viewer_host::Subject {
+        self.question
             .as_ref()
             .map_or(viewer_host::Subject::Restricted, |(about, _)| {
                 about.subject()
-            });
-        subject.title().to_owned()
+            })
     }
 
     /// `CLAUDE.md`'s *ask* level: what the document wants, worded by [`viewer_host`].
@@ -226,19 +230,13 @@ impl Host {
     }
 
     /// What the button that lets the operation go ahead says.
-    #[expect(
-        clippy::unused_self,
-        reason = "the bridge declares it as a method on `Host` and cxx calls it as one; a free \
-                  function could not cross"
-    )]
     pub(crate) fn go_ahead(&self) -> String {
-        viewer_host::restriction::GO_AHEAD.to_owned()
+        self.question_subject().answers().yes.to_owned()
     }
 
     /// What the button that leaves it undone says.
-    #[expect(clippy::unused_self, reason = "`go_ahead`'s reason, one method up")]
     pub(crate) fn do_not(&self) -> String {
-        viewer_host::restriction::DO_NOT.to_owned()
+        self.question_subject().answers().no.to_owned()
     }
 }
 
