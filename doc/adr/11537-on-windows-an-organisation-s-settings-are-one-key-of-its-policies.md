@@ -23,7 +23,7 @@ ADR 10988 says that on Windows the policy branch of the registry is read into th
    The locked process is no setting here either, so no value switches it off.
 4. **A value that says nothing is named and passed over**: *in your organisation's settings, HKEY_LOCAL_MACHINE\…, the value "page-layout" gives page-layout the value "sideways"; it takes …. The rest counts.* A `fixed` one is at its strictest, as in the file.
    A key that is there and cannot be read, or holds more than the 4096 bytes read of a file, holds everything that can be fixed at its strictest. No key is no organisation.
-5. **It is read once, before page one**, in the place of the file: a machine without the key pays for one question to the system. `doc/questions/Q2980` is open for both.
+5. **It is read once, before page one**, in the place of the file: a machine without the key pays for one question to the system. The owner agreed to a second source before page one for both (`doc/questions/A2980`).
 6. **Whose the key is, is not asked.** For the file it is, because a wrong mode is easily set and a path can lead elsewhere. This branch is the administrator's by the system's own rule, and what lies in it has no path.
 7. **The calls are in `windows-sandbox`**, the crate that makes Windows calls for those that forbid `unsafe`, and which `viewer-host` depended on already.
 

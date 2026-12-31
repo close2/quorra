@@ -65,8 +65,9 @@
 //! touch and why is [`crate::optimize_images`]'s subject (ADR 2138).
 //!
 //! What needs the pages read is a [`SmallerPlan`]'s: fewer dots for a picture that has more than its
-//! place on the page can show, grey for colour ([`crate::smaller::dots`]), a file no larger than was
-//! asked ([`crate::smaller::at_most`]), and a heavy page drawn ([`crate::smaller`]).
+//! place on the page can show, grey for colour ([`crate::smaller::dots`]), fewer digits for the
+//! numbers of paths ([`crate::smaller::shorten`]), a file no larger than was asked
+//! ([`crate::smaller::at_most`]), and a heavy page drawn ([`crate::smaller`]).
 //!
 //! # What is not here, and it is named rather than omitted
 //!
@@ -119,6 +120,7 @@ use crate::optimize_images::{ImageRecompression, ImageRecompressor, ImageSavings
 
 use crate::pattern::{Fill, Pattern};
 use crate::smaller::dots::PictureDone;
+use crate::smaller::shorten::Shortened;
 use crate::smaller::{HeavyPage, Losses, PictureLoss};
 use crate::{Origin, Output, Protect, Refusal, Report, Sinks, Warning};
 /// The closure walk is `pdf-syntax`'s, shared with the fresh copy a reader's save writes (ADR
@@ -171,6 +173,9 @@ pub struct SmallerPlan {
     /// The dots an inch at which a page whose painting is what is large is drawn, where that takes
     /// less than half and looks the same ([`crate::smaller`]); `None` draws none.
     pub draw_heavy: Option<u16>,
+    /// Whether the numbers of paths are written with fewer digits, no point moved by more than
+    /// [`crate::smaller::shorten::MOST_MOVE`] on the page ([`crate::smaller::shorten`]).
+    pub shorten_paths: bool,
     /// What may be lost of the pictures ([`crate::smaller::dots`]).
     pub pictures: PictureLoss,
 }
@@ -282,7 +287,7 @@ pub(crate) fn run<'a>(
     let unsigning = Unsigning::of(document);
     let mut edits = unsigning.unsigned_objects(document, root, &Edits::new());
     without_the_security_store(document, root, &mut edits);
-    let (heavy, pictures) = losses.map_or_else(Default::default, |losses| {
+    let lost = losses.map_or_else(Lost::default, |losses| {
         lose(losses, document, plan.streams, &mut edits)
     });
     let mut images = plan
@@ -370,29 +375,49 @@ pub(crate) fn run<'a>(
                 recompression_saved: written.saved,
                 images: image_savings,
             },
-            heavy,
-            pictures,
+            heavy: lost.heavy,
+            pictures: lost.pictures,
+            paths: lost.paths,
             tried: Vec::new(),
         },
     });
     Ok(())
 }
 
-/// Adds to `edits` what a person chose to lose, and answers what became of the heavy pages and of
-/// the pictures.
+/// What became of what a person chose to lose.
+#[derive(Default)]
+struct Lost {
+    /// The heavy pages.
+    heavy: Vec<HeavyPage>,
+    /// The pictures.
+    pictures: Vec<PictureDone>,
+    /// The numbers of the paths, where they were to be shortened.
+    paths: Option<Box<Shortened>>,
+}
+
+/// Adds to `edits` what a person chose to lose, and answers what became of it.
 fn lose<'a>(
     losses: &Losses<'a>,
     document: &'a Document,
     streams: Streams,
     edits: &mut Edits,
-) -> (Vec<HeavyPage>, Vec<PictureDone>) {
+) -> Lost {
     let heavy = losses.heavy(document, streams, edits);
+    let paths = losses.shortened(document, streams, edits).cloned();
     edits.extend(heavy.edits);
+    let paths = paths.map(|paths| {
+        edits.extend(paths.edits);
+        Box::new(paths.said)
+    });
     let pictures = losses
         .pictures
         .map_or_default(|lost| losses.album(document, streams).make(lost));
     edits.extend(pictures.edits);
-    (heavy.pages, pictures.done)
+    Lost {
+        heavy: heavy.pages,
+        pictures: pictures.done,
+        paths,
+    }
 }
 
 /// §7.3.10's null written for a reference to an object the document does not hold, said.

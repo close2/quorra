@@ -122,6 +122,7 @@ fn plan(pictures: PictureLoss) -> Plan {
             images: None,
         },
         draw_heavy: None,
+        shorten_paths: false,
         pictures,
     }))
 }

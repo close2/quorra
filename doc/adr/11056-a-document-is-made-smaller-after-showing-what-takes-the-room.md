@@ -1,7 +1,7 @@
 # 11056 — A document is made smaller after showing what takes the room
 
 Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3462; the heavy page, the size to aim at and the measurements by session 3468. Built on the command line: `--what` and `--draw-heavy` of point 7, by ADR 11141;
-`--images` with point 6, by ADR 11142; `--at-most`, by ADR 11143. Not built: the window (points 1 to 3 and 5) and `--paths shorten` of point 7.
+`--images` with point 6, by ADR 11142; `--at-most`, by ADR 11143; `--paths shorten`, by ADRs 11561 to 11563. Not built: the window (points 1 to 3 and 5).
 Clauses: ISO 32000-2 §8.9.5.1, §7.4.9, §8.3.3, §9.3.6. Keys in square brackets are rows of `doc/products/tools-sources.md`.
 
 ## Context
@@ -29,7 +29,7 @@ producer had hidden came to light. Hence point 4's check.
 ## Decision
 
 1. ***Document > Make Smaller…*** shows first a bar with the shares: pictures, fonts, painting, attached files, the rest; a click on a part lists the largest ten with their page.
-2. **Three choices**: *Lose nothing* (chosen); *Good for the screen and the office printer* (pictures above 225 dots an inch become 150; numbers of paths to 0.005 point, if `doc/questions/Q2952` is answered with yes; repeated shapes once); *As small as can
+2. **Three choices**: *Lose nothing* (chosen); *Good for the screen and the office printer* (pictures above 225 dots an inch become 150; numbers of paths to 0.005 point, `doc/questions/A2952`; repeated shapes once); *As small as can
    be read* (110). Under *More*: the figures by kind, and *pictures in grey*.
 3. **The size is measured, not guessed**: made in memory with a stop, each choice showing its size as soon as known. Under it the worst place of the document, old and new over each other (ADR 11054).
 4. **A page heavy with paint** is found by weighing. Where the paths of a page still take more than 200 kB after point 2's steps, they are drawn at 200 dots an inch and packed; if that is **under half**, a line appears, not ticked: ***Draw 2

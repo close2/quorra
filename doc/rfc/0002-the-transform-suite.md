@@ -497,7 +497,8 @@ pdf-transform optimize in.pdf --linearize -o out.pdf           # phase two, see 
 Two flags came later with ADR 11056: `--what` lists what takes the room and writes nothing, and
 `--draw-heavy[=<dots>]` draws the paths of a page they make large (ADR 11141). `--images` takes
 `downsample=`, `above=` (half as many dots again where unstated), `quality=` and `grey` (ADR 11142),
-and `--at-most <size>` tries four such settings, the least loss first (ADR 11143).
+`--paths shorten` writes the points of drawings with fewer digits (ADR 11561), and `--at-most <size>`
+tries that and then four settings of `--images`, the least loss first (ADR 11143).
 
 The **structure-preserving school is the proposal** and re-distilling is rejected outright: gs's
 approach discards tagging, form structure, and every object it does not understand — this

@@ -1639,6 +1639,8 @@ pub enum Origin {
         heavy: Vec<smaller::HeavyPage>,
         /// Every picture and what became of it, where the plan allowed one to lose something.
         pictures: Vec<smaller::dots::PictureDone>,
+        /// What shortening the numbers of the paths came to, where the plan asked for it.
+        paths: Option<Box<smaller::shorten::Shortened>>,
         /// What was tried to make the file fit, the last being what was written, where the plan
         /// asked for a size.
         tried: Vec<smaller::at_most::Tried>,
@@ -2089,6 +2091,7 @@ impl Origin {
                 savings,
                 heavy,
                 pictures,
+                paths,
                 tried,
             } => {
                 let mut fields = vec![
@@ -2097,7 +2100,7 @@ impl Origin {
                     ("pages".to_owned(), Value::count(*pages)),
                 ];
                 fields.extend(savings.to_json());
-                fields.extend(smaller::to_json(heavy, pictures, tried));
+                fields.extend(smaller::to_json(heavy, pictures, paths.as_deref(), tried));
                 fields
             }
             other => other.written_json(),

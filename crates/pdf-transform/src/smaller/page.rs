@@ -3,22 +3,21 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use pdf_model::content::{FontCache, Interpretation, interpret_with_fonts, page_transform};
-use pdf_model::view::ViewState;
+use pdf_model::content::page_transform;
 use pdf_model::{Page, Pages};
-use pdf_render::{Medium, Raster, Rasterizer, TargetSpec, Transform};
+use pdf_render::{Medium, Raster, Transform};
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId, Stream};
 use pdf_syntax::serialize::{Edits, Streams, flate_encode};
 use pdf_syntax::{Document, Lexer, Token};
-use render_cpu::CpuRasterizer;
 
+use super::eye::{Eye, different};
 use super::painting::{Forms, Kind, Painting, read};
 use super::picture::{Picture, pack};
 use super::programs::{
     Letters, Matrix, Run, all_from_the_first, drawn, inverse, letters, prelude, remaining, runs,
     then,
 };
-use super::{Drawn, HEAVY, MOST_DIFFERENCE, MOST_OF_THE_PAINT};
+use super::{Drawn, HEAVY, MOST_OF_THE_PAINT, level, packed};
 use crate::Budget;
 
 /// The most runs of one page that become pictures of their own, the heaviest first. Each is drawn
@@ -28,10 +27,6 @@ const MOST_RUNS: usize = 64;
 /// The least a run takes, packed, to be drawn by itself. A picture's own dictionaries and its
 /// place on the page take a few hundred bytes.
 const LEAST_RUN: usize = 4096;
-
-/// The deflate level where the caller has the file's streams carried as they are: the serializer's
-/// own default.
-const LEVEL: u32 = 9;
 
 /// How deep the letters of a form within a form are followed.
 const MAX_FORM_DEPTH: usize = 8;
@@ -74,16 +69,10 @@ pub(super) struct Written {
 pub(super) struct Desk<'a> {
     /// The document.
     document: &'a Document,
-    /// Dots an inch.
-    dots: u16,
+    /// What draws its pages.
+    eye: Eye<'a>,
     /// The deflate level.
     level: u32,
-    /// The ceilings.
-    budget: &'a Budget,
-    /// The state a page is drawn in: the document's own.
-    view: ViewState,
-    /// The fonts, read once.
-    fonts: FontCache,
     /// The forms, read once.
     forms: Forms,
     /// How many pages each content stream belongs to.
@@ -166,14 +155,8 @@ impl<'a> Desk<'a> {
             .unwrap_or(false);
         Self {
             document,
-            dots,
-            level: match streams {
-                Streams::Recompress { level } => level,
-                Streams::Carry => LEVEL,
-            },
-            budget,
-            view: budget.view_for(&ViewState::of(document)).into_owned(),
-            fonts: FontCache::new(),
+            eye: Eye::on(document, dots, budget),
+            level: level(streams),
             forms: Forms::default(),
             shared,
             placed: None,
@@ -245,7 +228,7 @@ impl<'a> Desk<'a> {
         }
         let mut bare = page.clone();
         bare.dict.remove("Annots");
-        let (looks, target, missing) = match self.look(&bare, Medium::PAGE_ONLY) {
+        let (looks, target, missing) = match self.eye.look(&bare, Medium::PAGE_ONLY) {
             Ok(seen) => seen,
             Err(why) => return stays(why, None),
         };
@@ -319,7 +302,7 @@ impl<'a> Desk<'a> {
         } else if let Some(least) = lightest {
             format!(
                 "drawn at {} dots an inch it would take {}, not less than half",
-                self.dots,
+                self.eye.dots(),
                 super::size(least)
             )
         } else if !held.is_empty() {
@@ -337,41 +320,6 @@ impl<'a> Desk<'a> {
             outcome: Err(why),
             written: None,
         }
-    }
-
-    /// A page drawn at the resolution asked for: the dots, where the page lies on them, and the
-    /// first thing this reader could not draw.
-    fn look(
-        &self,
-        page: &Page,
-        medium: Medium,
-    ) -> Result<(Raster, TargetSpec, Option<String>), String> {
-        let read = interpret_with_fonts(self.document, page, &self.view, &self.fonts);
-        if let Some(refusal) = read.past_form_entry_allowance() {
-            return Err(refusal.to_string());
-        }
-        let missing = read.unsupported.first().map(crate::describe);
-        let (raster, target) = self.raster(&read, medium)?;
-        Ok((raster, target, missing))
-    }
-
-    /// What an interpretation looks like.
-    fn raster(
-        &self,
-        read: &Interpretation,
-        medium: Medium,
-    ) -> Result<(Raster, TargetSpec), String> {
-        let scale = f32::from(self.dots) / 72.0;
-        let target = TargetSpec::for_page(&read.display_list, scale, self.budget.max_pixels)
-            .map_err(|error| error.to_string())?;
-        // As many strips as a file is drawn in: what is written is no function of the machine
-        // (ADR 1769), and a confined worker may not ask for the machine's (ADR 0847).
-        let raster = CpuRasterizer::new()
-            .with_strips(render_cpu::MAX_STRIPS)
-            .with_medium(medium)
-            .rasterize(&read.display_list, target)
-            .map_err(|error| error.to_string())?;
-        Ok((raster, target))
     }
 
     /// The page with another content, and what that names beside its own resources.
@@ -418,7 +366,7 @@ impl<'a> Desk<'a> {
         } else {
             Medium::NONE
         };
-        let (raster, _, _) = self.look(&page, medium)?;
+        let (raster, _, _) = self.eye.look(&page, medium)?;
         let Some(picture) = pack(&raster, paper, self.level) else {
             return Ok(None);
         };
@@ -715,12 +663,7 @@ impl<'a> Desk<'a> {
             return Ok(shows);
         }
         let numbered = letters(content, painting, &Letters::Numbered, |_| None, |_| true);
-        let read = interpret_with_fonts(
-            self.document,
-            &self.page_with(page, numbered, &[]),
-            &self.view,
-            &self.fonts,
-        );
+        let read = self.eye.read(&self.page_with(page, numbered, &[]));
         let mut without = Vec::new();
         for item in &painting.items {
             if item.kind != Kind::Show {
@@ -728,8 +671,9 @@ impl<'a> Desk<'a> {
                 without.push(b'\n');
             }
         }
-        let (bare, target, _) =
-            self.look(&self.page_with(page, without, &[]), Medium::PAGE_ONLY)?;
+        let (bare, target, _) = self
+            .eye
+            .look(&self.page_with(page, without, &[]), Medium::PAGE_ONLY)?;
         if bare.data.len() != looks.data.len() {
             return Ok(BTreeSet::new());
         }
@@ -811,21 +755,11 @@ impl<'a> Desk<'a> {
             added.push(("ExtGState", name.clone(), plain_parameters()));
         }
         let page = self.page_with(sheet.page, candidate.content.clone(), &added);
-        let (seen, _, missing) = self.look(&page, Medium::PAGE_ONLY)?;
+        let (seen, _, missing) = self.eye.look(&page, Medium::PAGE_ONLY)?;
         if let Some(missing) = missing {
             return Err(format!("its picture is not drawn whole: {missing}"));
         }
-        let (before, after) = (&sheet.looks.data, &seen.data);
-        if before.len() != after.len() {
-            return Err("the picture has another size".to_owned());
-        }
-        Ok(before
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .zip(after.as_chunks::<4>().0)
-            .filter(|(before, after)| differs(**before, **after))
-            .count())
+        different(&sheet.looks, &seen).ok_or_else(|| "the picture has another size".to_owned())
     }
 
     /// The page as it goes into the file.
@@ -902,8 +836,7 @@ impl<'a> Desk<'a> {
 
     /// What a content takes in the file.
     fn packed(&self, content: &[u8]) -> usize {
-        flate_encode(content, self.level)
-            .map_or(content.len(), |packed| packed.len().min(content.len()))
+        packed(content, self.level)
     }
 
     /// What a form's own content takes in the file.
@@ -1107,13 +1040,6 @@ fn names_in(document: &Document, content: &[u8], resources: &Dictionary) -> BTre
         }
     }
     names
-}
-
-/// Whether two dots look different.
-fn differs(one: [u8; 4], other: [u8; 4]) -> bool {
-    one.iter()
-        .zip(other)
-        .any(|(one, other)| one.abs_diff(other) > MOST_DIFFERENCE)
 }
 
 /// The dots a glyph's box touches, one wider on each side: left, top, right and bottom.
