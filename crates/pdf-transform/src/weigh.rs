@@ -20,6 +20,7 @@ use pdf_syntax::serialize::{Edits, Streams};
 
 use crate::json::Value;
 use crate::smaller::dots::{Album, Made, PictureDone, PicturePlan, STEPS, stays};
+use crate::smaller::shorten::{Shortened, shorten};
 use crate::smaller::{HeavyPage, size};
 use crate::{Budget, Listed, Report};
 
@@ -108,6 +109,9 @@ pub struct Weighing {
     /// What each setting of `--images` would make of the pictures, the least loss first; none
     /// where the file holds no picture.
     pub pictures: Vec<PicturesWeighed>,
+    /// What shorter numbers would make of the paths; `None` where no number would be shorter and no
+    /// page is kept from it.
+    pub paths: Option<Shortened>,
 }
 
 /// What one setting would make of a file's pictures.
@@ -223,6 +227,12 @@ impl Weighing {
                     .map(|line| format!("  {line}")),
             );
         }
+        if let Some(paths) = &self.paths {
+            lines.push(
+                "the lines and areas, if their numbers were shortened (--paths shorten)".to_owned(),
+            );
+            lines.extend(paths.lines().into_iter().map(|line| format!("  {line}")));
+        }
         if !self.heavy.is_empty() {
             lines.push("heavy pages, if they were drawn (--draw-heavy)".to_owned());
         }
@@ -276,6 +286,10 @@ impl Weighing {
             Value::Array(self.heavy.iter().map(HeavyPage::to_json).collect()),
         ));
         fields.push((
+            "paths".to_owned(),
+            self.paths.as_ref().map_or(Value::Null, Shortened::to_json),
+        ));
+        fields.push((
             "pictures_by_setting".to_owned(),
             Value::Array(self.pictures.iter().map(PicturesWeighed::to_json).collect()),
         ));
@@ -314,6 +328,8 @@ pub(crate) fn run(plan: WeighPlan, document: &Document, budget: &Budget, report:
     let mut weighing = weigh(document, heavy.pages, plan.dots);
     weighing.say_the_dots(&pictures);
     weighing.pictures = pictures;
+    let paths = shorten(document, Streams::DEFAULT, budget, &Edits::new()).said;
+    weighing.paths = Some(paths).filter(|paths| paths.numbers > 0 || !paths.kept.is_empty());
     report.listed.push(Listed::Weighing(weighing));
 }
 
@@ -368,6 +384,7 @@ fn weigh(document: &Document, heavy: Vec<HeavyPage>, dots: u16) -> Weighing {
         heavy,
         dots,
         pictures: Vec::new(),
+        paths: None,
     }
 }
 

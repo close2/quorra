@@ -117,6 +117,7 @@ fn drawn(bytes: &[u8]) -> (Vec<HeavyPage>, Vec<u8>) {
         &Plan::Smaller(Box::new(SmallerPlan {
             rewrite: rewrite(),
             draw_heavy: Some(DOTS),
+            shorten_paths: false,
             pictures: PictureLoss::Nothing,
         })),
     )

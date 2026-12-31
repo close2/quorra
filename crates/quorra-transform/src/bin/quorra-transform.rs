@@ -28,6 +28,7 @@
 //! quorra-transform optimize    in.pdf --images downsample=150,above=225,quality=80,grey -o out.pdf
 //! quorra-transform optimize    in.pdf --at-most 10MB -o out.pdf
 //! quorra-transform optimize    in.pdf --what
+//! quorra-transform optimize    in.pdf --paths shorten -o out.pdf
 //! quorra-transform optimize    in.pdf --draw-heavy=200 -o out.pdf
 //! quorra-transform repair      in.pdf -o out.pdf
 //! quorra-transform repair      in.pdf --check
@@ -338,6 +339,7 @@ const VALUED: &[&str] = &[
     "--compression-level",
     "--images",
     "--at-most",
+    "--paths",
     "--quality",
     "--to",
     "--or-else-to",
@@ -414,6 +416,7 @@ const KNOWN: &[&str] = &[
     "--linearize",
     "--images",
     "--at-most",
+    "--paths",
     "--quality",
     "--to",
     "--or-else-to",
@@ -541,6 +544,7 @@ fn options_of(verb: &str) -> Option<&'static [&'static str]> {
             "--linearize",
             "--images",
             "--at-most",
+            "--paths",
             "--draw-heavy",
             "--what",
         ],
@@ -2798,8 +2802,8 @@ fn optimize_plan(arguments: &Arguments, names: Pattern) -> Result<OptimizePlan, 
     })
 }
 
-/// `optimize`: a weighing under `--what`, a rewrite with a loss under `--draw-heavy`, `--images` or
-/// `--at-most`, and the plain rewrite otherwise.
+/// `optimize`: a weighing under `--what`, a rewrite with a loss under `--draw-heavy`, `--images`,
+/// `--paths` or `--at-most`, and the plain rewrite otherwise.
 fn optimize_job(
     arguments: &Arguments,
     output: Option<&str>,
@@ -2818,6 +2822,13 @@ fn optimize_job(
                     .to_owned(),
             ));
         }
+        if arguments.value(&["--paths"]).is_some() {
+            return Err(Failure::Usage(
+                "--what says what --paths shorten would give without being asked, so it takes no \
+                 --paths"
+                    .to_owned(),
+            ));
+        }
         return Ok(Plan::Weigh(WeighPlan {
             source: 0,
             dots: heavy_dots(arguments)?.unwrap_or(smaller::DOTS),
@@ -2826,10 +2837,18 @@ fn optimize_job(
     }
     let rewrite = optimize_plan(arguments, names()?)?;
     let draw_heavy = heavy_dots(arguments)?;
+    let shorten_paths = shortens_paths(arguments)?;
     let pictures = match (at_most(arguments)?, picture_plan(arguments)?) {
         (Some(_), Some(_)) => {
             return Err(Failure::Usage(
                 "--at-most finds the least loss of the pictures itself, so it takes no --images"
+                    .to_owned(),
+            ));
+        }
+        (Some(_), None) if shorten_paths => {
+            return Err(Failure::Usage(
+                "--at-most shortens the numbers of paths itself where that is needed, so it takes no \
+                 --paths"
                     .to_owned(),
             ));
         }
@@ -2838,16 +2857,28 @@ fn optimize_job(
         (None, _) => PictureLoss::Nothing,
     };
     Ok(
-        if draw_heavy.is_none() && pictures == PictureLoss::Nothing {
+        if draw_heavy.is_none() && pictures == PictureLoss::Nothing && !shorten_paths {
             Plan::Optimize(rewrite)
         } else {
             Plan::Smaller(Box::new(SmallerPlan {
                 rewrite,
                 draw_heavy,
+                shorten_paths,
                 pictures,
             }))
         },
     )
+}
+
+/// `optimize --paths shorten`: whether the numbers of paths lose digits (ADR 11056 point 7).
+fn shortens_paths(arguments: &Arguments) -> Result<bool, Failure> {
+    match arguments.value(&["--paths"]) {
+        None => Ok(false),
+        Some("shorten") => Ok(true),
+        Some(other) => Err(Failure::Usage(format!(
+            "--paths takes shorten, not {other:?}"
+        ))),
+    }
 }
 
 /// `optimize --at-most <size>`: how many bytes the file may have.
@@ -2889,8 +2920,8 @@ fn at_most(arguments: &Arguments) -> Result<Option<u64>, Failure> {
     })
 }
 
-/// Says on stderr what the pictures lost and which stay, and what was tried where a size was asked
-/// for.
+/// Says on stderr what the pictures lost and which stay, what the numbers of paths lost, and what was
+/// tried where a size was asked for.
 fn print_pictures(
     io: &mut dyn World,
     arguments: &Arguments,
@@ -2899,7 +2930,10 @@ fn print_pictures(
     let stated = picture_plan(arguments)?;
     for output in &report.outputs {
         let pdf_transform::Origin::Optimized {
-            pictures, tried, ..
+            pictures,
+            paths,
+            tried,
+            ..
         } = &output.origin
         else {
             continue;
@@ -2923,6 +2957,9 @@ fn print_pictures(
             for line in dots::lines(pictures, plan) {
                 errln!(io, "pictures: {line}");
             }
+        }
+        for line in paths.iter().flat_map(|paths| paths.lines()) {
+            errln!(io, "paths: {line}");
         }
     }
     Ok(())
@@ -4058,7 +4095,7 @@ optimize:
   --what                     say what takes the room and write nothing: the shares of the
                              pictures, the fonts, the painting, the attached files and the
                              rest, the ten largest of each with their page, and what four
-                             settings of --images, and --draw-heavy, would give
+                             settings of --images, --paths shorten and --draw-heavy would give
   --draw-heavy[=<dots>]      a loss, off unless asked for: where the lines and areas of a page
                              take more than 200 kB, they are drawn as a picture at so many dots
                              an inch (default 200), if that takes less than half and the page
@@ -4066,6 +4103,11 @@ optimize:
                              tags stay. The lines no longer stay sharp when enlarged, and cannot
                              be taken out or edited. Each heavy page is named on stderr, drawn
                              or not and why
+  --paths shorten            a loss, off unless asked for: the numbers of lines and areas are
+                             written with fewer digits, no point moved by more than 0.005 of a
+                             point (two thousandths of a millimetre) on the page, however much
+                             the drawing is enlarged there. Lines stay lines and sharp. A page
+                             that would look different keeps its numbers and is named
   --images <settings>        losses, off unless asked for; one or more of these, with commas:
     downsample=<dots>        a picture with more dots an inch, where it stands largest on any
                              page, than above=<dots> (half as many again where unstated) is
@@ -4082,9 +4124,9 @@ optimize:
                              under a codec, are kept as written. The quality of what the other
                              two change, 80 where unstated
   --at-most <size>           no more than so much, 10MB or 800kB: without loss, else the first
-                             that fits of downsample=300, 200, 150 and 110. What was tried is
-                             said on stderr. Where none fits nothing is written, and the exit
-                             status is 10
+                             that fits of --paths shorten and, with it, downsample=300, 200,
+                             150 and 110. What was tried is said on stderr. Where none fits
+                             nothing is written, and the exit status is 10
   Optimising an encrypted document produces an unencrypted one, and says so.
 
 repair:

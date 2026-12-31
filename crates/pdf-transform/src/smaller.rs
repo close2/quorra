@@ -21,22 +21,31 @@
 //!
 //! What it costs is said beside each page: its lines no longer stay sharp when enlarged, and they
 //! cannot be taken out or edited.
+//!
+//! The lesser losses, each asked for by its own word, are beneath this module: fewer dots for
+//! pictures ([`dots`]), fewer digits for the numbers of paths ([`shorten`]), and as little of both as
+//! a size takes ([`at_most`]).
 
 pub mod at_most;
+mod digits;
 pub mod dots;
+mod eye;
 mod page;
 mod painting;
 mod picture;
 mod programs;
 mod samples;
+pub mod shorten;
+mod uses;
 
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use pdf_model::Pages;
-use pdf_syntax::Document;
 use pdf_syntax::object::{Name, Object, ObjectId};
-use pdf_syntax::serialize::{Edits, Streams};
+use pdf_syntax::serialize::{Edits, Streams, flate_encode};
+use pdf_syntax::{Document, Supplement};
 
 use crate::Budget;
 use crate::json::Value;
@@ -49,6 +58,23 @@ pub const FEWEST_DOTS: u16 = 72;
 
 /// The most: twice what an office printer resolves of a grey picture.
 pub const MOST_DOTS: u16 = 600;
+
+/// The deflate level where the caller has the file's streams carried as they are: the serializer's
+/// own default.
+const LEVEL: u32 = 9;
+
+/// How hard to pack what is written anew.
+fn level(streams: Streams) -> u32 {
+    match streams {
+        Streams::Recompress { level } => level,
+        Streams::Carry => LEVEL,
+    }
+}
+
+/// What a content takes in the file.
+fn packed(content: &[u8], level: u32) -> usize {
+    flate_encode(content, level).map_or(content.len(), |packed| packed.len().min(content.len()))
+}
 
 /// The least the paths of a page take, packed, for the page to be called heavy: 200 kB. Under
 /// that a page is no larger than one photograph, and nothing is gained worth the loss.
@@ -165,8 +191,9 @@ impl HeavyPage {
 pub(crate) fn to_json(
     heavy: &[HeavyPage],
     pictures: &[dots::PictureDone],
+    paths: Option<&shorten::Shortened>,
     tried: &[at_most::Tried],
-) -> [(String, Value); 3] {
+) -> [(String, Value); 4] {
     [
         (
             "heavy_pages".to_owned(),
@@ -175,6 +202,10 @@ pub(crate) fn to_json(
         (
             "pictures".to_owned(),
             Value::Array(pictures.iter().map(dots::PictureDone::to_json).collect()),
+        ),
+        (
+            "paths".to_owned(),
+            paths.map_or(Value::Null, shorten::Shortened::to_json),
         ),
         (
             "tried".to_owned(),
@@ -222,10 +253,14 @@ pub(crate) struct Losses<'a> {
     pub(crate) draw_heavy: Option<u16>,
     /// What is lost of the pictures, where anything is.
     pub(crate) pictures: Option<dots::PicturePlan>,
+    /// Whether the numbers of paths lose digits.
+    pub(crate) paths: bool,
     /// The ceilings the pages are drawn under.
     pub(crate) budget: &'a Budget,
-    /// The heavy pages, once drawn.
-    drawn: OnceCell<Heavy>,
+    /// The heavy pages, once drawn: with their paths' own numbers, and with shorter ones.
+    drawn: [OnceCell<Heavy>; 2],
+    /// The paths with shorter numbers, once written.
+    shortened: OnceCell<shorten::Shortening>,
     /// The pictures, once every page has been read for where they stand.
     album: OnceCell<dots::Album<'a>>,
 }
@@ -235,24 +270,68 @@ impl<'a> Losses<'a> {
     pub(crate) const fn new(
         draw_heavy: Option<u16>,
         pictures: Option<dots::PicturePlan>,
+        paths: bool,
         budget: &'a Budget,
     ) -> Self {
         Self {
             draw_heavy,
             pictures,
+            paths,
             budget,
-            drawn: OnceCell::new(),
+            drawn: [OnceCell::new(), OnceCell::new()],
+            shortened: OnceCell::new(),
             album: OnceCell::new(),
         }
     }
 
-    /// The heavy pages, drawn over what `edits` already change; none where they are not to be.
-    pub(crate) fn heavy(&self, document: &Document, streams: Streams, edits: &Edits) -> Heavy {
-        self.draw_heavy.map_or_else(Heavy::default, |dots| {
-            self.drawn
-                .get_or_init(|| draw(document, dots, streams, self.budget, edits))
-                .clone()
+    /// The paths with shorter numbers, where they are to be.
+    ///
+    /// `edits` are what the rewrite already changes, and none of that is touched.
+    pub(crate) fn shortened(
+        &self,
+        document: &Document,
+        streams: Streams,
+        edits: &Edits,
+    ) -> Option<&shorten::Shortening> {
+        self.paths.then(|| {
+            self.shortened
+                .get_or_init(|| shorten::shorten(document, streams, self.budget, edits))
         })
+    }
+
+    /// Whether the paths were read and none became shorter.
+    pub(crate) fn saves_no_digits(&self) -> bool {
+        self.shortened
+            .get()
+            .is_some_and(|shortened| shortened.edits.is_empty())
+    }
+
+    /// The heavy pages, drawn over what `edits` already change; none where they are not to be.
+    ///
+    /// A page is weighed with its shorter numbers, where it has them: one that is no longer heavy
+    /// with those need not be drawn.
+    pub(crate) fn heavy(&self, document: &Document, streams: Streams, edits: &Edits) -> Heavy {
+        let Some(dots) = self.draw_heavy else {
+            return Heavy::default();
+        };
+        let [plain, over_shorter] = &self.drawn;
+        let shorter = self
+            .shortened(document, streams, edits)
+            .filter(|shorter| !shorter.edits.is_empty());
+        let Some(shorter) = shorter else {
+            return plain
+                .get_or_init(|| draw(document, dots, streams, self.budget, edits))
+                .clone();
+        };
+        over_shorter
+            .get_or_init(|| {
+                let shorter = document.supplemented(Some(Arc::new(Supplement::over(
+                    document.supplement().map(Arc::as_ref),
+                    shorter.edits.clone(),
+                ))));
+                draw(&shorter, dots, streams, self.budget, edits)
+            })
+            .clone()
     }
 
     /// The document's pictures.
