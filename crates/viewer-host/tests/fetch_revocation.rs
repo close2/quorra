@@ -253,8 +253,9 @@ fn the_line_asks_the_issuer_and_says_what_it_answered() {
     let mut viewer = viewer();
     viewer.handle(Command::Report).for_each(drop);
     let mut messages = viewer_host::message_line::Messages::default();
+    let changes = viewer_host::signed_changes::SignedChanges::default();
     messages.page_seen(DOCUMENT);
-    viewer_host::issuers::signatures_anew(&mut messages, &viewer, DOCUMENT, "letter.pdf");
+    viewer_host::issuers::signatures_anew(&mut messages, &changes, &viewer, DOCUMENT, "letter.pdf");
     let before = standing(&messages);
     assert!(
         before
@@ -270,7 +271,14 @@ fn the_line_asks_the_issuer_and_says_what_it_answered() {
     let mut issuers = viewer_host::issuers::Issuers::default();
     issuers.begun(DOCUMENT, 1);
     let reached = issuers.heard(&silent).expect("the only request ended");
-    viewer_host::issuers::say(&mut messages, &viewer, DOCUMENT, "letter.pdf", reached);
+    viewer_host::issuers::say(
+        &mut messages,
+        &changes,
+        &viewer,
+        DOCUMENT,
+        "letter.pdf",
+        reached,
+    );
     let unreached = standing(&messages);
     assert!(
         unreached.iter().any(|(sentence, acts)| {
@@ -292,7 +300,14 @@ fn the_line_asks_the_issuer_and_says_what_it_answered() {
     viewer
         .handle(returned.follow_up().expect("a 2xx is handed on"))
         .for_each(drop);
-    viewer_host::issuers::say(&mut messages, &viewer, DOCUMENT, "letter.pdf", reached);
+    viewer_host::issuers::say(
+        &mut messages,
+        &changes,
+        &viewer,
+        DOCUMENT,
+        "letter.pdf",
+        reached,
+    );
     let after = standing(&messages);
     assert!(
         after.iter().any(|(sentence, acts)| {

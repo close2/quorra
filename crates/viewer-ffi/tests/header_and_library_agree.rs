@@ -1105,6 +1105,7 @@ fn the_box_of_a_note(expected: &mut BTreeMap<String, i64>) {
             "SIGNATURE_STRIP_SENTENCE",
             SignaturesTextKind::Sentence as i64,
         ),
+        ("SIGNATURE_STRIP_NEWS", SignaturesTextKind::News as i64),
         (
             "SIGNATURE_STRIP_LINES_EDGE",
             SignaturesLineKind::Edge as i64,

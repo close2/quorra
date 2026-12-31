@@ -123,6 +123,9 @@ pub(super) fn written(
         Ok(landed) => {
             window.dispatch(Command::Written { document, save });
             on_the_disk(window, document, landed);
+            super::changes_since::ask_of_the_saved(window, document, || {
+                crate::saving::with_an_update(&original, update)
+            });
         }
         Err(refusal) => window.written((document, save), Err(refusal)),
     }

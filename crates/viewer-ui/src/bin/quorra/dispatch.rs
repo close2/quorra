@@ -1037,6 +1037,7 @@ impl App {
     /// Every server's answer that has arrived: imported, opened beside, or said (ADR 1291).
     pub(crate) fn take_the_answers(&mut self) {
         self.look_for_the_made_copy();
+        self.look_for_what_was_changed();
         // A conversion's thread wakes this loop the same way, and its report is said here
         // (ADR 1954).
         for arrived in self.converter.collect() {
@@ -1094,6 +1095,7 @@ impl App {
                 let name = self.documents.label_of(document);
                 viewer_host::issuers::say(
                     &mut self.messages,
+                    &self.signatures.changes,
                     &self.viewer,
                     document,
                     &name,
@@ -1218,7 +1220,10 @@ answers in two places"
             Event::Closed(document) if self.arrivals.is(document) => self.given_up(document),
             // Nor for an undo that passed no edit: this window's viewer holds its own log, so no edit
             // is kept beside it (ADR 10167).
-            Event::Closed(document) => self.messages.forget(document),
+            Event::Closed(document) => {
+                self.messages.forget(document);
+                self.signatures.changes.stop(document);
+            }
             Event::PassedNoEdit { .. } => {}
             Event::HeldInPlace { document, by } => {
                 let said = viewer_host::past::held(by, &self.viewer.past(document));

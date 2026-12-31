@@ -3,10 +3,11 @@
 //!
 //! **How a window uses it.** Once a document's report is answered it asks
 //! [`viewer_core::Viewer::file_to_compare`], and hands what it gets to [`SignedChanges::compare`]; `None`
-//! means that there is nothing to compare, and nothing is started. After every scroll it says which pages
-//! are in view. On its timer, or when woken, it calls [`SignedChanges::collect`], and draws what
-//! [`SignedChanges::report`] holds for each document that is named. After a save it hands the new file to
-//! [`SignedChanges::compare`] again, and when a document closes it calls [`SignedChanges::stop`].
+//! means that there is nothing to compare, and nothing is started; [`SignedChanges::ask`] is both. After
+//! every scroll it says which pages are in view. On its timer, or when woken, it calls
+//! [`SignedChanges::collect`], and draws what [`SignedChanges::of`] answers for each document that is
+//! named. After a save it hands the new file to [`SignedChanges::ask_of_the_saved`], and when a document
+//! closes it calls [`SignedChanges::stop`].
 //!
 //! The report is values: places in the page's own points, kinds and grades. **Every sentence about them
 //! is in [`words`]** and no window has one of its own (ADR 11105, point 7).
@@ -20,7 +21,7 @@ use std::time::Duration;
 use pdf_difference::Report;
 use pdf_difference_worker::{Asked, Comparison};
 use pdf_syntax::FileBytes;
-use viewer_core::{DocumentId, Secret};
+use viewer_core::{DocumentId, Secret, Viewer};
 
 /// What a window is woken with, from another thread.
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
@@ -29,12 +30,30 @@ pub type Wake = Arc<dyn Fn() + Send + Sync>;
 #[derive(Default)]
 pub struct SignedChanges {
     running: BTreeMap<DocumentId, Under>,
+    /// How many comparisons were begun.
+    begun: u64,
 }
 
 /// One document under comparison, or compared.
 struct Under {
     bytes: FileBytes,
     comparison: Comparison,
+    /// How many pages had been put into the document when the file was compared.
+    put_in: usize,
+    /// How often something came.
+    came: u64,
+}
+
+/// What is known of one document, for the strip and the line above the page.
+#[derive(Debug, Clone, Copy)]
+pub struct Compared<'a> {
+    /// What the comparison found so far.
+    pub report: &'a Report,
+    /// Another number whenever [`Self::report`] is another.
+    pub came: u64,
+    /// Whether the window's pages are those of the compared file, so that a place of it can be shown.
+    /// They are not while pages were put in or taken out and nothing was saved.
+    pub stands: bool,
 }
 
 impl std::fmt::Debug for SignedChanges {
@@ -64,6 +83,59 @@ impl SignedChanges {
         self.start(document, Asked::of(bytes, password), wake);
     }
 
+    /// Compares the file `document` was opened from, where `viewer` says that there is something to
+    /// compare: to be called once its signatures were checked, which is after page one.
+    pub fn ask(
+        &mut self,
+        viewer: &Viewer,
+        document: DocumentId,
+        password: Option<Secret>,
+        wake: Option<Wake>,
+    ) {
+        // A file that was compared since, after a save, is the newer one.
+        if self.running.contains_key(&document) {
+            return;
+        }
+        if let Some(bytes) = viewer.file_to_compare(document) {
+            self.compare(document, bytes, password, wake);
+            self.stands_as(viewer, document);
+        }
+    }
+
+    /// Compares `saved`, the file `document` was just saved as, where somebody had signed it: what the
+    /// person changed is in it now, behind the signatures.
+    pub fn ask_of_the_saved(
+        &mut self,
+        viewer: &Viewer,
+        document: DocumentId,
+        saved: FileBytes,
+        password: Option<Secret>,
+        wake: Option<Wake>,
+    ) {
+        if viewer.was_signed(document) {
+            self.compare(document, saved, password, wake);
+            self.stands_as(viewer, document);
+        }
+    }
+
+    /// Notes that the pages of `document` as they are now are those of the file it is compared as.
+    fn stands_as(&mut self, viewer: &Viewer, document: DocumentId) {
+        if let Some(under) = self.running.get_mut(&document) {
+            under.put_in = viewer.pages_put_in(document);
+        }
+    }
+
+    /// What is known of `document`, open in `viewer`; `None` where it is not compared.
+    #[must_use]
+    pub fn of(&self, viewer: &Viewer, document: DocumentId) -> Option<Compared<'_>> {
+        let under = self.running.get(&document)?;
+        Some(Compared {
+            report: under.comparison.report(),
+            came: under.came,
+            stands: viewer.pages_put_in(document) == under.put_in,
+        })
+    }
+
     fn start(&mut self, document: DocumentId, asked: Asked, wake: Option<Wake>) {
         if self
             .running
@@ -80,7 +152,17 @@ impl SignedChanges {
                 wake();
             }
         });
-        self.running.insert(document, Under { bytes, comparison });
+        // Never the number of the comparison before: whoever kept that one's answers looks again.
+        self.begun = self.begun.wrapping_add(1);
+        self.running.insert(
+            document,
+            Under {
+                bytes,
+                comparison,
+                put_in: 0,
+                came: self.begun << 32,
+            },
+        );
     }
 
     /// Says which pages of `document` are in view, counted from nought, for them to be looked at first.
@@ -94,7 +176,11 @@ impl SignedChanges {
     pub fn collect(&mut self) -> Vec<DocumentId> {
         self.running
             .iter_mut()
-            .filter_map(|(document, under)| under.comparison.collect().then_some(*document))
+            .filter_map(|(document, under)| {
+                let any = under.comparison.collect();
+                under.came = under.came.wrapping_add(u64::from(any));
+                any.then_some(*document)
+            })
             .collect()
     }
 
@@ -125,6 +211,35 @@ impl SignedChanges {
             .any(|under| under.comparison.report().is_coming())
             .then_some(crate::submit::LOOK)
     }
+}
+
+/// How the signatures of `document` stand by everything known of it: with what the comparison found, where
+/// there is one, so that whoever says the line again says no less than it said (ADR 11527).
+#[must_use]
+pub fn line(
+    changes: &SignedChanges,
+    viewer: &Viewer,
+    document: DocumentId,
+) -> Option<crate::message_line::Saying> {
+    let facts = viewer.facts(document)?;
+    match changes.report(document) {
+        Some(report) => crate::message_line::about::compared(&facts, report),
+        None => crate::message_line::about::signatures(&facts),
+    }
+}
+
+/// Has the line above the page say what is known of `document`, which is called `name`: in place of what
+/// was said when only its signatures had been checked.
+pub fn say(
+    changes: &SignedChanges,
+    viewer: &Viewer,
+    messages: &mut crate::message_line::Messages,
+    document: DocumentId,
+    name: &str,
+) -> bool {
+    changes.report(document).is_some()
+        && line(changes, viewer, document)
+            .is_some_and(|saying| messages.say_better(document, name, saying))
 }
 
 #[cfg(test)]

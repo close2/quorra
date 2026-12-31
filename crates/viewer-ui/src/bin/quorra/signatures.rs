@@ -5,8 +5,9 @@
 //! [`viewer_ui::chrome::SignatureStrip`]'s. What is here is this window's half: the room it takes from
 //! the page, which plate the keyboard is on, and which presses and keys are its own.
 
-use viewer_core::{Command, PageTarget};
+use viewer_core::{Command, DocumentId, PageTarget};
 use viewer_host::signature_strip::{self, NOTHING_TO_SHOW, Of, Room, Strip};
+use viewer_host::signed_changes::{self, SignedChanges, Wake};
 use viewer_host::{WindowAct, tell};
 use viewer_ui::chrome::SignatureStrip;
 use winit::keyboard::{Key, NamedKey};
@@ -18,6 +19,10 @@ use crate::app::App;
 pub(crate) struct Signatures {
     /// What stands in it.
     pub(crate) strip: Strip,
+    /// What was changed after the signatures of each open document (ADR 11463).
+    pub(crate) changes: SignedChanges,
+    /// What a screen reader is told of the strip: the last thing that came.
+    pub(crate) news: Option<String>,
     /// The plate the keyboard is on.
     chosen: Option<usize>,
     /// The plate the pointer is on.
@@ -61,7 +66,18 @@ impl App {
             scale,
             presents: self.presenting.full_screen(),
         };
-        if self.signatures.strip.follow(&mut self.viewer, room) {
+        let document = self.documents.focused();
+        let Signatures { strip, changes, .. } = &mut self.signatures;
+        changes.in_view(document, self.viewer.pages_in_sight());
+        let compared = changes.of(&self.viewer, document);
+        let is_another = strip.follow(&mut self.viewer, room, compared);
+        if let Some(news) = strip.take_news() {
+            self.trace
+                .say(crate::trace::Topic::Events, format_args!("told: {news}"));
+            self.signatures.news = Some(news);
+            self.spoken = None;
+        }
+        if is_another {
             let plates = self
                 .signatures
                 .strip
@@ -76,6 +92,68 @@ impl App {
         }
         signature_strip::card_follows(&self.signatures.strip, &mut self.noting);
         self.signatures.strip.width() != was
+    }
+
+    /// What the comparison wakes this window with: its loop's own waker, as every other answer's.
+    fn comparison_waker(&self) -> Option<Wake> {
+        self.waker.clone().map(|waker| -> Wake {
+            // The loop's sender is for one thread at a time.
+            let waker = std::sync::Mutex::new(waker);
+            std::sync::Arc::new(move || {
+                if let Ok(waker) = waker.lock() {
+                    // A loop that has ended has nobody to wake.
+                    let _ = waker.send_event(());
+                }
+            })
+        })
+    }
+
+    /// Has `document` compared with what was signed: its signatures were just checked, which is after its
+    /// first page was seen.
+    pub(crate) fn ask_what_was_changed(&mut self, document: DocumentId) {
+        let (password, wake) = (self.kept.lend(document), self.comparison_waker());
+        self.signatures
+            .changes
+            .ask(&self.viewer, document, password, wake);
+    }
+
+    /// Has the file `document` was just saved as compared with what was signed; it is put together only
+    /// where somebody signed.
+    pub(crate) fn ask_of_the_saved(
+        &mut self,
+        document: DocumentId,
+        saved: impl FnOnce() -> Result<pdf_syntax::FileBytes, String>,
+    ) {
+        if !self.viewer.was_signed(document) {
+            return;
+        }
+        let Ok(saved) = saved() else {
+            return;
+        };
+        let (password, wake) = (self.kept.lend(document), self.comparison_waker());
+        self.signatures
+            .changes
+            .ask_of_the_saved(&self.viewer, document, saved, password, wake);
+    }
+
+    /// Takes in what the comparisons found: said above the page, and drawn beside it.
+    pub(crate) fn look_for_what_was_changed(&mut self) {
+        for document in self.signatures.changes.collect() {
+            signed_changes::say(
+                &self.signatures.changes,
+                &self.viewer,
+                &mut self.messages,
+                document,
+                &self.documents.label_of(document),
+            );
+            if let Some(why) = self.signatures.changes.why_ended(document) {
+                self.trace.say(
+                    crate::trace::Topic::Events,
+                    format_args!("the comparison with what was signed ended: {why}"),
+                );
+            }
+            self.redraw();
+        }
     }
 
     /// Before a frame: the strip follows the page, and the page makes room for it or has it back.
@@ -274,7 +352,9 @@ impl App {
         } else if !self.waits_for_its_document()
             && let Some(facts) = self.viewer.facts(self.documents.focused())
         {
-            let card = signature_strip::asked(&self.signatures.strip, &facts);
+            let document = self.documents.focused();
+            let compared = self.signatures.changes.of(&self.viewer, document);
+            let card = signature_strip::asked(&self.signatures.strip, &facts, compared);
             self.noting.tell(card);
             self.trace_the_card();
             self.mind_the_note();

@@ -59,7 +59,7 @@ fn opened(bytes: &[u8], trusted: bool, room: Room) -> Viewer {
 fn beside(bytes: &[u8], trusted: bool, room: Room) -> (Viewer, Strip) {
     let mut viewer = opened(bytes, trusted, room);
     let mut strip = Strip::default();
-    strip.follow(&mut viewer, room);
+    strip.follow(&mut viewer, room, None);
     (viewer, strip)
 }
 
@@ -142,14 +142,14 @@ fn the_width_does_not_flutter() {
     let bytes = file!("one-signed-one-drawn.pdf");
     let mut viewer = opened(bytes, true, DESK);
     let mut strip = Strip::default();
-    strip.follow(&mut viewer, room(920, 800));
+    strip.follow(&mut viewer, room(920, 800), None);
     assert_eq!((shown(&strip).width, shown(&strip).wide), (WIDE, true));
-    strip.follow(&mut viewer, room(920 - 176, 800));
+    strip.follow(&mut viewer, room(920 - 176, 800), None);
     assert!(
         shown(&strip).wide,
         "the same window, now with the strip in it"
     );
-    strip.follow(&mut viewer, room(600, 800));
+    strip.follow(&mut viewer, room(600, 800), None);
     assert_eq!((shown(&strip).width, shown(&strip).wide), (NARROW, false));
     assert_eq!(strip.width(), 44);
 }
@@ -164,7 +164,7 @@ fn a_leader_ties_the_frame_to_the_strip() {
     assert_eq!(over.shade, None);
     let widths: Vec<f32> = over.strokes.iter().map(|stroke| stroke.width).collect();
     let [real, _] = plates(&strip);
-    let frame = super::layout::round(real.frame.expect("its page is shown"));
+    let frame = super::layout::round(real.frames.first().expect("its page is shown").quad);
     let leader = over.strokes.get(1).expect("counted");
     assert_eq!(leader.points.first().map(|at| at.0), Some(frame[2]));
     assert_eq!(leader.points.last().map(|at| at.0), Some(1000.0));
@@ -176,7 +176,7 @@ fn a_leader_ties_the_frame_to_the_strip() {
             at: None,
         })
         .for_each(drop);
-    strip.follow(&mut viewer, DESK);
+    strip.follow(&mut viewer, DESK, None);
     let nearer: Vec<f32> = strip
         .over(None)
         .strokes
@@ -199,7 +199,8 @@ fn a_click_on_the_box_opens_its_card() {
     let mut noting = Noting::default();
     let [real, drawn] = plates(&strip);
     let middle = |plate: &Plate| {
-        let [left, top, right, bottom] = super::layout::round(plate.frame.expect("shown"));
+        let [left, top, right, bottom] =
+            super::layout::round(plate.frames.first().expect("shown").quad);
         (f32::midpoint(left, right), f32::midpoint(top, bottom))
     };
     let at = middle(real);
@@ -220,7 +221,7 @@ fn a_click_on_the_box_opens_its_card() {
     );
     assert_eq!(card.buttons.len(), 2);
     let shade = strip.over(noting.told()).shade.expect("the page is dark");
-    assert_eq!(shade.1, real.frame);
+    assert_eq!(shade.1, real.frames.first().map(|frame| frame.quad));
 
     let came = noting.press(&viewer, &mut preferences, crate::noting::Button::ShowSigned);
     assert_eq!(came.show_signed, Some(0));
@@ -261,9 +262,9 @@ fn another_page_leaves_the_plates_at_the_foot() {
     viewer
         .handle(Command::GoTo(PageTarget::Index(2)))
         .for_each(drop);
-    strip.follow(&mut viewer, DESK);
+    strip.follow(&mut viewer, DESK, None);
     for plate in plates(&strip) {
-        assert_eq!((plate.frame, plate.elsewhere), (None, Some(0)));
+        assert_eq!((plate.frames.len(), plate.elsewhere), (0, Some(0)));
         assert!(plate.under.ends_with(", on page 1"), "{}", plate.under);
         assert!(plate.top > 400.0);
     }
@@ -314,13 +315,24 @@ fn plates_never_lie_over_one_another() {
             page: Some(0),
             quad: Some([10.0, y, 60.0, y, 60.0, y + 10.0, 10.0, y + 10.0]),
             looks: None,
+            frames: Vec::new(),
+            dashed: false,
+            members: Vec::new(),
+            grade: None,
+            pressed: true,
         });
     }
     for height in [120_u32, 260, 400, 900] {
         let mut seen = std::collections::BTreeSet::new();
         let mut passed = 0;
         for _ in 0..12 {
-            let shown = super::layout::laid_out(&said, room(1000, height), 0, &mut passed);
+            let shown = super::layout::laid_out(
+                &said,
+                &super::flags::Here::default(),
+                room(1000, height),
+                0,
+                &mut passed,
+            );
             let mut free = 0.0;
             for plate in &shown.plates {
                 assert!(plate.top >= free, "{height}: {shown:?}");
@@ -343,14 +355,14 @@ fn plates_never_lie_over_one_another() {
 fn turned_off_nothing_of_it_is_there() {
     let (mut viewer, mut strip) = beside(file!("one-signed-one-drawn.pdf"), true, DESK);
     assert!(strip.is_on());
-    let frame = plates(&strip)[0].frame.expect("shown");
+    let frame = plates(&strip)[0].frames.first().expect("shown").quad;
     let inside = (frame[0] + 5.0, frame[1] + 5.0);
     assert_eq!(strip.at(inside), Some(Of::Signature(0)));
     assert_eq!(in_a_window::turned(&mut strip), super::TURNED_OFF);
-    strip.follow(&mut viewer, DESK);
+    strip.follow(&mut viewer, DESK, None);
     assert_eq!((strip.shown(), strip.at(inside)), (None, None));
     assert_eq!(in_a_window::turned(&mut strip), super::TURNED_ON);
-    strip.follow(&mut viewer, DESK);
+    strip.follow(&mut viewer, DESK, None);
     assert!(strip.shown().is_some());
     strip.follow(
         &mut viewer,
@@ -358,6 +370,7 @@ fn turned_off_nothing_of_it_is_there() {
             presents: true,
             ..DESK
         },
+        None,
     );
     assert_eq!(
         strip.shown(),
@@ -373,7 +386,7 @@ fn is_this_signed_always_has_an_answer() {
     let answer = |bytes: &[u8], trusted| {
         let (viewer, strip) = beside(bytes, trusted, DESK);
         let facts = viewer.facts(DOCUMENT).expect("it is open");
-        in_a_window::asked(&strip, &facts).words
+        in_a_window::asked(&strip, &facts, None).words
     };
     let nobody = answer(file!("speaks-of-signing.pdf"), false);
     assert!(
@@ -400,7 +413,7 @@ fn is_this_signed_always_has_an_answer() {
         })
         .for_each(drop);
     let facts = viewer.facts(DOCUMENT).expect("it is open");
-    let early = in_a_window::asked(&Strip::default(), &facts).words;
+    let early = in_a_window::asked(&Strip::default(), &facts, None).words;
     assert!(early.contains("still being found out"), "{early}");
 }
 
@@ -435,4 +448,34 @@ fn every_mark_stands_out_from_its_ground() {
             assert!(contrast >= 3.0, "{tone:?} on {ground:?}: {contrast:.2}");
         }
     }
+}
+
+/// Whoever signs types Table 255's `/Name`: where the certificate states another name, the card says both,
+/// and has the certificate's at its head (ADR 11466). Where they agree there is nothing to say.
+#[test]
+fn a_typed_name_that_is_not_the_certificates_is_told_on_the_card() {
+    let card = |bytes: &[u8]| {
+        let viewer = opened(bytes, false, room(1200, 800));
+        let signed = viewer
+            .facts(DOCUMENT)
+            .and_then(|facts| facts.signatures)
+            .expect("the report was made");
+        super::card::of_a_signature(&signed[0], None, None)
+    };
+    let other = card(include_bytes!(
+        "../../../pdf-signature/tests/fixtures/signed/11-name-entry-says-another-person.pdf"
+    ));
+    assert!(!other.who.contains("Director"), "{}", other.who);
+    assert!(
+        other.words.contains(
+            "The document says: the signer is “The Director, Example Test Company”. That name was typed by \
+             whoever signed; the certificate has another."
+        ),
+        "{}",
+        other.words
+    );
+    let same = card(include_bytes!(
+        "../../../pdf-signature/tests/fixtures/signed/01-three-valid.pdf"
+    ));
+    assert!(!same.words.contains("typed"), "{}", same.words);
 }

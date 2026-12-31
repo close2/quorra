@@ -101,6 +101,7 @@ mod open;
 mod page_index;
 mod page_pixels;
 mod past;
+mod place_in_the_file;
 mod presentation;
 mod query;
 mod questions;
@@ -158,6 +159,7 @@ pub use pdf_model::view::Entered;
 /// Re-exported for [`Entered`]'s reason: a statement about a document's bytes, which a host should
 /// not have to name the crate that reads them to show.
 pub use pdf_syntax::HandlerCipher;
+pub use place_in_the_file::PlaceInTheFile;
 pub use query::{
     Answer, FormField, FormWidget, FrameView, Holding, Layer, PageGeometry, PageReadback,
     PageReports, PageStructure, PageText, PopupWindow, PrintPage, Query, Selected, StructureCut,

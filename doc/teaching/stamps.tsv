@@ -407,7 +407,7 @@ how-a-signature-is-verified.md	Stage 1	crates/pdf-signature/src/eddsa.rs	54a5a13
 how-a-signature-is-verified.md	Stage 1	crates/pdf-signature/src/signature.rs	fb27eb2e0f6489b6
 how-a-signature-is-verified.md	Stage 1	crates/pdf-signature/src/verdict/binding.rs	2d09befe0fd69a33
 how-a-signature-is-verified.md	Stage 1	crates/pdf-signature/tests/signatures.rs	014f34ce97ce4938
-how-a-signature-is-verified.md	Stage 1	crates/viewer-core/src/notes.rs	0c7ffc0e6456a581
+how-a-signature-is-verified.md	Stage 1	crates/viewer-core/src/notes.rs	00b6cf1845d9d5ef
 how-a-signature-is-verified.md	Stage 2	crates/pdf-pki/src/bigint.rs	6ffabb5e76654e6c
 how-a-signature-is-verified.md	Stage 2	crates/pdf-pki/src/der.rs	71b0f1d95721cbb3
 how-a-signature-is-verified.md	Stage 2	crates/pdf-pki/src/ec/brainpool_p512.rs	4f63cbec697e21ab
@@ -421,7 +421,7 @@ how-a-signature-is-verified.md	Stage 2	crates/pdf-signature/src/ess.rs	7e603d7a3
 how-a-signature-is-verified.md	Stage 2	crates/pdf-signature/src/pkcs1.rs	c701c95797fe3f5b
 how-a-signature-is-verified.md	Stage 2	crates/pdf-signature/src/pss.rs	65fc75527ea96d71
 how-a-signature-is-verified.md	Stage 2	crates/pdf-signature/src/signature.rs	fb27eb2e0f6489b6
-how-a-signature-is-verified.md	Stage 2	crates/viewer-core/src/notes.rs	0c7ffc0e6456a581
+how-a-signature-is-verified.md	Stage 2	crates/viewer-core/src/notes.rs	00b6cf1845d9d5ef
 how-a-signature-is-verified.md	Stage 3	crates/pdf-signature/src/certificate_signature.rs	200c56c66be36b87
 how-a-signature-is-verified.md	Stage 3	crates/pdf-signature/src/revocation.rs	526a9e4b6dbd7d68
 how-a-signature-is-verified.md	Stage 3	crates/pdf-signature/src/signature.rs	fb27eb2e0f6489b6
@@ -461,10 +461,10 @@ how-a-signature-is-verified.md	Stage 5	crates/pdf-signature/src/verdict.rs	d0698
 how-a-signature-is-verified.md	Stage 5	crates/pdf-signature/src/verdict/binding.rs	2d09befe0fd69a33
 how-a-signature-is-verified.md	Stage 5	crates/viewer-core/src/command.rs	c1d21f4765064a30
 how-a-signature-is-verified.md	Stage 5	crates/viewer-core/src/facts.rs	116c06368530756b
-how-a-signature-is-verified.md	Stage 5	crates/viewer-core/src/notes.rs	0c7ffc0e6456a581
+how-a-signature-is-verified.md	Stage 5	crates/viewer-core/src/notes.rs	00b6cf1845d9d5ef
 how-a-signature-is-verified.md	Stage 5	crates/viewer-core/src/open/deferred.rs	535669e070642e69
 how-a-signature-is-verified.md	Stage 5	crates/viewer-core/src/signature_marks.rs	48cc322a94d420f5
-how-a-signature-is-verified.md	Stage 5	crates/viewer-core/src/signed.rs	7f52ad6856cf5060
+how-a-signature-is-verified.md	Stage 5	crates/viewer-core/src/signed.rs	29ae7a471152f40c
 how-a-signature-is-verified.md	Stage 5	crates/viewer-core/src/told.rs	c04968da3dd00777
 how-a-signature-is-verified.md	Stage 5	crates/viewer-core/src/viewer.rs	cd37132f046ba487
 how-a-signature-is-verified.md	Stage 5	crates/viewer-core/src/viewer/navigation.rs	1e43e7f5b3aefa08

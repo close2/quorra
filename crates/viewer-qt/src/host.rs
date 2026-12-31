@@ -615,6 +615,10 @@ impl NativeWindow for Host {
         }
     }
 
+    fn shows_the_strip(&self) -> bool {
+        true
+    }
+
     fn message_row(&self) -> u32 {
         self.line.height(self.scale)
     }
@@ -657,6 +661,8 @@ impl NativeWindow for Host {
 
     fn repaint(&mut self) {
         self.update.frame = true;
+        // What lies over the page and beside it is drawn from the same state.
+        self.mind_the_popups();
     }
 
     fn offer_to_archive(&mut self, choosing: viewer_host::archiving::Choosing) {

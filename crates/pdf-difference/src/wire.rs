@@ -267,7 +267,7 @@ variants_cross! {
     }
     On {
         0 => ThePage,
-        1 => AnAnnotation { object, signature, field, covers_words, covers_drawing },
+        1 => AnAnnotation { object, signature, was_signed, field, covers_words, covers_drawing },
     }
     Property {
         0 => Title,
@@ -430,8 +430,9 @@ mod tests {
                 place(On::AnAnnotation {
                     object: Some(OBJECT),
                     signature: false,
+                    was_signed: false,
                     field: true,
-                    covers_words: false,
+                    covers_words: vec!["100".to_owned()],
                     covers_drawing: true,
                 }),
             ],

@@ -13,9 +13,12 @@ use viewer_core::{
     Word,
 };
 
+use pdf_difference::{CannotSay, Grade, Report};
+
 use super::about::{named, saying};
 use super::told::{MONTHS, on_the_day};
 use super::{Act, Kind, Reply, Saying, Subject};
+use crate::signed_changes::words;
 
 /// The most names a sentence gives before it counts the others (ADR 10901 point 4).
 const NAMED: usize = 3;
@@ -566,6 +569,111 @@ pub(crate) fn line(facts: &Facts) -> Option<Saying> {
         longer.join(" "),
         acts,
     ))
+}
+
+/// Said under *Details* where the pages were compared and no warning came of it.
+const COMPARED: &str = "Every page that something in the file could have changed was drawn as it was signed \
+                        and as it is, and the two were compared.";
+
+/// [`line()`] with what the comparison of the document with its signed versions found (ADR 11464).
+///
+/// Whether a signature holds comes first: where it does not, or where nobody can tell what it is for, no
+/// comparison has a side one could trust, and the line stays as it was. Everywhere else the sentence is
+/// what a person sees of the change, and that a signer is not confirmed is said behind it.
+pub(crate) fn line_compared(facts: &Facts, report: &Report) -> Option<Saying> {
+    let line = line(facts)?;
+    let Some(signed) = facts
+        .signatures
+        .as_deref()
+        .filter(|_| facts.shown_as_signed.is_none())
+    else {
+        return Some(line);
+    };
+    let Some((grade, found)) = words::line(report, signed) else {
+        return Some(line);
+    };
+    let worst = worst(signed)?;
+    let is_open = worst.gravest().is_some_and(|finding| {
+        finding.outcome() == Outcome::DoNotRely || finding.about() == FindingAbout::WhatWasSigned
+    });
+    if is_open || report.cannot_say() == CannotSay::TheDocument {
+        return Some(Saying {
+            longer: format!("{} {found}", line.longer),
+            ..line
+        });
+    }
+    let unknown: Vec<&SignedBy> = signed
+        .iter()
+        .filter(|by| {
+            by.findings
+                .iter()
+                .any(|finding| finding.about() == FindingAbout::WhoSigned)
+        })
+        .collect();
+    let mut sentence = found;
+    if let [only] = signed
+        && let Some(finding) = only
+            .gravest()
+            .filter(|finding| finding.about() == FindingAbout::WhoSigned)
+    {
+        sentence.push(' ');
+        sentence.push_str(&self::unknown(only, finding));
+    } else if unknown.len() == signed.len() {
+        sentence.push_str(" Who signed cannot be confirmed.");
+    } else if let Some(names) = people(&unknown) {
+        sentence.push_str(" Who signed as ");
+        sentence.push_str(&names);
+        sentence.push_str(" cannot be confirmed.");
+    }
+    if worst.outcome() == Outcome::Confirmed
+        && let Some(places) = places(facts.places_to_sign)
+    {
+        sentence.push(' ');
+        sentence.push_str(&places);
+    }
+    if grade != Grade::Loud {
+        return Some(Saying {
+            kind: if unknown.is_empty() {
+                Kind::CanBeDone
+            } else {
+                Kind::MayBeWrong
+            },
+            sentence,
+            longer: if unknown.is_empty() {
+                COMPARED.to_owned()
+            } else {
+                format!("{COMPARED} {}", line.longer)
+            },
+            ..line
+        });
+    }
+    let has_the_version = line
+        .acts
+        .iter()
+        .flatten()
+        .any(|act| matches!(act.does, super::ActDoes::Reply(Reply::ShowSigned(_))));
+    let acts = if has_the_version {
+        line.acts
+    } else {
+        let another = report
+            .changes()
+            .into_iter()
+            .filter(|change| change.grade == Grade::Loud)
+            .flat_map(|change| change.differs_from)
+            .filter_map(|place| signed.iter().find(|by| by.place == place && by.fits()))
+            .max_by_key(|by| by.place);
+        [
+            another.and_then(|by| show("Show What Was Signed", by)),
+            Some(Act::notices("Details")),
+            None,
+        ]
+    };
+    Some(Saying {
+        kind: Kind::MayBeWrong,
+        sentence,
+        acts,
+        ..line
+    })
 }
 
 /// What the first change to a signed document does to its signatures, said once (ADR 10926): nothing to

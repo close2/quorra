@@ -6,6 +6,7 @@ use super::{NOTHING_TO_SHOW, Of, Room, Strip, TURNED_OFF, TURNED_ON, card};
 use crate::keys::WindowAct;
 use crate::native_window::{NativeWindow, WindowState};
 use crate::noting::Noting;
+use crate::signed_changes::Compared;
 
 /// The strip and the card that is up, brought up to the viewer as it stands: called where a window has the
 /// popups brought up to it, which is at every frame.
@@ -15,7 +16,12 @@ pub(crate) fn follow(state: &mut WindowState) {
         scale: state.strip_scale,
         presents: state.presenting.full_screen(),
     };
-    state.strip.follow(&mut state.viewer, room);
+    let document = state.documents.focused();
+    state
+        .signed_changes
+        .in_view(document, state.viewer.pages_in_sight());
+    let compared = state.signed_changes.of(&state.viewer, document);
+    state.strip.follow(&mut state.viewer, room, compared);
     card_follows(&state.strip, &mut state.showing.noting);
 }
 
@@ -48,6 +54,10 @@ pub fn clicked(
         return at;
     };
     let link = viewer.link(viewer_core::Holding::At(at));
+    // A link in words that were changed is still a link; the flag beside them says the rest.
+    if link.is_some() && of.is_a_flag() {
+        return at;
+    }
     let address = link.and_then(|link| viewer.address_of(link));
     let Some(card) = strip.card(of, viewer.signed(), address.as_deref()) else {
         return at;
@@ -108,7 +118,10 @@ pub fn named<W: NativeWindow + ?Sized>(window: &mut W, act: WindowAct) -> bool {
             let state = window.state_mut();
             let facts = state.viewer.facts(state.documents.focused());
             if let Some(facts) = facts {
-                state.showing.noting.tell(asked(&state.strip, &facts));
+                let document = state.documents.focused();
+                let compared = state.signed_changes.of(&state.viewer, document);
+                let card = asked(&state.strip, &facts, compared);
+                state.showing.noting.tell(card);
                 traced(state);
             }
         }
@@ -125,6 +138,10 @@ pub fn turned(strip: &mut Strip) -> &'static str {
 
 /// The answer to *Is This Signed?*.
 #[must_use]
-pub fn asked(strip: &Strip, facts: &viewer_core::Facts) -> card::Card {
-    card::is_this_signed(facts, strip.drawn())
+pub fn asked(
+    strip: &Strip,
+    facts: &viewer_core::Facts,
+    compared: Option<Compared<'_>>,
+) -> card::Card {
+    card::is_this_signed(facts, compared, strip.drawn())
 }

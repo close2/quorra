@@ -1,5 +1,5 @@
-// The strip beside the page that says who signed and what only looks signed, and what is drawn over the
-// page for it (ADRs 11427, 11471). What stands in it, where and in which colours is the library's; here are
+// The strip beside the page that says who signed, what only looks signed and what was changed since, and what
+// is drawn over the page for it (ADRs 11427, 11463, 11471). What stands in it, where and in which colours is the library's; here are
 // WinUI's buttons, the keyboard and what a screen reader hears. Every line is drawn as it was read, so that
 // a new kind of plate needs nothing here.
 
@@ -68,6 +68,7 @@ internal sealed unsafe class SignaturesRead : IDisposable
         Width = width;
         Words = words != 0;
         Name = Text(Native.QUORRA_SIGNATURE_STRIP_NAME);
+        News = Text(Native.QUORRA_SIGNATURE_STRIP_NEWS);
         var all = new List<SignedPlate>(checked((int)plates));
         for (nuint index = 0; index < plates; index++)
         {
@@ -111,6 +112,9 @@ internal sealed unsafe class SignaturesRead : IDisposable
     internal bool Words { get; }
 
     internal string Name { get; }
+
+    /// <summary>What came to it and is to be said once; empty for most reads.</summary>
+    internal string News { get; }
 
     internal IReadOnlyList<SignedPlate> Plates { get; }
 
@@ -240,6 +244,7 @@ internal sealed class SignatureStrip
         }
         holder.Width = now.Width;
         holder.Visibility = Visibility.Visible;
+        Say(now.News);
     }
 
     /// <summary>Nothing of it stands any more, as in a window without a document.</summary>
@@ -251,6 +256,19 @@ internal sealed class SignatureStrip
         plates = null;
         buttons.Clear();
         stands = "";
+    }
+
+    // Read out wherever the keyboard is, which stays there, and after what is being read; from the queue, since a
+    // screen reader hears nothing of an element that has not been laid out.
+    private void Say(string news)
+    {
+        if (news.Length == 0 || group is not NamedLine from)
+        {
+            return;
+        }
+        from.DispatcherQueue.TryEnqueue(() =>
+            FrameworkElementAutomationPeer.CreatePeerForElement(from)?.RaiseNotificationEvent(
+                AutomationNotificationKind.Other, AutomationNotificationProcessing.All, news, "quorra.signatures"));
     }
 
     private void Beside()

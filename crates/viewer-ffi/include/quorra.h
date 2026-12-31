@@ -3740,6 +3740,8 @@ int32_t quorra_window_open_note(quorra_window *window, uint32_t number, uint16_t
 #define QUORRA_SIGNATURE_STRIP_HEADING  1u /* the upper line of the plate at `index`, where there is room for words */
 #define QUORRA_SIGNATURE_STRIP_UNDER    2u /* the lower one, two lines tall at most */
 #define QUORRA_SIGNATURE_STRIP_SENTENCE 3u /* the whole of it: its tip, and what a screen reader says */
+#define QUORRA_SIGNATURE_STRIP_NEWS     4u /* what came to it, for a screen reader to say wherever the keyboard is: in the
+                                       * first read after it came and in no other, empty in the rest */
 #define QUORRA_SIGNATURE_STRIP_LINES_EDGE   0u /* a plate's edge, in logical pixels from the strip's left side and
                                            * the plate's top */
 #define QUORRA_SIGNATURE_STRIP_LINES_SYMBOL 1u /* the shape on a plate, in a square of one by one */
@@ -3767,7 +3769,7 @@ int32_t quorra_signature_strip_shade(const quorra_signature_strip *read, uint32_
 /* Where the plate at `index` stands, in logical pixels from the strip's top, and how many lines its shape has. */
 int32_t quorra_signature_strip_plate(const quorra_signature_strip *read, size_t index, float *top, float *height,
                                 size_t *lines);
-/* `part` is one of the four texts above. Two-call idiom. */
+/* `part` is one of the texts above. Two-call idiom. */
 int32_t quorra_signature_strip_text(const quorra_signature_strip *read, uint32_t part, size_t index, char *out,
                                size_t cap, size_t *needed);
 /* A line, `of` a QUORRA_SIGNATURE_STRIP_LINES_*: `index` is the plate, or the line over the page, and `line` the

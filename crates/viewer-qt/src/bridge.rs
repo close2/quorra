@@ -573,8 +573,10 @@ pub mod ffi {
         height: f32,
         /// The lines of its shape.
         picture: Vec<QtStroke>,
-        /// Whether its edge is dashed: no signature is there.
+        /// Whether its edge is dashed: no signature is there, or nobody can see what is.
         dashed: bool,
+        /// Whether it is a flag: what was changed, and no signature.
+        flag: bool,
         /// The upper line.
         heading: String,
         /// The lower line.
@@ -1582,6 +1584,8 @@ pub mod ffi {
         fn note_box_leave(self: &mut Host);
         /// The strip beside the page as it is now, for a light window or a `dark` one (ADR 11427).
         fn strip(self: &Host, dark: bool) -> QtStrip;
+        /// What of the strip is new and is to be said to a person who does not see it, once.
+        fn strip_news(self: &mut Host) -> String;
         /// What the signature layer draws over the page.
         fn over_the_page(self: &Host) -> QtOver;
         /// The plate of this place in the strip was pressed.

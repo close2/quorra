@@ -5,7 +5,7 @@ Built by ADR 11427; what each leaves open stands in it.
 
 Takes the place of ADR 10904, points 2 and 4. Fills the line of ADR 10900.
 
-**Built** (ADR 11427): points 1, 4, 7 and 8 but for the corner mark, and the list of point 9. The changed places of points 2, 3, 5 and 6, and the announcement, are not.
+**Built** (ADRs 11427, 11463): points 1, 2, 3, 4, 7 and 9, point 8 but for the corner mark, and point 5 with words for pictures. The small picture of point 2, the gap's note of point 3 and the keys of point 6 are not.
 
 ## Context
 

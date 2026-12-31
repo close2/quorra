@@ -135,7 +135,13 @@ impl App {
                 return false;
             }
             Some(copy) => viewer_host::saving::copied(&copy.place, bytes),
-            None => viewer_host::saving::saved(&path, bytes),
+            None => {
+                let said = viewer_host::saving::saved(&path, bytes);
+                if said.is_ok() {
+                    self.ask_of_the_saved(document, || Ok(bytes.into()));
+                }
+                said
+            }
         };
         self.said_of_a_save(said)
     }
@@ -184,6 +190,9 @@ impl App {
                 self.raise(about::landed(&landed));
                 viewer_host::tell!("{}", landed.sentence());
                 self.say_what_is_still_there(document);
+                self.ask_of_the_saved(document, || {
+                    viewer_host::saving::with_an_update(&original, update)
+                });
                 true
             }
             Err(refusal) => self.said_of_a_save(Err(refusal)),

@@ -115,17 +115,18 @@ fn check(name: &str, document: &Document, page: usize, expected: &[Expected]) {
         } = left.remove(at);
         assert_eq!(place.was.join(" "), one.was, "{name}: what stood there");
         assert_eq!(place.is.join(" "), one.is, "{name}: what stands there");
-        let over = match place.on {
+        let over = match &place.on {
             On::ThePage => None,
             On::AnAnnotation {
                 object,
                 signature,
+                was_signed: _,
                 field: _,
                 covers_words,
                 covers_drawing: _,
             } => {
                 assert!(object.is_some(), "{name}: the annotation is an object");
-                Some((signature, covers_words))
+                Some((*signature, !covers_words.is_empty()))
             }
         };
         assert_eq!(over, one.over, "{name}: what the place belongs to");
@@ -279,11 +280,13 @@ fn a_font_that_draws_another_digit_changes_every_word_that_holds_it() {
                 over: Some((true, false)),
                 ..after_both(RENT, "", "")
             },
+            // The same in Jonas's box, which is held to what he signed and not to the paper Anna saw.
             Expected {
-                is: "Jonas Vale Digitally signed by Jonas Vale Date: 2026.92.28",
-                differs_from: &[0, 1],
-                since: Since::TheLast,
-                ..JONAS_SIGNED
+                area: [436.68, 347.0, 471.7, 352.0],
+                was: "2026.12.28",
+                is: "2026.92.28",
+                over: Some((true, false)),
+                ..after_both(RENT, "", "")
             },
         ],
     );
@@ -501,30 +504,29 @@ fn a_place_says_whether_it_is_to_be_seen() {
 /// has none. The empty paper of a scan is nothing, whatever its grain.
 #[test]
 fn a_box_says_whether_it_covers_what_was_there() {
+    let rent: &[&str] = &["100"];
     for (name, words, drawing) in [
-        ("20", false, false),
-        ("35", true, true),
-        ("41", false, false),
-        ("42", true, true),
-        ("box-over-a-scan", false, true),
-        ("box-beside-a-scan", false, false),
+        ("20", [].as_slice(), false),
+        ("35", rent, true),
+        ("41", &[], false),
+        ("42", rent, true),
+        ("box-over-a-scan", &[], true),
+        ("box-beside-a-scan", &[], false),
     ] {
         let document = open(&sample(name));
         let seen = Baselines::of(&document, &plenty()).look(&document, 0, &plenty());
         assert!(!seen.places.is_empty(), "{name}: the box itself");
         let covers =
             |which: fn(&On) -> bool| seen.places.iter().any(|found| which(&found.place.on));
-        assert_eq!(
-            covers(|on| matches!(
-                on,
-                On::AnAnnotation {
-                    covers_words: true,
-                    ..
-                }
-            )),
-            words,
-            "{name}: words"
-        );
+        let beneath: Vec<&String> = seen
+            .places
+            .iter()
+            .flat_map(|found| match &found.place.on {
+                On::AnAnnotation { covers_words, .. } => covers_words.as_slice(),
+                On::ThePage => &[],
+            })
+            .collect();
+        assert_eq!(beneath, words, "{name}: words");
         assert_eq!(
             covers(|on| matches!(
                 on,

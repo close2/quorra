@@ -211,6 +211,7 @@ impl App {
             let name = self.documents.label_of(document);
             viewer_host::issuers::signatures_anew(
                 &mut self.messages,
+                &self.signatures.changes,
                 &self.viewer,
                 document,
                 &name,

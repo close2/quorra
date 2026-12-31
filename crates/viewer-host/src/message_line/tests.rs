@@ -44,6 +44,7 @@ fn by(name: Option<SignedName>, findings: Vec<Finding>) -> SignedBy {
     SignedBy {
         place: 0,
         name,
+        typed: None,
         at: None,
         allows: None,
         since: if findings.contains(&Finding::Changed) {
@@ -744,4 +745,40 @@ fn a_time_is_said_from_now() {
     assert_eq!(said(3000), "50 minutes ago");
     assert_eq!(said(3600), "1 hour ago");
     assert_eq!(said(7200), "2 hours ago");
+}
+
+/// A line on the signatures that is said again takes the place of the one that stands. One the person hid
+/// comes back where it answers what they did, and not because a comparison ended (ADR 11527).
+#[test]
+fn a_line_said_again_stands_once_and_comes_back_only_as_an_answer() {
+    let line = |sentence: &str| {
+        about::saying(
+            Subject::Signatures,
+            Kind::MayBeWrong,
+            sentence,
+            "Longer.",
+            [None, None],
+        )
+    };
+    let stands = |messages: &Messages| -> Vec<String> {
+        messages
+            .all(ONE)
+            .into_iter()
+            .map(|message| message.saying.sentence.clone())
+            .collect()
+    };
+    let mut messages = Messages::default();
+    messages.page_seen(ONE);
+    messages.raise(Some(ONE), "a.pdf", line("First."));
+    assert!(messages.say_better(ONE, "a.pdf", line("Compared.")));
+    messages.raise_anew(ONE, "a.pdf", line("Answered."));
+    assert_eq!(stands(&messages), ["Answered."]);
+    assert!(!messages.say_better(ONE, "a.pdf", line("Answered.")));
+
+    let number = messages.all(ONE)[0].number;
+    messages.hide(number);
+    assert!(!messages.say_better(ONE, "a.pdf", line("Compared again.")));
+    assert!(stands(&messages).is_empty());
+    messages.raise_anew(ONE, "a.pdf", line("Withdrawn."));
+    assert_eq!(stands(&messages), ["Withdrawn."]);
 }

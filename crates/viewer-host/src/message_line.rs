@@ -379,6 +379,8 @@ pub struct Messages {
     seen: BTreeSet<DocumentId>,
     /// The documents something is still to be said of, by what opening them read.
     expected: BTreeSet<DocumentId>,
+    /// The documents of whose signatures a warning was hidden.
+    warned: BTreeSet<DocumentId>,
     /// Whether the pointer or the keyboard is on the line, which keeps it.
     held: bool,
 }
@@ -415,20 +417,50 @@ impl Messages {
         true
     }
 
-    /// Says `saying` of `document` again where it has become another: a check the person asked for knows
-    /// more than the one before. It takes the place of the line that stands, and where the person hid that
-    /// one it comes back, since it answers what they did.
+    /// Says `saying` of `document` in place of what was said before of the same subject: the comparison
+    /// with what was signed knows more than the first look did. A line the person hid comes back only
+    /// where it is a warning and the one they hid was none. Whether anything is another.
+    pub fn say_better(&mut self, document: DocumentId, name: &str, mut saying: Saying) -> bool {
+        saying.sentence = crate::plain::plain(&saying.sentence).into_owned();
+        saying.longer = crate::plain::plain(&saying.longer).into_owned();
+        let subject = saying.subject;
+        let standing = self.standing.iter_mut().find(|message| {
+            message.document == Some(document) && message.saying.subject == subject
+        });
+        if let Some(message) = standing {
+            if message.saying == saying {
+                return false;
+            }
+            kept::keep_a_line(name, &saying);
+            // Another number, so that a screen reader is told of it.
+            self.numbered = self.numbered.saturating_add(1);
+            self.changes = self.changes.saturating_add(1);
+            message.number = self.numbered;
+            message.saying = saying;
+            return true;
+        }
+        let warned = self.warned.contains(&document);
+        if self.said.contains(&(Some(document), subject))
+            && (saying.kind != Kind::MayBeWrong || warned)
+        {
+            return false;
+        }
+        self.said.remove(&(Some(document), subject));
+        self.raise(Some(document), name, saying)
+    }
+
+    /// [`Self::say_better`] for a line that answers what the person just did, an issuer they had asked or
+    /// a list they had read again: one they hid comes back.
     pub fn raise_anew(&mut self, document: DocumentId, name: &str, saying: Saying) {
         let subject = saying.subject;
-        let as_before = self.standing.iter().any(|message| {
-            message.document == Some(document)
-                && message.saying.subject == subject
-                && message.saying.sentence == crate::plain::plain(&saying.sentence)
-        });
-        if !as_before {
+        let stands = self
+            .standing
+            .iter()
+            .any(|message| message.document == Some(document) && message.saying.subject == subject);
+        if !stands {
             self.said.remove(&(Some(document), subject));
-            self.raise(Some(document), name, saying);
         }
+        self.say_better(document, name, saying);
     }
 
     /// [`Self::raise`] for a line that counts something and stands as long as there is any: where one of
@@ -512,6 +544,17 @@ impl Messages {
 
     /// *Hide It*, for the line of this number.
     pub fn hide(&mut self, number: u64) {
+        let hidden = self
+            .standing
+            .iter()
+            .find(|message| message.number == number);
+        if let Some(message) = hidden
+            && message.saying.subject == Subject::Signatures
+            && message.saying.kind == Kind::MayBeWrong
+            && let Some(document) = message.document
+        {
+            self.warned.insert(document);
+        }
         self.take_away(|message| message.number == number);
     }
 
@@ -526,6 +569,7 @@ impl Messages {
         self.said.retain(|(of, _)| *of != Some(document));
         self.seen.remove(&document);
         self.expected.remove(&document);
+        self.warned.remove(&document);
     }
 
     /// The pointer or the keyboard came to the line, or left it. A line that goes by itself has its

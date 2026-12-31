@@ -51,6 +51,8 @@ pub(super) struct Shown {
     pub(super) note_box: Option<viewer_host::noting::Shown>,
     /// The strip of signatures and what lies over the page for it, the same way.
     pub(super) signatures: super::Signatures,
+    /// What a screen reader is to say of the strip, until the caller reads it.
+    pub(super) news_of_the_strip: std::cell::RefCell<Option<String>>,
     /// The pictures and the marks over them, as the last repaint told them (ADR 2168).
     pub(super) painted: super::repainted::Painted,
     /// The magnification at which every control on the page fits its `/Rect`, from what the

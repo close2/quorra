@@ -2177,7 +2177,7 @@ function Show-Signatures([string]$look) {
       Start-Sleep -Seconds 1
       $plates = Get-Plates $id
       $named = ($plates | ForEach-Object Name) -join ' | '
-      Verdict ($strip.Kind -eq 'Group' -and $strip.Name -eq 'Signatures on this document' -and $plates.Count -eq 2) `
+      Verdict ($strip.Kind -eq 'Group' -and $strip.Name -eq 'Signatures on this document, and what was changed after them' -and $plates.Count -eq 2) `
         'a strip beside the page has a plate for who signed and one for what only looks signed' "$($strip.Kind) '$($strip.Name)', $named"
       Verdict ($plates[0].Name -like '*Anna Berg*' -and $plates[1].Name -like '*Jonas Vale*is part of the page and no signature.') `
         'each says as a sentence what it is, from the top' $named
@@ -2248,7 +2248,57 @@ function Show-Signatures([string]$look) {
     if (-not $about.HasExited) { Stop-Process -Id $id -Force }
   }
 }
+# What was changed after somebody signed (ADRs 11463, 11464): the same file saved again with 900 where 100 was
+# signed. The comparison runs in a program of its own beside the window and comes when it comes.
+$changedSince = Join-Path $PSScriptRoot '..\crates\viewer-core\tests\fixtures\signature_marks\signed-then-changed.pdf'
+function Show-Changed([string]$look) {
+  $about = Start-Window "`"$((Resolve-Path $changedSince).Path)`""
+  $id = $about.Id
+  $isFlag = { $_.Name -like 'Not as signed. Page 1 is not what Anna Berg signed: the text is different here.*' }
+  try {
+    Step "the flag of a change in $look" {
+      Wait-Paper $id
+      Set-Size $id $wide 760
+      Come-Forward $id
+      $flag = Wait-For $id $isFlag 90
+      Start-Sleep -Seconds 1
+      $plates = Get-Plates $id
+      $named = ($plates | ForEach-Object Name) -join ' | '
+      Verdict ($null -ne $flag -and $flag.Kind -eq 'Button' -and $plates.Count -eq 3) `
+        'what was changed after signing has a flag beside the page, by itself' $named
+      $line = Get-Text $id '*not what Anna Berg signed*'
+      Verdict ($null -ne $line) 'and the line above the page says it' "'$($line.Name)'"
+      $inside = Test-Inside $id
+      Verdict $inside.Whole 'with all of it inside the window' $inside.Found
+      Shoot "$look-changed"
+    }
+    Step "the card of a change in $look" {
+      Press (Wait-For $id $isFlag)
+      $words = Get-Text $id '*Signed was:*100*Now:*900*'
+      Start-Sleep -Milliseconds 500
+      $focus = Get-Focus
+      Verdict ($null -ne $words) 'the card of a flag says what was signed and what is there now' "'$($words.Name)'"
+      Verdict ($focus -eq "Button 'Show What Was Signed'") 'and offers what was signed, with the keyboard on it' "the keyboard at $focus"
+      Shoot "$look-changed-card"
+      Type-Keys '{ESC}'
+      Verdict (Test-Gone $id 'NoteBox') 'and Escape closes it' "the keyboard at $(Get-Focus)"
+    }
+    Step "the keyboard and the flag in $look" {
+      $came = $false
+      for ($press = 0; $press -lt 6 -and -not $came; $press++) {
+        Type-Keys '{F6}'
+        $came = (Get-Focus) -like "Button '*Anna Berg*"
+      }
+      for ($press = 0; $press -lt 3 -and (Get-Focus) -notlike "Button 'Not as signed.*"; $press++) { Type-Keys '{TAB}' }
+      $focus = Get-Focus
+      Verdict ($came -and $focus -like "Button 'Not as signed.*") 'F6 and Tab come to the flag' "the keyboard at $focus"
+    }
+  } finally {
+    if (-not $about.HasExited) { Stop-Process -Id $id -Force }
+  }
+}
 Show-Signatures 'light'
+Show-Changed 'light'
 
 # Places marked to be blacked out, what is said of them, and the removal into a new file, which is then opened
 # and looked through for the word that went (ADRs 11410 to 11412, 11449 to 11452 and 11495).
@@ -2458,6 +2508,7 @@ function Show-Look([string]$look) {
   Show-Comments $look
   Show-LastFiles $look
   Show-Signatures $look
+  Show-Changed $look
   Show-BlackOut $look
 }
 

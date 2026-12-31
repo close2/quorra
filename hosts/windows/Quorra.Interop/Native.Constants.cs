@@ -683,6 +683,7 @@ internal static partial class Native
     internal const uint QUORRA_SIGNATURE_STRIP_HEADING = 1;
     internal const uint QUORRA_SIGNATURE_STRIP_UNDER = 2;
     internal const uint QUORRA_SIGNATURE_STRIP_SENTENCE = 3;
+    internal const uint QUORRA_SIGNATURE_STRIP_NEWS = 4;
     internal const uint QUORRA_SIGNATURE_STRIP_LINES_EDGE = 0;
     internal const uint QUORRA_SIGNATURE_STRIP_LINES_SYMBOL = 1;
     internal const uint QUORRA_SIGNATURE_STRIP_LINES_OVER = 2;

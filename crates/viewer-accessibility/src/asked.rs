@@ -115,9 +115,10 @@ impl Cards {
 
 /// Adds a line that says `words` to a window's tree, for a reader of the screen to say when it comes.
 ///
-/// Its identifier is the one beneath every card's, which no page of a document reaches.
-pub(crate) fn add_a_line(update: &mut TreeUpdate, words: &str) {
-    let id = NodeId(CARDS.saturating_sub(1));
+/// `which` of the lines it is, from nought. Its identifier is one beneath every card's, which no page of a
+/// document reaches.
+pub(crate) fn add_a_line(update: &mut TreeUpdate, which: u64, words: &str) {
+    let id = NodeId(CARDS.saturating_sub(which.saturating_add(1)));
     let mut line = Node::new(Role::Status);
     line.set_label(carried(words));
     line.set_live(Live::Polite);
@@ -222,7 +223,7 @@ mod tests {
             },
             0,
         );
-        super::add_a_line(&mut tree, "This file is damaged.");
+        super::add_a_line(&mut tree, 0, "This file is damaged.");
         let root = tree.tree.as_ref().expect("a whole tree").root;
         let children = node(&tree, root).children();
         assert_eq!(children.len(), 2);

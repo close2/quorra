@@ -10,10 +10,10 @@
 //! vouches for the name is that line's to say (ADR 10900).
 
 use pdf_difference::{
-    CannotSay, Change, Elsewhere, Grade, Kind, NotCompared, Property, Report, Value, What,
+    CannotSay, Change, Elsewhere, Grade, Kind, NotCompared, On, Property, Report, Value, What,
     WhatHappened,
 };
-use viewer_core::SignedBy;
+use viewer_core::{Finding, FindingAbout, SignedBy};
 
 use crate::message_line::signed::people;
 use crate::untrusted::said;
@@ -68,9 +68,7 @@ pub fn line(report: &Report, signed: &[SignedBy]) -> Option<(Grade, String)> {
         }
     }
     let survey = report.survey().filter(|_| report.is_unchanged())?;
-    let versions = survey.versions.iter().map(|version| version.signature);
-    let who = names(versions, signed);
-    let filled = changes
+    let filled: Vec<&Change> = changes
         .iter()
         .filter(|change| {
             matches!(
@@ -81,11 +79,23 @@ pub fn line(report: &Report, signed: &[SignedBy]) -> Option<(Grade, String)> {
                 }
             )
         })
-        .count();
-    let sentence = if filled == 0 {
-        format!("You see what {who} signed.")
+        .collect();
+    let sentence = if filled.is_empty() {
+        let mut versions = survey.versions.iter().map(|version| version.signature);
+        match (versions.next(), versions.next()) {
+            // The name is the certificate's word, and here nobody vouches for it.
+            (Some(only), None) if !is_confirmed(only, signed) => {
+                "You see what was signed.".to_owned()
+            }
+            _ => {
+                let versions = survey.versions.iter().map(|version| version.signature);
+                format!("You see what {} signed.", names(versions, signed))
+            }
+        }
     } else {
-        let fields = count(filled, "field was", "fields were", false);
+        // Who signed after they were filled in signed them as they are.
+        let who = signers(filled.iter().copied(), signed);
+        let fields = count(filled.len(), "field was", "fields were", false);
         format!("{fields} filled in after {who} signed, as is allowed. Nothing else was changed.")
     };
     Some((Grade::Quiet, sentence))
@@ -189,7 +199,7 @@ pub fn entry(change: &Change, signed: &[SignedBy]) -> String {
     match &change.what {
         What::Place { page, kind, .. } => placed(change, kind, number(*page), &who),
         What::FieldUnlikeItsBox { value, .. } => format!(
-            "The field “{}” shows what was there when {who} signed and says something else.",
+            "The field “{}” was changed after {who} signed, and its picture on the page is still the old one.",
             quoted(&value.name)
         ),
         What::PageAdded(page) => {
@@ -218,7 +228,7 @@ pub fn entry(change: &Change, signed: &[SignedBy]) -> String {
              it shows.",
             number(*page)
         ),
-        What::Elsewhere(elsewhere) => not_on_a_page(elsewhere, &who),
+        What::Elsewhere(elsewhere) => not_on_a_page(elsewhere, &who, signed),
     }
 }
 
@@ -262,14 +272,26 @@ fn placed(change: &Change, kind: &Kind, page: usize, who: &str) -> String {
             "The field “{}” on page {page} was filled in or changed after {who} signed.",
             quoted(&value.name)
         ),
+        Kind::Signature if is_another_look(change) => format!(
+            "The box of a signature on page {page} shows something else than when {who} signed."
+        ),
         Kind::Signature => {
             format!("A signature was added to page {page} after {who} signed.")
         }
     }
 }
 
+/// Whether the box of a signature shows something else than it did when that signature was there already.
+fn is_another_look(change: &Change) -> bool {
+    matches!(
+        &change.what,
+        What::Place { place, .. }
+            if matches!(place.on, On::AnAnnotation { was_signed: true, .. })
+    )
+}
+
 /// [`entry`] of what no page shows.
-fn not_on_a_page(elsewhere: &Elsewhere, who: &str) -> String {
+fn not_on_a_page(elsewhere: &Elsewhere, who: &str, signed: &[SignedBy]) -> String {
     let happened = |what: WhatHappened| match what {
         WhatHappened::Added => "added to the file",
         WhatHappened::Removed => "removed from the file",
@@ -307,7 +329,17 @@ fn not_on_a_page(elsewhere: &Elsewhere, who: &str) -> String {
             quoted(name)
         ),
         Elsewhere::SignatureTakenOut { .. } => {
-            format!("A signature was taken out of the file after {who} signed.")
+            let mut gone = signed
+                .iter()
+                .filter(|by| by.findings.contains(&Finding::TakenOut));
+            // A field's name says nothing to a person; whose signature it held does, where only one can be meant.
+            match (gone.next(), gone.next()) {
+                (Some(by), None) if by.name.is_some() => format!(
+                    "The signature of {} was taken out of the file afterwards.",
+                    names([by.place], signed)
+                ),
+                _ => format!("A signature was taken out of the file after {who} signed."),
+            }
         }
         Elsewhere::Annotation { .. } => format!(
             "A comment or mark that is not to be seen was added, changed or removed after {who} signed."
@@ -320,6 +352,90 @@ fn not_on_a_page(elsewhere: &Elsewhere, who: &str) -> String {
             "Something in the file was changed after {who} signed, and we do not know what it is."
         ),
     }
+}
+
+/// The word that tells how loud a change is, at the head of its flag. No meaning is told by a colour or
+/// a shape alone.
+#[must_use]
+pub const fn grade(grade: Grade) -> &'static str {
+    match grade {
+        Grade::Loud => "Not as signed",
+        Grade::Told => "For information",
+        Grade::Quiet => "Nothing unusual",
+    }
+}
+
+/// The few words under [`grade`] on a change's flag: what was signed there where that is words, or else
+/// what happened.
+#[must_use]
+pub fn in_short(change: &Change) -> String {
+    let field = |value: &Value| format!("Field “{}”", quoted(&value.name));
+    match &change.what {
+        What::Place { .. } if change.is_hidden() => "Something that cannot be seen".to_owned(),
+        What::Place { .. } if change.covers() => match its_own_words(change) {
+            (Some(beneath), _) => format!("{UNDER_IT} “{beneath}”"),
+            (None, _) => "Covers part of the page".to_owned(),
+        },
+        What::Place { kind, .. } => match kind {
+            Kind::Text => match its_own_words(change) {
+                (Some(was), _) => format!("{SIGNED_WAS} “{was}”"),
+                (None, _) => "Text was added".to_owned(),
+            },
+            Kind::Picture => "A picture is different".to_owned(),
+            Kind::Drawing => "Lines or colours are different".to_owned(),
+            Kind::Comment => "A comment or mark".to_owned(),
+            Kind::Field(Some(value)) => field(value),
+            Kind::Field(None) => "A field".to_owned(),
+            Kind::Signature if is_another_look(change) => {
+                "A signature's box is different".to_owned()
+            }
+            Kind::Signature => "A signature".to_owned(),
+            Kind::Unknown => "Something is different".to_owned(),
+        },
+        What::FieldUnlikeItsBox { value, .. } => format!("{} says something else", field(value)),
+        What::PageAdded(_) => "This page was added".to_owned(),
+        What::PageTakenOut(_) => "A page is missing".to_owned(),
+        What::PagesReordered => "The pages stood in another order".to_owned(),
+        What::PageReshaped(_) => "Turned, cut or made another size".to_owned(),
+        What::PageWrittenAnew(_) => "Written anew, looks the same".to_owned(),
+        What::PictureStoredAgain { .. } => "A picture was stored again".to_owned(),
+        What::Elsewhere(elsewhere) => match elsewhere {
+            Elsewhere::Script(_) => "A script".to_owned(),
+            Elsewhere::Action(_) => "What the file does by itself".to_owned(),
+            Elsewhere::Attachment { .. } => "An attached file".to_owned(),
+            Elsewhere::Property { .. } => "The description of the file".to_owned(),
+            Elsewhere::FieldValue { name, .. } => format!("Field “{}”", quoted(name)),
+            Elsewhere::SignatureTakenOut { .. } => "A signature was taken out".to_owned(),
+            Elsewhere::Annotation { .. } => "A comment that is not to be seen".to_owned(),
+            Elsewhere::Layers => "Which layers are shown".to_owned(),
+            _ => "Something we do not know".to_owned(),
+        },
+    }
+}
+
+/// What stands at a change before and after, in the document's own words and marked as those: a part of a
+/// card. `None` where the document says nothing in words there.
+#[must_use]
+pub fn before_and_after(change: &Change) -> Option<String> {
+    let (was, is) = its_own_words(change);
+    if was.is_none() && is.is_none() {
+        return None;
+    }
+    let or_nothing = |words: Option<String>| {
+        words.map_or_else(|| "nothing".to_owned(), |words| format!("“{words}”"))
+    };
+    Some(if change.covers() {
+        // A picture or a line beneath it has no words, and is not nothing.
+        let beneath = was.map_or_else(String::new, |was| format!("\n{UNDER_IT} “{was}”"));
+        let now = is.map_or_else(String::new, |is| format!("\n{NOW} “{is}”"));
+        format!("{THE_DOCUMENT_SAYS}{beneath}{now}")
+    } else {
+        format!(
+            "{THE_DOCUMENT_SAYS}\n{SIGNED_WAS} {}\n{NOW} {}",
+            or_nothing(was),
+            or_nothing(is)
+        )
+    })
 }
 
 /// When it was changed, for its card: between which signatures, and whose covers what is there now.
@@ -338,7 +454,8 @@ pub fn when(change: &Change, signed: &[SignedBy]) -> String {
     }
 }
 
-/// What the document says at a change, before and after, for its card. Each is to stand behind
+/// What the document says at a change, before and after, for its card: before is what lies beneath where
+/// something covers the page. Each is to stand behind
 /// [`THE_DOCUMENT_SAYS`]; both are `None` where it says nothing in words.
 #[must_use]
 pub fn its_own_words(change: &Change) -> (Option<String>, Option<String>) {
@@ -349,7 +466,13 @@ pub fn its_own_words(change: &Change) -> (Option<String>, Option<String>) {
             ..
         }
         | What::FieldUnlikeItsBox { value, .. } => of_value(value),
-        What::Place { place, .. } => (Some(place.was.join(" ")), Some(place.is.join(" "))),
+        What::Place { place, .. } => {
+            let was = match &place.on {
+                On::AnAnnotation { covers_words, .. } if change.covers() => covers_words,
+                _ => &place.was,
+            };
+            (Some(was.join(" ")), Some(place.is.join(" ")))
+        }
         What::Elsewhere(
             Elsewhere::Property { was, is, .. } | Elsewhere::FieldValue { was, is, .. },
         ) => (was.clone(), is.clone()),
@@ -397,6 +520,15 @@ fn signers<'a>(changes: impl IntoIterator<Item = &'a Change>, signed: &[SignedBy
     let mut known = std::collections::BTreeSet::new();
     places.retain(|place| known.insert(*place));
     names(places, signed)
+}
+
+/// Whether nothing stands against who signed as the signature at `place` says.
+fn is_confirmed(place: usize, signed: &[SignedBy]) -> bool {
+    signed
+        .iter()
+        .filter(|by| by.place == place)
+        .flat_map(|by| &by.findings)
+        .all(|finding| finding.about() != FindingAbout::WhoSigned)
 }
 
 /// The signers at these places among the document's signatures, in this order.

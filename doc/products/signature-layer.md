@@ -1,6 +1,6 @@
 # The signature layer: what was changed, and which signature is real
 
-By round 3464, 2026-12-28, at the project owner's wish. The strip, the plates of signatures and of drawings, the card and *Is This Signed?* are built (ADRs 11427, 11428; over the C interface and in the Windows window ADR 11471); the changed places and the unasked line are not. ADRs 11102 to 11108 hold the decisions, [`signature-ideas.md`](signature-ideas.md) the
+By round 3464, 2026-12-28, at the project owner's wish. The strip, the plates of signatures and of drawings, the flags of what was changed, the card and *Is This Signed?* are built (ADRs 11427, 11428, 11463, 11464; over the C interface and in the Windows window ADR 11471); the small pictures and the keys **S** and **D** are not, and the unasked line on a drawn signature stays out by its own bound (ADR 11465). ADRs 11102 to 11108 hold the decisions, [`signature-ideas.md`](signature-ideas.md) the
 ideas it was chosen from, [`signing.md`](signing.md) the study beneath. Words the program shows are in italics. All names are made up.
 
 Two needs, one answer:
@@ -33,8 +33,8 @@ break it, because no document can draw outside its page.
 - **The line** is ADR 10900's: who, what about this page, what to do.
 - **The strip** is a column of the window, right of the page, beside the scroll bar. It is there only when there is something to stand in it. In a wide
   window it takes margin that was empty; in a narrow one it holds shapes without words.
-- A **plate** is a signature, a **flag** is a change. A **leader** runs from it across the page's edge to a **frame** round the place. Leader and frame keep
-  one thickness at every zoom. The frame is never filled: nothing lies over the text.
+- A **plate** is a signature, a **flag** is a change. A **leader** runs from it across the page's edge to a **frame** round the place. It passes beside
+  the frames of others and beneath the words behind it (ADR 11504). Leader and frame keep one thickness at every zoom. The frame is never filled: nothing lies over the text.
 - Shape, word and colour say the same thing: seal with tick (good), triangle with ! (look), octagon with × (do not rely on it), diamond with ?
   (signer not known), square with i (for information), dashed ring (no signature). Any one of the three may be missing to a person's eye.
 
@@ -57,7 +57,7 @@ The layer goes off and on in *View*; the line stays.
 | hidden text comes to light | ! *This is not what … signed. 1 place on page 1 is different.* | flag *nothing to be seen here* |
 | white text on white | ! *Text that cannot be seen was added to page 1 after … signed.* | flag with a dashed frame; the card reads out the words |
 | a script added | ! *You see what … signed. A script was added to the file afterwards; it did not run.* | flag at the foot, *Not on the page* |
-| a field that shows one thing and says another | ! *The field "IBAN" shows what was signed and says something else.* | dashed frame, both values in the card |
+| a field that shows one thing and says another | ! *The field "IBAN" was changed after Anna Berg signed, and its picture on the page is still the old one.* | dashed frame, both values in the card |
 | page added | ! *Page 1 is what … signed. Page 2 was added afterwards.* | the new page framed whole |
 | page taken out | ! *A page that Anna Berg signed is missing: it stood after page 1.* | a flag at the gap, and a note there |
 | **the signed bytes were altered** | × *Do not rely on this: what Anna Berg signed was altered or damaged. Nobody can tell where.* | red plate, no flag, and the reason for that |

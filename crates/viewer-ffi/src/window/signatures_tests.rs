@@ -15,11 +15,18 @@ use crate::Status;
 /// A window as wide as this on the file one person signed and a page draws the like of a second in, once its
 /// strip was owed.
 fn signed(width: u32) -> Window {
+    opened("one-signed-one-drawn.pdf", width)
+}
+
+/// The same on another of the files made for the strip.
+fn opened(name: &str, width: u32) -> Window {
     let path = std::path::Path::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../viewer-core/tests/fixtures/signature_marks/one-signed-one-drawn.pdf"
-    ));
-    let mut window = Window::open(path, None, viewer_host::policy::Words::default()).expect("open");
+        "/../viewer-core/tests/fixtures/signature_marks/"
+    ))
+    .join(name);
+    let mut window =
+        Window::open(&path, None, viewer_host::policy::Words::default()).expect("open");
     window.resize(width, 900, 1.0).expect("resize");
     assert_eq!(window.signatures(false).counts(), (0, 0), "nothing before");
     for command in viewer_host::report::owed() {
@@ -177,4 +184,55 @@ fn the_two_commands_do_what_they_say() {
     assert_eq!(window.signatures(false).counts(), (0, 0));
     window.window_act(WindowAct::SignatureLayer);
     assert_eq!(window.signatures(false).counts().0, 2);
+}
+
+/// What was changed after a signature comes to the strip by itself: a flag with a pole at its left, tied to a
+/// frame round the place, told once to whoever does not see it, and its card says what was signed and what
+/// is there now.
+#[test]
+fn a_change_after_a_signature_comes_as_a_flag() {
+    let mut window = opened("signed-then-changed.pdf", 1100);
+    let mut news = Vec::new();
+    let began = Instant::now();
+    let (read, at) = loop {
+        let read = window.signatures(false);
+        news.push(
+            read.text(SignaturesTextKind::News, 0)
+                .expect("its news")
+                .to_owned(),
+        );
+        let at = (0..read.counts().0)
+            .find(|index| read.plate(*index).is_ok_and(|plate| plate.of.is_a_flag()));
+        if let Some(at) = at
+            && window.interval().is_none()
+        {
+            break (read, at);
+        }
+        assert!(began.elapsed() < Duration::from_mins(2), "no flag came");
+        window.tick();
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    news.push(
+        window
+            .signatures(false)
+            .text(SignaturesTextKind::News, 0)
+            .expect("its news")
+            .to_owned(),
+    );
+    let sentence = read
+        .text(SignaturesTextKind::Sentence, at)
+        .expect("its sentence");
+    let said: Vec<&String> = news.iter().filter(|news| !news.is_empty()).collect();
+    assert_eq!(said.last().map(|said| said.as_str()), Some(sentence));
+    let times = said.iter().filter(|said| said.contains(sentence)).count();
+    assert_eq!(times, 1, "told once");
+    let (edge, points) = read.line(SignaturesLineKind::Edge, at, 0).expect("an edge");
+    let height = read.plate(at).expect("the flag").height;
+    assert_eq!((edge.closed, points[0..2].to_vec()), (1, vec![4.0, 0.0]));
+    assert!(points.as_chunks::<2>().0.contains(&[7.0, height]), "a pole");
+    assert_eq!(read.counts(), (3, 6), "a frame and what ties it, for each");
+
+    window.press_a_plate(&read, at).expect("the flag");
+    let card = words(&window);
+    assert!(card.contains("Signed was: “100”\nNow: “900”"), "{card}");
 }

@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use viewer_core::{DocumentId, Viewer};
 
 use crate::message_line::{Messages, about};
+use crate::signed_changes::{self, SignedChanges};
 use crate::submit::{Asked, Returned};
 
 /// What the requests of one press came to.
@@ -66,12 +67,13 @@ impl Issuers {
 /// Says of `document`, called `name`, what asking came to, and how its signatures stand by it now.
 pub fn say(
     messages: &mut Messages,
+    changes: &SignedChanges,
     viewer: &Viewer,
     document: DocumentId,
     name: &str,
     reached: Reached,
 ) {
-    signatures_anew(messages, viewer, document, name);
+    signatures_anew(messages, changes, viewer, document, name);
     let facts = viewer.facts(document);
     let signed = facts.and_then(|facts| facts.signatures);
     if let Some(saying) = signed.and_then(|signed| about::issuers_reached(&signed, reached)) {
@@ -81,8 +83,14 @@ pub fn say(
 
 /// The line on the signatures of `document` is said again where it has become another: something was
 /// asked of others since it was said.
-pub fn signatures_anew(messages: &mut Messages, viewer: &Viewer, document: DocumentId, name: &str) {
-    if let Some(line) = viewer.facts(document).as_ref().and_then(about::signatures) {
+pub fn signatures_anew(
+    messages: &mut Messages,
+    changes: &SignedChanges,
+    viewer: &Viewer,
+    document: DocumentId,
+    name: &str,
+) {
+    if let Some(line) = signed_changes::line(changes, viewer, document) {
         messages.raise_anew(document, name, line);
     }
 }

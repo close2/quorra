@@ -1862,8 +1862,14 @@ impl NativeWindow for Window {
         }
     }
 
+    fn shows_the_strip(&self) -> bool {
+        true
+    }
+
     fn repaint(&mut self) {
         self.owe_the_repaint();
+        // What lies over the page and beside it is made from the same state.
+        self.owe_what_moved();
     }
 
     fn retitle(&mut self) {
@@ -2208,7 +2214,6 @@ impl NativeWindow for Window {
         // Idempotent and after every drain, which keeps the window a function of the viewer's
         // state rather than of the order events arrived in (ADR 0244 finding 5).
         self.repaint();
-        self.owe_what_moved();
     }
 
     fn prepare(&mut self) {

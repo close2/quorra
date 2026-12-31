@@ -169,7 +169,13 @@ pub(super) fn trust_was_read(
         let state = window.state_mut();
         let document = state.documents.focused();
         let name = state.documents.label_of(document);
-        crate::issuers::signatures_anew(&mut state.messages, &state.viewer, document, &name);
+        crate::issuers::signatures_anew(
+            &mut state.messages,
+            &state.signed_changes,
+            &state.viewer,
+            document,
+            &name,
+        );
     } else if window.state().refresher.interval().is_none() {
         read_whom_to_believe(window);
     }
