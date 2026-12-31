@@ -998,10 +998,10 @@ try {
     $inside = Test-Inside $id
     Verdict $inside.Whole 'and so does the find bar' $inside.Found
     Shoot 'row-narrow'
-    # The title bar's button to close the window has the same name.
-    $beside = Wait-For $id { $_.Name -eq 'Find in document' -and $_.Kind -eq 'Edit' }
-    $level = $beside.Element.Current.BoundingRectangle.Top
-    Press (Wait-For $id { $_.Name -eq 'Close' -and $_.Kind -eq 'Button' -and [Math]::Abs($_.Element.Current.BoundingRectangle.Top - $level) -lt 12 })
+    # The title bar's button to close the window has the same name, and the bar's may stand in its second line.
+    $close = Get-Over $id 'FindClose'
+    if ($close.Name -ne 'Close') { throw "the find bar has no button Close, but '$($close.Name)'" }
+    Press $close
     # The page has the keyboard once the bar has gone, and a menu opened before that would close again.
     $gone = $false
     for ($look = 0; $look -lt 20 -and -not $gone; $look++) {
