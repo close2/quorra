@@ -551,6 +551,32 @@ function Close-Dialogue([int]$process) {
   }
   $false
 }
+# The buttons of the dialogue in front whose words have not the room to stand whole, on as many lines as they
+# take: the automation tree has the words of a button that is cut as those of one that is not.
+function Get-CutButtons([int]$process, [string]$look) {
+  $text = if ($look -eq 'large-text') { 2 } else { 1 }
+  $line = 20 * $text
+  $font = [System.Drawing.Font]::new('Segoe UI', 14 * $text, [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Pixel)
+  $flags = [System.Windows.Forms.TextFormatFlags]::NoPadding
+  $wide = { param($words) [System.Windows.Forms.TextRenderer]::MeasureText($words, $font, [System.Drawing.Size]::Empty, $flags).Width }
+  $named = { $_.Kind -eq 'Button' -and $_.Element.Current.AutomationId -in 'PrimaryButton', 'SecondaryButton', 'CloseButton' }
+  foreach ($button in Read-Elements $process | Where-Object $named) {
+    $room = $button.Element.Current.BoundingRectangle
+    $lines = 1
+    $so_far = ''
+    $too_long = $false
+    foreach ($word in $button.Name -split ' ') {
+      $longer = "$so_far $word".Trim()
+      if ((& $wide $longer) -gt $room.Width - 20 -and $so_far) { $lines++; $longer = $word }
+      $too_long = $too_long -or (& $wide $longer) -gt $room.Width - 20
+      $so_far = $longer
+    }
+    if ($too_long -or $room.Height -lt $lines * $line + 4) {
+      "'$($button.Name)' takes $lines line(s) and has $([int]$room.Width) by $([int]$room.Height)"
+    }
+  }
+  $font.Dispose()
+}
 # A row's control by the row's name; a switch is a button that can be on.
 function Get-Setting([int]$process, [string]$called, [int]$seconds = 12) {
   Wait-For $process { $_.Name -eq $called -and $_.Kind -in 'Edit', 'ComboBox', 'Button' } $seconds
@@ -1817,9 +1843,17 @@ function Show-Papers([string]$look) {
       $kinds = { $_.Kind -eq 'CheckBox' }
       $null = Wait-For $id $kinds
       $ticks = @(Read-Elements $id | Where-Object $kinds)
-      Verdict ($ticks.Count -eq 4 -and -not ($ticks | Where-Object { -not $_.Name -or -not $_.Help })) `
-        'a clean copy asks with four ticks, each with a name and a sentence' (($ticks | ForEach-Object Name) -join ', ')
+      Verdict ($ticks.Count -eq 5 -and -not ($ticks | Where-Object { -not $_.Name -or -not $_.Help })) `
+        'a clean copy asks with five ticks, each with a name and a sentence' (($ticks | ForEach-Object Name) -join ', ')
       Shoot "$look-clean-copy"
+      Type-Keys '{TAB} '
+      $toggle = [System.Windows.Automation.TogglePattern]
+      $part = Wait-For $id { $_.Name -eq 'Notes and fields become part of the page' -and $_.Kind -eq 'CheckBox' }
+      $state = (Get-Pattern $part $toggle).Current.ToggleState
+      Verdict ($state -eq 'On' -and (Get-Focus) -eq "CheckBox '$($part.Name)'") 'Tab goes to the second, and a space ticks it' "$state, the keyboard at $(Get-Focus)"
+      $cut = @(Get-CutButtons $id $look)
+      Verdict ($cut.Count -eq 0) 'and every word of its buttons can be read' ($cut -join '; ')
+      Shoot "$look-clean-copy-ticked"
       Type-Keys '{ESC}'
     }
     Step "a password for a copy in $look" {
@@ -1915,6 +1949,8 @@ function Show-Papers([string]$look) {
       $names = foreach ($which in 'PrimaryButton', 'SecondaryButton', 'CloseButton') { (& $button $which).Name }
       $wanted = 'Go On, Work on a Copy without Signatures, Leave It as It Is'
       Verdict (($names -join ', ') -eq $wanted) 'a change its signer does not allow is asked about, with three answers' ($names -join ', ')
+      $cut = @(Get-CutButtons $id $look)
+      Verdict ($cut.Count -eq 0) 'and every word of the three can be read' ($cut -join '; ')
       Shoot "$look-certified"
       Type-Keys '{ESC}'
       $title = Get-Change $id 'Title:*'
@@ -1923,6 +1959,8 @@ function Show-Papers([string]$look) {
       Press (& $button 'PrimaryButton')
       $title = Get-Change $id 'Title:*Another Name*'
       Verdict ($title.Name -like '*Another Name*') 'and Go On makes the change' "'$($title.Name)'"
+      $stale = Get-Text $id '*was not done*' 1
+      Verdict ($null -eq $stale) 'and nothing says any more that it was not done' "'$($stale.Name)'"
       Shoot "$look-certified-changed"
     }
   } finally {
@@ -2549,6 +2587,40 @@ function Show-Asking([string]$look) {
   } finally {
     if (-not $about.HasExited) { Stop-Process -Id $id -Force }
     Remove-Item $trust -Recurse -ErrorAction SilentlyContinue
+  }
+  # An answer another window kept (ADR 11523), put where this program keeps them, under the name it gives
+  # them: the end of its time, and a sum over the address. Its README.md says until when it is in force.
+  $at = Join-Path ([IO.Path]::GetTempPath()) "quorra-issuers-$look"
+  if (Test-Path $at) { Remove-Item $at -Recurse }
+  $issuers = Join-Path $at 'quorra\issuers'
+  $null = New-Item -ItemType Directory -Force $issuers, $trust
+  $answered = Join-Path $PSScriptRoot '..\crates\viewer-core\tests\fixtures\kept_revocation'
+  Copy-Item (Join-Path $answered 'root.der') $trust
+  $place = [Text.Encoding]::ASCII.GetBytes('http://crl.example.test/root.crl')
+  $sum = -join ([Security.Cryptography.SHA256]::Create().ComputeHash($place) | ForEach-Object { $_.ToString('x2') })
+  Copy-Item (Join-Path $answered 'crl.der') (Join-Path $issuers "2109759545-$sum.answer")
+  $about = Start-Window '--trust-anchors', "`"$trust`"", "`"$((Resolve-Path (Join-Path $answered 'signed.pdf')).Path)`"" -At $at
+  $id = $about.Id
+  try {
+    Step "an issuer's answer that is kept in $look" {
+      Wait-Paper $id
+      Set-Size $id $wide 760
+      Come-Forward $id
+      # Before the yes to the last files nothing that was kept is read.
+      Press (Get-Button $id 'Remember' 60)
+      $line = Get-Text $id "*The issuer's answer is of 31 December 2026." 60
+      $ask = Read-Elements $id | Where-Object { $_.Kind -eq 'Button' -and $_.Name -eq 'Ask Now' } | Select-Object -First 1
+      Verdict ($null -ne $line -and -not $ask) 'an answer that is in force is used again, and the line says from when it is' "'$($line.Name)', '$($ask.Name)'"
+      Shoot "$look-issuer-kept"
+      Push-Paper $id
+      Run-Command $id 'remember files'
+      $left = $true
+      for ($wait = 0; $wait -lt 24 -and $left; $wait++) { Start-Sleep -Milliseconds 500; $left = Test-Path $issuers }
+      Verdict (-not $left) 'and it goes when no files are to be remembered' "still there: $left"
+    }
+  } finally {
+    if (-not $about.HasExited) { Stop-Process -Id $id -Force }
+    Remove-Item $trust, $at -Recurse -ErrorAction SilentlyContinue
   }
   $about = Start-Window "`"$((Resolve-Path $changedSince).Path)`""
   $id = $about.Id

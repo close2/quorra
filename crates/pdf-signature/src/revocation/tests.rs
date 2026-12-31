@@ -15,7 +15,7 @@
 
 use super::{
     CertStatus, Evidence, Material, MaterialRefusal, Revocation, RevocationReason, Subject,
-    Undetermined, certificate_list, decide, ocsp_response, status, worst,
+    Undetermined, certificate_list, decide, in_force, ocsp_response, status, worst,
 };
 use crate::trust::{Trust, TrustAnchors, validate};
 use crate::x509::{Certificate, Instant, parse};
@@ -993,4 +993,39 @@ fn an_end_entity_anchors_revocation_is_asked_through_the_issuer_the_document_car
     else {
         panic!("with no issuer carried nothing is asked, and this said {answer:?}");
     };
+}
+
+/// An answer is in force from its `thisUpdate` to its `nextUpdate`, which RFC 5280 sections 5.1.2.4 and
+/// 5.1.2.5 and RFC 6960 section 4.2.2.1 state of a list and of a response. One without a `nextUpdate` says
+/// from when it is, and is in force at no later moment that could be named.
+#[test]
+fn an_answer_says_its_own_time() {
+    let crl = hex(fixtures::CRL);
+    let own = in_force(&crl).expect("a list");
+    let list = certificate_list(&crl).expect("a list");
+    assert_eq!((own.from, own.until), (list.this_update, list.next_update));
+    let (from, until) = (
+        own.from.unix_seconds(),
+        own.until.expect("it states one").unix_seconds(),
+    );
+    let at = |seconds| own.at(Instant::from_unix_seconds(seconds));
+    assert!(at(from) && at(until));
+    assert!(!at(from - 1) && !at(until + 1));
+
+    // The same list without its `nextUpdate`, 15 octets of `UTCTime`; `tbsCertList`'s length then takes one
+    // octet where it took two, and the whole is 16 shorter.
+    let next = b"\x17\x0d360601000000Z";
+    let place = crl
+        .windows(next.len())
+        .position(|window| window == next)
+        .expect("its nextUpdate");
+    let mut endless = crl.clone();
+    endless.drain(place..place + next.len());
+    endless.splice(4..7, [0x30, 0x7b]);
+    endless.splice(2..4, [0x01, 0x91]);
+    let own = in_force(&endless).expect("still a list");
+    assert_eq!((own.from, own.until), (list.this_update, None));
+    assert!(!own.at(own.from));
+
+    assert_eq!(in_force(b"<html></html>"), None);
 }

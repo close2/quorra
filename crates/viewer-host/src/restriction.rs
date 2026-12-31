@@ -647,9 +647,29 @@ pub fn asked(operation: Operation, notes: &[String]) -> Question {
 #[must_use]
 pub fn declined(operation: Operation) -> String {
     format!(
-        "{} was not done, because you answered \"{DO_NOT}\"",
-        operation.as_str()
+        "{} was not done, because you answered \"{}\"",
+        operation.as_str(),
+        answers_about(operation).no
     )
+}
+
+/// What a window says after a person let `operation` go ahead. It stands where [`declined`] of an earlier
+/// question may still stand, which is then no longer so.
+#[must_use]
+pub fn went_ahead(operation: Operation) -> String {
+    format!(
+        "{} goes ahead, because you answered \"{}\"",
+        operation.as_str(),
+        answers_about(operation).yes
+    )
+}
+
+/// What the buttons said under the question about `operation`.
+const fn answers_about(operation: Operation) -> Answers {
+    match operation {
+        Operation::BreakCertification => Subject::Certified.answers(),
+        _ => Subject::Restricted.answers(),
+    }
 }
 
 /// What the viewer must be told when a person picks a level of an act under [`MACHINE`], or

@@ -140,7 +140,7 @@ pub use event::{
     Associated, Event, Extraction, Found, Media, MediaOperation, Recording, RenderRequest, Screen,
     SoundData,
 };
-pub use facts::{Damage, Facts, ShownAsSigned};
+pub use facts::{Damage, Facts, IssuersAnswered, ShownAsSigned};
 pub use interact::states_a_pdf_header;
 pub use located::Located;
 pub use notes::is_a_repair;

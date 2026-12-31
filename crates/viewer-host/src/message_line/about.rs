@@ -44,6 +44,7 @@ pub fn signatures(facts: &Facts) -> Option<Saying> {
     super::signed::line(facts)
 }
 
+pub(crate) use super::issuers::withdrawn as one_is_withdrawn;
 pub use super::issuers::{
     asking as issuers_asked, not_asked as issuers_not_asked, reached as issuers_reached,
 };
@@ -821,6 +822,21 @@ fn clean_copy(name: &str, made: &crate::clean::Made) -> Saying {
         1 => " One attached file is in it, as it was put there.".to_owned(),
         many => format!(" {many} attached files are in it, as they were put there."),
     };
+    if made.left.is_empty() && !made.stay.is_empty() {
+        return saying(
+            Subject::CleanCopy,
+            Kind::MayBeWrong,
+            format!(
+                "The clean copy is written, and some notes or fields are not part of its pages: {sizes}."
+            ),
+            format!(
+                "It is called {name}.{files}{signed} The pages look the same with every other. These are notes or \
+                 fields still: {}.",
+                made.stay.join("; ")
+            ),
+            [None, None],
+        );
+    }
     if made.left.is_empty() {
         return saying(
             Subject::CleanCopy,

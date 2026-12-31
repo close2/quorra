@@ -535,11 +535,8 @@ impl Tree {
     }
 
     /// The element an object content item belongs to, from its own `/StructParent`.
-    pub(crate) fn object_owner(
-        &self,
-        document: &Document,
-        object: &Dictionary,
-    ) -> Option<ObjectId> {
+    #[must_use]
+    pub fn object_owner(&self, document: &Document, object: &Dictionary) -> Option<ObjectId> {
         let stated = document.get_key(object, "StructParent");
         let key = document.integer(&stated, Site::WholeFile)?;
         super::leads_to(document, &self.parent_tree_entry(document, key)?)

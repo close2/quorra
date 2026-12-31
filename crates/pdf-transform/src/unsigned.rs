@@ -35,6 +35,9 @@ const APPEND_ONLY: i64 = 1 << 1;
 /// What a line says of each signature that went with its field and its box ([`left_out_in`]).
 const LEFT_OUT: &str = "so the field and its box on the page are left out";
 
+/// Whether an annotation goes, by the object it is, where it is one, and by what it states.
+pub(crate) type Going<'a> = dyn Fn(Option<ObjectId>, &Dictionary) -> bool + 'a;
+
 /// How many signatures `lines`, a run's warnings, say went with their boxes.
 #[must_use]
 pub fn left_out_in<'a>(lines: impl Iterator<Item = &'a str>) -> usize {
@@ -50,20 +53,12 @@ pub(crate) fn without(document: Document, root: ObjectId) -> Document {
 
 /// `document` without the annotations `going` answers for, and without the fields whose every box
 /// is one of them.
-pub(crate) fn without_those(
-    document: Document,
-    root: ObjectId,
-    going: &dyn Fn(&Dictionary) -> bool,
-) -> Document {
+pub(crate) fn without_those(document: Document, root: ObjectId, going: &Going<'_>) -> Document {
     taken(document, root, Some(going))
 }
 
 /// Takes the boxes `going` answers for out of `document`, and where it is `None` what is signed.
-fn taken(
-    document: Document,
-    root: ObjectId,
-    going: Option<&dyn Fn(&Dictionary) -> bool>,
-) -> Document {
+fn taken(document: Document, root: ObjectId, going: Option<&Going<'_>>) -> Document {
     let mut taking = Taking::of(&document, going);
     taking.form(root);
     taking.boxes();
@@ -120,11 +115,11 @@ struct Taking<'a> {
     /// Whether a field that waits for a signature stays.
     waiting: bool,
     /// Which boxes go; `None` for those of what is signed.
-    going: Option<&'a dyn Fn(&Dictionary) -> bool>,
+    going: Option<&'a Going<'a>>,
 }
 
 impl<'a> Taking<'a> {
-    const fn of(document: &'a Document, going: Option<&'a dyn Fn(&Dictionary) -> bool>) -> Self {
+    const fn of(document: &'a Document, going: Option<&'a Going<'a>>) -> Self {
         Self {
             document,
             changed: Changed::new(),
@@ -213,7 +208,7 @@ impl<'a> Taking<'a> {
             None => signature,
         };
         let goes = match self.going {
-            Some(going) => going(&field),
+            Some(going) => going(place, &field),
             None => signature && field.get("V").is_some(),
         };
         if goes {
@@ -256,7 +251,10 @@ impl<'a> Taking<'a> {
         let Some(field) = resolved.as_dict() else {
             return;
         };
-        if let Some(signature) = field.get("V").and_then(Object::as_reference) {
+        // The value of another field may be another's as well.
+        if self.going.is_none()
+            && let Some(signature) = field.get("V").and_then(Object::as_reference)
+        {
             self.gone.insert(signature);
             self.gone.insert(self.document.place_of(signature).0);
         }
@@ -312,7 +310,10 @@ impl<'a> Taking<'a> {
             return false;
         };
         if let Some(going) = self.going {
-            return going(&at);
+            return going(
+                entry.as_reference().map(|id| self.document.place_of(id).0),
+                &at,
+            );
         }
         let subtype = self.document.get_key(&at, "Subtype");
         if subtype.as_name().is_none_or(|name| *name != "Widget") {

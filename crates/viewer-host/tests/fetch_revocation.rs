@@ -18,6 +18,7 @@ use std::net::TcpListener;
 use std::time::Duration;
 
 use viewer_core::{Answer, Command, DocumentId, Query, Viewer};
+use viewer_host::remembered::Remember;
 use viewer_host::submit::reach::Reach;
 use viewer_host::submit::{Asked, Reply, Response, Returned, Submitter};
 
@@ -351,6 +352,7 @@ fn an_issuer_is_being_asked_until_they_answer() {
     let reached = viewer_host::issuers::Reached {
         answered: 0,
         silent: 1,
+        ..viewer_host::issuers::Reached::default()
     };
     viewer_host::issuers::say(
         &mut messages,
@@ -361,4 +363,166 @@ fn an_issuer_is_being_asked_until_they_answer() {
         reached,
     );
     assert!(!asked(&messages));
+}
+
+/// The fixture's instant, at which its CRL is in force.
+fn host_time() -> i64 {
+    HOST_TIME.trim().parse().expect("a Unix instant")
+}
+
+/// A directory of one test's own, which goes with it.
+struct Directory(std::path::PathBuf);
+
+impl Directory {
+    fn new(test: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("issuers-{test}-{}", std::process::id()));
+        std::fs::create_dir_all(&path).expect("a directory");
+        Self(path)
+    }
+
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for Directory {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The files of a window whose list would lie in `directory`, one of which was opened.
+fn files(directory: &std::path::Path, private: bool) -> viewer_host::remembered::Files {
+    let at = (!private).then(|| directory.join("state/files.txt"));
+    let mut files = viewer_host::remembered::Files::kept_at(at, private);
+    let path = directory.join("letter.pdf");
+    std::fs::write(&path, SIGNED).expect("a file");
+    files.seen(DOCUMENT, &path, 0, Remember::On, || None);
+    files
+}
+
+/// Asks for the document of `viewer` where the list is published, and has `issuers` keep what came.
+fn asks_and_keeps(
+    issuers: &mut viewer_host::issuers::Issuers,
+    viewer: &mut Viewer,
+    files: &mut viewer_host::remembered::Files,
+    remember: Remember,
+) -> viewer_host::issuers::Reached {
+    viewer.handle(Command::Report).for_each(drop);
+    let returned = answered("http://crl.example.test/root.crl", 200, CRL.to_vec());
+    issuers.begun(DOCUMENT, 1);
+    let reached = issuers.heard(&returned).expect("the only request ended");
+    viewer
+        .handle(returned.follow_up().expect("a 2xx is handed on"))
+        .for_each(drop);
+    issuers.keep(viewer, DOCUMENT, files, remember, host_time(), reached)
+}
+
+/// What an issuer answered is there for the next window as long as it is in force: nobody is asked, the
+/// line says from when it is, and somebody who asks again is asked for at the same place. A window that is
+/// not reached then says so, and what still holds (ADR 10912, point 6).
+#[test]
+fn an_answer_in_force_is_used_again_and_said_with_its_day() {
+    let directory = Directory::new("used-again");
+    let mut first = files(directory.path(), false);
+    let mut issuers = viewer_host::issuers::Issuers::default();
+    let reached = asks_and_keeps(&mut issuers, &mut viewer(), &mut first, Remember::On);
+    assert_eq!(reached.kept_until, Some(1_801_316_352), "{reached:?}");
+
+    let later = host_time() + 40 * 24 * 60 * 60;
+    let mut viewer = viewer();
+    let mut second = files(directory.path(), false);
+    let mut issuers = viewer_host::issuers::Issuers::default();
+    let nothing = issuers.recall(&viewer, DOCUMENT, &second, Remember::On, later);
+    assert!(nothing.is_empty(), "its signatures were not checked yet");
+    viewer.handle(Command::Report).for_each(drop);
+    let kept = issuers.recall(&viewer, DOCUMENT, &second, Remember::On, later);
+    assert_eq!(kept.len(), 1);
+    for answer in kept {
+        viewer.handle(answer).for_each(drop);
+    }
+    let again = issuers.recall(&viewer, DOCUMENT, &second, Remember::On, later);
+    assert!(again.is_empty(), "looked for once");
+    let mut messages = viewer_host::message_line::Messages::default();
+    let changes = viewer_host::signed_changes::SignedChanges::default();
+    messages.page_seen(DOCUMENT);
+    viewer_host::issuers::signatures_better(
+        &mut messages,
+        &changes,
+        &viewer,
+        DOCUMENT,
+        "letter.pdf",
+    );
+    let said = standing(&messages);
+    assert!(
+        said.iter().any(|(sentence, acts)| {
+            sentence.ends_with("The issuer's answer is of 1 December 2026.")
+                && !acts.contains(&"Ask Now")
+        }),
+        "{said:?}"
+    );
+
+    let wanted = viewer_host::revocation_fetch::revocation_locations(&viewer).expect("known here");
+    assert_eq!(wanted.urls, [] as [String; 0]);
+    let places = issuers.places(DOCUMENT, wanted);
+    assert_eq!(places.urls, ["http://crl.example.test/root.crl"]);
+    issuers.begun(DOCUMENT, 1);
+    let silent = Returned {
+        answer: Err(viewer_host::submit::TransmitError::Scheme(String::new())),
+        ..answered("http://crl.example.test/root.crl", 200, Vec::new())
+    };
+    let reached = issuers.heard(&silent).expect("the only request ended");
+    let reached = issuers.keep(&viewer, DOCUMENT, &mut second, Remember::On, later, reached);
+    viewer_host::issuers::say(
+        &mut messages,
+        &changes,
+        &viewer,
+        DOCUMENT,
+        "letter.pdf",
+        reached,
+    );
+    let said = standing(&messages);
+    assert!(
+        said.iter().any(|(sentence, _)| sentence
+            == "The issuer could not be reached now. The issuer's answer is of 1 December 2026."),
+        "{said:?}"
+    );
+}
+
+/// Whose signatures were looked at here is written nowhere where files are not remembered: not in a window
+/// whose person did not say yes, nor in a private one; and it goes with them.
+#[test]
+fn nothing_of_an_issuer_is_kept_where_no_files_are_remembered() {
+    let directory = Directory::new("not-kept");
+    let issuers_directory = directory.path().join("state/issuers");
+    for (private, remember) in [
+        (false, Remember::Ask),
+        (false, Remember::Off),
+        (true, Remember::On),
+    ] {
+        let mut files = files(directory.path(), private);
+        let mut issuers = viewer_host::issuers::Issuers::default();
+        let reached = asks_and_keeps(&mut issuers, &mut viewer(), &mut files, remember);
+        assert_eq!(reached.kept_until, None);
+        assert!(!issuers_directory.exists(), "{private} {remember:?}");
+    }
+    let here = |ends: &dyn Fn(&mut viewer_host::remembered::Files)| {
+        let mut files = files(directory.path(), false);
+        let mut issuers = viewer_host::issuers::Issuers::default();
+        let _ = asks_and_keeps(&mut issuers, &mut viewer(), &mut files, Remember::On);
+        assert!(issuers_directory.exists());
+        let mut private = self::files(directory.path(), true);
+        let mut viewer = viewer();
+        viewer.handle(Command::Report).for_each(drop);
+        let mut issuers = viewer_host::issuers::Issuers::default();
+        let kept = issuers.recall(&viewer, DOCUMENT, &private, Remember::On, host_time());
+        assert!(kept.is_empty(), "a private window does not read it either");
+        private.ends();
+        assert!(issuers_directory.exists(), "nor does it take it away");
+        ends(&mut files);
+        assert!(!issuers_directory.exists());
+    };
+    here(&|files| files.ends());
+    here(&|files| drop(files.forget_all()));
+    here(&|files| drop(files.forget(&directory.path().join("letter.pdf"))));
 }

@@ -2746,6 +2746,7 @@ mod tests {
         open.revocation_fetched.push(FetchedRevocation {
             url: "http://crl.example.test/root.crl".to_owned(),
             kind: RevocationKind::CertificateRevocationList,
+            in_force: pdf_signature::revocation::in_force(CRL),
             octets: CRL.to_vec(),
         });
         // The question an XFA form's declined `preSave` raises under `ask`; set here rather than

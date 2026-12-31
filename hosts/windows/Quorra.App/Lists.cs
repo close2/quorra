@@ -262,7 +262,7 @@ internal static class ListDialogue
         }
         try
         {
-            ContentDialogResult result = await card.ShowAsync();
+            ContentDialogResult result = await Faces.WithWholeWords(card).ShowAsync();
             form.Tell();
             return result == ContentDialogResult.None
                 ? null
@@ -309,7 +309,7 @@ internal static class ListDialogue
         column.Children.Add(states);
         card.Content = column;
         card.Opened += (_, _) => states.Focus(FocusState.Programmatic);
-        ContentDialogResult result = await card.ShowAsync();
+        ContentDialogResult result = await Faces.WithWholeWords(card).ShowAsync();
         bool other = result == ContentDialogResult.Secondary;
         return result == ContentDialogResult.Primary || chosen || other
             ? new ListAnswer(Array.Empty<bool>(), Math.Max(0, states.SelectedIndex), other)
@@ -389,6 +389,9 @@ internal static class ListDialogue
             {
                 case Native.QUORRA_LISTED_TICK:
                     var tick = new CheckBox { Content = row.Sentence.Length > 0 ? Row(row) : Words(row.Title), IsChecked = row.Is.Held != 0 };
+                    // The keyboard's frame stands clear of the box and of the last letter of a line, in the
+                    // room the scroller leaves for it.
+                    tick.FocusVisualMargin = new Thickness(-7, -3, -7, -3);
                     Say(tick, row);
                     tick.Checked += (_, _) => Judge();
                     tick.Unchecked += (_, _) => Judge();

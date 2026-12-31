@@ -50,6 +50,8 @@ impl App {
             self.remember_one_behind(tab);
         }
         self.picture_the_files();
+        // Its signatures may have been checked before its page was up.
+        self.use_kept_answers(front);
         self.say_what_went_wrong_with_the_files();
     }
 
@@ -115,6 +117,8 @@ impl App {
             // The desktop's own list is for windows that have one.
             let _open = self.remembered.begins();
             self.picture_the_files();
+            // What another window kept is read from now on here too.
+            self.use_kept_answers(self.documents.focused());
         } else {
             self.remembered.ends();
         }

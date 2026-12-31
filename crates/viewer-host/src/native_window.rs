@@ -1401,6 +1401,7 @@ pub trait NativeWindow {
     /// signatures were checked.
     fn say_what_stands(&mut self) {
         let document = self.state().documents.focused();
+        self.use_kept_answers(document);
         let Some(facts) = self.state().viewer.facts(document) else {
             return;
         };
@@ -1421,6 +1422,32 @@ pub trait NativeWindow {
         }
     }
 
+    /// Hands `document` what is kept of the issuers' answers it wants (ADR 11523). Before anything is said of
+    /// its signatures, so that nobody reads that an issuer was not asked who has answered.
+    fn use_kept_answers(&mut self, document: DocumentId) {
+        let state = self.state_mut();
+        let remember = state.look.remember;
+        let now = crate::remembered::seconds();
+        let kept = state
+            .issuers
+            .recall(&state.viewer, document, &state.files, remember, now);
+        if kept.is_empty() {
+            return;
+        }
+        for answer in kept {
+            self.dispatch(answer);
+        }
+        let state = self.state_mut();
+        let name = state.documents.label_of(document);
+        crate::issuers::signatures_better(
+            &mut state.messages,
+            &state.signed_changes,
+            &state.viewer,
+            document,
+            &name,
+        );
+    }
+
     /// Whether this window shows the strip beside the page: only then is a signed document compared with
     /// what was signed.
     fn shows_the_strip(&self) -> bool {
@@ -1432,6 +1459,7 @@ pub trait NativeWindow {
     fn expect_a_line(&mut self, document: DocumentId) {
         let state = self.state_mut();
         let expected = state.viewer.may_have_something_to_say(document);
+        state.issuers.forget(document);
         state.messages.forget(document);
         state.messages.expect(document, expected);
     }
@@ -4523,6 +4551,15 @@ pub trait NativeWindow {
             if let Some(reached) = reached {
                 let state = self.state_mut();
                 let name = state.documents.label_of(document);
+                let remember = state.look.remember;
+                let reached = state.issuers.keep(
+                    &state.viewer,
+                    document,
+                    &mut state.files,
+                    remember,
+                    crate::remembered::seconds(),
+                    reached,
+                );
                 crate::issuers::say(
                     &mut state.messages,
                     &state.signed_changes,

@@ -341,7 +341,7 @@ internal sealed class WindowDialogs
                 throw new QuorraException($"no dialogue for {Library.OwedName(record.Kind)}");
         }
         dialog = card;
-        ContentDialogResult result = await card.ShowAsync();
+        ContentDialogResult result = await Faces.WithWholeWords(card).ShowAsync();
         if (!closed && !pending.Withdrawn)
             commit("a dialogue answered", open => answer(open, result));
     }

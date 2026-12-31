@@ -47,6 +47,37 @@ pub struct Facts {
     /// Whose signature this document is shown as signed by, where it was opened as that
     /// ([`crate::Command::OpenSignedRevision`]).
     pub shown_as_signed: Option<ShownAsSigned>,
+    /// From when the issuers' answers are that a host handed in beside the document
+    /// ([`crate::Command::RevocationMaterial`]), and how long they are in force: of several, the oldest
+    /// day and the nearest end. `None` where none was.
+    pub issuers_answered: Option<IssuersAnswered>,
+}
+
+/// The time of what issuers answered, in seconds since 1970.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IssuersAnswered {
+    /// The time the oldest answer speaks of.
+    pub from: i64,
+    /// When the first of them ends; `None` where one states no end.
+    pub until: Option<i64>,
+}
+
+/// Of the answers held beside `open`.
+fn issuers_answered(open: &Open) -> Option<IssuersAnswered> {
+    open.revocation_fetched
+        .iter()
+        .filter_map(|held| held.in_force)
+        .map(|held| IssuersAnswered {
+            from: held.from.unix_seconds(),
+            until: held.until.map(pdf_signature::x509::Instant::unix_seconds),
+        })
+        .reduce(|one, other| IssuersAnswered {
+            from: one.from.min(other.from),
+            until: one
+                .until
+                .zip(other.until)
+                .map(|(one, other)| one.min(other)),
+        })
 }
 
 /// The document as one signature signed it.
@@ -105,6 +136,7 @@ pub(crate) fn facts(open: &Open) -> Facts {
             .signed_view
             .as_ref()
             .and_then(|view| view.signed.clone()),
+        issuers_answered: issuers_answered(open),
     }
 }
 

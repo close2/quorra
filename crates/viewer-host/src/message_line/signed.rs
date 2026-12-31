@@ -524,6 +524,13 @@ pub(crate) fn line(facts: &Facts) -> Option<Saying> {
             longer.push(places);
         }
     }
+    if let Some((word, how_it_was)) = super::issuers::word_of(facts) {
+        if outcome == Outcome::Confirmed {
+            sentence.push(' ');
+            sentence.push_str(&word);
+        }
+        longer.push(how_it_was);
+    }
     if signed.len() > 1 {
         longer.push(format!(
             "This document has {} signatures, and each has its own entry here.",
@@ -669,11 +676,13 @@ pub(crate) fn line_compared(facts: &Facts, report: &Report) -> Option<Saying> {
         sentence.push_str(&names);
         sentence.push_str(" cannot be confirmed.");
     }
-    if worst.outcome() == Outcome::Confirmed
-        && let Some(places) = places(facts.places_to_sign)
-    {
-        sentence.push(' ');
-        sentence.push_str(&places);
+    let word = super::issuers::word_of(facts);
+    if worst.outcome() == Outcome::Confirmed {
+        let more = places(facts.places_to_sign).into_iter();
+        for more in more.chain(word.as_ref().map(|(word, _)| word.clone())) {
+            sentence.push(' ');
+            sentence.push_str(&more);
+        }
     }
     if grade != Grade::Loud {
         return Some(Saying {
@@ -683,10 +692,10 @@ pub(crate) fn line_compared(facts: &Facts, report: &Report) -> Option<Saying> {
                 Kind::MayBeWrong
             },
             sentence,
-            longer: if unknown.is_empty() {
-                COMPARED.to_owned()
-            } else {
-                format!("{COMPARED} {}", line.longer)
+            longer: match word {
+                _ if !unknown.is_empty() => format!("{COMPARED} {}", line.longer),
+                Some((_, how_it_was)) => format!("{COMPARED} {how_it_was}"),
+                None => COMPARED.to_owned(),
             },
             ..line
         });

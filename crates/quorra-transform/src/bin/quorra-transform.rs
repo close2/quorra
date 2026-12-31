@@ -372,6 +372,7 @@ const KNOWN: &[&str] = &[
     "--check",
     "--anyway",
     "--without-notes",
+    "--notes-into-pages",
     "--without-who-and-when",
     "--without-hidden-layers",
     "--smaller-pictures",
@@ -548,6 +549,7 @@ fn options_of(verb: &str) -> Option<&'static [&'static str]> {
         "protect" => &["--none", "--owner", "--forbid", "--for", "--for-me"],
         "clean" => &[
             "--without-notes",
+            "--notes-into-pages",
             "--without-who-and-when",
             "--without-hidden-layers",
             "--smaller-pictures",
@@ -1539,6 +1541,7 @@ fn job(io: &mut dyn World, arguments: &Arguments, output: Option<&str>) -> Resul
             names: names("clean")?,
             without: Without {
                 notes: arguments.switch("--without-notes"),
+                notes_and_fields: arguments.switch("--notes-into-pages"),
                 who_and_when: arguments.switch("--without-who-and-when"),
                 hidden_layers: arguments.switch("--without-hidden-layers"),
                 picture_dots: arguments.switch("--smaller-pictures"),
@@ -4106,6 +4109,11 @@ clean:
   that begins with the words still there, and the exit status is 3.
   --without-notes            and without notes, marks, drawings, stamps and text boxes put on the
                              pages, with their replies
+  --notes-into-pages         and with notes and fields as part of their page, which looks the same on
+                             the screen and on paper: nobody can change, fill or answer them. The
+                             words of a note that has to be opened are gone. What stays a note or a
+                             field, and why, is said in lines that begin with the words still notes
+                             or fields
   --without-who-and-when     and without the author, the programs and the dates: the title, the
                              subject and the keywords stay, and so does a claim to an ISO standard
   --without-hidden-layers    and without what is on layers that are off when the document is opened,

@@ -434,9 +434,11 @@ fn restricted_answered<W: NativeWindow + ?Sized>(
     proceed: bool,
 ) {
     let document = asker.document();
-    if !proceed {
-        window.say(&crate::declined(operation));
-    }
+    window.say(&if proceed {
+        crate::went_ahead(operation)
+    } else {
+        crate::declined(operation)
+    });
     // A host draws the job of the document in front, so the one whose print this may
     // grant is there before it does (ADR 9789).
     if prints(operation, proceed) && is_open(window, document) {
@@ -700,6 +702,7 @@ pub(super) fn revocation<W: NativeWindow + ?Sized>(window: &mut W) {
         window.say(&revocation_declined(crate::answering::NOT_ANSWERED_YET));
         return;
     };
+    let locations = window.state().issuers.places(document, locations);
     let sending = may_fetch_revocation(&locations, window.state().restrictions.submissions());
     // The question names what the bound left out itself; a fetch that asks nothing says it here
     // (ADR 8367).

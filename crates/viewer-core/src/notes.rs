@@ -114,6 +114,9 @@ pub(crate) struct FetchedRevocation {
     pub(crate) url: String,
     /// Which of the two a location of that kind serves.
     pub(crate) kind: RevocationKind,
+    /// From when the answer is and how long it is in force, as it says itself; `None` for certificates,
+    /// which say nothing of a status.
+    pub(crate) in_force: Option<pdf_signature::revocation::InForce>,
     /// What the server answered with.
     pub(crate) octets: Vec<u8>,
 }

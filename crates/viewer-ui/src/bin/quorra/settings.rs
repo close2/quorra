@@ -208,6 +208,7 @@ impl App {
         if read.trusting == self.trusting {
             self.dispatch(Command::Trust(read.trust));
             let document = self.documents.focused();
+            self.use_kept_answers(document);
             let name = self.documents.label_of(document);
             viewer_host::issuers::signatures_anew(
                 &mut self.messages,

@@ -840,6 +840,7 @@ impl App {
             );
             return;
         };
+        let locations = self.issuers.places(document, locations);
         let sending = may_fetch_revocation(&locations, self.restrictions.submissions());
         // The question names what the bound left out itself; a fetch that asks nothing says it
         // here (ADR 8367).
@@ -1093,6 +1094,14 @@ impl App {
             }
             if let Some(reached) = reached {
                 let name = self.documents.label_of(document);
+                let reached = self.issuers.keep(
+                    &self.viewer,
+                    document,
+                    &mut self.remembered,
+                    self.look.remember,
+                    viewer_host::remembered::seconds(),
+                    reached,
+                );
                 viewer_host::issuers::say(
                     &mut self.messages,
                     &self.signatures.changes,
@@ -1868,9 +1877,12 @@ impl App {
                 operation,
                 number,
             } => {
-                if !proceed {
-                    viewer_host::tell!("note: {}", viewer_host::declined(operation));
-                }
+                let said = if proceed {
+                    viewer_host::went_ahead(operation)
+                } else {
+                    viewer_host::declined(operation)
+                };
+                viewer_host::tell!("note: {said}");
                 // A print's preview and its job are of the document in front, so the one whose
                 // print this may grant is there before it does (ADR 9789).
                 if viewer_host::native_window::prints(operation, proceed)

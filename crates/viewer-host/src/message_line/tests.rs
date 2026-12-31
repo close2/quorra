@@ -6,8 +6,8 @@ use std::time::{Duration, Instant, SystemTime};
 use pdf_model::restriction::Operation;
 use pdf_transform::redact::{Account, Obstacle, Still, Taken, Where};
 use viewer_core::{
-    Allows, Command, Damage, Day, DocumentId, Facts, Finding, Outcome, RotateView, ShownAsSigned,
-    SignedBy, SignedName, Since,
+    Allows, Command, Damage, Day, DocumentId, Facts, Finding, IssuersAnswered, Outcome, RotateView,
+    ShownAsSigned, SignedBy, SignedName, Since,
 };
 
 use super::kept::{Kept, Line, MOST_KEPT, Notice, ago, so_far};
@@ -117,10 +117,15 @@ fn made(left: &[&str]) -> crate::clean::Made {
         bytes: vec![0; 1200],
         before: 5_200_000,
         left: left.iter().map(|&left| left.to_owned()).collect(),
+        stay: Vec::new(),
         files: left.len(),
         signatures: left.len(),
     }
 }
+
+/// When an issuer's answer is of, 1 December 2026, and when its next one comes, 30 January 2027.
+const LISTED: i64 = 1_796_132_292;
+const NEXT_LIST: i64 = 1_801_316_352;
 
 /// What is said of asking the issuers of certificates.
 fn everything_of_the_issuers() -> Vec<Saying> {
@@ -130,12 +135,33 @@ fn everything_of_the_issuers() -> Vec<Saying> {
         about::issuers_not_asked(false),
     ];
     for findings in all_findings() {
-        for (answered, silent) in [(1, 0), (0, 1), (1, 1)] {
-            let reached = crate::issuers::Reached { answered, silent };
-            all.extend(about::issuers_reached(
-                &[by(None, findings.clone())],
-                reached,
-            ));
+        for (answered, silent, issued) in [(1, 0, 1), (1, 0, 0), (0, 1, 0), (1, 1, 1), (1, 1, 0)] {
+            for kept_until in [None, Some(NEXT_LIST)] {
+                let reached = crate::issuers::Reached {
+                    answered,
+                    silent,
+                    issued,
+                    kept_until,
+                };
+                for issuers_answered in
+                    [None, Some((LISTED, None)), Some((LISTED, Some(NEXT_LIST)))]
+                {
+                    let facts = Facts {
+                        issuers_answered: issuers_answered
+                            .map(|(from, until)| IssuersAnswered { from, until }),
+                        ..with(vec![by(None, findings.clone())])
+                    };
+                    let said = [
+                        about::signatures(&facts),
+                        about::issuers_reached(&facts, reached),
+                    ];
+                    for saying in said.into_iter().flatten() {
+                        if !all.contains(&saying) {
+                            all.push(saying);
+                        }
+                    }
+                }
+            }
         }
     }
     all
@@ -176,6 +202,15 @@ fn of_the_copies() -> Vec<Saying> {
         about::copy_stopped(&clean()),
         about::copy_made(&clean(), "letter.clean.pdf", &made(&[]), &plain),
         about::copy_made(&clean(), "letter.clean.pdf", &made(&["2 note(s)"]), &plain),
+        about::copy_made(
+            &clean(),
+            "letter.clean.pdf",
+            &crate::clean::Made {
+                stay: vec!["3 that the file holds no picture of".to_owned()],
+                ..made(&[])
+            },
+            &plain,
+        ),
         about::copy_made(&Copying::Unlocked, "letter.pdf", &made(&[]), &plain),
         about::copy_made(&Copying::BlackedOut, "letter.pdf", &made(&[]), &plain),
         about::copy_made(&Copying::BlackedOut, "letter.pdf", &made(&[]), &still),

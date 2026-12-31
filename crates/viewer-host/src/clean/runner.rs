@@ -10,7 +10,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
 use confined_transport::Canceller;
-use pdf_transform::clean::{FILES, LEFT, Without};
+use pdf_transform::clean::{FILES, LEFT, NOT_JOINED, Without};
 use pdf_transform::confined::Fences;
 use pdf_transform::protect::Withheld;
 use pdf_transform::protect::people::Allowed;
@@ -43,6 +43,8 @@ pub struct Made {
     pub before: usize,
     /// What was to go and is still there, in the worker's words; empty for a copy that is clean.
     pub left: Vec<String>,
+    /// The notes and fields that were to become part of the page and did not, in the worker's words.
+    pub stay: Vec<String>,
     /// How many files are inside it.
     pub files: usize,
     /// How many signatures went, each with its box on the page (ADR 11519).
@@ -333,6 +335,7 @@ fn cleaning(without: Without) -> Vec<String> {
     let mut arguments = vec!["clean".to_owned()];
     for (ticked, flag) in [
         (without.notes, "--without-notes"),
+        (without.notes_and_fields, "--notes-into-pages"),
         (without.who_and_when, "--without-who-and-when"),
         (without.hidden_layers, "--without-hidden-layers"),
         (without.picture_dots, "--smaller-pictures"),
@@ -439,6 +442,7 @@ fn made(
         bytes,
         before,
         left: said(LEFT),
+        stay: said(NOT_JOINED),
         files: said(FILES)
             .first()
             .and_then(|many| many.trim().parse().ok())

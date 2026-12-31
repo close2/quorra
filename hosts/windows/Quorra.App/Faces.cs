@@ -65,6 +65,37 @@ internal static class Faces
         VerticalAlignment = VerticalAlignment.Center,
     };
 
+    /// <summary>The buttons of <paramref name="card"/> show every word, on as many lines as they need: WinUI cuts
+    /// the words of a dialogue's button at its edge. The three stand as high as the highest.</summary>
+    internal static ContentDialog WithWholeWords(ContentDialog card)
+    {
+        card.Opened += (_, _) =>
+        {
+            var words = (DataTemplate)XamlReader.Load(
+                "<DataTemplate xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\">"
+                + "<TextBlock Text=\"{Binding}\" TextWrapping=\"Wrap\" TextAlignment=\"Center\" /></DataTemplate>");
+            Each(card, one =>
+            {
+                if (one is Button { Name: "PrimaryButton" or "SecondaryButton" or "CloseButton" } button)
+                {
+                    button.ContentTemplate = words;
+                }
+            });
+        };
+        return card;
+    }
+
+    // Everything drawn in what stands under `root`.
+    private static void Each(DependencyObject root, Action<DependencyObject> with)
+    {
+        for (int at = 0; at < VisualTreeHelper.GetChildrenCount(root); at++)
+        {
+            DependencyObject one = VisualTreeHelper.GetChild(root, at);
+            with(one);
+            Each(one, with);
+        }
+    }
+
     /// <summary>The picture in the face of <paramref name="button"/>, or nothing where it has words alone.</summary>
     internal static FrameworkElement? PictureOf(ButtonBase button) => button.Content switch
     {
