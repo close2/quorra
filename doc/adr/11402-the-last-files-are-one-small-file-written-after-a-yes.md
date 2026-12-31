@@ -23,7 +23,7 @@ Code: `viewer_host::remembered`, `viewer_host::native_window::remembering`, `vie
 ## The windows that are not here
 
 - **The confined windows** dim the entries with their reason: their protocol hands over neither the identifier nor a list.
-- **Behind the C interface** the question, the switch, the offer, *Reopen Closed Tab*, *Open What Was Open Last Time* and the forgetting work, without a change to its header. *Open Recent…* is dimmed: its caller has no call yet that hands it the list.
+- **Behind the C interface** the question, the switch, the offer, *Reopen Closed Tab*, *Open What Was Open Last Time* and the forgetting work without a call of their own. *Open Recent…* has its own calls ([11442](11442-the-last-files-cross-the-c-interface-as-a-list-with-a-second-button.md)), and so has the window without a document ([11443](11443-behind-the-c-interface-the-window-without-a-document-opens-in-place.md)).
 
 ## Not chosen
 

@@ -147,6 +147,8 @@ pub enum KeyKind {
     Q = 48,
     /// `n`.
     N = 49,
+    /// The letter `j`.
+    J = 50,
 }
 
 impl KeyKind {
@@ -156,14 +158,12 @@ impl KeyKind {
     /// the caller passes, and one this build does not define is refused by name. What the count is
     /// for is the other direction — a caller held to translating every key the library binds, as
     /// each window is held to [`Key::ALL`].
-    pub const COUNT: u32 = 50;
+    pub const COUNT: u32 = 51;
 
-    /// The number `viewer-host`'s key has here, or nothing for `j`, which the header does not number:
-    /// its command is chosen from the menu. Exhaustive with no catch-all arm.
+    /// The number `viewer-host`'s key has here. Exhaustive with no catch-all arm.
     #[must_use]
-    pub const fn of(key: Key) -> Option<Self> {
-        Some(match key {
-            Key::J => return None,
+    pub const fn of(key: Key) -> Self {
+        match key {
             Key::A => Self::A,
             Key::C => Self::C,
             Key::F => Self::F,
@@ -214,7 +214,8 @@ impl KeyKind {
             Key::F9 => Self::F9,
             Key::Q => Self::Q,
             Key::N => Self::N,
-        })
+            Key::J => Self::J,
+        }
     }
 
     /// The kind for a number, or `None` for one this build does not define.
@@ -271,6 +272,7 @@ impl KeyKind {
             47 => Self::F9,
             48 => Self::Q,
             49 => Self::N,
+            50 => Self::J,
             _ => return None,
         })
     }
@@ -329,6 +331,7 @@ impl KeyKind {
             Self::F9 => Key::F9,
             Self::Q => Key::Q,
             Self::N => Key::N,
+            Self::J => Key::J,
         }
     }
 }
@@ -439,12 +442,19 @@ pub enum ActKind {
     CleanCopy = 43,
     /// *Earlier States…*: the list of them put up, `quorra_window_list_read` (ADR 11332).
     EarlierStates = 44,
+    /// *Save a Copy with a Password…*: the list with the lines to type it in put up,
+    /// `quorra_window_list_read` (ADR 11420).
+    LockedCopy = 45,
+    /// *Save a Copy without a Password…*: what it means, put up by the same call.
+    UnlockedCopy = 46,
+    /// *Open Recent…*: the list of the last files put up, by the same call (ADR 11442).
+    OpenRecent = 47,
 }
 
 impl ActKind {
     /// How many acts this build answers with: `QUORRA_ACT_COUNT`. Not part of `quorra_abi_check`,
     /// for [`KeyKind::COUNT`]'s reason; `quorra_act_name` names one a caller has no arm for.
-    pub const COUNT: u32 = 45;
+    pub const COUNT: u32 = 48;
 
     /// The act a window act is, and the number it carries: [`WindowAct::ScrollBy`]'s distance, the
     /// place of [`WindowAct::ShowPanel`]'s tab or [`WindowAct::Layout`]'s arrangement, and zero for
@@ -453,11 +463,9 @@ impl ActKind {
     pub const fn of(act: WindowAct) -> (Self, f32) {
         let kind = match act {
             WindowAct::ScrollBy(by) => return (Self::ScrollBy, by),
-            WindowAct::ShowPanel(tab) => match crate::tabs::number(tab) {
-                Some(tab) => return (Self::ShowPanel, place(tab)),
-                // Its row is dimmed (`tabs::NO_LIST`), so nothing asks for it.
-                None => Self::Said,
-            },
+            WindowAct::ShowPanel(tab) => {
+                return (Self::ShowPanel, place(crate::tabs::number(tab)));
+            }
             WindowAct::ShowChanges => {
                 return (Self::ShowChanges, place(crate::tabs::DOCUMENT));
             }
@@ -496,25 +504,23 @@ impl ActKind {
             WindowAct::Preferences => Self::Preferences,
             WindowAct::FetchRevocation => Self::FetchRevocation,
             WindowAct::SaveRevocation => Self::SaveRevocation,
-            // The caller asks for a place, and the window knows that the copy is one without a password
-            // (`Window::save_copy`, ADR 11375).
-            WindowAct::SaveCopy | WindowAct::UnlockedCopy => Self::SaveCopy,
+            WindowAct::SaveCopy => Self::SaveCopy,
+            WindowAct::LockedCopy => Self::LockedCopy,
+            WindowAct::UnlockedCopy => Self::UnlockedCopy,
             WindowAct::CleanCopy => Self::CleanCopy,
             WindowAct::EarlierStates => Self::EarlierStates,
+            WindowAct::Remembered(viewer_host::remembered::Wants::List) => Self::OpenRecent,
             WindowAct::StopArchive => Self::StopArchive,
             WindowAct::Arrange => Self::Arrange,
             WindowAct::DeleteHeld => Self::DeleteHeld,
-            // The box of a note and the strip beside the page are nothing the header has an act for, and
-            // the window says so itself. A copy with a password is dimmed in a caller's window, so no
-            // caller is handed it (ADR 11375). The last files are dimmed there too, or carried out by the
-            // window itself (ADR 11402).
+            // The window carries these out itself and owes the box (ADR 11421); so does it with
+            // the strip beside the page and its cards (ADR 11471).
             WindowAct::Note
             | WindowAct::InTheBox(_)
             | WindowAct::Decide(_)
             | WindowAct::Remembered(_)
             | WindowAct::SignatureLayer
-            | WindowAct::IsThisSigned
-            | WindowAct::LockedCopy => Self::Nothing,
+            | WindowAct::IsThisSigned => Self::Nothing,
             WindowAct::Files(viewer_host::attaching::Files::AttachToDocument) => {
                 Self::AttachToDocument
             }
@@ -573,6 +579,9 @@ impl ActKind {
             42 => Self::ShowChanges,
             43 => Self::CleanCopy,
             44 => Self::EarlierStates,
+            45 => Self::LockedCopy,
+            46 => Self::UnlockedCopy,
+            47 => Self::OpenRecent,
             _ => return None,
         })
     }
@@ -626,6 +635,9 @@ impl ActKind {
             Self::ShowChanges => "ShowChanges\0",
             Self::CleanCopy => "CleanCopy\0",
             Self::EarlierStates => "EarlierStates\0",
+            Self::LockedCopy => "LockedCopy\0",
+            Self::UnlockedCopy => "UnlockedCopy\0",
+            Self::OpenRecent => "OpenRecent\0",
         }
     }
 
@@ -653,13 +665,10 @@ mod tests {
     /// Every key `viewer-host` binds has exactly one number here, and the number goes back to it.
     #[test]
     fn every_key_the_table_binds_has_one_number_and_it_goes_back() {
-        assert_eq!(Key::ALL.len() - 1, KeyKind::COUNT as usize);
-        assert_eq!(KeyKind::of(Key::J), None);
+        assert_eq!(Key::ALL.len(), KeyKind::COUNT as usize);
         let mut seen = std::collections::BTreeSet::new();
         for key in Key::ALL {
-            let Some(kind) = KeyKind::of(*key) else {
-                continue;
-            };
+            let kind = KeyKind::of(*key);
             assert!(seen.insert(kind), "{key:?} shares a number");
             assert_eq!(KeyKind::from_code(kind as u32), Some(kind));
             assert_eq!(kind.key(), *key);

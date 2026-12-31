@@ -1,74 +1,144 @@
-// The two dialogues that are a list: the ticks of Save a Clean Copy… and the states of Earlier States…
-// (ADRs 11330, 11332 and 11389). Their words, and what an answer means, are the library's.
+// A list as the library asks it (ADR 11389), and the dialogues with one answer: the ticks of Save a Clean
+// Copy…, the states of Earlier States…, the lines of Save a Copy with a Password… and what one without it
+// means (ADRs 11330, 11332, 11375 and 11420), and the last files of Open Recent… (ADR 11442). The two whose rows hold as they are changed
+// are Settings.cs'. Their words, and what an answer means, are the library's.
 using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Input;
 using Quorra.Interop;
 
 namespace Quorra.App;
 
-/// <summary>A row of such a list.</summary>
+/// <summary>What a row is, as the library numbers it.</summary>
+/// <param name="Kind">A QUORRA_LISTED_*.</param>
+/// <param name="Page">The page it stands on.</param>
+/// <param name="Further">Whether it is out of sight until the person asks for more.</param>
+/// <param name="Held">1 where it is ticked or on, or the place of the word that stands.</param>
+/// <param name="Words">How many words it chooses from.</param>
+internal readonly record struct Listed(uint Kind, int Page, bool Further, int Held, int Words);
+
+/// <summary>A row of a list with one answer.</summary>
 /// <param name="Title">Its name.</param>
 /// <param name="Sentence">The sentence under it.</param>
-/// <param name="Ticked">Whether it starts ticked, or null in a list one row is chosen from.</param>
-internal sealed record ListedRow(string Title, string Sentence, bool? Ticked);
+/// <param name="Is">What it is.</param>
+internal sealed record ListedRow(string Title, string Sentence, Listed Is);
 
 /// <summary>A list as it was asked, which knows the document it was asked of.</summary>
 internal sealed unsafe class AskedList : IDisposable
 {
     private nint list;
 
-    internal AskedList(nint list)
-    {
-        this.list = list;
-        Title = Read(Native.QUORRA_LIST_TITLE, 0);
-        About = Read(Native.QUORRA_LIST_ABOUT, 0);
-        Go = Read(Native.QUORRA_LIST_GO, 0);
-        var rows = new List<ListedRow>();
-        for (nuint row = 0; row < Native.quorra_list_len(list); row++)
-        {
-            byte isTick = 0, ticked = 0;
-            Library.Check("quorra_list_tick", Native.quorra_list_tick(list, row, &isTick, &ticked));
-            rows.Add(new ListedRow(Read(Native.QUORRA_LIST_ROW, row), Read(Native.QUORRA_LIST_ROW_SENTENCE, row),
-                isTick == 0 ? null : ticked != 0));
-        }
-        Rows = rows;
-    }
+    internal AskedList(nint list) => this.list = list;
 
-    internal string Title { get; }
+    internal string Title => Read(Native.QUORRA_LIST_TITLE);
 
     /// <summary>The sentences over the list, one on a line.</summary>
-    internal string About { get; }
+    internal string About => Read(Native.QUORRA_LIST_ABOUT);
 
     /// <summary>What the button says that takes the answer.</summary>
-    internal string Go { get; }
+    internal string Go => Read(Native.QUORRA_LIST_GO);
 
-    internal IReadOnlyList<ListedRow> Rows { get; }
+    /// <summary>What the second button says, which does something else with the row chosen; empty without one.</summary>
+    internal string Other => Read(Native.QUORRA_LIST_OTHER);
+
+    internal int Count => checked((int)Native.quorra_list_len(list));
 
     internal nint Handle => list;
+
+    /// <summary>The rows, as a dialogue with one answer shows them.</summary>
+    internal IReadOnlyList<ListedRow> Rows() => Enumerable.Range(0, Count)
+        .Select(row => new ListedRow(Read(Native.QUORRA_LIST_ROW, row), Read(Native.QUORRA_LIST_ROW_SENTENCE, row), Row(row)))
+        .ToList();
+
+    internal Listed Row(int row)
+    {
+        uint kind = 0;
+        nuint page = 0, held = 0, words = 0;
+        byte further = 0;
+        Library.Check("quorra_list_row",
+            Native.quorra_list_row(list, checked((nuint)row), &kind, &page, &further, &held, &words));
+        return new Listed(kind, checked((int)page), further != 0, checked((int)held), checked((int)words));
+    }
+
+    /// <summary>The words of <paramref name="part"/>, a QUORRA_LIST_*, of a row or of the whole.</summary>
+    internal string Read(uint part, int row = 0) => Library.ReadText("quorra_list_text",
+        (into, cap, needed) => Native.quorra_list_text(list, part, checked((nuint)row), into, cap, needed));
+
+    /// <summary>The names of the pages.</summary>
+    internal IReadOnlyList<string> Pages()
+    {
+        var pages = new List<string>();
+        while (Library.ReadTextUntilTheEnd("quorra_list_text", (into, cap, needed) => Native.quorra_list_text(
+            list, Native.QUORRA_LIST_PAGE, (nuint)pages.Count, into, cap, needed)) is string page)
+        {
+            pages.Add(page);
+        }
+        return pages;
+    }
+
+    /// <summary>One of the words the row chooses from.</summary>
+    internal string Word(int row, int word) => Library.ReadText("quorra_list_word",
+        (into, cap, needed) => Native.quorra_list_word(list, checked((nuint)row), checked((nuint)word), into, cap, needed));
+
+    /// <summary>What stands in a line a password is typed in. The list wipes it when it is disposed of.</summary>
+    internal void Type(int row, string typed) =>
+        Library.Check("quorra_list_type", Native.quorra_list_type(list, checked((nuint)row), typed));
+
+    /// <summary>Whether the button takes the answer as it stands, and what is said of it.</summary>
+    internal (bool Good, string Says) Judged(IReadOnlyList<bool> ticks)
+    {
+        byte good = 0;
+        byte[] ticked = Bytes(ticks);
+        string says = Library.ReadText("quorra_list_judged", (into, cap, needed) =>
+        {
+            byte takes = 0;
+            fixed (byte* from = ticked)
+            {
+                int status = Native.quorra_list_judged(list, from, (nuint)ticked.Length, &takes, into, cap, needed);
+                good = takes;
+                return status;
+            }
+        });
+        return (good != 0, says);
+    }
+
+    /// <summary>The ticks, a byte for each.</summary>
+    internal static byte[] Bytes(IReadOnlyList<bool> ticks) => ticks.Select(tick => tick ? (byte)1 : (byte)0).ToArray();
+
+    /// <summary>Where the button of QUORRA_LIST_LEADS leads, an act and a page.</summary>
+    internal (uint Act, int Page) Leads()
+    {
+        uint act = 0;
+        nuint page = 0;
+        Library.Check("quorra_list_leads", Native.quorra_list_leads(list, &act, &page));
+        return (act, checked((int)page));
+    }
 
     public void Dispose()
     {
         Native.quorra_list_free(list);
         list = 0;
     }
-
-    private string Read(uint part, nuint row) => Library.ReadText("quorra_list_text",
-        (into, cap, needed) => Native.quorra_list_text(list, part, row, into, cap, needed));
 }
 
 internal sealed unsafe partial class QuorraWindow
 {
-    /// <summary>The list that <paramref name="act"/> asks for, to be disposed of.</summary>
-    internal AskedList ListOf(uint act)
+    /// <summary>The list that <paramref name="act"/> asks for, to be disposed of; null where there is none now,
+    /// which the library has said if there is something to say.</summary>
+    internal AskedList? ListOf(uint act)
     {
         nint list = 0;
-        Library.Check("quorra_window_list_read", Native.quorra_window_list_read(handle, act, &list));
+        int status = Native.quorra_window_list_read(handle, act, &list);
+        if (status == Native.QUORRA_NO_ANSWER)
+        {
+            return null;
+        }
+        Library.Check("quorra_window_list_read", status);
         return new AskedList(list);
     }
 
@@ -77,7 +147,7 @@ internal sealed unsafe partial class QuorraWindow
     internal uint Answered(AskedList list, IReadOnlyList<bool> ticks, int row)
     {
         uint act = 0;
-        byte[] ticked = ticks.Select(tick => tick ? (byte)1 : (byte)0).ToArray();
+        byte[] ticked = AskedList.Bytes(ticks);
         fixed (byte* from = ticked)
         {
             Library.Check("quorra_window_list_answer", Native.quorra_window_list_answer(handle, list.Handle,
@@ -85,7 +155,17 @@ internal sealed unsafe partial class QuorraWindow
         }
         return act;
     }
+
+    /// <summary>The second button was pressed while this row was chosen.</summary>
+    internal void AnsweredOther(AskedList list, int row) => Library.Check("quorra_window_list_other",
+        Native.quorra_window_list_other(handle, list.Handle, checked((nuint)row)));
 }
+
+/// <summary>What a person answered.</summary>
+/// <param name="Ticks">Which rows are ticked.</param>
+/// <param name="Row">Which is chosen.</param>
+/// <param name="Other">Whether it was by the second button.</param>
+internal sealed record ListAnswer(IReadOnlyList<bool> Ticks, int Row, bool Other = false);
 
 /// <summary>The dialogue itself.</summary>
 internal static class ListDialogue
@@ -94,34 +174,11 @@ internal static class ListDialogue
     private const double Tallest = 320;
 
     /// <summary>Shows <paramref name="asked"/> over <paramref name="root"/> and answers which rows are ticked and
-    /// which is chosen, or null where it was dismissed.</summary>
-    internal static async Task<(IReadOnlyList<bool> Ticks, int Row)?> Ask(XamlRoot root, AskedList asked)
+    /// which is chosen, or null where it was dismissed. What is typed in its lines is in the list by then.</summary>
+    internal static async Task<ListAnswer?> Ask(XamlRoot root, AskedList asked,
+        Func<string, Style> look)
     {
-        var column = new StackPanel { Spacing = 12 };
-        column.Children.Add(Words(asked.About));
-        var ticks = new List<CheckBox>();
-        var states = new ListView
-        {
-            SelectionMode = ListViewSelectionMode.Single,
-            IsItemClickEnabled = false,
-            MaxHeight = Tallest,
-        };
-        foreach (ListedRow row in asked.Rows)
-        {
-            if (row.Ticked is bool ticked)
-            {
-                var tick = new CheckBox { Content = Row(row), IsChecked = ticked };
-                Say(tick, row);
-                ticks.Add(tick);
-                column.Children.Add(tick);
-            }
-            else
-            {
-                var state = new ListViewItem { Content = Row(row), Padding = new Thickness(12, 6, 12, 6) };
-                Say(state, row);
-                states.Items.Add(state);
-            }
-        }
+        IReadOnlyList<ListedRow> rows = asked.Rows();
         var card = new ContentDialog
         {
             XamlRoot = root,
@@ -130,36 +187,211 @@ internal static class ListDialogue
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Primary,
         };
-        bool chosen = false;
-        if (ticks.Count == 0)
+        var column = new StackPanel { Spacing = 12 };
+        if (asked.About is { Length: > 0 } about)
         {
-            states.SelectedIndex = 0;
-            AutomationProperties.SetName(states, asked.Title);
-            // Two clicks open what they are on, as in any list of files.
-            states.DoubleTapped += (_, _) =>
+            column.Children.Add(Words(about));
+        }
+        if (rows.Any(row => row.Is.Kind is Native.QUORRA_LISTED_CHOICE or Native.QUORRA_LISTED_GONE))
+        {
+            card.SecondaryButtonText = asked.Other;
+            return await AskWhich(card, column, rows);
+        }
+        var form = new Form(asked, rows, column, look);
+        // What is said of the answer stands beneath the rows and does not scroll away with them.
+        var body = new Grid { RowSpacing = 12 };
+        body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        body.Children.Add(new ScrollViewer
+        {
+            Content = column,
+            // The scroll bar's room, so that it stands over no line.
+            Padding = new Thickness(0, 0, 16, 0),
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+        });
+        Grid.SetRow(form.Says, 1);
+        body.Children.Add(form.Says);
+        card.Content = body;
+        form.Judged += good => card.IsPrimaryButtonEnabled = good;
+        form.Judge();
+        card.Opened += (_, _) => form.First?.Focus(FocusState.Programmatic);
+        try
+        {
+            ContentDialogResult result = await card.ShowAsync();
+            form.Tell();
+            return result == ContentDialogResult.Primary ? new ListAnswer(form.Ticked, 0) : null;
+        }
+        finally
+        {
+            form.Forget();
+        }
+    }
+
+    // One of the rows is chosen.
+    private static async Task<ListAnswer?> AskWhich(ContentDialog card, StackPanel column,
+        IReadOnlyList<ListedRow> rows)
+    {
+        var states = new ListView
+        {
+            SelectionMode = ListViewSelectionMode.Single,
+            IsItemClickEnabled = false,
+            MaxHeight = Tallest,
+        };
+        foreach (ListedRow row in rows)
+        {
+            var state = new ListViewItem { Content = Row(row), Padding = new Thickness(12, 6, 12, 6) };
+            Say(state, row);
+            states.Items.Add(state);
+        }
+        // What is gone can only be done away with.
+        bool There() => states.SelectedIndex >= 0 && rows[states.SelectedIndex].Is.Kind != Native.QUORRA_LISTED_GONE;
+        states.SelectionChanged += (_, _) => card.IsPrimaryButtonEnabled = There();
+        states.SelectedIndex = 0;
+        AutomationProperties.SetName(states, (string)card.Title);
+        // Two clicks open what they are on, as in any list of files.
+        bool chosen = false;
+        states.DoubleTapped += (_, _) =>
+        {
+            if (There())
             {
                 chosen = true;
                 card.Hide();
-            };
-            // The list scrolls by itself; a scroll view around it would give it all the room it asks for.
-            column.Children.Add(states);
-            card.Content = column;
-        }
-        else
-        {
-            card.Content = new ScrollViewer { Content = column, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
-        }
-        card.Opened += (_, _) =>
-        {
-            Control first = ticks.Count > 0 ? ticks[0] : states;
-            first.Focus(FocusState.Programmatic);
+            }
         };
+        // The list scrolls by itself; a scroll view around it would give it all the room it asks for.
+        column.Children.Add(states);
+        card.Content = column;
+        card.Opened += (_, _) => states.Focus(FocusState.Programmatic);
         ContentDialogResult result = await card.ShowAsync();
-        if (result != ContentDialogResult.Primary && !chosen)
+        bool other = result == ContentDialogResult.Secondary;
+        return result == ContentDialogResult.Primary || chosen || other
+            ? new ListAnswer(Array.Empty<bool>(), Math.Max(0, states.SelectedIndex), other)
+            : null;
+    }
+
+    // Ticks, and lines a password is typed in, with what the library says of them after every key.
+    private sealed class Form
+    {
+        private readonly AskedList asked;
+        private readonly List<CheckBox> ticks = new();
+        private readonly List<PasswordBox> lines = new();
+        private readonly List<(int At, PasswordBox Line)> told = new();
+
+        internal Form(AskedList asked, IReadOnlyList<ListedRow> rows, StackPanel column, Func<string, Style> look)
         {
-            return null;
+            this.asked = asked;
+            var further = new StackPanel { Spacing = 12 };
+            for (int at = 0; at < rows.Count; at++)
+            {
+                (rows[at].Is.Further ? further : column).Children.Add(Made(rows[at], at, further, look));
+            }
+            Says = new TextBlock { Style = look("SettingSentence"), Visibility = Visibility.Collapsed };
+            AutomationProperties.SetLiveSetting(Says, AutomationLiveSetting.Polite);
+            if (lines.Count > 0)
+            {
+                Secrets.KeepOutOfReports();
+            }
         }
-        return (ticks.ConvertAll(tick => tick.IsChecked == true), Math.Max(0, states.SelectedIndex));
+
+        /// <summary>What the library says of it.</summary>
+        internal TextBlock Says { get; }
+
+        /// <summary>Whether the button can take what stands in it now.</summary>
+        internal event Action<bool>? Judged;
+
+        internal Control? First => (Control?)lines.FirstOrDefault() ?? ticks.FirstOrDefault();
+
+        internal IReadOnlyList<bool> Ticked => ticks.ConvertAll(tick => tick.IsChecked == true);
+
+        internal void Judge()
+        {
+            (bool good, string sentence) = asked.Judged(Ticked);
+            if (Says.Text != sentence)
+            {
+                Says.Text = sentence;
+                Says.Visibility = sentence.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+                FrameworkElementAutomationPeer.CreatePeerForElement(Says)
+                    ?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+            }
+            Judged?.Invoke(good);
+        }
+
+        /// <summary>What stands in the lines, told once more: WinUI says that one changed only once it has
+        /// drawn it, which can be after Enter was pressed in it.</summary>
+        internal void Tell()
+        {
+            foreach ((int at, PasswordBox line) in told)
+            {
+                asked.Type(at, line.Password);
+            }
+        }
+
+        /// <summary>The lines are emptied, so that they hold nothing until they are collected.</summary>
+        internal void Forget()
+        {
+            Judged = null;
+            foreach (PasswordBox line in lines)
+            {
+                line.Password = string.Empty;
+            }
+        }
+
+        private UIElement Made(ListedRow row, int at, StackPanel further, Func<string, Style> look)
+        {
+            switch (row.Is.Kind)
+            {
+                case Native.QUORRA_LISTED_TICK:
+                    var tick = new CheckBox { Content = row.Sentence.Length > 0 ? Row(row) : Words(row.Title), IsChecked = row.Is.Held != 0 };
+                    Say(tick, row);
+                    tick.Checked += (_, _) => Judge();
+                    tick.Unchecked += (_, _) => Judge();
+                    ticks.Add(tick);
+                    return tick;
+                case Native.QUORRA_LISTED_PASSWORD:
+                    // The button in the line that shows the password while it is held is the mouse's alone: the
+                    // tick beneath does the same for everybody.
+                    var line = new PasswordBox { PasswordRevealMode = PasswordRevealMode.Hidden };
+                    Say(line, row);
+                    line.PasswordChanged += (_, _) =>
+                    {
+                        // Emptied as the dialogue goes, it is asked about nothing more.
+                        if (Judged is not null)
+                        {
+                            asked.Type(at, line.Password);
+                            Judge();
+                        }
+                    };
+                    lines.Add(line);
+                    told.Add((at, line));
+                    var words = new StackPanel { Spacing = 4 };
+                    words.Children.Add(Words(row.Title));
+                    if (row.Sentence.Length > 0)
+                    {
+                        words.Children.Add(new TextBlock { Text = row.Sentence, Style = look("SettingSentence") });
+                    }
+                    words.Children.Add(line);
+                    return words;
+                case Native.QUORRA_LISTED_SHOWS:
+                    var shows = new CheckBox { Content = Words(row.Title) };
+                    Say(shows, row);
+                    void Show(PasswordRevealMode mode) => lines.ForEach(one => one.PasswordRevealMode = mode);
+                    shows.Checked += (_, _) => Show(PasswordRevealMode.Visible);
+                    shows.Unchecked += (_, _) => Show(PasswordRevealMode.Hidden);
+                    return shows;
+                case Native.QUORRA_LISTED_MORE:
+                    var more = new Expander
+                    {
+                        Header = Words(row.Title),
+                        Content = further,
+                        HorizontalAlignment = HorizontalAlignment.Stretch,
+                        HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                    };
+                    Say(more, row);
+                    return more;
+                default:
+                    throw new QuorraException($"no control for a row of the kind {row.Is.Kind}");
+            }
+        }
     }
 
     private static StackPanel Row(ListedRow row)

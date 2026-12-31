@@ -266,7 +266,7 @@ internal sealed class PointerMenu
     }
 
     // The name of the menu that `line` is in, which only the element WinUI made for it can carry.
-    private static void Name<TMenu>(DependencyObject line, string name)
+    internal static void Name<TMenu>(DependencyObject line, string name)
         where TMenu : FrameworkElement
     {
         DependencyObject? at = line;

@@ -528,8 +528,8 @@ gone from its folder and after a year otherwise (ADR 11364).
 **The last files, and the page one stopped at, are remembered after a yes** (ADRs 11402 to 11406), asked once on the line above the page and
 switched by `remember-files`. *Open Recent…*, *Reopen Closed Tab*, *Open What Was Open Last Time*, *Forget This File* and *Forget All Files*; the
 page is offered and never gone to; `--private` remembers nothing and says so in the title. Nothing of it is looked for before the first frame.
-Started without a document, the Qt, GTK and own-drawn windows show *Open…*, a place to drop a file and the last files, and start again with what was
-chosen. `viewer_host::remembered`, `viewer_host::start`. Not in the confined windows; behind the C interface all but the list and that window.
+Started without a document, every window shows *Open…*, a place to drop a file and the last files; Qt, GTK and the own-drawn one start again with
+what was chosen, the Windows one opens it in place (ADRs 11442 to 11444), and there the menu of the taskbar button holds the last files too. `viewer_host::remembered`, `viewer_host::start`. Not in the confined windows.
 
 ### What a person chose, kept for the next window
 
@@ -1633,7 +1633,8 @@ gives, tied to the box on the page; what only looks like a signature has a dashe
 card and darkens the rest of the page, and *Is This Signed?* always answers. In the GTK, the Qt and the own window
 (ADRs 11427, 11428). Beside each place changed after a signature stands a flag that says what was signed there and how
 much it matters, the line above the page says it in one sentence, and the card has the words then and now; quiet changes share
-one flag (ADRs 11463, 11464). The card also says where the name typed into the file is not the certificate's (ADR 11466).
+one flag (ADRs 11463, 11464).
+The Windows window has all of it over the C interface, which hands a caller the lines to draw (ADR 11471). The card also says where the name typed into the file is not the certificate's (ADR 11466).
 **All three of §12.8.2's transform methods are read, scoped by their own parameters, and ranked on
 that comparison** — `/DocMDP` against Table 257's `/P`, `FieldMDP` against Table 259's `/Action` and
 `/Fields`, and `UR` against Table 258's rights, which are a *grant* rather than a restriction, so a

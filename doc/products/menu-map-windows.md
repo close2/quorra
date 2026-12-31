@@ -25,6 +25,14 @@ Since ADRs [11320](../adr/11320-on-windows-a-save-takes-the-file-s-name-as-elsew
 
 Since ADRs [11386](../adr/11386-a-value-that-changes-under-its-control-is-owed.md) to [11389](../adr/11389-a-dialogue-that-is-a-list-crosses-as-its-words-and-one-answer.md) a field shows at once what *Undo* and *Redo* did to it, *Go to Page…* puts the keyboard into the page's field and brings back a hidden row for it, *About* is a panel to type in, *Save a Clean Copy…* has its three ticks, and *Earlier States…* and *Show the Signed Version* open what they name, to be read, under a name that says what it is (`Lists.cs`, `Panels.cs`). There being no strip of tabs, *Close Tab* and *Next Document* go back.
 
+Since ADR [11419](../adr/11419-the-settings-cross-the-c-interface-as-the-list-they-are.md) *Settings…* and *What This Document May Do…* are the dialogues the other windows have, and show at once what another window changed (`Settings.cs`, `SettingsWatch.cs`).
+
+Since ADR [11420](../adr/11420-a-password-crosses-the-c-interface-line-by-line-and-is-wiped.md) *Save a Copy with a Password…* and *Save a Copy without a Password…* ask as the other windows do (`Lists.cs`, `Secrets.cs`).
+
+Since ADR [11421](../adr/11421-the-box-of-a-note-and-the-bar-cross-the-c-interface-as-two-records.md) a note is written, answered and marked in its box on the page, and a small bar comes beside words that were marked (`NoteBox.cs`, `MarkedBar.cs`).
+
+Since ADR [11422](../adr/11422-the-list-of-comments-crosses-the-c-interface-row-by-row.md) the panel has the list of every comment, with its search, the switch that draws the others pale on the page, and what is done to one or several at once (`CommentsPanel.cs`). Its rows have no menu of their own yet: *Reply*, *Done* and *Delete* are buttons over them.
+
 ## How much of it is there
 
 | | entries |
@@ -43,8 +51,8 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 
 | entry | opens | key | ours today | key today | described in |
 |---|---|---|---|---|---|
-| Open… |  | Ctrl+O | missing in this window only: there is no file dialogue yet | Ctrl+O |  |
-| Open Recent… | the files with when and in which folder, in a dialogue; *Forget This File* |  | dimmed with its reason; it needs a call of the C interface that hands the list over; the system's jump list has nothing yet either |  | ADR 10978, 11402 |
+| Open… |  | Ctrl+O | there, with the system's dialogue | Ctrl+O | ADR 11172, 11173 |
+| Open Recent… | the files with when and in which folder, in a dialogue; *Forget This File* |  | there; not seen on Windows yet. The menu of the taskbar button holds the same files |  | ADR 10978, 11402, 11442, 11444 |
 | Reopen Closed Tab |  | Ctrl+Shift+T | there | Ctrl+Shift+T | ADR 10978, 11404 |
 | Open What Was Open Last Time |  |  | there; nothing of how it looks was seen on Windows yet |  | ADR 10978, 11402 |
 | Remembered Files ▸ | Remember Files; Forget This File; Forget All Files |  | there |  | ADR 11402 |
@@ -53,8 +61,8 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Save a Copy… |  | Ctrl+Shift+S | there | Ctrl+Shift+S | ADR 10842, 11290 |
 | Save Goes ▸ | Into This File; Beside It |  | there |  | ADR 11288, 11320 |
 | Save a Clean Copy… |  |  | there, with its three ticks |  | ADR 10842, 11329, 11330, 11389 |
-| Save a Copy with a Password… |  |  | dimmed with its reason; it needs calls of the C interface for the typed password and for the sentence under it |  | ADR 10974, 11370, 11373, 11375 |
-| Save a Copy without a Password… |  |  | there; dimmed with its reason for a document that opened without one |  | ADR 10974, 11370, 11373, 11375 |
+| Save a Copy with a Password… |  |  | there |  | ADR 10974, 11370, 11373, 11375, 11420 |
+| Save a Copy without a Password… |  |  | there; dimmed with its reason for a document that opened without one |  | ADR 10974, 11370, 11373, 11375, 11420 |
 | Export ▸ | Pages as Pictures…; Text as…; Tables…; Comments as a List… |  | missing in every window; beneath it is there (pictures: beneath; text, tables, list: nothing) |  | ADR 10963, 10964, 10958 |
 | · | | | | | |
 | Print… |  | Ctrl+P | there elsewhere: the key shows a preview; choosing a printer is missing in this window only | Ctrl+P | ADR 11061, 11067 |
@@ -64,7 +72,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Show in File Explorer |  |  | missing beneath |  |  |
 | Next Document |  | Ctrl+Tab | there elsewhere: by its key only | Ctrl+Tab |  |
 | Close Tab |  | Ctrl+W | there elsewhere: by its key only | Ctrl+W |  |
-| Settings… |  | Ctrl+, | there elsewhere: by its key only | Ctrl+Shift+P | ADR 10754 |
+| Settings… |  | Ctrl+, | there: five pages | Ctrl+,, Ctrl+Shift+P | ADR 10754, 11346, 11419 |
 | Quit |  | Alt+F4 | missing; beneath only partly: closing the last tab ends the program |  |  |
 
 ### Edit
@@ -119,7 +127,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Read Aloud |  |  | missing beneath |  | ADR 10973 |
 | · | | | | | |
 | Side Panel |  | F4 | there | O |  |
-| Panel ▸ | Contents, Pages, Comments, Signatures, Layers, Files, Read, Things, About |  | there elsewhere: by its key only; *Comments* stands dimmed, with its reason (ADR 11378) | tabs of the panel | ADR 10758 |
+| Panel ▸ | Contents, Pages, Comments, Signatures, Layers, Files, Read, Things, About |  | there elsewhere: by its key only | tabs of the panel | ADR 10758, 11378, 11422 |
 | All Pages |  |  | missing beneath |  | ADR 10822 |
 | Tool Bar |  |  | missing beneath |  | ADR 10752 |
 | Tools ▸ | Large with Words; Small in One Row; Fold the Tools Away | Ctrl+F1 folds | there |  | ADR 11188 |
@@ -159,16 +167,16 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Strike Out |  | K | there elsewhere: by its key only | K; in Edit |  |
 | Suggest Changes |  |  | missing beneath |  | ADR 10829 |
 | · | | | | | |
-| Note |  | N | dimmed, with its reason: a Windows window does not write notes; beneath it is there | N; in Comment | ADR 10829, 11354 |
+| Note |  | N | there | N; in Comment | ADR 10829, 11354, 11421 |
 | Text Box |  | T | there elsewhere: by its key only | T; in Edit | ADR 10831 |
 | Draw ▸ | Pen; Line; Arrow; Box; Ellipse; Polygon; Cloud; Callout; Eraser |  | missing beneath |  | ADR 10828 |
 | Stamp ▸ | own stamps; Keep as Stamp… |  | missing beneath |  | ADR 10830 |
 | Attach a File to a Page… |  |  | there elsewhere: a button in the window | Ctrl+Shift+D; in Edit |  |
 | Measure ▸ | Distance; Path; Area; Count; Set the Scale… | M | there elsewhere: by its key only | M; in View | ADR 10976 |
 | · | | | | | |
-| Reply |  |  | dimmed, with its reason: a Windows window does not write notes; beneath it is there | in Comment | ADR 10832, 11354 |
-| Done |  |  | dimmed, with its reason: a Windows window does not write notes; beneath it is there | in Comment | ADR 10832, 11356 |
-| Mark As ▸ | Accepted; Rejected; Cancelled; Undecided; Ticked; Not Ticked |  | dimmed, with its reason: a Windows window does not write notes; beneath it is there | in Comment | ADR 11356 |
+| Reply |  |  | there | in Comment | ADR 10832, 11354, 11421 |
+| Done |  |  | there | in Comment | ADR 10832, 11356, 11421 |
+| Mark As ▸ | Accepted; Rejected; Cancelled; Undecided; Ticked; Not Ticked |  | there | in Comment | ADR 11356, 11421 |
 | My Tools |  |  | missing beneath |  | ADR 10831 |
 | Save My Comments… |  |  | missing beneath |  | ADR 10959 |
 | Add Comments from Files… |  |  | missing beneath |  | ADR 10959 |
@@ -284,7 +292,7 @@ All bars are missing today; the tools that exist are reached as the tables above
 
 ## Context menus
 
-Right click, or the menu key opens the menu of what lies under the pointer. **Five of the cases are there** (ADR 11232): the page (*Select All · Text Box · Fit Page · Fit Width · Rotate View Left · Rotate View Right*), marked words (*Copy · Highlight · Underline · Wavy Underline · Strike Out* as small pictures, then *Find…*), a comment (*Move or Resize · Delete*), a link (*Follow the Link · Delete*) and a field (Windows' own lines, then *Fit Fields*). A tab's *Close Tab* waits for the strip of tabs. The other entries and cases come with their commands and panels. Every entry also stands in a menu above or in its panel, so each has its state from there; entries that make no sense at that place are left out. ADR 10755.
+Right click, or the menu key opens the menu of what lies under the pointer. **Five of the cases are there** (ADR 11232): the page (*Select All · Note · Text Box · Fit Page · Fit Width · Rotate View Left · Rotate View Right*), marked words (*Copy · Highlight · Underline · Wavy Underline · Strike Out · Note* as small pictures, then *Find…*), a comment (*Reply · Done · Accepted · Rejected · Cancelled · Undecided · Move or Resize · Delete*), a link (*Follow the Link · Delete*) and a field (Windows' own lines, then *Fit Fields*). A tab's *Close Tab* waits for the strip of tabs. The other entries and cases come with their commands and panels. Every entry also stands in a menu above or in its panel, so each has its state from there; entries that make no sense at that place are left out. ADR 10755.
 
 | under the pointer | entries |
 |---|---|
@@ -301,27 +309,27 @@ Right click, or the menu key opens the menu of what lies under the pointer. **Fi
 | an entry of the contents | Go There · — · Rename · Set to This Place · Add One Beneath · — · Delete |
 | a layer | Show · Show Only This · — · Rename · Lock · Print It |
 | an attached file | Open · Save as… · — · Replace… · Describe… · Remove |
-| a comment in the panel | Go There · Reply · Done · Delete |
+| a comment in the panel | Reply · Done · Change · Delete; for several Done · Accept · Reject · Delete · four colours (there; ADR 11445). Choosing the row already goes there |
 | a tab | Close Tab · Reopen Closed Tab · Open Recent… · Close the Others · — · Show in File Explorer · Copy the Path · Split ▸ |
 | a line of the message bar | what the line itself offers, and Hide It |
 | the row or the task bar | Change the Row… · Hide the Task Bar |
 
 ## Settings
 
-A page inside the window, as Windows does it, with the six headings at its left.
+A dialogue over the window with the names of its pages at the left, or above the rows in a narrow window: five pages today (ADR 11419).
 
 | page | setting | ours today | ADR |
 |---|---|---|---|
 | Opening and View | Open a document: where it was last left · at its own first view · fitted to the window | missing beneath | 10978 |
-|  | Page layout for documents that ask for none | there: the one chosen last | 10754, 11241 |
-|  | Remember documents: yes, no; *Forget All* | missing beneath | 10978 |
+|  | Page layout for documents that ask for none | there; kept | 10754, 11241, 11419 |
+|  | Remember documents: yes, no | there; kept. *Forget All Files* is in the menu File ▸ Remembered Files | 10978, 11402 |
 |  | Page colours: as written, dark, sepia, as the system | missing beneath | 10979 |
-|  | Draw text without a font in a substitute | missing in this window only | 4141 |
+|  | Draw text without a font in a substitute | there; kept | 4141, 11419 |
 | Comments and Forms | Name on comments | there; kept | 4191, 11347 |
 |  | Language typed in forms | there; kept | 4991, 11347 |
 |  | Check spelling while typing | missing beneath | 10807 |
-| What a Document May Do | a row for each thing a document forbids: Allow Anyway, Obey the Document, Ask Me, Allow with a Warning, for documents that say nothing else | there elsewhere: button *Permissions*; kept | 1145, 11240 |
-| Signatures | whom to believe; ask issuers; time server | there elsewhere: command line | 10910, 10912, 10922 |
+| What a Document May Do | a row for each thing a document forbids: Allow Anyway, Obey the Document, Ask Me, Allow with a Warning, for documents that say nothing else | there; kept. For one document until it is closed: *What This Document May Do…* | 1145, 11240, 11349, 11419 |
+| Signatures | whom to believe; ask issuers; time server | there but for the time server: two folders and what holds where an issuer does not answer; kept | 10910, 10912, 10922, 11419 |
 | Keys and Row | letters alone choose tools: yes, no | missing beneath: they always do | 10756 |
 |  | a key for each command; what the row holds | missing beneath | 10751, 10756 |
 | Language and Memory | language of the window | there elsewhere: `--interface-language` | 10988 |
@@ -330,4 +338,4 @@ A page inside the window, as Windows does it, with the six headings at its left.
 
 ## Outside the window
 
-The file's own menu in Explorer (ADR 11072), files dropped on the window (they open; on the grid they are inserted), the list of recent files on the taskbar button (ADR 10760).
+The file's own menu in Explorer (ADR 11072), files dropped on the window (they open; on the grid they are inserted), the last files in the menu of the taskbar button (ADR 11444; there, not seen on Windows yet). Started without a document the window shows *Open…*, a place to drop a file and the last files (ADR 11443).

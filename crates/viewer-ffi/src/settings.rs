@@ -14,7 +14,12 @@
 //! [`Stated::real_time_revocation`] and [`Stated::archive`].
 
 use crate::kinds::{LevelKind, PolicyKind, ReaderKind, RestrictKind, RestrictedKind};
+use crate::start::Starting;
 use crate::status::Status;
+use crate::window::{AskedList, HoldsSettings};
+use viewer_host::kept_settings::{Name, Value};
+use viewer_host::settings_dialogue::{Given, Page, Which};
+use viewer_host::start::Start;
 
 /// The words of a window that keeps how the person had it: its size, the form of its tools, where its
 /// saves go, which note about them it still gives, whether it shows words that have no typeface,
@@ -47,10 +52,8 @@ pub struct Stated {
 /// What a window that keeps its settings was started with.
 #[derive(Debug)]
 struct Kept {
-    /// The file as it was read.
+    /// The files as they were read, the words typed over them, and where what the person changes goes.
     start: viewer_host::kept_settings::AtLaunch,
-    /// Where what the person changes goes.
-    keeper: viewer_host::kept_settings::Keeper,
     /// The words taken since, for [`Stated::list`].
     typed: Vec<std::ffi::OsString>,
 }
@@ -88,7 +91,6 @@ impl Stated {
         Self {
             words: start.words(),
             kept: Some(Kept {
-                keeper: start.keeper(),
                 start,
                 typed: Vec::new(),
             }),
@@ -111,7 +113,7 @@ impl Stated {
     pub fn keeper(&self) -> viewer_host::kept_settings::Keeper {
         self.kept
             .as_ref()
-            .map_or_else(Default::default, |kept| kept.keeper.clone())
+            .map_or_else(Default::default, |kept| kept.start.keeper())
     }
 
     /// The size to make the window at, in points, where the person left or stated one.
@@ -131,7 +133,7 @@ impl Stated {
     /// The window without a document has `size`, in points, and the person had no part in it.
     pub const fn sized(&mut self, size: (u32, u32)) {
         if let Some(kept) = self.kept.as_mut() {
-            kept.keeper.sized(size);
+            kept.start.keeper_mut().sized(size);
         }
     }
 
@@ -140,7 +142,7 @@ impl Stated {
     #[must_use]
     pub fn closes_at(&self, size: (u32, u32)) -> Option<String> {
         // On a copy: a window that closes keeps nothing more, and a C caller's handle stays as it is.
-        self.kept.as_ref()?.keeper.clone().closes_at(size)
+        self.kept.as_ref()?.start.keeper().closes_at(size)
     }
 
     /// Each setting, its value and where that is from, a line each.
@@ -155,6 +157,68 @@ impl Stated {
         // Each word was taken before it was kept here, so the list refuses none of them.
         let list = kept.start.list(&typed).map_err(|_| Status::NoAnswer)?;
         list.ok_or(Status::NoAnswer)
+    }
+
+    /// *Settings…* while there is no document (ADR 11442): the rows, with what another window has written
+    /// since.
+    ///
+    /// # Errors
+    ///
+    /// [`Status::NoAnswer`] for a handle that is not [`Self::kept`]'s.
+    pub fn rows(&mut self) -> Result<AskedList, Status> {
+        self.read_again()?;
+        Ok(AskedList::of_settings(self, Which::Settings))
+    }
+
+    /// What a window without a document shows (ADR 11443).
+    ///
+    /// # Errors
+    ///
+    /// [`Status::NoAnswer`] for a handle that is not [`Self::kept`]'s.
+    pub fn starting(&mut self) -> Result<Starting, Status> {
+        self.read_again()?;
+        Ok(Starting::of(Start::new(self.keeper())))
+    }
+
+    /// Takes in what another window has written of the settings.
+    fn read_again(&mut self) -> Result<(), Status> {
+        let kept = self.kept.as_mut().ok_or(Status::NoAnswer)?;
+        for value in kept.start.keeper_mut().read_again() {
+            self.words.stands(&value);
+        }
+        Ok(())
+    }
+
+    /// A person changed the row at `row` of [`Self::rows`], as [`crate::Window::list_given`] has it. A window
+    /// opened from now on has it.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`crate::Window::list_given`]. Where it holds and was not kept, the row says why.
+    pub fn row_given(
+        &mut self,
+        list: &mut AskedList,
+        row: usize,
+        held: usize,
+        typed: Option<&str>,
+    ) -> Result<(), Status> {
+        list.given(self, row, held, typed)
+    }
+
+    /// Every row on the page at `page` as it was before anybody changed it.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`crate::Window::list_back`].
+    pub fn rows_back(&mut self, list: &mut AskedList, page: usize) -> Result<(), Status> {
+        list.back(self, page)
+    }
+
+    /// `value` holds from now on and is kept; why it was not, where it was not.
+    fn chosen(&mut self, value: &Value) -> Option<String> {
+        self.words.stands(value);
+        let keeper = self.kept.as_mut()?.start.keeper_mut();
+        keeper.keep_or_say(value.clone())
     }
 
     /// The levels as they now stand.
@@ -258,7 +322,9 @@ impl Stated {
                 };
                 if let Some(kept) = self.kept.as_mut() {
                     let words = std::iter::once(word).chain(next).take(used);
-                    kept.typed.extend(words.map(std::ffi::OsString::from));
+                    let words: Vec<_> = words.map(std::ffi::OsString::from).collect();
+                    kept.start.hears(&words);
+                    kept.typed.extend(words);
                 }
                 Ok(used)
             }
@@ -337,6 +403,53 @@ impl Stated {
     #[must_use]
     pub fn refusal(&self) -> Option<&str> {
         self.refused.as_deref()
+    }
+}
+
+impl HoldsSettings for Stated {
+    fn pages_now(&mut self, _which: Which) -> Vec<Page> {
+        let Some(kept) = self.kept.as_mut() else {
+            return Vec::new();
+        };
+        // What page one does not need is read here, so a window has to be told of it by the words.
+        let (news, troubles) = kept.start.keeper_mut().the_rest();
+        for value in &news {
+            self.words.stands(value);
+        }
+        for said in troubles {
+            viewer_host::say!("note: {said}");
+        }
+        viewer_host::settings_dialogue::pages(&kept.start.keeper(), |_| None)
+    }
+
+    fn changed(
+        &mut self,
+        _which: Which,
+        name: Name,
+        given: Given<'_>,
+    ) -> Result<Option<String>, String> {
+        let value = viewer_host::settings_dialogue::answered(name, given)?;
+        let keeper = self.keeper();
+        if let Some(fixed) = keeper.fixed(name) {
+            return Err(fixed.sentence());
+        }
+        if keeper.value(name) == value {
+            return Ok(None);
+        }
+        Ok(self.chosen(&value))
+    }
+
+    fn given_back(&mut self, which: Which, page: usize) -> Option<String> {
+        let page = self.pages_now(which).into_iter().nth(page)?;
+        let mut said = None;
+        for row in page.rows.iter().filter(|row| row.fixed.is_none()) {
+            let keeper = self.keeper();
+            let value = keeper.given(row.name);
+            if keeper.value(row.name) != value {
+                said = said.or(self.chosen(&value));
+            }
+        }
+        said
     }
 }
 

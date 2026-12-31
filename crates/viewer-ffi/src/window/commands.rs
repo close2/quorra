@@ -4,8 +4,6 @@
 use std::path::Path;
 
 use viewer_core::{Answer, Query};
-use viewer_host::clean::Copying;
-use viewer_host::list_dialogue::ListOf;
 use viewer_host::menu::Entry;
 use viewer_host::native_window::NativeWindow as _;
 use viewer_host::{Key, Mode, Modifiers, tools};
@@ -52,6 +50,7 @@ impl Window {
             self.say(why);
             return (ActKind::Nothing, 0.0);
         }
+        self.put_the_bar_away();
         let chosen = viewer_host::menu::chosen(SYSTEM, &mut self.state, entry);
         let answer = self.act_on(chosen.decided);
         if let Some(said) = chosen.said {
@@ -82,6 +81,12 @@ impl Window {
         self.settle();
     }
 
+    /// The caller's dialogue was closed without a place: what the copy was to be is forgotten, its password
+    /// with it (ADR 11420).
+    pub fn no_copy(&mut self) {
+        self.copying = None;
+    }
+
     /// The name a dialogue starts with for a copy: the one a save beside the document takes, so
     /// that a person who only agrees does not aim at the document itself.
     #[must_use]
@@ -91,17 +96,6 @@ impl Window {
         }
         viewer_host::saving::named_after(&self.state.showing.path, ".edited.pdf")
             .unwrap_or_default()
-    }
-
-    /// *Save a Copy without a Password…*: what its dialogue says first is said, and the caller's
-    /// dialogue for the place is the answer (ADR 11375).
-    pub(super) fn ask_for_an_unlocked_copy(&mut self) -> ActKind {
-        let Some(ListOf::UnlockedCopy(told)) = self.locked_copy_of_the_front(true) else {
-            return ActKind::Said;
-        };
-        self.say(&told.asked_without().about.join(" "));
-        self.copying = Some(Copying::Unlocked);
-        ActKind::SaveCopy
     }
 
     /// The find bar's words as they are typed: the places on the page shown that hold them are
@@ -287,7 +281,7 @@ mod tests {
             .expect("a row of that name")
     }
 
-    /// Without a window two rows can be used and every other says why not, and none is ticked.
+    /// Without a window four rows can be used and every other says why not, and none is ticked.
     #[test]
     fn a_caller_without_a_window_is_told_what_opens_one() {
         let states = menu::states(None);
@@ -300,7 +294,15 @@ mod tests {
             .filter(|(state, _)| **state == 0)
             .map(|(_, entry)| entry.label)
             .collect();
-        assert_eq!(usable, ["Open…", "Find a Command…", "Third-Party Notices"]);
+        assert_eq!(
+            usable,
+            [
+                "Open…",
+                "Settings…",
+                "Find a Command…",
+                "Third-Party Notices"
+            ]
+        );
         let print = &menu::rows()[row("Print…")];
         assert!(menu::reason(None, print).is_some_and(|said| said.contains("No document")));
         let chosen = menu::chosen_without_a_document;

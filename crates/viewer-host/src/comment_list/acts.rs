@@ -128,8 +128,20 @@ pub struct Came {
     pub send: Vec<Command>,
     /// What goes on in the box of this comment.
     pub in_the_box: Option<(ObjectId, WindowAct)>,
+    /// What is done once the box of this comment, the first chosen, was given a name.
+    pub for_a_name: Option<(ObjectId, Edit)>,
     /// What the window says.
     pub said: Option<String>,
+}
+
+impl Came {
+    /// Nothing but a sentence.
+    fn saying(why: String) -> Self {
+        Self {
+            said: Some(why),
+            ..Self::default()
+        }
+    }
 }
 
 impl CommentList {
@@ -207,11 +219,12 @@ impl CommentList {
             .find(|shown| shown.act == act)
             .and_then(|shown| shown.dimmed)
         {
-            return Came {
-                said: Some(why.to_owned()),
-                ..Came::default()
-            };
+            return Came::saying(why.to_owned());
         }
+        let with_a_box = chosen
+            .iter()
+            .find(|entry| entry.note.is_some())
+            .map_or(first, |entry| entry.annotation);
         let in_the_box = |button| Came {
             in_the_box: Some((first, WindowAct::InTheBox(button))),
             ..Came::default()
@@ -242,53 +255,58 @@ impl CommentList {
             Act::Decide(State::Accept) => CommentState::Accepted,
             Act::Decide(State::Reject) => CommentState::Rejected,
         };
+        let deed = match self.edit(CommentDeed::State(state)) {
+            Ok(deed) => deed,
+            Err(why) => return Came::saying(why),
+        };
         // Table 172's /T "shall specify the user", so the box of the first asks for the name.
         if reader.is_empty() {
             return Came {
-                in_the_box: Some((
-                    first,
-                    if act == Act::Done {
-                        WindowAct::InTheBox(Button::Done)
-                    } else {
-                        WindowAct::Decide(state)
-                    },
-                )),
+                // One with a box to ask in, which a sound has not.
+                for_a_name: Some((with_a_box, deed)),
                 ..Came::default()
             };
         }
-        self.deed(CommentDeed::State(state))
+        Came {
+            send: vec![Command::Edit(deed)],
+            ..Came::default()
+        }
+    }
+
+    /// `deed` done to all that are chosen.
+    fn deed(&self, deed: CommentDeed) -> Came {
+        match self.edit(deed) {
+            Ok(edit) => Came {
+                send: vec![Command::Edit(edit)],
+                ..Came::default()
+            },
+            Err(why) => Came::saying(why),
+        }
     }
 
     /// One deed for all that are chosen: an edit of its own for one, so that the list of what was
-    /// changed names it, and one step for several.
-    fn deed(&self, deed: CommentDeed) -> Came {
+    /// changed names it, and one step for several. Where they are too many, what is said instead.
+    fn edit(&self, deed: CommentDeed) -> Result<Edit, String> {
         let chosen: Vec<ObjectId> = self
             .chosen_entries()
             .iter()
             .map(|entry| entry.annotation)
             .collect();
-        let edit = match (chosen.as_slice(), deed) {
+        Ok(match (chosen.as_slice(), deed) {
             (&[annotation], CommentDeed::Delete) => Edit::Delete { annotation },
             (&[to], CommentDeed::State(state)) => Edit::State { to, state },
             _ if chosen.len() > MOST_COMMENTS_AT_ONCE => {
-                return Came {
-                    said: Some(format!(
-                        "Nothing was changed: at most {MOST_COMMENTS_AT_ONCE} comments are changed \
-                         at once, and {} are chosen.",
-                        chosen.len()
-                    )),
-                    ..Came::default()
-                };
+                return Err(format!(
+                    "Nothing was changed: at most {MOST_COMMENTS_AT_ONCE} comments are changed at \
+                     once, and {} are chosen.",
+                    chosen.len()
+                ));
             }
             _ => Edit::Comments {
                 annotations: chosen,
                 deed,
             },
-        };
-        Came {
-            send: vec![Command::Edit(edit)],
-            ..Came::default()
-        }
+        })
     }
 
     /// The next comment becomes the one the keyboard is on, before the chosen ones go. The page stays

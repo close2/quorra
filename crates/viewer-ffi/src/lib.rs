@@ -148,6 +148,7 @@ mod scratch_dir;
 mod session;
 mod settings;
 mod shapes;
+mod start;
 mod status;
 mod tabs;
 mod tools;
@@ -182,11 +183,14 @@ pub use session::{
 };
 pub use settings::Stated;
 pub use shapes::Quads;
+pub use start::{StartTextKind, Starting};
 pub use status::Status;
 pub use tabs::{TABS, number as number_of_a_tab};
 pub use tools::{FieldTextKind, PlaceKind, ToolsKind, ToolsTextKind, WindowTools};
 pub use window::{
-    AskedKind, AskedList, ListTextKind, MessageKind, MessageTextKind, NoticeTextKind, Notices,
-    OwedKind, Owing, PictureInfo, Repainted, Said, WheelKind, Window, WindowChrome, WindowExtents,
-    WindowPlacement,
+    AskedKind, AskedList, BarKind, BoxButtonKind, BoxTextKind, Comment, CommentAct, CommentActKind,
+    CommentTextKind, Comments, CommentsTextKind, ListTextKind, Listed, ListedKind, MessageKind,
+    MessageTextKind, NoteBox, NoticeTextKind, Notices, OwedKind, Owing, PictureInfo, Repainted,
+    Run, Said, Signatures, SignaturesLine, SignaturesLineKind, SignaturesTextKind, WheelKind,
+    Window, WindowChrome, WindowExtents, WindowPlacement,
 };

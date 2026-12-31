@@ -420,7 +420,8 @@ button is down, `PointerAction::Dragged` from
 `crates/viewer-gtk/src/host/input.rs`, Qt's C++ half by number through
 `crates/viewer-qt/src/host/input.rs::pointer` (from `crates/viewer-qt/cpp/window.cpp`), a C host
 with `quorra_pointer`, and a host of a whole window, as the Windows host of
-`doc/rfc/0010-a-windows-native-host-in-dotnet-on-the-c-abi.md` is, with `quorra_window_pointer`.
+`doc/rfc/0010-a-windows-native-host-in-dotnet-on-the-c-abi.md` is, with `quorra_window_pointer`; a button let go there elsewhere than the pointer was last heard of is a
+drag to that place first, so a quick one marks its words too (`crates/viewer-ffi/src/window/noting.rs`).
 GTK's confined window (`crates/viewer-gtk/src/confined.rs`) sends the drag as
 its other window does; `quorra-confined`'s
 (`crates/viewer-ui/src/bin/quorra-confined/input.rs::click`) sends a press and a release and no

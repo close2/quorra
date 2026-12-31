@@ -23,6 +23,7 @@ internal sealed class WindowPanels
     private readonly ComboBox choice;
     private readonly ListView list;
     private readonly TextBlock empty;
+    private readonly CommentsPanel comments;
     private readonly Func<QuorraWindow?> window;
     private readonly Action<string, Action> guard;
     private readonly Action<string, Action<QuorraWindow>> commit;
@@ -39,8 +40,11 @@ internal sealed class WindowPanels
     // The list the rows are of, and whether the library knows the one of the changes to be in sight.
     private int listed = -1;
     private bool changesInSight;
+    // The same of the list of comments.
+    private bool commentsInSight;
 
     internal WindowPanels(NavigationView navigation, ComboBox choice, ListView list, TextBlock empty,
+        CommentsPanel comments,
         Func<QuorraWindow?> window, Action<string, Action> guard,
         Action<string, Action<QuorraWindow>> commit, Action toThePage)
     {
@@ -48,6 +52,7 @@ internal sealed class WindowPanels
         this.choice = choice;
         this.list = list;
         this.empty = empty;
+        this.comments = comments;
         this.window = window;
         this.guard = guard;
         this.commit = commit;
@@ -57,7 +62,8 @@ internal sealed class WindowPanels
         navigation.PaneOpened += (_, _) => guard("a panel opened", Refresh);
         navigation.RegisterPropertyChangedCallback(NavigationView.IsPaneOpenProperty, (_, _) => ShowInPane());
         ShowInPane();
-        navigation.SizeChanged += (_, resized) => list.Height = Math.Max(0, resized.NewSize.Height - 96);
+        navigation.SizeChanged += (_, _) => Fit();
+        choice.SizeChanged += (_, _) => Fit();
         choice.SelectionChanged += (_, _) =>
         {
             if (!changing) { dirty = true; guard("a panel selected", Refresh); }
@@ -147,21 +153,39 @@ internal sealed class WindowPanels
         over.ShowAt(item);
     }
 
+    // The rows have what the pane's button and the choice over them leave, which is taller with large text.
+    private void Fit() =>
+        list.Height = comments.Height = Math.Max(0, navigation.ActualHeight - 64 - Math.Max(32, choice.ActualHeight));
+
     // A closed pane is a strip as wide as its button, in which a list and its choice are cut to nothing
     // a person can read.
     private void ShowInPane()
     {
         Visibility open = navigation.IsPaneOpen ? Visibility.Visible : Visibility.Collapsed;
         choice.Visibility = open;
-        list.Visibility = empty.Text.Length == 0 ? open : Visibility.Collapsed;
+        Visibility rows = empty.Text.Length == 0 ? open : Visibility.Collapsed;
+        list.Visibility = Lists(Native.QUORRA_TAB_COMMENTS) ? Visibility.Collapsed : rows;
+        comments.Visibility = Lists(Native.QUORRA_TAB_COMMENTS) ? rows : Visibility.Collapsed;
         empty.Visibility = empty.Text.Length == 0 ? Visibility.Collapsed : open;
-        guard("the list of changes", Sight);
+        guard("what is in sight", Sight);
     }
 
-    // Whether anybody sees What I Changed, which the library keeps up while somebody does.
+    private bool Lists(uint tab) => choice.SelectedIndex == (int)tab;
+
+    // Whether anybody sees What I Changed and the comments, which the library keeps up while somebody does.
     private void Sight()
     {
-        bool now = navigation.IsPaneOpen && choice.SelectedIndex == (int)Native.QUORRA_TAB_DOCUMENT;
+        if (commentsInSight != (navigation.IsPaneOpen && Lists(Native.QUORRA_TAB_COMMENTS)) && window() is not null)
+        {
+            commentsInSight = !commentsInSight;
+            bool seen = commentsInSight;
+            // Later, because the window may be in the middle of what it owes, and this has it owe more.
+            list.DispatcherQueue.TryEnqueue(() => commit("the comments in sight", open =>
+            {
+                if (seen == commentsInSight) open.CommentsInSight(seen);
+            }));
+        }
+        bool now = navigation.IsPaneOpen && Lists(Native.QUORRA_TAB_DOCUMENT);
         if (now != changesInSight && window() is QuorraWindow open)
         {
             changesInSight = now;
@@ -196,7 +220,17 @@ internal sealed class WindowPanels
     /// <summary>The panel shown, turned to one QUORRA_TAB_*.</summary>
     internal void Show(int tab)
     {
-        if (available) SetAvailable(true, true, tab);
+        if (!available) return;
+        SetAvailable(true, true, tab);
+        if (Lists(Native.QUORRA_TAB_COMMENTS)) comments.TakeTheKeyboard();
+    }
+
+    /// <summary>The list of comments has something else to say.</summary>
+    internal void CommentsMoved(QuorraWindow open)
+    {
+        if (!commentsInSight) return;
+        comments.Show(open);
+        Dim(open, (int)Native.QUORRA_TAB_COMMENTS);
     }
 
     /// <summary>The panel of What I Changed, with the keyboard on the newest line.</summary>
@@ -219,7 +253,7 @@ internal sealed class WindowPanels
 
     private void Refresh()
     {
-        Sight();
+        ShowInPane();
         if (!navigation.IsPaneOpen || window() is not QuorraWindow open) return;
         if (!labels)
         {
@@ -237,7 +271,12 @@ internal sealed class WindowPanels
         List<PanelRow> before = listed == choice.SelectedIndex ? new(rows) : new();
         listed = choice.SelectedIndex;
         rows.Clear();
-        if (tab == Native.QUORRA_TAB_PAGES)
+        if (tab == Native.QUORRA_TAB_COMMENTS)
+        {
+            // It has rows of its own.
+            list.ItemsSource = null;
+        }
+        else if (tab == Native.QUORRA_TAB_PAGES)
         {
             // Enumerating indices does not read page dictionaries or decode thumbnails.
             list.ItemsSource = Enumerable.Range(0, open.PageCount);
@@ -281,18 +320,20 @@ internal sealed class WindowPanels
     private void Dim()
     {
         if (window() is not QuorraWindow open) return;
-        for (int tab = 0; tab < choice.Items.Count; tab++)
+        for (int tab = 0; tab < choice.Items.Count; tab++) Dim(open, tab);
+    }
+
+    private void Dim(QuorraWindow open, int tab)
+    {
+        string why = open.PanelEmpty((uint)tab) ?? string.Empty;
+        var entry = (ComboBoxItem)choice.Items[tab];
+        entry.Opacity = why.Length == 0 ? 1 : 0.6;
+        ToolTipService.SetToolTip(entry, why.Length == 0 ? null : why);
+        AutomationProperties.SetHelpText(entry, why);
+        if (tab == choice.SelectedIndex && empty.Text != why)
         {
-            string why = open.PanelEmpty((uint)tab) ?? string.Empty;
-            var entry = (ComboBoxItem)choice.Items[tab];
-            entry.Opacity = why.Length == 0 ? 1 : 0.6;
-            ToolTipService.SetToolTip(entry, why.Length == 0 ? null : why);
-            AutomationProperties.SetHelpText(entry, why);
-            if (tab == choice.SelectedIndex && empty.Text != why)
-            {
-                empty.Text = why;
-                ShowInPane();
-            }
+            empty.Text = why;
+            ShowInPane();
         }
     }
 

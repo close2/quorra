@@ -445,7 +445,32 @@ impl Host {
         focused.is_ancestor(&self.ui.fixed)
     }
 
-    /// The page magnified until every control on it fits the place the document gives it.
+    /// The page moves by a distance the key table states.
+    ///
+    /// GTK draws in logical pixels and `Command::Scroll` speaks device ones, which is why the table
+    /// states a distance and not the message: the same conversion `scrolled` does for a wheel notch.
+    fn scroll_the_page_by(&mut self, by: f32) {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "a compositor's scale is a small ratio stated in 120ths, which f32 holds to far \
+                      below a pixel"
+        )]
+        let scale = self.scale as f32;
+        self.dispatch(viewer_host::scroll_by(by, scale));
+    }
+
+    /// The panel put up and turned to `tab`. The comments take the keyboard into their search.
+    fn show_the_panel(&mut self, tab: viewer_host::Tab) {
+        self.panel_wanted = true;
+        self.ui.tabs.set_current_page(Some(notebook_page(tab)));
+        self.apply_chrome();
+        if tab == viewer_host::Tab::Comments {
+            self.give_the_comments_the_keyboard();
+        }
+    }
+
+    /// Magnifies until every platform control fits the `/Rect` the document states for it: ADR 0245's
+    /// third decision, made with the messages that already exist.
     fn fit_the_controls(&mut self) {
         let Some(wanted) = self.fit_magnification else {
             self.say("every field on this page has room as it is");
@@ -465,18 +490,7 @@ impl Host {
     /// three hosts, so "the hosts stay level" is checked rather than agreed to.
     pub(super) fn window_act(&mut self, act: viewer_host::WindowAct) {
         match act {
-            // GTK draws in logical pixels and `Command::Scroll` speaks device ones, which is why
-            // the table states a distance and not the message: the same conversion `scrolled`
-            // does for a wheel notch.
-            viewer_host::WindowAct::ScrollBy(by) => {
-                #[expect(
-                    clippy::cast_possible_truncation,
-                    reason = "a compositor's scale is a small ratio stated in 120ths, which f32 \
-                              holds to far below a pixel"
-                )]
-                let scale = self.scale as f32;
-                self.dispatch(viewer_host::scroll_by(by, scale));
-            }
+            viewer_host::WindowAct::ScrollBy(by) => self.scroll_the_page_by(by),
             // §14.8.2.5 leaving the program, which needed no message at all (ADR 0519). A `c`
             // reaching here has already passed the find bar, and a `c` typed into a §12.7 control
             // never reaches a window-level controller because the widget has the focus.
@@ -520,14 +534,7 @@ impl Host {
                 self.panel_wanted = !self.panel_wanted;
                 self.apply_chrome();
             }
-            viewer_host::WindowAct::ShowPanel(tab) => {
-                self.panel_wanted = true;
-                self.ui.tabs.set_current_page(Some(notebook_page(tab)));
-                self.apply_chrome();
-                if tab == viewer_host::Tab::Comments {
-                    self.give_the_comments_the_keyboard();
-                }
-            }
+            viewer_host::WindowAct::ShowPanel(tab) => self.show_the_panel(tab),
             viewer_host::WindowAct::ShowChanges => self.show_the_changes(),
             // §12.9's measuring. Nothing is drawn differently: what the mode changes is that a
             // press on the page is a point rather than the start of the text selection.
@@ -562,8 +569,6 @@ impl Host {
                 self.lay_out(next_layout(self.state.showing.layout));
             }
             viewer_host::WindowAct::Layout(layout) => self.lay_out(layout),
-            // ADR 0245's third decision, made with the messages that already exist: magnify until
-            // every platform control fits the `/Rect` the document states for it.
             viewer_host::WindowAct::FitControls => self.fit_the_controls(),
             viewer_host::WindowAct::FreeText
             | viewer_host::WindowAct::Arrange

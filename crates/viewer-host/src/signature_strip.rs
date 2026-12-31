@@ -21,6 +21,7 @@ use viewer_core::{LooksSigned, Marked, SignatureMark, SignedBy, Viewer, Word};
 use crate::message_line::{signed, told};
 
 pub mod card;
+mod edge;
 mod flags;
 mod in_a_window;
 mod layout;

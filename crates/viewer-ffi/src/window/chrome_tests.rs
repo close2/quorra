@@ -444,9 +444,8 @@ fn a_standing_print_holds_the_clock_and_the_tabs_until_it_ends() {
 /// §12.3.5 collection whose `/View` does not hide them (`viewer_host::Tab::at_opening`, ADR 9772).
 #[test]
 fn a_collection_asks_for_its_files_as_it_opens() {
-    let files = crate::tabs::number(viewer_host::Tab::Files)
-        .and_then(|at| i32::try_from(at).ok())
-        .expect("the header names it");
+    let files =
+        i32::try_from(crate::tabs::number(viewer_host::Tab::Files)).expect("a small number");
     for (name, catalog, asked) in [
         ("none", "", -1),
         ("outline", "/PageMode /UseOutlines", 0),

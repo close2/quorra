@@ -211,7 +211,7 @@ internal sealed unsafe partial class QuorraWindow
     }
 
     /// <summary>The document that was <paramref name="shown"/> written with its edits as another file.</summary>
-    internal void SaveCopy(ulong shown, string path) =>
+    internal void SaveCopy(ulong shown, string? path) =>
         Library.Check("quorra_window_save_copy", Native.quorra_window_save_copy(handle, shown, path));
 
     /// <summary>The file name a dialogue starts with for that copy.</summary>
