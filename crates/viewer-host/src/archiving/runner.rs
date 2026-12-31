@@ -643,6 +643,7 @@ fn conversion_in_the_worker(confined: Confined) -> (Said, Arrived) {
         bytes: job.bytes,
         password: job.password,
         chosen: Vec::new(),
+        files: Vec::new(),
         program,
         arguments,
         fences,
@@ -685,6 +686,8 @@ pub(crate) struct Serving {
     pub(crate) password: Option<Secret>,
     /// Passwords the worker is to choose, by the descriptors it is told they are on.
     pub(crate) chosen: Vec<(u32, Secret)>,
+    /// Files the window has in its memory, by the names the command line has for them.
+    pub(crate) files: Vec<(PathBuf, Vec<u8>)>,
     pub(crate) program: PathBuf,
     pub(crate) arguments: Vec<String>,
     pub(crate) fences: Fences,
@@ -741,6 +744,7 @@ pub(crate) fn serve(serving: Serving) -> Served {
         bytes: serving.bytes,
         password: serving.password,
         chosen: serving.chosen,
+        files: serving.files,
         said: Said {
             sender: serving.sender,
             partial: String::new(),
@@ -929,12 +933,13 @@ impl Said {
 }
 
 /// The window, as the worker's world: the document it opened, the password it opened it with,
-/// its outputs in memory and its lines on the channel. Nothing here opens the person's files but
-/// the operator's profile and press, which the fences name.
+/// the files it holds, its outputs in memory and its lines on the channel. Nothing here opens the
+/// person's files but the operator's profile and press, which the fences name.
 struct WindowWorld {
     bytes: pdf_syntax::FileBytes,
     password: Option<Secret>,
     chosen: Vec<(u32, Secret)>,
+    files: Vec<(PathBuf, Vec<u8>)>,
     said: Said,
     /// The outputs of the last pass that committed.
     committed: Outputs,
@@ -945,6 +950,9 @@ struct WindowWorld {
 
 impl World for WindowWorld {
     fn read(&mut self, path: &Path, how: Reading) -> std::io::Result<Vec<u8>> {
+        if let Some((_, bytes)) = self.files.iter().find(|(name, _)| name == path) {
+            return Ok(bytes.clone());
+        }
         match how {
             Reading::Bytes => std::fs::read(path),
             Reading::Whole => pdf_syntax::read_file(path),

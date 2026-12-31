@@ -1,10 +1,13 @@
 //! The dialogue that is a list: the ticks of *Save a Clean Copy…* (ADR 11330), the states of
-//! *Earlier States…* (ADR 11332) and the lines of *Save a Copy with a Password…* (ADR 11375), and the files of *Open Recent…* (ADR 11402). Its words are `viewer_host::list_dialogue`'s.
+//! *Earlier States…* (ADR 11332) and the lines of *Save a Copy with a Password…* (ADR 11375), the people of
+//! *Save a Copy for Certain People…* (ADR 11547), and the files of *Open Recent…* (ADR 11402). Its words are `viewer_host::list_dialogue`'s.
 
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use gtk4::prelude::*;
 use viewer_host::clean::Copying;
+use viewer_host::for_people::{ENDINGS, FILES_TITLE, Next};
 use viewer_host::list_dialogue::{ListAnswer, ListAsked, ListOf, ListRow, Role, Typed};
 use viewer_host::native_window::{NativeWindow, saves};
 
@@ -33,7 +36,9 @@ impl Host {
                         host.say(viewer_host::asker::ASKER_GONE);
                         return;
                     }
-                    if let Some(copying) = of.copying(&answer) {
+                    if let ListOf::ForPeople(choosing) = &of {
+                        host.go_on_with_the_people(choosing.answered(&answer));
+                    } else if let Some(copying) = of.copying(&answer) {
                         host.choose_a_made_copy(copying);
                     } else if let ListOf::Recent(listed) = &of {
                         host.recent_chosen(listed, &answer);
@@ -50,6 +55,37 @@ impl Host {
     pub(super) fn ask_for_a_lock(&mut self, without: bool) {
         if let Some(of) = self.locked_copy_of_the_front(without) {
             self.ask_a_list(of);
+        }
+    }
+
+    /// *Save a Copy for Certain People…*: nothing is asked where the document is not to be changed, which
+    /// has then been said.
+    pub(super) fn ask_for_the_people(&mut self) {
+        if let Some(of) = self.copy_for_people_of_the_front() {
+            self.ask_a_list(of);
+        }
+    }
+
+    /// What comes after an answer in that dialogue: its next step, the files of certificates, or the
+    /// place.
+    fn go_on_with_the_people(&self, next: Next) {
+        match next {
+            Next::Ask(choosing) => self.ask_a_list(ListOf::ForPeople(Box::new(choosing))),
+            Next::Place(copying) => self.choose_a_made_copy(copying),
+            Next::Files(mut choosing) => {
+                let me = self.me.clone();
+                let sitting = self.state.showing.sitting();
+                choose_certificates(self.ui.window.upcast_ref(), move |chosen| {
+                    with(&me, |host| {
+                        if host.state.showing.sitting() != sitting {
+                            host.say(viewer_host::asker::ASKER_GONE);
+                            return;
+                        }
+                        choosing.add(&chosen);
+                        host.ask_a_list(ListOf::ForPeople(Box::new(choosing)));
+                    });
+                });
+            }
         }
     }
 
@@ -72,6 +108,38 @@ impl Host {
             },
         );
     }
+}
+
+/// `gtk4::FileDialog` for files of certificates, any number of them. Dismissed it has chosen none, and
+/// `chosen` is called all the same.
+fn choose_certificates(parent: &gtk4::Window, chosen: impl FnOnce(Vec<PathBuf>) + 'static) {
+    let dialog = gtk4::FileDialog::new();
+    dialog.set_title(FILES_TITLE);
+    dialog.set_modal(true);
+    let certificates = gtk4::FileFilter::new();
+    certificates.set_name(Some("Certificates"));
+    for ending in ENDINGS {
+        certificates.add_suffix(ending);
+    }
+    let every = gtk4::FileFilter::new();
+    every.set_name(Some("All files"));
+    every.add_pattern("*");
+    let filters = gtk4::gio::ListStore::new::<gtk4::FileFilter>();
+    filters.append(&certificates);
+    filters.append(&every);
+    dialog.set_filters(Some(&filters));
+    dialog.open_multiple(
+        Some(parent),
+        None::<&gtk4::gio::Cancellable>,
+        move |answered| {
+            let files = answered.map_or_default(|files| {
+                (0..files.n_items())
+                    .filter_map(|at| files.item(at)?.downcast::<gtk4::gio::File>().ok()?.path())
+                    .collect()
+            });
+            chosen(files);
+        },
+    );
 }
 
 /// The rows of the dialogue that take an answer.
@@ -200,11 +268,16 @@ fn sentence(words: &str) -> gtk4::Label {
 fn chosen_from(list: &gtk4::ListBox) -> gtk4::ScrolledWindow {
     list.set_selection_mode(gtk4::SelectionMode::Browse);
     list.select_row(list.row_at_index(0).as_ref());
+    scrolling(list)
+}
+
+/// `rows`, as tall as they need to be up to [`TALLEST`].
+fn scrolling(rows: &impl IsA<gtk4::Widget>) -> gtk4::ScrolledWindow {
     let scrolled = gtk4::ScrolledWindow::new();
     scrolled.set_hscrollbar_policy(gtk4::PolicyType::Never);
     scrolled.set_propagate_natural_height(true);
     scrolled.set_max_content_height(TALLEST);
-    scrolled.set_child(Some(list));
+    scrolled.set_child(Some(rows));
     scrolled
 }
 
@@ -226,12 +299,21 @@ fn list_dialogue(parent: &gtk4::Window, asked: ListAsked, answered: impl Fn(List
         column.append(&sentence(words));
     }
 
-    let rows = Rows::of(&asked, &column);
+    // As many as there are people scroll, with the sentences over them and the buttons under them in
+    // sight.
+    let rows = if asked.people.is_some() && !asked.is_a_choice() {
+        let into = gtk4::Box::new(gtk4::Orientation::Vertical, 12);
+        let rows = Rows::of(&asked, &into);
+        column.append(&scrolling(&into));
+        rows
+    } else {
+        Rows::of(&asked, &column)
+    };
     if asked.is_a_choice() {
         column.append(&chosen_from(&rows.list));
     }
     let says = sentence("");
-    says.set_visible(asked.has_passwords());
+    says.set_visible(asked.says_something());
     column.append(&says);
 
     let other = asked.other.clone();

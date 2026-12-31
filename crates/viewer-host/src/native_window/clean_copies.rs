@@ -29,6 +29,21 @@ pub(super) fn told(state: &WindowState) -> Result<Told, Vec<String>> {
     )
 }
 
+/// [`told`], or nothing where the copy may not be made, which the window has then said.
+pub(super) fn told_or_said(window: &mut (impl NativeWindow + ?Sized)) -> Option<Told> {
+    match told(window.state()) {
+        Ok(told) => Some(told),
+        Err(why) => {
+            for reason in &why {
+                window.say(reason);
+            }
+            let front = window.state().documents.focused();
+            window.raise(Some(front), about::not_allowed(&why));
+            None
+        }
+    }
+}
+
 /// Makes the copy `copy` of `bytes`, which a save of the document would have written.
 pub(super) fn make(
     window: &mut (impl NativeWindow + ?Sized),

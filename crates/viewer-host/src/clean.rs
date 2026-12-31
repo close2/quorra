@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 pub use pdf_transform::clean::Without;
 use viewer_core::DocumentId;
 
+use crate::for_people::ForPeople;
 use crate::list_dialogue::{ListAnswer, ListAsked, ListRow, Role};
 use crate::locked::NewLock;
 use crate::message_line::{Messages, Reply, Saying, Subject, about};
@@ -43,6 +44,8 @@ pub enum Copying {
     Locked(NewLock),
     /// One that needs none, of a document that does.
     Unlocked,
+    /// One that certain people alone can open ([`crate::for_people`]).
+    For(ForPeople),
     /// One without signatures, to be worked on where whoever certified the document forbids a change
     /// to it (ADR 11520): a clean copy with nothing ticked, under a name of its own.
     Unsigned,
@@ -58,6 +61,7 @@ impl Copying {
             Self::Clean(_) => PLACE_TITLE,
             Self::Locked(_) => "Save this document with a password",
             Self::Unlocked => "Save this document without a password",
+            Self::For(_) => "Save this document for the people you chose",
             Self::Unsigned => "Save this document without its signatures",
             Self::BlackedOut => "Save a new file without what is marked",
         }
@@ -75,6 +79,7 @@ impl Copying {
             Self::Clean(_) => ".clean.pdf",
             Self::Locked(_) => ".with-password.pdf",
             Self::Unlocked => ".without-password.pdf",
+            Self::For(_) => ".for-certain-people.pdf",
             Self::Unsigned => "-unsigned.pdf",
             Self::BlackedOut => ".blacked-out.pdf",
         };
@@ -195,6 +200,7 @@ impl Choosing {
                 .collect(),
             go: GO.to_owned(),
             other: None,
+            people: None,
         }
     }
 
@@ -265,7 +271,16 @@ pub fn landed(finished: &Finished) -> Saying {
         .file_name()
         .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
     match crate::saving::copied(&finished.place, &made.bytes) {
-        Ok(_) => about::copy_made(copying, &name, made, &finished.account),
+        Ok(_) => {
+            let mut saying = about::copy_made(copying, &name, made, &finished.account);
+            if let Copying::For(people) = copying
+                && let Err(why) = people.keep()
+            {
+                saying.longer.push(' ');
+                saying.longer.push_str(&why);
+            }
+            saying
+        }
         Err(why) => about::no_copy(copying, &why),
     }
 }

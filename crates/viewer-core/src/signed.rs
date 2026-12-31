@@ -23,6 +23,9 @@ pub struct SignedBy {
     /// The name typed into the file, Table 255's `/Name`, where the certificate states another: whoever
     /// signed chose it, and nobody vouches for it.
     pub typed: Option<String>,
+    /// The signer's certificate as DER, where the signature brings one: what a copy for the signer would be
+    /// encrypted for.
+    pub certificate: Option<Vec<u8>>,
     /// When, by the signer's own clock: what the signature states, or else what the file does. Nobody
     /// vouches for either (ISO 32000-2 Table 255's `/M`).
     pub at: Option<pdf_syntax::Date>,

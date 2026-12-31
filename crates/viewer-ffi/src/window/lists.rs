@@ -1,12 +1,13 @@
 //! The dialogues that are a list, for a caller to put up: the ticks of *Save a Clean Copy…* (ADR
 //! 11330), the states of *Earlier States…* (ADR 11332), the lines of *Save a Copy with a Password…* and
-//! what one without it means (ADRs 11375 and 11420), the last files of *Open Recent…* (ADR 11442), what
+//! what one without it means (ADRs 11375 and 11420), the people of *Save a Copy for Certain People…* (ADR 11549), the last files of *Open Recent…* (ADR 11442), what
 //! *Take Out What Is Marked…* says before it does it (ADR 11495), and the rows of *Settings…* and of
 //! *What This Document May Do…* (ADRs 11346 and 11419). Their words and what an answer means are
 //! `viewer_host::list_dialogue`'s and `viewer_host::settings_dialogue`'s.
 
 use viewer_core::{Answer, Query, Secret};
 use viewer_host::asker::ASKER_GONE;
+use viewer_host::for_people::{Choosing, ENDINGS, Next};
 use viewer_host::list_dialogue::{Judged, ListAnswer, ListAsked, ListOf, ListRow, Role, Typed};
 use viewer_host::native_window::{NativeWindow as _, Sitting};
 use viewer_host::settings_dialogue::{
@@ -55,10 +56,14 @@ pub enum ListTextKind {
     Leads = 15,
     /// The button beside a row for a folder.
     Choose = 16,
-    /// What the chooser that button opens is called.
+    /// What the chooser that button opens is called. In a list with one answer it is the second button that
+    /// opens it, and empty where that button does something else.
     ChooseTitle = 17,
     /// The second button, which does something else with the row that is chosen; empty without one.
     Other = 18,
+    /// The endings of the files the chooser that [`Self::ChooseTitle`] names is for, one on a line and each
+    /// without its dot; empty where it is for none or for any.
+    ChooseEndings = 19,
 }
 
 impl ListTextKind {
@@ -85,6 +90,7 @@ impl ListTextKind {
             16 => Self::Choose,
             17 => Self::ChooseTitle,
             18 => Self::Other,
+            19 => Self::ChooseEndings,
             _ => return None,
         })
     }
@@ -201,7 +207,10 @@ fn of_settings(
     let of_a_row = |said: fn(&Row) -> &str| Ok(said(on_its_page(pages, row)?.1).to_owned());
     match part {
         ListTextKind::Title => Ok(which.title().to_owned()),
-        ListTextKind::About | ListTextKind::Go | ListTextKind::Other => Ok(String::new()),
+        ListTextKind::About
+        | ListTextKind::Go
+        | ListTextKind::Other
+        | ListTextKind::ChooseEndings => Ok(String::new()),
         ListTextKind::Row => of_a_row(|row| row.title),
         ListTextKind::RowSentence => of_a_row(|row| row.sentence),
         ListTextKind::RowValue => of_a_row(Row::value),
@@ -243,10 +252,41 @@ fn of_one_answer(asked: &ListAsked, part: ListTextKind, row: usize) -> Result<St
         ListTextKind::About => asked.about.join("\n"),
         ListTextKind::Go => asked.go.clone(),
         ListTextKind::Other => asked.other.clone().unwrap_or_default(),
+        ListTextKind::ChooseTitle => asked.files_title().unwrap_or_default().to_owned(),
+        ListTextKind::ChooseEndings if asked.files_title().is_some() => ENDINGS.join("\n"),
         ListTextKind::Row => at(row)?.title.clone(),
         ListTextKind::RowSentence => at(row)?.sentence.clone(),
         _ => String::new(),
     })
+}
+
+/// [`AskedList::given`] in the list of the people a copy is for.
+fn given_of_people(
+    choosing: &mut Choosing,
+    asked: &mut ListAsked,
+    row: usize,
+    held: usize,
+    typed: Option<&str>,
+) -> Result<(), Status> {
+    if let Some(files) = typed {
+        if choosing.files_title().is_none() {
+            return Err(Status::WrongKind);
+        }
+        let files: Vec<&str> = files.lines().filter(|file| !file.is_empty()).collect();
+        choosing.add(&files);
+        *asked = choosing.asked();
+        return Ok(());
+    }
+    match &mut asked.rows.get_mut(row).ok_or(Status::OutOfRange)?.role {
+        Role::Tick(ticked) => *ticked = held != 0,
+        _ => return Err(Status::WrongKind),
+    }
+    let ticked = asked.rows.iter().filter_map(|row| match row.role {
+        Role::Tick(ticked) => Some(ticked),
+        _ => None,
+    });
+    *choosing = choosing.ticked_as(ticked.collect());
+    Ok(())
 }
 
 /// How many ticks an answer has.
@@ -344,11 +384,14 @@ impl AskedList {
     /// A person changed the row at `row` of a list of `of`'s settings: to the word at `held`, on or off
     /// as `held` is not 0, or to `typed`. It holds from now on, and the list is as it is afterwards.
     ///
+    /// The list of the people a copy is for takes its ticks so too, where it is to be shown again, and in
+    /// `typed` the files its second button's chooser gave, one on a line; `row` is nothing then.
+    ///
     /// # Errors
     ///
     /// [`Status::NoAnswer`] where it was not taken, for [`ListTextKind::Refused`]'s reason;
     /// [`Status::NullArgument`] for a row of text without one; [`Status::OutOfRange`] past the rows or
-    /// the words; and [`Status::WrongKind`] for a list that is answered once.
+    /// the words; and [`Status::WrongKind`] for any other list that is answered once.
     pub(crate) fn given(
         &mut self,
         of: &mut impl HoldsSettings,
@@ -356,13 +399,18 @@ impl AskedList {
         held: usize,
         typed: Option<&str>,
     ) -> Result<(), Status> {
-        let Asked::Settings {
-            which,
-            pages,
-            refused,
-        } = &mut self.0
-        else {
-            return Err(Status::WrongKind);
+        let (which, pages, refused) = match &mut self.0 {
+            Asked::Settings {
+                which,
+                pages,
+                refused,
+            } => (which, pages, refused),
+            Asked::Once {
+                of: ListOf::ForPeople(choosing),
+                asked,
+                ..
+            } => return given_of_people(choosing, asked, row, held, typed),
+            Asked::Once { .. } => return Err(Status::WrongKind),
         };
         let (_, changed) = on_its_page(pages, row)?;
         let given = match &changed.holds {
@@ -552,6 +600,7 @@ impl Window {
             | ActKind::EarlierStates
             | ActKind::LockedCopy
             | ActKind::UnlockedCopy
+            | ActKind::CopyForPeople
             | ActKind::OpenRecent
             | ActKind::TakeOut => {}
             _ => return Err(Status::WrongKind),
@@ -582,6 +631,17 @@ impl Window {
                 let locked = self.locked_copy_of_the_front(act == ActKind::UnlockedCopy);
                 self.settle();
                 locked.ok_or(Status::NoAnswer)?
+            }
+            ActKind::CopyForPeople => {
+                let sitting = self.state.showing.sitting();
+                match self.next_list.take() {
+                    Some((of, next)) if of == sitting => next,
+                    _ => {
+                        let people = self.copy_for_people_of_the_front();
+                        self.settle();
+                        people.ok_or(Status::NoAnswer)?
+                    }
+                }
             }
             _ => return Ok(self.settings_list(Which::ThisDocument)),
         };
@@ -643,7 +703,8 @@ impl Window {
 
     /// The list was answered: `ticked` for each row of ticks, `row` in a list of none. The caller does
     /// next what is handed back: [`ActKind::SaveCopy`] for the place of a copy that is made, whose
-    /// [`Self::copy_name`] is that copy's, and [`Self::save_copy`] writes it.
+    /// [`Self::copy_name`] is that copy's, and [`Self::save_copy`] writes it; and [`ActKind::CopyForPeople`]
+    /// for the next step of that list, which [`Self::list_of`] reads.
     ///
     /// Where another document took the front meanwhile nothing is done, which is said (ADR 9993).
     ///
@@ -661,7 +722,8 @@ impl Window {
         self.answered(list, ticked, row, false)
     }
 
-    /// The button [`ListTextKind::Other`] names was pressed, on the row at `row`.
+    /// The button [`ListTextKind::Other`] names was pressed, on the row at `row`. Whoever was taken off the
+    /// list of the people that are kept, the list for [`ActKind::CopyForPeople`] is put up again.
     ///
     /// # Errors
     ///
@@ -713,6 +775,17 @@ impl Window {
         } else if self.state.showing.sitting() == *sitting {
             if *of == ListOf::EarlierStates {
                 self.earlier_state_chosen(&answer);
+            } else if let ListOf::ForPeople(choosing) = of {
+                next = match choosing.answered(&answer) {
+                    Next::Place(copying) => {
+                        self.copying = Some(copying);
+                        ActKind::SaveCopy
+                    }
+                    Next::Ask(choosing) | Next::Files(choosing) => {
+                        self.next_list = Some((*sitting, ListOf::ForPeople(Box::new(choosing))));
+                        ActKind::CopyForPeople
+                    }
+                };
             } else if let Some(copying) = of.copying(&answer) {
                 self.copying = Some(copying);
                 next = ActKind::SaveCopy;

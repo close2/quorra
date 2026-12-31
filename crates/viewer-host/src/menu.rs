@@ -332,6 +332,8 @@ pub enum Does {
     CleanCopy,
     /// The dialogue of *Save a Copy with a Password…*, which no key states (ADR 11375).
     LockedCopy,
+    /// The one of *Save a Copy for Certain People…*, which no key states (ADR 11547).
+    CopyForPeople,
     /// The one of *Save a Copy without a Password…*, which no key states (ADR 11375).
     UnlockedCopy,
     /// The list of the states the file was saved in, which no key states (ADR 11332).
@@ -568,6 +570,7 @@ impl Entry {
             | Does::HiddenNotices
             | Does::CleanCopy
             | Does::LockedCopy
+            | Does::CopyForPeople
             | Does::UnlockedCopy
             | Does::EarlierStates
             | Does::IsThisSigned
@@ -613,6 +616,7 @@ impl Entry {
             | Does::HiddenNotices
             | Does::CleanCopy
             | Does::LockedCopy
+            | Does::CopyForPeople
             | Does::UnlockedCopy
             | Does::EarlierStates
             | Does::IsThisSigned
@@ -736,6 +740,7 @@ pub fn chosen(system: System, window: &mut WindowState, entry: &Entry) -> Chosen
         | Does::BlackOut(_)
         | Does::CleanCopy
         | Does::LockedCopy
+        | Does::CopyForPeople
         | Does::UnlockedCopy
         | Does::EarlierStates
         | Does::SignatureLayer
@@ -835,6 +840,7 @@ pub fn decided(
         Does::BlackOut(act) => Decided::Window(WindowAct::BlackOut(act)),
         Does::CleanCopy => Decided::Window(WindowAct::CleanCopy),
         Does::LockedCopy => Decided::Window(WindowAct::LockedCopy),
+        Does::CopyForPeople => Decided::Window(WindowAct::CopyForPeople),
         Does::UnlockedCopy => Decided::Window(WindowAct::UnlockedCopy),
         Does::EarlierStates => Decided::Window(WindowAct::EarlierStates),
         Does::SignatureLayer => Decided::Window(WindowAct::SignatureLayer),

@@ -263,6 +263,12 @@ pub struct Window {
     /// What the copy is whose place the caller was asked for, `None` where the place is a plain
     /// copy's (ADRs 11330, 11375).
     copying: Option<viewer_host::clean::Copying>,
+    /// The next step of *Save a Copy for Certain People…*, of the document it is asked of, until the caller
+    /// reads it.
+    next_list: Option<(
+        viewer_host::native_window::Sitting,
+        viewer_host::list_dialogue::ListOf,
+    )>,
     /// A script's question while it is out, and when the window last looked for its withdrawal:
     /// answered once by [`Self::answer_script`], or withdrawn by the core past its wait (ADR 1643).
     script: Option<(DocumentId, viewer_core::ScriptQuestion, std::time::Instant)>,
@@ -368,6 +374,7 @@ impl Window {
             shown: shown::Shown::default(),
             choosing: None,
             copying: None,
+            next_list: None,
             script: None,
             zoom_wheel: viewer_host::ZoomWheel::default(),
             refused,
@@ -1519,8 +1526,10 @@ impl Window {
                 let _ = self.remembered(wants);
                 return (ActKind::Nothing, 0.0);
             }
-            WindowAct::SaveCopy => {
+            // What was answered of a copy asked for before is not this one's.
+            WindowAct::SaveCopy | WindowAct::CopyForPeople => {
                 self.copying = None;
+                self.next_list = None;
                 return ActKind::of(act);
             }
             WindowAct::Find

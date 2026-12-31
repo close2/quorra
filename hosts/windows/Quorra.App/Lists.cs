@@ -1,6 +1,6 @@
 // A list as the library asks it (ADR 11389), and the dialogues with one answer: the ticks of Save a Clean
 // Copy…, the states of Earlier States…, the lines of Save a Copy with a Password… and what one without it
-// means (ADRs 11330, 11332, 11375 and 11420), the last files of Open Recent… (ADR 11442), and what goes and
+// means (ADRs 11330, 11332, 11375 and 11420), the people of Save a Copy for Certain People… (ADR 11549), the last files of Open Recent… (ADR 11442), and what goes and
 // what stays before Take Out What Is Marked… does it (ADR 11495). The two whose rows hold as they are changed
 // are Settings.cs'. Their words, and what an answer means, are the library's.
 using System;
@@ -46,6 +46,13 @@ internal sealed unsafe class AskedList : IDisposable
 
     /// <summary>What the second button says, which does something else with the row chosen; empty without one.</summary>
     internal string Other => Read(Native.QUORRA_LIST_OTHER);
+
+    /// <summary>What the chooser for files is called that the second button opens; empty where it opens none.</summary>
+    internal string FilesTitle => Read(Native.QUORRA_LIST_CHOOSE_TITLE);
+
+    /// <summary>The endings of the files it is for, each with its dot.</summary>
+    internal IReadOnlyList<string> FilesEndings => Read(Native.QUORRA_LIST_CHOOSE_ENDINGS)
+        .Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(ending => "." + ending).ToList();
 
     internal int Count => checked((int)Native.quorra_list_len(list));
 
@@ -157,6 +164,18 @@ internal sealed unsafe partial class QuorraWindow
         return act;
     }
 
+    /// <summary>The ticks as they stand and the files that were chosen, for the list to be put up again.</summary>
+    internal void AnsweredWithFiles(AskedList list, IReadOnlyList<bool> ticks, IReadOnlyList<string> files)
+    {
+        IEnumerable<int> rows = Enumerable.Range(0, list.Count)
+            .Where(row => list.Row(row).Kind == Native.QUORRA_LISTED_TICK).ToList();
+        foreach ((int row, bool tick) in rows.Zip(ticks))
+        {
+            Give(list, row, tick ? 1 : 0, null);
+        }
+        Give(list, 0, 0, string.Join('\n', files));
+    }
+
     /// <summary>The second button was pressed while this row was chosen.</summary>
     internal void AnsweredOther(AskedList list, int row) => Library.Check("quorra_window_list_other",
         Native.quorra_window_list_other(handle, list.Handle, checked((nuint)row)));
@@ -193,9 +212,9 @@ internal static class ListDialogue
         {
             column.Children.Add(Words(about));
         }
+        card.SecondaryButtonText = asked.Other;
         if (rows.Any(row => row.Is.Kind is Native.QUORRA_LISTED_CHOICE or Native.QUORRA_LISTED_GONE))
         {
-            card.SecondaryButtonText = asked.Other;
             return await AskWhich(card, column, rows);
         }
         var form = new Form(asked, rows, column, look);
@@ -212,11 +231,11 @@ internal static class ListDialogue
             Padding = new Thickness(8, 4, 16, 4),
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
         };
+        // What stands over the list a screen reader says with the dialogue's name.
+        AutomationProperties.SetHelpText(card, asked.About);
         if (form.First is null)
         {
-            // There is only something to read, which a screen reader says with the dialogue's name. The
-            // keyboard is on the button that goes on.
-            AutomationProperties.SetHelpText(card, asked.About);
+            // There is only something to read. The keyboard is on the button that goes on.
             AutomationProperties.SetAutomationId(seen, "ListWords");
             AutomationProperties.SetName(seen, asked.About);
         }
@@ -245,7 +264,9 @@ internal static class ListDialogue
         {
             ContentDialogResult result = await card.ShowAsync();
             form.Tell();
-            return result == ContentDialogResult.Primary ? new ListAnswer(form.Ticked, 0) : null;
+            return result == ContentDialogResult.None
+                ? null
+                : new ListAnswer(form.Ticked, 0, result == ContentDialogResult.Secondary);
         }
         finally
         {

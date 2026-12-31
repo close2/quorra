@@ -192,6 +192,7 @@ pub mod earlier_states;
 pub mod find_list;
 pub mod finding;
 pub mod fit;
+pub mod for_people;
 pub mod form;
 pub mod geometry;
 pub mod gesture;

@@ -1,8 +1,10 @@
 //! The dialogue that is a list: the ticks of *Save a Clean Copy…* (ADR 11330), the states of
-//! *Earlier States…* (ADR 11332) and the lines of *Save a Copy with a Password…* (ADR 11375). Its words are `viewer_host::list_dialogue`'s; the C++ side places
+//! *Earlier States…* (ADR 11332) and the lines of *Save a Copy with a Password…* (ADR 11375) and
+//! the people of *Save a Copy for Certain People…* (ADR 11547). Its words are `viewer_host::list_dialogue`'s; the C++ side places
 //! them and hands back which rows are ticked, what is typed and which row is chosen.
 
 use viewer_host::OpenedOver;
+use viewer_host::for_people::{ENDINGS, Next};
 use viewer_host::list_dialogue::{Judged, ListAnswer, ListAsked, ListOf, ListRow, Role, Typed};
 use viewer_host::native_window::NativeWindow;
 
@@ -20,6 +22,36 @@ impl Host {
         if let Some(of) = self.locked_copy_of_the_front(without) {
             self.ask_a_list(of);
         }
+    }
+
+    /// *Save a Copy for Certain People…*: nothing is asked where the document is not to be changed, which
+    /// has then been said.
+    pub(super) fn ask_for_the_people(&mut self) {
+        if let Some(of) = self.copy_for_people_of_the_front() {
+            self.ask_a_list(of);
+        }
+    }
+
+    /// What the chooser is called that the second button opens; empty where it does something else.
+    pub(crate) fn list_files_title(&self) -> String {
+        self.asked_list()
+            .and_then(ListAsked::files_title)
+            .unwrap_or_default()
+            .to_owned()
+    }
+
+    /// The names of files that chooser shows first.
+    #[expect(
+        clippy::unused_self,
+        reason = "a method because the bridge declares every call into the window's `Host` on it"
+    )]
+    pub(crate) fn list_files_shown(&self) -> String {
+        ENDINGS.map(|ending| format!("*.{ending}")).join(" ")
+    }
+
+    /// A file was chosen there, before [`Self::list_answer`] closes the dialogue.
+    pub(crate) fn list_file(&mut self, path: &str) {
+        self.list_files.push(path.into());
     }
 
     /// A command about the files that are remembered: the list, or what is done at once.
@@ -76,7 +108,8 @@ impl Host {
                 Role::More => 4,
                 Role::Gone => 5,
             };
-            role | if row.further { 16 } else { 0 }
+            let ticked = row.role == Role::Tick(true);
+            role | if row.further { 16 } else { 0 } | if ticked { 32 } else { 0 }
         };
         self.asked_list()
             .map_or_default(|asked| asked.rows.iter().map(number).collect())
@@ -111,6 +144,11 @@ impl Host {
         self.list_judged().map_or_default(|judged| judged.says)
     }
 
+    /// Whether something may be said there.
+    pub(crate) fn list_says_something(&self) -> bool {
+        self.asked_list().is_some_and(ListAsked::says_something)
+    }
+
     /// Whether the button takes it.
     pub(crate) fn list_good(&self) -> bool {
         self.list_judged().is_some_and(|judged| judged.good)
@@ -138,6 +176,7 @@ impl Host {
     /// The dialogue was closed, and `row` is the row chosen: negative for one that was not answered.
     /// `other` where the second button did it.
     pub(crate) fn list_answer(&mut self, row: i32, other: bool) {
+        let files = std::mem::take(&mut self.list_files);
         let Some((of, _, mut answer)) = self.list.take() else {
             return;
         };
@@ -149,7 +188,17 @@ impl Host {
         let Some(of) = of.take(self, viewer_host::asker::ASKER_GONE) else {
             return;
         };
-        if let Some(copying) = of.copying(&answer) {
+        if let ListOf::ForPeople(choosing) = &of {
+            let next = match choosing.answered(&answer) {
+                Next::Place(copying) => return self.ask_for_a_copy(Some(copying)),
+                Next::Files(mut choosing) => {
+                    choosing.add(&files);
+                    choosing
+                }
+                Next::Ask(choosing) => choosing,
+            };
+            self.ask_a_list(ListOf::ForPeople(Box::new(next)));
+        } else if let Some(copying) = of.copying(&answer) {
             self.ask_for_a_copy(Some(copying));
         } else if let ListOf::Recent(listed) = &of {
             self.recent_chosen(listed, &answer);

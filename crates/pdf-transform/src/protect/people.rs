@@ -116,6 +116,12 @@ impl Person {
         &self.made_out_by
     }
 
+    /// The last second the certificate is made out for, since 1970, where it reads.
+    #[must_use]
+    pub fn last_second(&self) -> Option<i64> {
+        self.time.map(|(_, last)| last.unix_seconds())
+    }
+
     /// The certificate, in DER, for a host that keeps it.
     #[must_use]
     pub fn certificate(&self) -> &[u8] {
@@ -148,6 +154,12 @@ impl Person {
                 ));
             }
         }
+        if mixes_alphabets(name) {
+            said.push(format!(
+                "The name {name} has letters of more than one alphabet, some of which look alike. Be sure \
+                 that it is who you think."
+            ));
+        }
         if let Some(bits) = self.short {
             said.push(format!(
                 "The key of {name} is short, with {bits} bits. Somebody with enough machines can work \
@@ -169,15 +181,15 @@ fn day_of(instant: Instant) -> String {
 }
 
 /// The name in a certificate as it is shown: whoever made the certificate chose its letters, so what
-/// moves a terminal's cursor or turns the direction of the words beside it is left out.
+/// moves a terminal's cursor, turns the direction of the words beside it or shows nothing at all is left
+/// out: two names that differ in such a letter alone would look like one.
 fn shown(name: &[u8]) -> String {
     let called = names::called(name).unwrap_or_default();
-    let turns = |letter: char| matches!(letter, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
     let words: Vec<_> = called
         .split(|letter: char| letter.is_whitespace() || letter.is_control())
         .map(|word| {
             word.chars()
-                .filter(|letter| !turns(*letter))
+                .filter(|letter| !shows_nothing(*letter))
                 .collect::<String>()
         })
         .filter(|word| !word.is_empty())
@@ -187,6 +199,50 @@ fn shown(name: &[u8]) -> String {
         return "somebody without a name".to_owned();
     }
     words
+}
+
+/// Whether `letter` turns the direction of what stands beside it or is one that a reader does not see:
+/// Unicode's `Bidi_Control` and `Default_Ignorable_Code_Point`, and the notes between lines.
+const fn shows_nothing(letter: char) -> bool {
+    matches!(
+        letter,
+        '\u{AD}'
+            | '\u{34F}'
+            | '\u{61C}'
+            | '\u{115F}'..='\u{1160}'
+            | '\u{17B4}'..='\u{17B5}'
+            | '\u{180B}'..='\u{180F}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{206F}'
+            | '\u{3164}'
+            | '\u{FE00}'..='\u{FE0F}'
+            | '\u{FEFF}'
+            | '\u{FFA0}'
+            | '\u{FFF0}'..='\u{FFFB}'
+            | '\u{1BCA0}'..='\u{1BCA3}'
+            | '\u{1D173}'..='\u{1D17A}'
+            | '\u{E0000}'..='\u{E0FFF}'
+    )
+}
+
+/// Whether `name` has letters of two of the alphabets whose letters look like each other's: Latin, Greek
+/// and Cyrillic.
+fn mixes_alphabets(name: &str) -> bool {
+    let has = |of: fn(char) -> bool| {
+        name.chars()
+            .any(|letter| letter.is_alphabetic() && of(letter))
+    };
+    let latin = has(
+        |letter| matches!(letter, 'A'..='Z' | 'a'..='z' | '\u{C0}'..='\u{24F}' | '\u{1E00}'..='\u{1EFF}'),
+    );
+    let greek = has(|letter| matches!(letter, '\u{370}'..='\u{3FF}' | '\u{1F00}'..='\u{1FFF}'));
+    let cyrillic = has(|letter| matches!(letter, '\u{400}'..='\u{52F}'));
+    [latin, greek, cyrillic]
+        .into_iter()
+        .filter(|has| *has)
+        .count()
+        > 1
 }
 
 /// A person, and what they are asked not to do.
@@ -370,4 +426,50 @@ fn lists_of(copy: &Document) -> Vec<Vec<u8>> {
         }
     }
     lists
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{mixes_alphabets, shows_nothing};
+
+    /// Letters nobody sees, and those that turn the direction of writing, are no part of a name; those
+    /// of every script that is written are.
+    #[test]
+    fn letters_nobody_sees_are_known() {
+        for letter in [
+            '\u{AD}',
+            '\u{200B}',
+            '\u{200E}',
+            '\u{202E}',
+            '\u{2066}',
+            '\u{3164}',
+            '\u{FE0F}',
+            '\u{FEFF}',
+            '\u{E0041}',
+        ] {
+            assert!(shows_nothing(letter), "{:x}", u32::from(letter));
+        }
+        for letter in "Müßig Ελένη Олена محمد 明 עדה आदा".chars() {
+            assert!(!shows_nothing(letter), "{letter}");
+        }
+    }
+
+    /// One Cyrillic letter in a Latin name is remarked upon, and a name in one alphabet is not, whatever
+    /// stands beside its letters.
+    #[test]
+    fn a_name_in_two_alphabets_is_known() {
+        for name in ["Ann\u{430} Beispiel", "\u{391}nna", "Олена Beispiel"] {
+            assert!(mixes_alphabets(name), "{name}");
+        }
+        for name in [
+            "Carla Müßig 2.",
+            "Олена",
+            "Ελένη",
+            "明 Wang",
+            "",
+            "Łukasz Żak",
+        ] {
+            assert!(!mixes_alphabets(name), "{name}");
+        }
+    }
 }

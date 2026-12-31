@@ -18,6 +18,7 @@ fn by(name: &str, findings: &[Finding]) -> SignedBy {
         place: 0,
         name: Some(SignedName::Certificate(name.to_owned())),
         typed: None,
+        certificate: None,
         at: Date::parse("D:20210303140500Z"),
         allows: None,
         since: Since::Nothing,

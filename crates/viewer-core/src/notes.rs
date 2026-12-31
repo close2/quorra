@@ -1301,6 +1301,7 @@ fn signed_by(
         place,
         name: signed::name(stated),
         typed: signed::typed(stated),
+        certificate: stated.signer_certificate(),
         at: signed::date(stated),
         allows,
         since,

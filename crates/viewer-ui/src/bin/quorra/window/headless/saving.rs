@@ -299,6 +299,48 @@ fn a_copy_with_a_password_opens_only_with_it() {
     let _ = std::fs::remove_dir_all(&directory);
 }
 
+/// *Save a Copy for Certain People…* with the keyboard alone: two certificates by the line for a file, which
+/// of them is oneself, the place, and a copy that opens with a key and not without.
+#[test]
+fn a_copy_for_certain_people_opens_for_them() {
+    let people = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../pdf-pki/tests/people");
+    let (directory, document) = desk("people", "her old name");
+    let mut app = typed(&document, "x");
+    app.ask_for_the_people();
+    for name in ["anna.cer", "ben.cer"] {
+        app.list_key(&Key::Character("+"));
+        assert!(!app.list_card.shown(), "the line for the file is up");
+        app.filing.line.needle.clear();
+        app.filing.line.typed(&people.join(name).to_string_lossy());
+        app.typed_line_key(&Key::Named(NamedKey::Enter));
+        assert!(app.list_card.shown(), "the people are up again");
+    }
+    // A line that is put away has chosen nobody and lost nobody.
+    app.list_key(&Key::Character("+"));
+    app.typed_line_key(&Key::Named(NamedKey::Escape));
+    app.list_key(&Key::Named(NamedKey::Enter));
+    // Ben was added last and is the first; the second is Anna, who is making the copy.
+    app.list_key(&Key::Named(NamedKey::ArrowDown));
+    app.list_key(&Key::Named(NamedKey::Enter));
+    assert!(!app.list_card.shown());
+    let place = directory.join("form.for-certain-people.pdf");
+    assert_eq!(app.filing.line.needle, place.to_string_lossy());
+    let Some(crate::filing::Asks::Copy(Some(copying))) = app.filing.files.take() else {
+        unreachable!("the place of the copy is asked for")
+    };
+    app.save_a_copy(place.clone(), Some(copying));
+    landed(&mut app);
+    let said = format!("{:?}", app.messages);
+    assert!(said.contains("you and Ben Beispiel"), "{said}");
+    let copy = std::fs::read(&place).expect("the copy");
+    assert!(pdf_syntax::Document::open(copy.clone()).is_err());
+    let read = |name: &str| std::fs::read(people.join(name)).expect("a file");
+    let key = pdf_syntax::RecipientKey::new(read("ben.cer"), &read("ben.key.der")).expect("Ben's");
+    let limits = pdf_syntax::Limits::default();
+    assert!(pdf_syntax::Document::open_with_recipient(copy, limits, &key).is_ok());
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
 /// *Earlier States…*: the state before the save opens in a tab of its own (ADR 11332).
 #[test]
 fn an_earlier_state_opens_beside_the_document() {

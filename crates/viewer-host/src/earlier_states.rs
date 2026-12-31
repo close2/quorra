@@ -28,6 +28,7 @@ pub fn asked(listed: &Listed) -> ListAsked {
         rows: rows(listed),
         go: OPEN.to_owned(),
         other: None,
+        people: None,
     }
 }
 

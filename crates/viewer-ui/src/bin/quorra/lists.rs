@@ -1,12 +1,13 @@
 //! The dialogues of this window that are a list on a card: *Save a Clean Copy…* (ADR 11330), *Earlier
-//! States…* (ADR 11332), and the copies with a password and without one (ADR 11375). The words and what they mean are `viewer_host`'s, as in every window.
+//! States…* (ADR 11332), the copies with a password and without one (ADR 11375), and the one for certain people (ADR 11547). The words and what they mean are `viewer_host`'s, as in every window.
 
 use viewer_core::DocumentId;
-use viewer_host::clean::{Choosing, CopyTo};
+use viewer_host::clean::{Choosing as Cleaning, CopyTo};
+use viewer_host::for_people::{Choosing, Next};
 use viewer_host::list_dialogue::{ListAsked, ListOf};
 use viewer_host::locked::Told;
 use viewer_host::message_line::about;
-use viewer_host::{clean, earlier_states};
+use viewer_host::{clean, earlier_states, for_people};
 use viewer_ui::chrome::ListPress;
 use winit::keyboard::Key;
 
@@ -16,13 +17,25 @@ impl App {
     /// *Save a Clean Copy…*: the ticks. The line for the place follows them.
     pub(crate) fn ask_for_a_clean_copy(&mut self) {
         let front = self.documents.focused();
-        let choosing = Choosing::of(clean::is_signed(&self.viewer), self.kept.holds(front));
+        let choosing = Cleaning::of(clean::is_signed(&self.viewer), self.kept.holds(front));
         self.put_up_the_list(ListOf::CleanCopy(choosing), choosing.asked());
     }
 
     /// *Save a Copy with a Password…*, or where `without` the one that leaves it out: nothing is asked
     /// where the document is not to be changed, and that is said (ADR 11373).
     pub(crate) fn ask_for_a_lock(&mut self, without: bool) {
+        match self.told_of_a_copy() {
+            Some(told) if without => {
+                self.put_up_the_list(ListOf::UnlockedCopy(told), told.asked_without());
+            }
+            Some(told) => self.put_up_the_list(ListOf::LockedCopy(told), told.asked()),
+            None => {}
+        }
+    }
+
+    /// What is said of the document in front before a copy is locked in another way; `None` where it is
+    /// not to be changed, which is said.
+    fn told_of_a_copy(&mut self) -> Option<Told> {
         let told = Told::of(
             clean::is_signed(&self.viewer),
             self.kept.holds(self.documents.focused()),
@@ -30,17 +43,39 @@ impl App {
                 .allowed(pdf_model::restriction::Operation::Modify),
         );
         match told {
-            Ok(told) if without => {
-                self.put_up_the_list(ListOf::UnlockedCopy(told), told.asked_without());
-            }
-            Ok(told) => self.put_up_the_list(ListOf::LockedCopy(told), told.asked()),
+            Ok(told) => Some(told),
             Err(why) => {
                 for reason in &why {
                     viewer_host::tell!("note: {}", crate::said(reason));
                 }
                 self.raise(about::not_allowed(&why));
+                None
             }
         }
+    }
+
+    /// *Save a Copy for Certain People…*, at its first step. Whoever is kept on this machine is read now
+    /// (ADR 11548).
+    pub(crate) fn ask_for_the_people(&mut self) {
+        if let Some(told) = self.told_of_a_copy() {
+            let folder = for_people::folder(&self.remembered, self.look.remember);
+            self.choose_the_people(Choosing::of(told, &self.viewer, folder));
+        }
+    }
+
+    /// The card for one step of that.
+    fn choose_the_people(&mut self, choosing: Choosing) {
+        let asked = choosing.asked();
+        self.put_up_the_list(ListOf::ForPeople(Box::new(choosing)), asked);
+    }
+
+    /// The line for the file of a certificate was answered with `file`, or put away, which chose none: the
+    /// card is up again.
+    pub(crate) fn a_certificate_chosen(&mut self, mut choosing: Choosing, file: Option<&str>) {
+        if let Some(file) = file {
+            choosing.add(&[file]);
+        }
+        self.choose_the_people(choosing);
     }
 
     /// *Earlier States…*: the states the file in front was saved in.
@@ -92,7 +127,13 @@ impl App {
             viewer_host::tell!("note: {}", viewer_host::asker::ASKER_GONE);
             return;
         }
-        if let Some(copying) = asks.copying(&answer) {
+        if let ListOf::ForPeople(choosing) = &asks {
+            match choosing.answered(&answer) {
+                Next::Ask(choosing) => self.choose_the_people(choosing),
+                Next::Files(choosing) => self.ask_for_a_certificate(choosing),
+                Next::Place(copying) => self.ask_for_a_copy(Some(copying)),
+            }
+        } else if let Some(copying) = asks.copying(&answer) {
             self.ask_for_a_copy(Some(copying));
         } else if let ListOf::Recent(listed) = &asks {
             self.recent_chosen(listed, &answer);

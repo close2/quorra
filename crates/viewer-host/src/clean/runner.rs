@@ -12,12 +12,15 @@ use std::time::Duration;
 use confined_transport::Canceller;
 use pdf_transform::clean::{FILES, LEFT, Without};
 use pdf_transform::confined::Fences;
+use pdf_transform::protect::Withheld;
+use pdf_transform::protect::people::Allowed;
 use pdf_transform::redact::Account;
 use viewer_core::{DocumentId, Secret};
 
 use super::{CopyTo, Copying};
 use crate::archiving::Wake;
 use crate::archiving::runner::{Serving, serve, worker};
+use crate::for_people::ForPeople;
 use crate::locked::NewLock;
 
 /// The name the worker is given for the document.
@@ -216,11 +219,12 @@ fn words_of(copying: &Copying) -> Option<Vec<String>> {
             if lock.second().is_some() {
                 words.push("--owner".to_owned());
             }
-            words.extend(forbidding(lock));
+            words.extend(forbidding(lock.withheld()));
             Some(words)
         }
         Copying::Unlocked => Some(vec!["protect".to_owned(), "--none".to_owned()]),
-        Copying::Clean(_) | Copying::Unsigned | Copying::BlackedOut => None,
+        // The files their certificates came in are not known any more.
+        Copying::For(_) | Copying::Clean(_) | Copying::Unsigned | Copying::BlackedOut => None,
     }
 }
 
@@ -236,11 +240,11 @@ fn in_quotes(path: &Path) -> String {
 }
 
 /// The flag that names what a copy does not allow.
-fn forbidding(lock: &NewLock) -> Vec<String> {
-    if lock.withheld().is_empty() {
+fn forbidding(withheld: &[Withheld]) -> Vec<String> {
+    if withheld.is_empty() {
         return Vec::new();
     }
-    let words: Vec<_> = lock.withheld().iter().map(|held| held.word()).collect();
+    let words: Vec<_> = withheld.iter().map(|held| held.word()).collect();
     vec!["--forbid".to_owned(), words.join(",")]
 }
 
@@ -251,6 +255,7 @@ fn command_line(copying: &Copying, password: bool) -> Vec<String> {
     let mut arguments = match copying {
         Copying::Clean(without) => cleaning(*without),
         Copying::Locked(lock) => locking(lock),
+        Copying::For(people) => naming(people),
         Copying::Unsigned => cleaning(Without::default()),
         Copying::Unlocked => vec!["protect".to_owned(), "--none".to_owned()],
         Copying::BlackedOut => blacking_out(password),
@@ -277,8 +282,40 @@ fn locking(lock: &NewLock) -> Vec<String> {
             SECOND_DESCRIPTOR.to_string(),
         ]);
     }
-    arguments.extend(forbidding(lock));
+    arguments.extend(forbidding(lock.withheld()));
     arguments
+}
+
+/// The verb and the flags of a copy for certain people, whose certificates are in files the window serves
+/// ([`certificates`]). What somebody is asked not to do stands after their own flag, and whoever makes the
+/// copy is asked nothing.
+fn naming(people: &ForPeople) -> Vec<String> {
+    let mut arguments = vec!["protect".to_owned()];
+    let mut me = people.people().mine;
+    for ((file, _), Allowed { withheld, .. }) in certificates(people)
+        .into_iter()
+        .zip(&people.people().chosen)
+    {
+        let flag = if std::mem::take(&mut me) {
+            "--for-me"
+        } else {
+            "--for"
+        };
+        arguments.extend([flag.to_owned(), file.to_string_lossy().into_owned()]);
+        arguments.extend(forbidding(withheld));
+    }
+    arguments
+}
+
+/// The certificate of each of the people, under the name the worker asks for it by.
+fn certificates(people: &ForPeople) -> Vec<(PathBuf, Vec<u8>)> {
+    (1_usize..)
+        .zip(&people.people().chosen)
+        .map(|(number, one)| {
+            let name = PathBuf::from(format!("person-{number}.cer"));
+            (name, one.person.certificate().to_vec())
+        })
+        .collect()
 }
 
 /// The verb and the flags of a file without what is marked, which opens with the password the document
@@ -330,12 +367,18 @@ fn made(
             .map(|password| (FIRST_DESCRIPTOR, crate::password::copy(password)))
             .into_iter()
             .collect(),
-        Copying::Clean(_) | Copying::Unlocked | Copying::Unsigned => Vec::new(),
+        Copying::Clean(_) | Copying::For(_) | Copying::Unlocked | Copying::Unsigned => Vec::new(),
+    };
+    let files = match copying {
+        Copying::For(people) => certificates(people),
+        _ => Vec::new(),
     };
     let fences = Fences {
         password_list: None,
         chooses_a_password: false,
-        named: vec![PathBuf::from(DOCUMENT)],
+        named: std::iter::once(PathBuf::from(DOCUMENT))
+            .chain(files.iter().map(|(name, _)| name.clone()))
+            .collect(),
         descriptors: password
             .is_some()
             .then_some(PASSWORD_DESCRIPTOR)
@@ -355,6 +398,7 @@ fn made(
         bytes,
         password,
         chosen,
+        files,
         program,
         fences,
         canceller,
@@ -371,9 +415,11 @@ fn made(
     let lines = &served.said.lines;
     let account = match copying {
         Copying::BlackedOut => Account::read(lines.iter().map(String::as_str)),
-        Copying::Clean(_) | Copying::Locked(_) | Copying::Unlocked | Copying::Unsigned => {
-            Account::default()
-        }
+        Copying::Clean(_)
+        | Copying::Locked(_)
+        | Copying::For(_)
+        | Copying::Unlocked
+        | Copying::Unsigned => Account::default(),
     };
     let Some(bytes) = copy else {
         let why = match &served.ended {

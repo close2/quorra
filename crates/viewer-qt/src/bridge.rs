@@ -2120,19 +2120,29 @@ pub mod ffi {
         fn list_sentences(self: &Host) -> Vec<String>;
         /// What each row is: 0 one of a list to choose from, 1 a tick, 2 a line for a password, 3 the
         /// tick that shows the passwords, 4 what brings the rest into sight, 5 one of a list that cannot be
-        /// chosen any more; and 16 more for a row that is out of sight until then.
+        /// chosen any more; 16 more for a row that is out of sight until then, and 32 more for a tick that
+        /// is set.
         fn list_roles(self: &Host) -> Vec<u8>;
         /// What stands in the dialogue now: for each tick 1 where it is set, and the lines for
         /// passwords from the top, with a line's end between them.
         fn list_typed(self: &mut Host, ticked: &[u8], lines: &str);
         /// What is said of it, under the rows.
         fn list_says(self: &Host) -> String;
+        /// Whether something may be said there, so that room is kept for it.
+        fn list_says_something(self: &Host) -> bool;
         /// Whether the button takes it.
         fn list_good(self: &Host) -> bool;
         /// What the button says that takes the answer.
         fn list_go(self: &Host) -> String;
         /// What a second button says; empty where there is none.
         fn list_other(self: &Host) -> String;
+        /// What the chooser for files is called that the second button opens, after which the dialogue comes
+        /// again; empty where that button does something else.
+        fn list_files_title(self: &Host) -> String;
+        /// The names of the files that chooser shows first, with spaces between them.
+        fn list_files_shown(self: &Host) -> String;
+        /// A file was chosen there: told before `list_answer`.
+        fn list_file(self: &mut Host, path: &str);
         /// The dialogue stands on this row, for `list_good`.
         fn list_on(self: &mut Host, row: i32);
         /// The row chosen, negative for a dialogue closed without an answer; what stood in it is what

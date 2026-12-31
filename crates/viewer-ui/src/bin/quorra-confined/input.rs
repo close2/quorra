@@ -460,6 +460,7 @@ impl Host {
             | WindowAct::SaveCopy
             | WindowAct::CleanCopy
             | WindowAct::LockedCopy
+            | WindowAct::CopyForPeople
             | WindowAct::UnlockedCopy
             | WindowAct::EarlierStates
             | WindowAct::Remembered(_)

@@ -721,6 +721,9 @@ pub enum WindowAct {
     /// The dialogue of *Save a Copy with a Password…* ([`crate::locked::Told::asked`]), and then the one
     /// for its place. No key states it; the *File* menu does (ADR 11375).
     LockedCopy,
+    /// The dialogue of *Save a Copy for Certain People…* ([`crate::for_people::Choosing::asked`]), one step
+    /// after another, and then the one for its place. No key states it; the *File* menu does (ADR 11547).
+    CopyForPeople,
     /// The same for *Save a Copy without a Password…*.
     UnlockedCopy,
     /// Open the next of the document's signatures' signed revisions in a tab of its own, titled

@@ -28,6 +28,7 @@ Since ADRs [11386](../adr/11386-a-value-that-changes-under-its-control-is-owed.m
 Since ADR [11419](../adr/11419-the-settings-cross-the-c-interface-as-the-list-they-are.md) *Settings…* and *What This Document May Do…* are the dialogues the other windows have, and show at once what another window changed (`Settings.cs`, `SettingsWatch.cs`).
 
 Since ADR [11420](../adr/11420-a-password-crosses-the-c-interface-line-by-line-and-is-wiped.md) *Save a Copy with a Password…* and *Save a Copy without a Password…* ask as the other windows do (`Lists.cs`, `Secrets.cs`).
+Since ADR [11549](../adr/11549-the-steps-of-a-list-cross-the-c-interface-as-the-same-act-again.md) *Save a Copy for Certain People…* asks as they do too, step by step (`Lists.cs`).
 
 Since ADR [11421](../adr/11421-the-box-of-a-note-and-the-bar-cross-the-c-interface-as-two-records.md) a note is written, answered and marked in its box on the page, and a small bar comes beside words that were marked (`NoteBox.cs`, `MarkedBar.cs`).
 
@@ -54,6 +55,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Save Goes ▸ | Into This File; Beside It |  | there |  | ADR 11288, 11320 |
 | Save a Clean Copy… |  |  | there, with its three ticks |  | ADR 10842, 11329, 11330, 11389 |
 | Save a Copy with a Password… |  |  | there |  | ADR 10974, 11370, 11373, 11375, 11420 |
+| Save a Copy for Certain People… |  |  | there |  | ADR 10974, 11547, 11548, 11549 |
 | Save a Copy without a Password… |  |  | there; dimmed with its reason for a document that opened without one |  | ADR 10974, 11370, 11373, 11375, 11420 |
 | Export ▸ | Pages as Pictures…; Text as…; Tables…; Comments as a List… |  | missing in every window; beneath it is there (pictures: beneath; text, tables, list: nothing) |  | ADR 10963, 10964, 10958 |
 | · | | | | | |

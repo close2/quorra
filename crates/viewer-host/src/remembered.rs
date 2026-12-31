@@ -246,6 +246,13 @@ impl Files {
         self.at.is_some() && matches!(remember, Remember::On)
     }
 
+    /// A place called `name` beside the list, for what else is kept by the same word; `None` in a window that
+    /// has no list.
+    #[must_use]
+    pub fn beside_the_list(&self, name: &str) -> Option<PathBuf> {
+        Some(self.at.as_deref()?.with_file_name(name))
+    }
+
     /// Whether the first page of a document was up in this window: nothing here is looked at before.
     #[must_use]
     pub fn is_begun(&self) -> bool {
@@ -479,11 +486,15 @@ impl Files {
         )
     }
 
-    /// Takes the whole list away, file and all: the sentence for the person.
+    /// Takes the whole list away, file and all, and the people copies were made for with it
+    /// ([`crate::for_people`]): the sentence for the person.
     pub fn forget_all(&mut self) -> String {
         self.closed.clear();
         self.settle();
-        match self.at.as_deref().map_or(Ok(()), store::remove) {
+        let people = self.beside_the_list("people").map_or(Ok(()), |folder| {
+            crate::for_people::kept::forget_all(&folder)
+        });
+        match self.at.as_deref().map_or(Ok(()), store::remove).and(people) {
             Ok(()) => "All files are forgotten.".to_owned(),
             Err(error) => format!("The files are not forgotten: {error}."),
         }
@@ -682,5 +693,6 @@ pub fn asked(listed: &[Listed]) -> ListAsked {
             .collect(),
         go: "Open".to_owned(),
         other: Some("Forget This File".to_owned()),
+        people: None,
     }
 }

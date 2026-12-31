@@ -1,6 +1,7 @@
 //! What a dialogue that is a list shows: the ticks of *Save a Clean Copy…* ([`crate::clean`]), the
 //! states of *Earlier States…* ([`crate::earlier_states`]), the lines of *Save a Copy with a
-//! Password…* ([`crate::locked`]), the places of *Take Out What Is Marked…* ([`crate::blackout`]) and the documents of *Open Recent…* ([`crate::remembered`]). One shape, so that a window has one dialogue for all of them and no
+//! Password…* ([`crate::locked`]), the people of *Save a Copy for Certain People…*
+//! ([`crate::for_people`]), the places of *Take Out What Is Marked…* ([`crate::blackout`]) and the documents of *Open Recent…* ([`crate::remembered`]). One shape, so that a window has one dialogue for all of them and no
 //! words of its own.
 
 use viewer_core::Secret;
@@ -52,6 +53,8 @@ pub struct ListAsked {
     /// What a second button says that does something else with the row chosen; `None` for a dialogue
     /// that has none.
     pub other: Option<String>,
+    /// Whom a copy is for, in the dialogue about that, which judges its own answers.
+    pub people: Option<Box<crate::for_people::Choosing>>,
 }
 
 impl ListAsked {
@@ -69,12 +72,29 @@ impl ListAsked {
         self.rows.iter().any(|row| row.role == Role::Password)
     }
 
+    /// Whether something may be said of an answer that is not given yet, so that a window keeps room for it
+    /// under the rows.
+    #[must_use]
+    pub fn says_something(&self) -> bool {
+        self.has_passwords() || self.people.is_some()
+    }
+
+    /// What the chooser for files is called that the second button opens; `None` where it does something
+    /// else.
+    #[must_use]
+    pub fn files_title(&self) -> Option<&'static str> {
+        self.people.as_ref()?.files_title()
+    }
+
     /// What is said of `answer` as it stands, under the lines, and whether the button can take it. A
     /// window asks after every key.
     #[must_use]
     pub fn judged(&self, answer: &ListAnswer) -> Judged {
         if self.has_passwords() {
             return crate::locked::judged(answer);
+        }
+        if let Some(people) = &self.people {
+            return people.judged(answer);
         }
         // Its row says that it is gone, so there is nothing to say under it.
         let chosen = self.rows.get(answer.row).map(|row| row.role);
@@ -154,6 +174,8 @@ pub enum ListOf {
     LockedCopy(crate::locked::Told),
     /// That a copy is to have none.
     UnlockedCopy(crate::locked::Told),
+    /// Whom a copy is for, one step of it ([`crate::for_people::Choosing::answered`]).
+    ForPeople(Box<crate::for_people::Choosing>),
     /// That what is marked is taken out into a new file ([`crate::blackout::TakingOut`]).
     TakeOut(crate::blackout::TakingOut),
     /// Which state is to be opened ([`crate::earlier_states::answered`]).
@@ -164,7 +186,7 @@ pub enum ListOf {
 
 impl ListOf {
     /// The copy that `answer` asks for, whose place is asked for next; `None` for a list that asks for
-    /// none, and for an answer its button would not have taken.
+    /// none, for one with steps of its own ([`Self::ForPeople`]), and for an answer its button would not have taken.
     #[must_use]
     pub fn copying(&self, answer: &ListAnswer) -> Option<Copying> {
         match self {
@@ -172,7 +194,7 @@ impl ListOf {
             Self::LockedCopy(_) => crate::locked::chosen(answer).map(Copying::Locked),
             Self::UnlockedCopy(_) => Some(Copying::Unlocked),
             Self::TakeOut(_) => Some(Copying::BlackedOut),
-            Self::EarlierStates | Self::Recent(_) => None,
+            Self::ForPeople(_) | Self::EarlierStates | Self::Recent(_) => None,
         }
     }
 }

@@ -79,6 +79,7 @@
 #include <QRadioButton>
 #include <QResizeEvent>
 #include <QScreen>
+#include <QScrollArea>
 #include <QSizePolicy>
 #include <QSyntaxHighlighter>
 #include <QMap>
@@ -4028,21 +4029,43 @@ void MainWindow::askAList()
     constexpr std::uint8_t kMore = 4;
     constexpr std::uint8_t kGone = 5;
     constexpr std::uint8_t kFurther = 16;
+    constexpr std::uint8_t kTicked = 32;
     QList<QCheckBox*> ticks;
     QList<QLineEdit*> lines;
     QListWidget* rows = nullptr;
     QCheckBox* shows = nullptr;
     QToolButton* more = nullptr;
+    // Many rows scroll, with the sentences over them and the buttons under them in sight.
+    constexpr std::size_t kMany = 10;
+    QWidget* on = &dialog;
+    QVBoxLayout* rowsColumn = column;
+    const bool isAChoice =
+        !roles.empty() && ((roles[0] & ~kFurther) == kChoice || (roles[0] & ~kFurther) == kGone);
+    if (names.size() > kMany && !isAChoice) {
+        auto* area = new QScrollArea(&dialog);
+        area->setWidgetResizable(true);
+        area->setFrameShape(QFrame::NoFrame);
+        area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        // Its rows take the keyboard, and it scrolls to them.
+        area->setFocusPolicy(Qt::NoFocus);
+        constexpr int kTallest = 360;
+        area->setMinimumHeight(qMin(kTallest, height() / 2));
+        on = new QWidget(area);
+        rowsColumn = new QVBoxLayout(on);
+        rowsColumn->setContentsMargins(0, 0, 0, 0);
+        area->setWidget(on);
+        column->addWidget(area, 1);
+    }
     // The rows that `more` brings into sight, in a widget of their own.
-    auto* further = new QWidget(&dialog);
+    auto* further = new QWidget(on);
     auto* furtherColumn = new QVBoxLayout(further);
     furtherColumn->setContentsMargins(0, 0, 0, 0);
     further->hide();
     for (std::size_t row = 0; row < names.size() && row < roles.size(); ++row) {
         const bool isFurther = (roles[row] & kFurther) != 0;
-        QWidget* parent = isFurther ? further : &dialog;
-        QVBoxLayout* into = isFurther ? furtherColumn : column;
-        const auto role = static_cast<std::uint8_t>(roles[row] & ~kFurther);
+        QWidget* parent = isFurther ? further : on;
+        QVBoxLayout* into = isFurther ? furtherColumn : rowsColumn;
+        const auto role = static_cast<std::uint8_t>(roles[row] & ~(kFurther | kTicked));
         const QString below = sentence(row);
         int indent = 0;
         if (role == kChoice || role == kGone) {
@@ -4089,6 +4112,7 @@ void MainWindow::askAList()
             // An ampersand in a name is an ampersand, and not the mark of a key.
             auto* tick = new QCheckBox(text(names[row]).replace(QLatin1Char('&'), QLatin1String("&&")), parent);
             tick->setAccessibleDescription(below);
+            tick->setChecked((roles[row] & kTicked) != 0);
             into->addWidget(tick);
             if (role == kShows) {
                 shows = tick;
@@ -4115,7 +4139,7 @@ void MainWindow::askAList()
     }
     auto* says = plainLabel(QString(), &dialog);
     says->setWordWrap(true);
-    says->setVisible(!lines.isEmpty());
+    says->setVisible(!lines.isEmpty() || host_->list_says_something());
     column->addWidget(says);
     auto* buttons = new QDialogButtonBox(&dialog);
     QPushButton* go = buttons->addButton(text(host_->list_go()), QDialogButtonBox::AcceptRole);
@@ -4209,7 +4233,18 @@ void MainWindow::askAList()
         const QSignalBlocker untold(line);
         line->clear();
     }
+    // The second button's files, chosen once the dialogue has gone; none is an answer too.
+    QStringList files;
+    if (const QString title = text(host_->list_files_title()); answered && other && !title.isEmpty()) {
+        files = QFileDialog::getOpenFileNames(
+            this, title, text(host_->chooser_directory()),
+            QStringLiteral("Certificates (%1);;All files (*)").arg(text(host_->list_files_shown())));
+    }
     Busy guard(busy_);
+    for (const QString& file : std::as_const(files)) {
+        const QByteArray utf8 = file.toUtf8();
+        host_->list_file(rust::Str(utf8.constData(), static_cast<std::size_t>(utf8.size())));
+    }
     host_->list_answer(answered ? row : -1, other);
     applyUpdates();
 }

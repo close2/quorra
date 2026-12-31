@@ -1,6 +1,6 @@
 # 10974 — A copy with a password is saved from the window
 
-Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3461. Clauses: ISO 32000-2 §7.6.4, §7.6.5. Keys in square brackets are rows of `doc/products/selling-features-sources.md`. Points 1 to 3 are built by ADRs 11370, 11372, 11373 and 11375; of point 4 the writer and the command line, by ADRs 11543 to 11546.
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3461. Clauses: ISO 32000-2 §7.6.4, §7.6.5. Keys in square brackets are rows of `doc/products/selling-features-sources.md`. Points 1 to 3 are built by ADRs 11370, 11372, 11373 and 11375; point 4 by ADRs 11543 to 11546, the writer and the command line, and 11547 to 11550, the windows.
 
 ## Context
 

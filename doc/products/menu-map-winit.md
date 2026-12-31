@@ -36,6 +36,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Save Goes ▸ | Into This File; Beside It |  | there | there |  | ADR 11288 |
 | Save a Clean Copy… |  |  | there | dimmed with its reason |  | ADR 10842, 11329, 11330 |
 | Save a Copy with a Password… |  |  | there | dimmed with its reason |  | ADR 10974, 11370, 11373, 11375 |
+| Save a Copy for Certain People… |  |  | there | dimmed with its reason |  | ADR 10974, 11547, 11548 |
 | Save a Copy without a Password… |  |  | there; dimmed with its reason for a document that opened without one | dimmed with its reason |  | ADR 10974, 11370, 11373, 11375 |
 | Export ▸ | Pages as Pictures…; Text as…; Tables…; Comments as a List… |  | missing in every window; beneath it is there (pictures: beneath; text, tables, list: nothing) | missing |  | ADR 10963, 10964, 10958 |
 | · | | | | | | |

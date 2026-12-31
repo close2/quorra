@@ -201,6 +201,7 @@ impl Starting {
             about,
             go: OPEN.to_owned(),
             other: (!shown.is_empty()).then(|| FORGET_ONE.to_owned()),
+            people: None,
             rows: shown,
         });
         self.draw();

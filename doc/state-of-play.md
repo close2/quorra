@@ -517,6 +517,12 @@ and opens it with the password and without one before the line says it is done. 
 and every command of the suite asks a person at a terminal for a password and never a script (`terminal-password`). Not in the confined windows; behind the C interface
 only the copy without one.
 
+***Save a Copy for Certain People…* makes one that only the people chosen can open**, each with the key of their certificate (ADRs 11543 to 11550):
+they are chosen from files, from those a copy was made for before, and from who signed the document; oneself is among them unless the tick is taken away, and what each may
+do is asked where that is ticked. That nobody has checked whom a certificate belongs to stands over the list. The worker writes the copy and opens it again. Whoever it was for is
+kept in a folder beside the last files, bounded, where a person can take them away, and nowhere where this window remembers nothing. In all four windows; not in the confined
+ones, and a document that itself opens with a key alone cannot be copied so. `viewer_host::for_people`, `pdf_transform::protect::people`.
+
 **A copy for certain people is made at the command line** (ADRs 11543 to 11546): `quorra-transform protect --for` takes the certificates people handed over, RSA or elliptic
 curve, with what each may not do, and writes the copy whole under §7.6.5 with AES of 256 bits. Each opens it with their own key and nobody else does. Whoever cannot be served is
 refused by name; the report names who can open it. `pdf_transform::protect::people`, `pdf_syntax::serialize::Recipients`, `pdf_pki::enveloped::sealing`. No window offers it yet.

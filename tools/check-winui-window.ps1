@@ -1904,7 +1904,74 @@ function Show-Papers([string]$look) {
     if (-not $papers.HasExited) { Stop-Process -Id $id -Force }
   }
 }
+
+# A copy only chosen people can open (ADR 11549): who it is for, two of them from files in the system's own
+# dialogue, which of them is oneself, and what the other may do. The certificates are of people who do not
+# exist. With `-Whole` it is saved as well.
+function Show-People([string]$look, [switch]$Whole) {
+  $people = Join-Path $PSScriptRoot '../crates/pdf-pki/tests/people'
+  $copy = Join-Path ([IO.Path]::GetTempPath()) 'quorra-for-certain-people.pdf'
+  Remove-Item $copy -ErrorAction SilentlyContinue
+  $one = Start-Window "`"$signed`""
+  $id = $one.Id
+  $button = { param($which) Wait-For $id { $_.Kind -eq 'Button' -and $_.Element.Current.AutomationId -eq $which } }
+  $tick = { param($called) Wait-For $id { $_.Name -like $called -and $_.Kind -eq 'CheckBox' } }
+  $state = { param($of) if ($null -eq $of) { 'not there' } else { "$((Get-Pattern $of ([System.Windows.Automation.TogglePattern])).Current.ToggleState)" } }
+  try {
+    $null = Wait-For $id { $_.Kind -eq 'TabItem' -or $_.Name -like 'Tools: *' } 120
+    Set-Size $id $wide 760
+    Come-Forward $id
+    Step "whom a copy is for in $look" {
+      Run-Command $id 'copy for certain people'
+      $you = & $tick 'You*'
+      $focus = Get-Focus
+      Verdict ((& $state $you) -eq 'On' -and $you.Help -and $focus -like "CheckBox 'You*") `
+        'a copy for certain people begins with oneself, ticked, and the keyboard there' "$(& $state $you), the keyboard at $focus"
+      $says = Get-Text $id '*Nobody has checked that a certificate belongs*'
+      Verdict ($null -ne $says) 'that nobody has checked whose a certificate is stands over the list' "'$($says.Name)'"
+      Shoot "$look-people"
+      foreach ($name in 'anna', 'ben') {
+        Press (& $button 'SecondaryButton')
+        $asked = Give-Place (Resolve-Path (Join-Path $people "$name.cer")).Path "$look-people-$name"
+        Verdict $asked.There "the system asks for the file of $name" "the keyboard at $($asked.Focus)"
+        $there = & $tick "$name beispiel*"
+        Verdict ((& $state $there) -eq 'On' -and $there.Help -like "From $name.cer*") 'whoever is in it is in the list, ticked' "'$($there.Name)', '$($there.Help)'"
+      }
+      Shoot "$look-people-chosen"
+    }
+    Step "what each may do in $look" {
+      (Get-Pattern (Wait-For $id { $_.Name -eq 'More' -and $null -ne $_.Element.GetSupportedPatterns().Where({ $_ -eq $expand::Pattern })[0] }) $expand).Expand()
+      (Get-Pattern (& $tick 'Say what each may do*') ([System.Windows.Automation.TogglePattern])).Toggle()
+      Press (& $button 'PrimaryButton')
+      $me = Wait-For $id { $_.Name -like 'Anna Beispiel*' -and $_.Kind -eq 'ListItem' }
+      Verdict ($null -ne $me) 'which of them is oneself is asked next' "'$($me.Name)'"
+      (Get-Pattern $me $selection).Select()
+      Shoot "$look-people-me"
+      Press (& $button 'PrimaryButton')
+      $held = & $tick 'Ben Beispiel: Printing is not allowed*'
+      Verdict ((& $state $held) -eq 'Off') 'and then what the other may not do, with nothing ticked' "'$($held.Name)' $(& $state $held)"
+      Shoot "$look-people-each"
+      if (-not $Whole) { Type-Keys '{ESC}' }
+    }
+    if ($Whole) {
+      Step 'a copy for certain people is saved' {
+        Press (& $button 'PrimaryButton')
+        $asked = Give-Place $copy "$look-people-place"
+        Verdict ($asked.There -and $asked.Proposed -like '*for-certain-people*') 'the system asks where that copy goes' "proposed '$($asked.Proposed)'"
+        $says = Get-Text $id 'Only these people can open this copy: you and Ben Beispiel*' 40
+        Verdict ($null -ne $says) 'the line says afterwards who can open it' "'$($says.Name)'"
+        $bytes = if (Test-Path $copy) { [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($copy)) } else { '' }
+        Verdict ($bytes -match '/Recipients') 'and the copy is there, for the holders of keys' "$($bytes.Length) bytes"
+        Shoot "$look-people-saved"
+      }
+    }
+  } finally {
+    if (-not $one.HasExited) { Stop-Process -Id $id -Force }
+    Remove-Item $copy -ErrorAction SilentlyContinue
+  }
+}
 Show-Papers 'light'
+Show-People 'light' -Whole
 Show-Comments 'light'
 
 # As many comments as a long review of a book leaves, and more: they come while the window goes on, and the
@@ -2798,6 +2865,7 @@ function Show-Look([string]$look) {
     if (-not $papers.HasExited) { Stop-Process -Id $id -Force }
   }
   Show-Papers $look
+  Show-People $look
   Show-Comments $look
   Show-LastFiles $look
   Show-Signatures $look

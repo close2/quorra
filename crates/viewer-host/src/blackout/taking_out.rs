@@ -68,6 +68,7 @@ impl TakingOut {
             rows: Vec::new(),
             go: crate::clean::GO.to_owned(),
             other: None,
+            people: None,
         }
     }
 

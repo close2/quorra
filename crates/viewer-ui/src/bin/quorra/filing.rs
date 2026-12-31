@@ -12,6 +12,7 @@
 use viewer_host::answering::{NOT_ANSWERED_YET, NotYet};
 use viewer_host::attaching::{self, Files};
 use viewer_host::clean::Copying;
+use viewer_host::for_people::Choosing;
 use winit::keyboard::{Key, NamedKey};
 
 use crate::app::App;
@@ -35,6 +36,8 @@ pub(crate) enum Asks {
     Copy(Option<Copying>),
     /// The place of a document as it once was (ADR 11506).
     Version,
+    /// The file of somebody's certificate, for a copy for certain people (ADR 11547).
+    Certificate(Box<Choosing>),
 }
 
 /// The word in front of the box for each command.
@@ -47,6 +50,8 @@ const fn label(asks: &Asks) -> &'static str {
         Asks::Version => "Save this version as:",
         Asks::Copy(Some(Copying::Clean(_))) => "Save a clean copy as:",
         Asks::Copy(Some(Copying::Locked(_))) => "Save a copy with a password as:",
+        Asks::Certificate(_) => "The file of a certificate:",
+        Asks::Copy(Some(Copying::For(_))) => "Save a copy for these people as:",
         Asks::Copy(Some(Copying::Unlocked)) => "Save a copy without a password as:",
         Asks::Copy(Some(Copying::Unsigned)) => "Save a copy without signatures as:",
         Asks::Copy(Some(Copying::BlackedOut)) => "Save the new file as:",
@@ -76,16 +81,7 @@ impl App {
         };
         self.open_the_line(Asks::Files(files));
         match files {
-            // Beside the document showing, as Ctrl + O's line begins.
-            Files::AttachToDocument | Files::AttachToPage => {
-                if let Some(directory) = self.directory.as_deref() {
-                    let mut beside = directory.to_string_lossy().into_owned();
-                    if !beside.is_empty() && !beside.ends_with(std::path::MAIN_SEPARATOR) {
-                        beside.push(std::path::MAIN_SEPARATOR);
-                    }
-                    self.filing.line.typed(&beside);
-                }
-            }
+            Files::AttachToDocument | Files::AttachToPage => self.begin_beside_the_document(),
             Files::Detach => {
                 viewer_host::tell!(
                     "note: {}",
@@ -93,6 +89,25 @@ impl App {
                 );
             }
         }
+        self.redraw();
+    }
+
+    /// The line begins beside the document showing, as Ctrl + O's does.
+    fn begin_beside_the_document(&mut self) {
+        if let Some(directory) = self.directory.as_deref() {
+            let mut beside = directory.to_string_lossy().into_owned();
+            if !beside.is_empty() && !beside.ends_with(std::path::MAIN_SEPARATOR) {
+                beside.push(std::path::MAIN_SEPARATOR);
+            }
+            self.filing.line.typed(&beside);
+        }
+    }
+
+    /// The line for the file of one certificate, after which the card of `choosing` comes back, also where
+    /// the line is put away.
+    pub(crate) fn ask_for_a_certificate(&mut self, choosing: Choosing) {
+        self.open_the_line(Asks::Certificate(Box::new(choosing)));
+        self.begin_beside_the_document();
         self.redraw();
     }
 
@@ -173,17 +188,30 @@ impl App {
     /// A key press while the line is open. Every key is the line's, which is the find bar's rule.
     fn filing_key(&mut self, key: &Key<&str>) {
         match key {
-            Key::Named(NamedKey::Escape) => self.close_filing(),
+            Key::Named(NamedKey::Escape) => {
+                let asks = self.filing.files.take();
+                self.close_filing();
+                if let Some(Asks::Certificate(choosing)) = asks {
+                    self.a_certificate_chosen(*choosing, None);
+                }
+            }
             Key::Named(NamedKey::Enter) => {
                 let typed = std::mem::take(&mut self.filing.line.needle);
                 let files = self.filing.files.clone();
                 self.close_filing();
-                if let Some(files) = files
+                if let Some(Asks::Certificate(choosing)) = files {
+                    self.a_certificate_chosen(
+                        *choosing,
+                        Some(&*typed).filter(|typed| !typed.is_empty()),
+                    );
+                } else if let Some(files) = files
                     && !typed.is_empty()
                 {
                     match files {
                         Asks::Files(files) => self.file(files, &typed),
                         Asks::Copy(copying) => self.save_a_copy(typed.into(), copying),
+                        // Answered above, whatever was typed.
+                        Asks::Certificate(_) => {}
                         Asks::Version => self.save_a_copy(typed.into(), None),
                     }
                 }

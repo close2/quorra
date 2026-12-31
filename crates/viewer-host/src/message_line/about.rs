@@ -665,12 +665,16 @@ pub fn stopped_at(page: usize) -> Saying {
     )
 }
 
+/// How many of the people a copy is for the line itself names.
+const MOST_NAMED: usize = 4;
+
 /// What a copy is called in the lines about it.
 const fn called(copying: &Copying) -> &'static str {
     match copying {
         Copying::Clean(_) => "clean copy",
         Copying::Locked(_) => "copy with a password",
         Copying::Unlocked => "copy without a password",
+        Copying::For(_) => "copy for the people you chose",
         Copying::Unsigned => "copy without signatures",
         Copying::BlackedOut => "file without what is marked",
     }
@@ -756,6 +760,18 @@ pub fn copy_made(
             "The copy without a password is written. Anybody can open it.",
             "It was opened again without one. This document keeps its password.",
         )),
+        Copying::For(people) => done(
+            &format!(
+                "Only these people can open this copy: {}.",
+                people.names(MOST_NAMED)
+            ),
+            &format!(
+                "It is for {}. It was opened again, and not without a key. Each opens it with the key that \
+                 belongs to their certificate. We cannot open it for anybody. {} This document is as it was.",
+                people.names(usize::MAX),
+                crate::for_people::NOBODY_CHECKED,
+            ),
+        ),
         Copying::Unsigned => {
             let mut saying = done(
                 "The copy without signatures is written. You can change it as you like.",

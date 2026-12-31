@@ -335,6 +335,8 @@ pub struct Host {
         viewer_host::list_dialogue::ListAsked,
         viewer_host::list_dialogue::ListAnswer,
     )>,
+    /// The files chosen by that list's second button, until its answer.
+    list_files: Vec<PathBuf>,
     /// §12.5.6.6's annotation being typed into, and what it said when that began, with the file it is an
     /// object of: the letters go to no other file's annotation of the same number (ADRs 9603, 11313).
     free_text: Option<(viewer_host::OpenedOver<pdf_syntax::ObjectId>, String)>,
@@ -574,6 +576,7 @@ impl Host {
             files_of: None,
             copy_of: None,
             list: None,
+            list_files: Vec::new(),
             free_text: None,
             marks_words: false,
         })

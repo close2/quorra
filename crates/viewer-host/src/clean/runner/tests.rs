@@ -263,3 +263,54 @@ fn a_copy_with_a_password_has_a_command_without_it() {
         None
     );
 }
+
+/// A copy for two people opens with the key of each and with nobody else's, and one of them is asked not
+/// to print it (ISO 32000-2 §7.6.5.3, Table 24).
+#[test]
+fn a_copy_for_people_opens_for_them() {
+    use crate::for_people::{Choosing, Next};
+
+    let handed_over = |name: &str| {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../pdf-pki/tests/people")
+            .join(name)
+    };
+    let told = crate::locked::Told::of(false, false, viewer_core::Allowed::Freely)
+        .expect("nothing stands in the way");
+    let viewer = viewer_core::Viewer::new(9, 9, 1.0);
+    let mut choosing = Choosing::of(told, &viewer, None);
+    choosing.add(&[handed_over("anna.cer"), handed_over("dora.cer")]);
+    let ticked = |ticked: &[bool]| ListAnswer {
+        ticked: ticked.to_vec(),
+        ..ListAnswer::default()
+    };
+    // Oneself, Anna, Dora, and what each may do.
+    let Next::Ask(choosing) = choosing.answered(&ticked(&[true, true, true, true])) else {
+        panic!("who one is comes next")
+    };
+    let Next::Ask(choosing) = choosing.answered(&ListAnswer::default()) else {
+        panic!("what Dora may do comes next")
+    };
+    let Next::Place(copying) = choosing.answered(&ticked(&[true, false, false, false])) else {
+        panic!("the place comes next")
+    };
+    let (_, finished) = made(copying, marked(""), None);
+    let bytes = finished.made.expect("made").expect("not stopped").bytes;
+    let open = |name: &str| {
+        let read = |ending| std::fs::read(handed_over(&format!("{name}.{ending}")));
+        let key = pdf_syntax::RecipientKey::new(
+            read("cer").expect("a certificate"),
+            &read("key.der").expect("a key"),
+        )
+        .expect("they fit");
+        let limits = pdf_syntax::Limits::DEFAULT;
+        pdf_syntax::Document::open_with_recipient(bytes.clone(), limits, &key)
+    };
+    // The first way of holding printing back that the dialogue lists, and nothing of whoever made it.
+    let prints = |name| {
+        let document = open(name).expect("it opens");
+        document.permissions().expect("it is encrypted").print
+    };
+    assert_ne!(prints("anna"), prints("dora"));
+    assert!(open("ben").is_err());
+}

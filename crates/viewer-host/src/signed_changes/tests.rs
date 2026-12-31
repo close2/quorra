@@ -21,6 +21,7 @@ fn signed() -> [SignedBy; 2] {
         place,
         name: Some(SignedName::Certificate(name.to_owned())),
         typed: None,
+        certificate: None,
         at: None,
         allows: None,
         since: viewer_core::Since::Found,

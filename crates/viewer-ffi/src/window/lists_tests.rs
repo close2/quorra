@@ -118,6 +118,87 @@ fn a_clean_copy_is_ticked_and_then_placed() {
     std::fs::remove_dir_all(directory).expect("removed");
 }
 
+/// The people a copy is for are ticked and added by the calls the other lists have, each step is the same act
+/// again, and the copy opens with the key of each and not without.
+#[test]
+fn a_copy_for_people_is_asked_step_by_step() {
+    let people = Path::new(env!("CARGO_MANIFEST_DIR")).join("../pdf-pki/tests/people");
+    let (mut window, directory) = opened("people");
+    assert_eq!(
+        choose(&mut window, viewer_host::for_people::COMMAND),
+        ActKind::CopyForPeople
+    );
+    let mut list = window.list_of(ActKind::CopyForPeople).expect("a list");
+    let title = list.text(ListTextKind::ChooseTitle, 0).expect("a title");
+    assert_eq!(title, viewer_host::for_people::FILES_TITLE);
+    let endings = list.text(ListTextKind::ChooseEndings, 0).expect("endings");
+    assert!(endings.lines().any(|ending| ending == "cer"), "{endings}");
+    let kinds = |list: &super::AskedList| -> Vec<ListedKind> {
+        (0..list.len())
+            .map(|row| list.listed(row).expect("a row").kind)
+            .collect()
+    };
+    let before = kinds(&list);
+    let what_each = before.len() - 1;
+    window
+        .list_given(&mut list, what_each, 1, None)
+        .expect("ticked");
+    let more = before
+        .iter()
+        .position(|kind| *kind == ListedKind::More)
+        .expect("More");
+    assert_eq!(
+        window.list_given(&mut list, more, 1, None),
+        Err(Status::WrongKind)
+    );
+    let files = ["anna.cer", "ben.cer"].map(|name| people.join(name).display().to_string());
+    window
+        .list_given(&mut list, 0, 0, Some(&files.join("\n")))
+        .expect("added");
+    let now = kinds(&list);
+    assert_eq!(now.len(), before.len() + 2);
+    let ticked: Vec<bool> = (0..now.len())
+        .filter(|row| now[*row] == ListedKind::Tick)
+        .map(|row| list.listed(row).expect("a row").held != 0)
+        .collect();
+    // Oneself, the two and what each may do; whoever signed the document, if anybody, is not.
+    assert_eq!(ticked.iter().filter(|ticked| **ticked).count(), 4);
+    let next = window.list_answered(&list, ticked, 0);
+    assert_eq!(next, Ok(ActKind::CopyForPeople));
+
+    let list = window.list_of(ActKind::CopyForPeople).expect("who one is");
+    assert_eq!(
+        list.text(ListTextKind::Row, 1).as_deref(),
+        Ok("Ben Beispiel")
+    );
+    let next = window.list_answered(&list, Vec::new(), 1);
+    assert_eq!(next, Ok(ActKind::CopyForPeople));
+    let list = window
+        .list_of(ActKind::CopyForPeople)
+        .expect("what Anna may");
+    assert_eq!(list.text(ListTextKind::ChooseTitle, 0).as_deref(), Ok(""));
+    let next = window.list_answered(&list, vec![true, false, false, false], 0);
+    assert_eq!(next, Ok(ActKind::SaveCopy));
+    assert!(window.copy_name().ends_with(".for-certain-people.pdf"));
+
+    let place = directory.join("copy.pdf");
+    window.save_copy(window.document_shown(), &place);
+    until(&mut window, "the copy", |window| {
+        !window.state.cleaner.is_running()
+    });
+    let words = said(&mut window);
+    let names = |words: &String| words.contains("you and Anna Beispiel");
+    assert!(words.iter().any(names), "{words:?}");
+    let copy = std::fs::read(&place).expect("the copy");
+    assert!(pdf_syntax::Document::open(copy).is_err());
+
+    // Asked for anew it begins at its first step.
+    choose(&mut window, viewer_host::for_people::COMMAND);
+    let list = window.list_of(ActKind::CopyForPeople).expect("a list");
+    assert_eq!(list.text(ListTextKind::Row, 0).as_deref(), Ok("You"));
+    std::fs::remove_dir_all(directory).expect("removed");
+}
+
 /// The lines of a password are judged as they are typed, an answer they are not good for is refused, and the
 /// copy that is written opens with what was typed and not without; a plain copy asked for afterwards has none.
 #[test]

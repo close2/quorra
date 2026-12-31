@@ -1288,6 +1288,7 @@ pub trait NativeWindow {
             ListOf::CleanCopy(choosing) => choosing.asked(),
             ListOf::LockedCopy(told) => told.asked(),
             ListOf::UnlockedCopy(told) => told.asked_without(),
+            ListOf::ForPeople(choosing) => choosing.asked(),
             ListOf::TakeOut(taking) => taking.asked(),
             ListOf::Recent(listed) => crate::remembered::asked(listed),
             ListOf::EarlierStates => {
@@ -3424,18 +3425,23 @@ pub trait NativeWindow {
     /// that of *Save a Copy without a Password…*; `None` where the document is not to be changed and
     /// this reader's level is to obey that, which the window has then said (ADR 11373).
     fn locked_copy_of_the_front(&mut self, without: bool) -> Option<ListOf> {
-        match clean_copies::told(self.state()) {
-            Ok(told) if without => Some(ListOf::UnlockedCopy(told)),
-            Ok(told) => Some(ListOf::LockedCopy(told)),
-            Err(why) => {
-                for reason in &why {
-                    self.say(reason);
-                }
-                let front = self.state().documents.focused();
-                self.raise(Some(front), crate::message_line::about::not_allowed(&why));
-                None
-            }
-        }
+        let told = clean_copies::told_or_said(self)?;
+        Some(if without {
+            ListOf::UnlockedCopy(told)
+        } else {
+            ListOf::LockedCopy(told)
+        })
+    }
+
+    /// The dialogue of *Save a Copy for Certain People…* for the document in front, at its first step;
+    /// `None` as for [`Self::locked_copy_of_the_front`]. Whoever is kept on this machine is read now
+    /// (ADR 11548).
+    fn copy_for_people_of_the_front(&mut self) -> Option<ListOf> {
+        let told = clean_copies::told_or_said(self)?;
+        let state = self.state();
+        let folder = crate::for_people::folder(&state.files, state.look.remember);
+        let choosing = crate::for_people::Choosing::of(told, &state.viewer, folder);
+        Some(ListOf::ForPeople(Box::new(choosing)))
     }
 
     /// The dialogue of *Save a Clean Copy…* for the document in front.

@@ -220,7 +220,14 @@ impl ListCard {
                     next
                 }
             }
-            Key::Named(NamedKey::Delete) => return self.go_the_other_way(),
+            Key::Named(NamedKey::Delete) if up.asked.files_title().is_none() => {
+                return self.go_the_other_way();
+            }
+            Key::Named(NamedKey::Insert) | Key::Character("+")
+                if up.asked.files_title().is_some() =>
+            {
+                return self.go_the_other_way();
+            }
             Key::Named(NamedKey::Home) => 0,
             Key::Named(NamedKey::End) => last,
             _ => return ListPress::Nothing,
@@ -309,7 +316,15 @@ impl ListCard {
 
     /// The keys as they are said on the card's last line.
     fn keys(asked: &ListAsked) -> &'static str {
-        if asked.has_passwords() {
+        if asked.files_title().is_some() {
+            if asked.is_a_choice() {
+                "↑ ↓ row   ·   Enter chooses   ·   + adds a file   ·   Escape closes"
+            } else {
+                "↑ ↓ row   ·   Space ticks   ·   + adds a file   ·   Enter goes on   ·   Escape closes"
+            }
+        } else if asked.people.is_some() && asked.is_a_choice() {
+            "↑ ↓ row   ·   Delete takes off the list   ·   Enter goes back   ·   Escape closes"
+        } else if asked.has_passwords() {
             "↑ ↓ line   ·   Space ticks   ·   Enter goes on   ·   Escape closes"
         } else if asked.is_a_choice() && asked.other.is_some() {
             "↑ ↓ row   ·   Enter opens   ·   Delete forgets   ·   Escape closes"
@@ -352,7 +367,7 @@ impl ListCard {
                 chosen: index == up.at,
             }
         }));
-        if asked.has_passwords() {
+        if asked.says_something() {
             parts.push(Part::Status(up.says()));
         }
         parts.push(Part::Words(Self::keys(asked).to_owned()));
@@ -547,7 +562,7 @@ impl Layout {
             );
         }
         let (rows, titles) = Self::measured(chrome, up, size, inner, indent);
-        let says = if asked.has_passwords() {
+        let says = if asked.says_something() {
             wrap(chrome, &up.says(), size, inner)
         } else {
             Vec::new()
@@ -713,6 +728,7 @@ mod tests {
                 .collect(),
             go: "Go On".to_owned(),
             other: None,
+            people: None,
         }
     }
 

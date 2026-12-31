@@ -917,6 +917,7 @@ fn the_keyboard(expected: &mut BTreeMap<String, i64>) {
         ("UNLOCKED_COPY", ActKind::UnlockedCopy),
         ("OPEN_RECENT", ActKind::OpenRecent),
         ("TAKE_OUT", ActKind::TakeOut),
+        ("COPY_FOR_PEOPLE", ActKind::CopyForPeople),
     ] {
         expected.insert(format!("QUORRA_ACT_{name}"), i64::from(kind.code()));
     }
@@ -1047,6 +1048,7 @@ fn the_settings(expected: &mut BTreeMap<String, i64>) {
         ("LISTED_NUMBER", ListedKind::Number as i64),
         ("LISTED_FOLDER", ListedKind::Folder as i64),
         ("LIST_OTHER", ListTextKind::Other as i64),
+        ("LIST_CHOOSE_ENDINGS", ListTextKind::ChooseEndings as i64),
         ("LISTED_GONE", ListedKind::Gone as i64),
         ("START_OPEN", StartTextKind::Open as i64),
         ("START_DROP_HERE", StartTextKind::DropHere as i64),

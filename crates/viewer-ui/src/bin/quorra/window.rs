@@ -1382,6 +1382,7 @@ impl App {
             viewer_host::WindowAct::SaveCopy => self.ask_for_a_copy(None),
             viewer_host::WindowAct::CleanCopy => self.ask_for_a_clean_copy(),
             viewer_host::WindowAct::LockedCopy => self.ask_for_a_lock(false),
+            viewer_host::WindowAct::CopyForPeople => self.ask_for_the_people(),
             viewer_host::WindowAct::UnlockedCopy => self.ask_for_a_lock(true),
             viewer_host::WindowAct::EarlierStates => self.list_the_earlier_states(),
             viewer_host::WindowAct::Remembered(wants) => self.wanted_of_the_files(wants),

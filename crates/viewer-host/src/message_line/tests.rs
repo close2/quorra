@@ -45,6 +45,7 @@ fn by(name: Option<SignedName>, findings: Vec<Finding>) -> SignedBy {
         place: 0,
         name,
         typed: None,
+        certificate: None,
         at: None,
         allows: None,
         since: if findings.contains(&Finding::Changed) {

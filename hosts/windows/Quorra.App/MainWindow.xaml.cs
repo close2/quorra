@@ -869,38 +869,62 @@ public sealed partial class MainWindow : Window
         ToThePage();
     }
 
-    // The dialogue that is a list, and what its answer leaves this window to do: the place of a copy that is made.
+    // The dialogue that is a list, and what its answer leaves this window to do: the place of a copy that is made,
+    // or the next step of the same one.
     private async Task AskAList(QuorraWindow over, uint act)
     {
         if (Area.XamlRoot is null)
         {
             return;
         }
-        using AskedList? asked = over.ListOf(act);
-        // Where there is none, the library has said why.
-        Settle();
-        if (asked is null)
+        uint next = act;
+        do
         {
-            return;
+            using AskedList? asked = over.ListOf(next);
+            // Where there is none, the library has said why.
+            Settle();
+            if (asked is null)
+            {
+                return;
+            }
+            next = await AskOnce(over, asked, next);
         }
-        uint next = Native.QUORRA_ACT_NOTHING;
-        ListAnswer? answer = null;
-        await dialogs.Alone(async () => answer = await ListDialogue.Ask(Area.XamlRoot, asked,
-            name => (Style)Root.Resources[name]));
-        if (answer is { Other: true })
-        {
-            Commit("a list answered", open => open.AnsweredOther(asked, answer.Row));
-        }
-        else if (answer is not null)
-        {
-            Commit("a list answered", open => next = open.Answered(asked, answer.Ticks, answer.Row));
-        }
+        while (next == Native.QUORRA_ACT_COPY_FOR_PEOPLE);
         if (next == Native.QUORRA_ACT_SAVE_COPY)
         {
             await SaveCopy(over);
             return;
         }
         ToThePage();
+    }
+
+    // One list, as often as files are chosen for it, and what is next to do.
+    private async Task<uint> AskOnce(QuorraWindow over, AskedList asked, uint act)
+    {
+        uint next = Native.QUORRA_ACT_NOTHING;
+        while (true)
+        {
+            ListAnswer? answer = null;
+            await dialogs.Alone(async () => answer = await ListDialogue.Ask(Area.XamlRoot, asked,
+                name => (Style)Root.Resources[name]));
+            if (answer is { Other: true } && asked.FilesTitle.Length > 0)
+            {
+                IReadOnlyList<string> files = await ChosenFiles(asked.FilesEndings);
+                over.AnsweredWithFiles(asked, answer.Ticks, files);
+                continue;
+            }
+            if (answer is { Other: true })
+            {
+                Commit("a list answered", open => open.AnsweredOther(asked, answer.Row));
+                // Of the people who are kept, the rest are shown again.
+                return act == Native.QUORRA_ACT_COPY_FOR_PEOPLE ? act : next;
+            }
+            if (answer is not null)
+            {
+                Commit("a list answered", open => next = open.Answered(asked, answer.Ticks, answer.Row));
+            }
+            return next;
+        }
     }
 
     // The settings before there is a document: what is changed holds here at once and in what is opened next.
@@ -984,6 +1008,18 @@ public sealed partial class MainWindow : Window
         WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
         StorageFile? chosen = await picker.PickSingleFileAsync();
         return chosen?.Path;
+    }
+
+    // Files of these kinds chosen in the system's dialogue; none where it was dismissed.
+    private async Task<IReadOnlyList<string>> ChosenFiles(IReadOnlyList<string> kinds)
+    {
+        var picker = new Windows.Storage.Pickers.FileOpenPicker();
+        foreach (string kind in kinds)
+        {
+            picker.FileTypeFilter.Add(kind);
+        }
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+        return (await picker.PickMultipleFilesAsync()).Select(file => file.Path).ToList();
     }
 
     // The notices this program is distributed under, whose words are the library's.
@@ -1463,6 +1499,7 @@ public sealed partial class MainWindow : Window
             case Native.QUORRA_ACT_EARLIER_STATES:
             case Native.QUORRA_ACT_LOCKED_COPY:
             case Native.QUORRA_ACT_UNLOCKED_COPY:
+            case Native.QUORRA_ACT_COPY_FOR_PEOPLE:
             case Native.QUORRA_ACT_OPEN_RECENT:
             case Native.QUORRA_ACT_TAKE_OUT:
                 Begin("a list to answer", () => AskAList(open, act));

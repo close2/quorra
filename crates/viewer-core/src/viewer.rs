@@ -1421,6 +1421,15 @@ impl Viewer {
             .map_or(&[], |about| about.signed.as_slice())
     }
 
+    /// The certificate of [`Command::Recipient`], which is the reader's own (ISO 32000-2 §7.6.5.1), as DER;
+    /// `None` where none was handed over.
+    #[must_use]
+    pub fn own_certificate(&self) -> Option<&[u8]> {
+        self.recipient
+            .as_ref()
+            .map(crate::RecipientSecret::certificate)
+    }
+
     /// The report on `document` by what it is about: the sentences [`crate::Event::Reported`] has, in
     /// their order. `None` until it was made.
     #[must_use]

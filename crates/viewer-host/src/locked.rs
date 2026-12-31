@@ -73,7 +73,7 @@ impl Told {
         })
     }
 
-    fn sentences(self, first: &str, about_the_password: &str) -> Vec<String> {
+    pub(crate) fn sentences(self, first: &str, about_the_password: &str) -> Vec<String> {
         let mut about = vec![first.to_owned()];
         if self.password {
             about.push(about_the_password.to_owned());
@@ -114,6 +114,7 @@ impl Told {
             rows,
             go: GO.to_owned(),
             other: None,
+            people: None,
         }
     }
 
@@ -129,6 +130,7 @@ impl Told {
             rows: Vec::new(),
             go: GO.to_owned(),
             other: None,
+            people: None,
         }
     }
 }
@@ -139,7 +141,7 @@ const OBEDIENCE: &str = "It opens the copy too, and allows everything. What is t
                          in many the reader can switch it off.";
 
 /// The tick that holds `held` back.
-const fn not_allowed(held: Withheld) -> &'static str {
+pub(crate) const fn not_allowed(held: Withheld) -> &'static str {
     match held {
         Withheld::Print => "Printing is not allowed",
         Withheld::Copy => "Copying text and pictures is not allowed",
