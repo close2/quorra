@@ -98,7 +98,7 @@
 # Coordinates are ASKED of the window where it can answer: the drive runs on a private session bus
 # with AT-SPI on it, and the outline rows, the pages tab and row, the check box and the choice are
 # found by role and name and clicked at the centre of `Component.GetExtents` — so a change of layout
-# moves the click with the widget; the popup's icon and the link are found in the two toolkits on the
+# moves the click with the widget; the popup's icon and the link are found on the
 # photograph, by the colour each is drawn in. `quorra-gtk` and `quorra-qt` answer for all of them; `quorra`
 # draws its own panels and publishes bounds (accesskit) only for the document's nodes, so its form
 # controls are asked and its panel rows are not. What is not answered falls back to the coordinates
@@ -1630,10 +1630,10 @@ low_on_the_page() {
     xdotool getwindowgeometry --shell "$(main_window)" 2>/dev/null \
         | awk -F= '/^WIDTH=/{w=$2} /^HEIGHT=/{h=$2} END {printf "%d %d", w * 3 / 4, h * 17 / 20}'
 }
-# yellow PNG: how many pixels are the drive popup's /C colour, [1 0.9 0.2] — its title bar and icon.
-yellow() {
-    magick "$1" -fuzz 6% -fill "#ff0000" -opaque "#ffe633" -fuzz 0 -fill black +opaque "#ff0000" \
-        -fill white -opaque "#ff0000" -colorspace gray -format "%[fx:round(mean*w*h)]" info: 2>/dev/null
+# differ ONE OTHER: how many pixels differ between two of this window's pictures.
+differ() {
+    magick "$OUT/shots/$WINDOW/$1.png" "$OUT/shots/$WINDOW/$2.png" -alpha off -compose difference -composite \
+        -colorspace gray -threshold 6% -format "%[fx:round(mean*w*h)]" info: 2>/dev/null
 }
 # reopened PID WINDOW: the form's fields as AT-SPI reads them — each text field's text through
 # `Text`, the check box's `checked` state and the combo box's choice — on one line, A C B D E. The
@@ -1960,13 +1960,11 @@ drive() {
 
     # §12.3.3: an outline item is activated by a click; a Chinese and an Arabic title.
     asked ROW2 '*' "第二章 页面"; asked ROW3 '*' "الفصل 3: السلام"
-    if [ "$WINDOW" != quorra ]; then
-        # The icon's /C and the link's border, which is the one blue mark on page one, once the
-        # outline is up beside the page and the page has its place.
-        shot 01-placed
-        seen_at ICON "#ffe633" 01-placed; seen_at LINK "#0000ff" 01-placed
-        PAGE=$(low_on_the_page)
-    fi
+    # The icon's /C and the link's border, which is the one blue mark on page one, once the outline is up
+    # beside the page and the page has its place.
+    shot 01-placed
+    seen_at ICON "#ffe633" 01-placed; seen_at LINK "#0000ff" 01-placed
+    [ "$WINDOW" != quorra ] && PAGE=$(low_on_the_page)
     click $ROW2; shot 02-outline-chinese; expect_title 02-outline-chinese "page 2 of 3 — 第二章 页面"
     click $ROW3; shot 03-outline-arabic; expect_title 03-outline-arabic "page 3 of 3"
 
@@ -2017,16 +2015,18 @@ drive() {
     key Escape; click $PAGE; key Home; key 0
 
     # §12.5.6.14: the popup opens and closes on its annotation; §12.5.6.5's link.
-    # The popup's title bar is drawn in the annotation's /C colour in all three windows (ADR 1466),
-    # so the open picture has thousands of pixels of it and the closed one only the icon's.
+    # A click opens the program's own box over the page (ADR 11354), which has none of the file's colours,
+    # so the picture with it differs from the one before by the whole of a box, and the one after the
+    # second click by next to nothing.
+    shot 09-no-popup
     click $ICON; shot 10-popup-open
     click $ICON; shot 11-popup-closed
     local open closed
-    open=$(yellow "$OUT/shots/$WINDOW/10-popup-open.png"); closed=$(yellow "$OUT/shots/$WINDOW/11-popup-closed.png")
-    if [ "${open:-0}" -ge $((${closed:-0} + 1000)) ] && [ "${closed:-0}" -lt 1000 ]; then
-        verdict 10-popup works "opened ($open pixels of /C) and closed ($closed, the icon's)"
+    open=$(differ 09-no-popup 10-popup-open); closed=$(differ 09-no-popup 11-popup-closed)
+    if [ "${open:-0}" -ge 10000 ] && [ "${closed:-10000}" -lt 1000 ]; then
+        verdict 10-popup works "the box covers $open pixels, and $closed are another colour once it is closed"
     else
-        verdict 10-popup wrong "pixels of /C: open ${open:-?}, closed ${closed:-?}"
+        verdict 10-popup wrong "pixels that differ: open ${open:-?}, closed ${closed:-?}"
     fi
     click $LINK; shot 12-link; expect_title 12-link "page 3 of 3"
 

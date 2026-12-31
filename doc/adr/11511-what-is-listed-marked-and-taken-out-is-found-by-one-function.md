@@ -11,7 +11,7 @@ And the find bar has two switches now: do they count when words are to be remove
 ## Decision
 
 1. **There is one reader, `viewer_core::WordsReader`, and one search in it, `PageWords::find`.** `WordsReader::places` gives what that finds as the shapes a mark is made of, and nothing else in the program looks for a word to mark it.
-2. **The switches count.** Whoever sees *3 of 9* with *Whole words* on and then marks every place gets nine marks.
+2. **The switches count.** Whoever sees *3 of 9* with *Whole words* on and then marks every place gets nine marks. A word the file draws twice on one spot, as some programs make bold, is two finds, since it is there twice to be selected and copied, and one mark, which takes both.
 3. **The line says that they did**, since a switch that is on leaves places out, and those stay in the file: *"Miller" as a whole word stands in 9 places on 3 pages.* What a switch leaves out is said behind *What Was Not Looked At*.
 4. **What was counted is what is marked.** The switches are taken as they stood when the search began; where the document was changed since, the same word is looked for again in the same way.
 5. **The search of the finished file stays as wide as it was** (ADR 11452): it tells of the same words elsewhere in any capitals, whatever the switches say. It is a warning, and a warning may name one place too many.

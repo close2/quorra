@@ -115,8 +115,8 @@ impl WordsReader {
 
     /// Where `needle` stands on page `page`, as shapes a mark for removal is made of: the places
     /// [`PageWords::find`] answers, found by it, so that what is listed is what is marked (ADR 11511).
-    /// Nothing where there is no such page or the reading was stopped. A word drawn twice on one spot is
-    /// one place here: the mark over either is the same.
+    /// Nothing where there is no such page or the reading was stopped. A word drawn twice on one spot is one
+    /// place: the mark over either is the same.
     ///
     /// A page without an object of its own has no places: no save could write a mark on it.
     #[must_use]

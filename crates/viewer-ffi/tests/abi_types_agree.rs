@@ -46,6 +46,8 @@ const TYPEDEFS: &[(&str, &str)] = &[
     ("quorra_signature_strip_line", "SignaturesLine"),
     ("quorra_comments", "Comments"),
     ("quorra_comment", "Comment"),
+    ("quorra_finds", "Finds"),
+    ("quorra_find", "FoundRow"),
     ("quorra_structure", "Structure"),
     ("quorra_collection", "Collection"),
     ("quorra_preparation", "viewer_core::Preparation"),

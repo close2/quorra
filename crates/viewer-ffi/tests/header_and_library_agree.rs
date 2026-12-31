@@ -204,7 +204,7 @@ fn every_entry_point_is_declared_once_in_the_header_and_nowhere_else() {
     let exported = exported_names();
     assert_eq!(
         exported.len(),
-        643,
+        658,
         "the count `unsafe_position.rs` also states"
     );
     let missing: Vec<&String> = exported.difference(&declared).collect();
@@ -243,6 +243,7 @@ fn every_constant_in_the_header_is_the_number_the_library_gives_it() {
     the_ribbon(&mut expected);
     the_box_of_a_note(&mut expected);
     the_comments(&mut expected);
+    the_finds(&mut expected);
     the_settings(&mut expected);
     the_tabs(&mut expected);
     the_print_job(&mut expected);
@@ -1124,6 +1125,36 @@ fn the_box_of_a_note(expected: &mut BTreeMap<String, i64>) {
     }
 }
 
+/// What is read of the find bar, of the list of finds and of a row of it (ADR 11513).
+fn the_finds(expected: &mut BTreeMap<String, i64>) {
+    use viewer_ffi::{FindBarTextKind, FindTextKind, FindsTextKind};
+    for (name, value) in [
+        ("FIND_BAR_WHOLE_WORDS", FindBarTextKind::WholeWords as i64),
+        (
+            "FIND_BAR_WHOLE_WORDS_TIP",
+            FindBarTextKind::WholeWordsTip as i64,
+        ),
+        (
+            "FIND_BAR_SAME_CAPITALS",
+            FindBarTextKind::SameCapitals as i64,
+        ),
+        (
+            "FIND_BAR_SAME_CAPITALS_TIP",
+            FindBarTextKind::SameCapitalsTip as i64,
+        ),
+        ("FIND_BAR_LIST", FindBarTextKind::List as i64),
+        ("FIND_BAR_LIST_TIP", FindBarTextKind::ListTip as i64),
+        ("FINDS_STATUS", FindsTextKind::Status as i64),
+        ("FINDS_LAST_LINE", FindsTextKind::LastLine as i64),
+        ("FIND_BEFORE", FindTextKind::Before as i64),
+        ("FIND_FOUND", FindTextKind::Found as i64),
+        ("FIND_AFTER", FindTextKind::After as i64),
+        ("FIND_SPOKEN", FindTextKind::Spoken as i64),
+    ] {
+        expected.insert(format!("QUORRA_{name}"), value);
+    }
+}
+
 /// What is read of the list of comments and of a row of it, and what is done to the chosen ones (ADR
 /// 11422).
 fn the_comments(expected: &mut BTreeMap<String, i64>) {
@@ -1210,12 +1241,11 @@ fn the_tabs(expected: &mut BTreeMap<String, i64>) {
         ("ARTICLES", Tab::Articles),
         ("DOCUMENT", Tab::Document),
         ("COMMENTS", Tab::Comments),
+        ("FINDS", Tab::Finds),
     ] {
         expected.insert(
             format!("QUORRA_TAB_{name}"),
-            viewer_ffi::number_of_a_tab(tab)
-                .and_then(|at| i64::try_from(at).ok())
-                .expect("the header names it"),
+            i64::try_from(viewer_ffi::number_of_a_tab(tab)).expect("a small number"),
         );
     }
     expected.insert(
@@ -1258,6 +1288,7 @@ fn the_window(expected: &mut BTreeMap<String, i64>) {
         ("SIGNATURE_STRIP", OwedKind::Signatures),
         ("MARKED_BAR", OwedKind::MarkedBar),
         ("COMMENTS", OwedKind::Comments),
+        ("FINDS", OwedKind::Finds),
         ("FILE_OPENED", OwedKind::FileOpened),
         ("FILE_FORGOTTEN", OwedKind::FileForgotten),
     ] {

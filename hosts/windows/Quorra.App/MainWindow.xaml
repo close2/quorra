@@ -113,25 +113,18 @@
             <StackPanel x:Name="Tools" Visibility="Collapsed" Padding="8,0,8,4" Spacing="4" AutomationProperties.Name="Tools">
                 <Grid x:Name="ToolRow" />
             </StackPanel>
-            <!-- The sentence stands last and is shortened, so that a narrow window still has every button. -->
-            <Grid x:Name="Find" Padding="8,0,8,4" ColumnSpacing="4"
+            <!-- Find.cs puts these and the switches side by side, in a second line where the first is full. -->
+            <Grid x:Name="Find" Padding="8,0,8,4"
                 Visibility="Collapsed" AutomationProperties.Name="Find">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
                 <TextBox x:Name="FindWords" Width="260" PlaceholderText="Find in document"
                     AutomationProperties.Name="Find in document" />
-                <Button x:Name="FindPrevious" Grid.Column="1" Content="Previous"
+                <Button x:Name="FindPrevious" Content="Previous"
                     ToolTipService.ToolTip="Goes to the place before (Shift+Enter)." />
-                <Button x:Name="FindNext" Grid.Column="2" Content="Next"
+                <Button x:Name="FindNext" Content="Next"
                     ToolTipService.ToolTip="Goes to the next place (Enter)." />
-                <TextBlock x:Name="FindStanding" Grid.Column="4" VerticalAlignment="Center" Margin="4,0"
-                    TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite" />
-                <Button x:Name="FindClose" Grid.Column="3" Content="Close"
+                <TextBlock x:Name="FindStanding" VerticalAlignment="Center" Margin="4,0"
+                    TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                <Button x:Name="FindClose" Content="Close"
                     ToolTipService.ToolTip="Ends the search and takes its marks away (Escape)." />
             </Grid>
         </StackPanel>
@@ -146,6 +139,7 @@
                     <TextBlock x:Name="PanelEmpty" Margin="16,4" TextWrapping="Wrap" Visibility="Collapsed" />
                     <ListView x:Name="PanelRows" IsItemClickEnabled="True" SelectionMode="None" />
                     <Grid x:Name="CommentsRoom" Visibility="Collapsed" />
+                    <Grid x:Name="FindsRoom" Visibility="Collapsed" />
                 </StackPanel>
             </NavigationView.PaneCustomContent>
         <!-- The page, and above it the bar of the task and the line: over the strip at its top, or in the room

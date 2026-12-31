@@ -4244,9 +4244,6 @@ pub trait NativeWindow {
             return;
         };
         search.heard(remaining);
-        if found.is_none() && remaining == 0 {
-            search.found_nowhere();
-        }
         if front {
             let said = crate::finding::searched(search.needle(), found, remaining, wrapped);
             self.say(&said);

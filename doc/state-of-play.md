@@ -489,13 +489,13 @@ offered and what a line does is `viewer_host::context_menu`'s, off the one table
 
 **Words are marked, noted and answered where one reads**, in `quorra-qt`, `quorra-gtk` and `quorra`. Beside marked words stands a small bar with the four markings, a note and *Copy*, and it goes with the
 pointer (ADR 11355). A note is read, written, answered and decided in one box beside it, whole in the window, and each thing kept there is one step to undo (ADR 11354). The states have a reader's names
-(ADR 11356). What the bar and the box say and do is `viewer_host::marked_bar`'s and `viewer_host::noting`'s. The confined windows and the Windows window say that they have no box yet.
+(ADR 11356). What the bar and the box say and do is `viewer_host::marked_bar`'s and `viewer_host::noting`'s. The Windows window has both over the C interface (ADR 11421); the confined windows say that they have no box yet.
 The panel *Comments* lists every comment by page and reads along with it; it is searched in one line, and one or several are answered, ticked off, coloured or deleted from it (ADRs 11378 to 11380,
 `viewer_host::comment_list`). A document of thousands of pages fills it page by page, beside the reading.
 
-**A find is one of a number, and all of them stand in a list**, in `quorra-qt`, `quorra-gtk` and `quorra`. The bar has *Whole words* and *Same capitals* (ADR 11479), says *3 of 41*, and *at least* until every
+**A find is one of a number, and all of them stand in a list**, in `quorra-qt`, `quorra-gtk`, `quorra` and the Windows window (ADR 11513). The bar has *Whole words* and *Same capitals* (ADR 11479), says *3 of 41*, and *at least* until every
 page is read by a thread beside the drawing (ADR 11480). The panel *Finds* lists them by page with the words around them, and a press goes there (ADR 11481). Pages that are only pictures, and letters
-the file does not name, are said and never counted as *not found* (ADR 11482). The confined windows dim all of it with the reason, and the Windows window has none of it.
+the file does not name, are said and never counted as *not found* (ADR 11482). The confined windows dim all of it with the reason. *Black Out Every Place…* marks what the list shows (ADR 11511).
 
 ### A save into the file, and what was not saved
 

@@ -3,7 +3,6 @@
 
 use std::path::Path;
 
-use viewer_core::{Answer, Query};
 use viewer_host::menu::Entry;
 use viewer_host::native_window::NativeWindow as _;
 use viewer_host::{Key, Mode, Modifiers, tools};
@@ -102,40 +101,18 @@ impl Window {
     }
 
     /// The find bar's words as they are typed: the places on the page shown that hold them are
-    /// marked, and nothing further is looked for, as in the toolkit windows.
+    /// marked and all of them are counted, and the page stays where it is, as in the toolkit windows.
     pub fn find_words(&mut self, needle: &str) {
         needle.clone_into(&mut self.state.needle);
         self.repaint();
         self.settle();
     }
 
-    /// What the bar says beside its words: how many places on the page hold them, and which of
-    /// those is marked, or that there is none.
+    /// What the bar says beside its words: how many places in the document hold them and which of those is
+    /// marked, that there is none, or how far that is known.
     #[must_use]
     pub fn find_standing(&self) -> String {
-        let viewer = &self.state.viewer;
-        let needle = &self.state.needle;
-        if needle.is_empty() {
-            return String::new();
-        }
-        let Answer::Page { index: page, .. } = viewer.query(Query::CurrentPage) else {
-            return String::new();
-        };
-        let found = match viewer.query(Query::Find(needle)) {
-            Answer::Found(found) => found,
-            _ => Vec::new(),
-        };
-        let marked = match viewer.query(Query::Selection) {
-            Answer::Selected(selected) => selected.quads,
-            _ => Vec::new(),
-        };
-        let standing = found.iter().position(|place| *place == marked);
-        viewer_host::finding::beside_the_words(
-            needle,
-            page,
-            (found.len(), standing),
-            &self.state.showing.search,
-        )
+        self.state.showing.finds.beside_the_words()
     }
 
     /// Whether what the tools show is another thing than when this was last asked. `panel` is
@@ -272,6 +249,7 @@ impl Window {
 
 #[cfg(test)]
 mod tests {
+    use viewer_core::{Answer, Query};
     use viewer_host::menu::ENTRIES;
 
     use super::*;
@@ -525,25 +503,6 @@ mod tests {
             },
         );
         assert_eq!((act, taken), (ActKind::SaveCopy, true));
-    }
-
-    /// The bar counts the page's places as the words are typed, says which is marked once the
-    /// search has gone to one, and says plainly that a word is nowhere.
-    #[test]
-    fn the_find_bar_says_where_one_stands() {
-        let mut window = three_pages("found.pdf");
-        assert_eq!(window.find_standing(), "");
-        window.find_words("harbour");
-        assert_eq!(window.find_standing(), "2 on page 1");
-        window.find("harbour", false);
-        assert_eq!(window.find_standing(), "1 of 2 on page 1");
-        window.find("harbour", false);
-        assert_eq!(window.find_standing(), "2 of 2 on page 1");
-        window.find("lighthouse", false);
-        for _ in 0..8 {
-            window.tick();
-        }
-        assert_eq!(window.find_standing(), "Not in this document's text");
     }
 
     /// A copy goes where the person said, the document keeps its own bytes, and a document that has
