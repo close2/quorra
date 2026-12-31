@@ -554,9 +554,9 @@ function Close-Dialogue([int]$process) {
 # The buttons of the dialogue in front whose words have not the room to stand whole, on as many lines as they
 # take: the automation tree has the words of a button that is cut as those of one that is not.
 function Get-CutButtons([int]$process, [string]$look) {
-  $text = if ($look -eq 'large-text') { 2 } else { 1 }
-  $line = 20 * $text
-  $font = [System.Drawing.Font]::new('Segoe UI', 14 * $text, [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Pixel)
+  # WinUI lets letters grow less the larger they are: at 200 % the 14 of a button become 25, on lines of 33.
+  $size, $line = if ($look -eq 'large-text') { 25, 33 } else { 14, 19 }
+  $font = [System.Drawing.Font]::new('Segoe UI', $size, [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Pixel)
   $flags = [System.Windows.Forms.TextFormatFlags]::NoPadding
   $wide = { param($words) [System.Windows.Forms.TextRenderer]::MeasureText($words, $font, [System.Drawing.Size]::Empty, $flags).Width }
   $named = { $_.Kind -eq 'Button' -and $_.Element.Current.AutomationId -in 'PrimaryButton', 'SecondaryButton', 'CloseButton' }
@@ -2606,8 +2606,11 @@ function Show-Asking([string]$look) {
       Wait-Paper $id
       Set-Size $id $wide 760
       Come-Forward $id
-      # Before the yes to the last files nothing that was kept is read.
-      Press (Get-Button $id 'Remember' 60)
+      # Before the last files are remembered nothing that was kept is read. The question about them stands behind
+      # the line about the signature, so the command says yes. The day is the one the answer in the tree has in it.
+      $null = Get-Text $id '*Signer*' 60
+      Push-Paper $id
+      Run-Command $id 'remember files'
       $line = Get-Text $id "*The issuer's answer is of 31 December 2026." 60
       $ask = Read-Elements $id | Where-Object { $_.Kind -eq 'Button' -and $_.Name -eq 'Ask Now' } | Select-Object -First 1
       Verdict ($null -ne $line -and -not $ask) 'an answer that is in force is used again, and the line says from when it is' "'$($line.Name)', '$($ask.Name)'"
