@@ -2099,11 +2099,13 @@ function Show-LastFiles([string]$look, [switch]$Whole) {
       Wait-Paper $one.Id
       Push-Paper $one.Id
       $closed = Get-Date
+      # A process that has ended no longer says its name.
+      $program = $one.ProcessName
       Type-Keys '^w'
       $next = $null
       for ($try = 0; $try -lt 40 -and -not $next; $try++) {
         Start-Sleep -Milliseconds 500
-        $next = Get-Process -Name $one.ProcessName -ErrorAction SilentlyContinue |
+        $next = Get-Process -Name $program -ErrorAction SilentlyContinue |
           Where-Object { $_.Id -ne $one.Id -and $_.StartTime -ge $closed } | Select-Object -First 1
       }
       Wait-Until-Closed $one
@@ -2293,7 +2295,8 @@ function Show-Changed([string]$look) {
       $named = ($plates | ForEach-Object Name) -join ' | '
       Verdict ($null -ne $flag -and $flag.Kind -eq 'Button' -and $plates.Count -eq 3) `
         'what was changed after signing has a flag beside the page, by itself' $named
-      $line = Get-Text $id '*not what Anna Berg signed*'
+      # The flag beside the page says these words too; the line alone begins with "This is".
+      $line = Get-Text $id 'This is not what Anna Berg signed*'
       Verdict ($null -ne $line) 'and the line above the page says it' "'$($line.Name)'"
       $inside = Test-Inside $id
       Verdict $inside.Whole 'with all of it inside the window' $inside.Found
@@ -2320,13 +2323,13 @@ function Show-Changed([string]$look) {
       try {
         $then = Get-Text $id 'This is what Anna Berg signed.*'
         Start-Sleep -Seconds 1
-        $still = Read-Elements $id | Where-Object { $_.Name -like '*not what Anna Berg signed*' } | Select-Object -First 1
+        $still = Read-Elements $id | Where-Object { $_.Name -like 'This is not what Anna Berg signed*' } | Select-Object -First 1
         Shoot "$look-changed-as-signed"
       } finally {
         [Quorra.Hand]::Key(0x56, $false)
       }
       $now = Get-Text $id 'This is the document as it is now.'
-      $again = Get-Text $id '*not what Anna Berg signed*'
+      $again = Get-Text $id 'This is not what Anna Berg signed*'
       Verdict ($null -eq $still -and $null -ne $again) 'and the line above the page says so meanwhile, and what it said before afterwards' "'$($still.Name)', then '$($again.Name)'"
       Verdict ($null -ne $then -and $null -ne $now) 'V shows what was signed for as long as it is held' "'$($then.Name)', '$($now.Name)'"
       Shoot "$look-changed-as-it-is"
