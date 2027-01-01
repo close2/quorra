@@ -216,7 +216,7 @@ fn an_answer_that_is_kept_is_used_and_said_with_its_day() {
     assert!(
         lines
             .iter()
-            .any(|line| line.contains("The issuer's answer is of 31 December 2026.")),
+            .any(|line| line.contains("The issuer's answer is of 1 January 2027.")),
         "{lines:?}"
     );
     let _ = owed(&mut window);
