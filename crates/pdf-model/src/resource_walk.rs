@@ -134,6 +134,18 @@ impl<'a> ResourceWalk<'a> {
         walk
     }
 
+    /// The same walk, entering nothing that is in `entered`: what an earlier page's walk
+    /// [read already](Self::into_entered).
+    pub(crate) fn passing_over(mut self, entered: BTreeSet<ObjectId>) -> Self {
+        self.entered = entered;
+        self
+    }
+
+    /// Every indirect object the walk entered, and what it passed over.
+    pub(crate) fn into_entered(self) -> BTreeSet<ObjectId> {
+        self.entered
+    }
+
     /// Whether a dictionary was left unread because it was nested past
     /// [`crate::content::MAX_FORM_DEPTH`].
     pub(crate) fn truncated(&self) -> bool {

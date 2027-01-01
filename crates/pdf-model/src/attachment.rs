@@ -55,6 +55,10 @@
 //! specification with no `/EF` is still read, because §7.11.1's refusal is about *following* a
 //! file rather than about naming one. ADR 0918.
 //!
+//! [`attachments`] asks the catalog and the document parts, which is what a panel can afford when
+//! a document opens. What pages, annotations, `XObject`s, marked content and structure elements
+//! carry is [`linked`]'s, for a caller that goes through the whole document (ADR 11625).
+//!
 //! `witness_census --pdfjs AF` counts the documents that state one, and
 //! `associated_file_census` splits them by form; each site's own share is in that subclause's
 //! ledger row.
@@ -70,6 +74,7 @@ use std::sync::Arc;
 use pdf_syntax::{Dictionary, Document, Object, Stream, tree};
 
 pub mod filing;
+pub mod linked;
 pub mod rich_media;
 
 /// Most attachments listed from one document.

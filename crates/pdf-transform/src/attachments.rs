@@ -13,8 +13,16 @@
 //! file, deduplicated by stream as the first two homes already are, and listed once under the
 //! home that came first: the tree's. An annotation's file is listed with its page.
 //!
-//! The order is the document's: the tree's files, then `/AF`'s, then the annotations' page by
-//! page in `/Annots` order, so an ordinal names the same file on every run.
+//! **Then the files §14.13 associates with parts of the document that are neither**: a page, an
+//! annotation, a form or image `XObject`, a run of marked content, and a structure element, which
+//! is where the producer of a formula puts its `MathML`. `pdf_model::attachment::linked` reads them
+//! (ADR 11625). A file there is listed with the page that carries it, and an element's with the
+//! page its `/Pg` names, where it names one.
+//!
+//! The order is the document's: the tree's files, then the catalog's and the document parts'
+//! `/AF`; then page by page the file attachments in `/Annots` order and the associated files of
+//! the page; then the structure tree's, in its order. So an ordinal names the same file on every
+//! run.
 //!
 //! # The write direction, on §7.5.6 alone
 //!
@@ -78,6 +86,7 @@ use std::sync::Arc;
 
 use pdf_model::Pages;
 use pdf_model::attachment::filing::{self, Holder, Tree};
+use pdf_model::attachment::linked::{self, Carrier};
 use pdf_model::attachment::{Attachment, attachments, of_annotation};
 use pdf_model::pdfua::{self, Unshown};
 use pdf_syntax::{
@@ -237,17 +246,19 @@ pub struct AttachmentEntry {
     pub modified: Option<String>,
     /// Table 43's `/AFRelationship`.
     pub relationship: String,
-    /// The page whose §12.5.6.15 annotation carries it, counted from 1, where that is the
-    /// home it was found in.
+    /// The page that carries it, counted from 1: by a §12.5.6.15 annotation, by §14.13's `/AF` of
+    /// the page or of something on it, or by a structure element that names the page. `None`
+    /// where the document carries it as a whole.
     pub page: Option<usize>,
 }
 
 impl AttachmentEntry {
     /// The entry from the reader's own record.
-    fn of(source: usize, attachment: &Attachment, page: Option<usize>) -> Self {
+    fn of(source: usize, found: &Found) -> Self {
+        let attachment = &found.attachment;
         Self {
             source,
-            page,
+            page: found.page,
             name: attachment.name.clone(),
             file_name: attachment.file_name.clone(),
             description: attachment.description.clone(),
@@ -312,9 +323,10 @@ pub(crate) fn run(
     }
     match &plan.action {
         Action::List => {
-            report.listed.extend(all.iter().map(|(attachment, page)| {
-                Listed::Attachment(AttachmentEntry::of(plan.source, attachment, *page))
-            }));
+            report.listed.extend(
+                all.iter()
+                    .map(|found| Listed::Attachment(AttachmentEntry::of(plan.source, found))),
+            );
             Ok(())
         }
         Action::SaveAll { names } => {
@@ -327,7 +339,7 @@ pub(crate) fn run(
                 )));
             }
             let count = all.len();
-            for (at, (attachment, page)) in all.iter().enumerate() {
+            for (at, found) in all.iter().enumerate() {
                 save(
                     plan,
                     document,
@@ -335,32 +347,27 @@ pub(crate) fn run(
                     names,
                     at.saturating_add(1),
                     count,
-                    attachment,
-                    *page,
+                    found,
                     report,
                 )?;
             }
             Ok(())
         }
         Action::Save { name, names } => {
-            let (attachment, page) = all
+            let found = all
                 .iter()
-                .find(|(attachment, _)| {
+                .find(|Found { attachment, .. }| {
                     attachment.name == *name || attachment.file_name.as_deref() == Some(name)
                 })
                 .ok_or_else(|| Refusal::NoSuchAttachment {
                     at: plan.source,
                     name: name.clone(),
                 })?;
-            save(
-                plan, document, sinks, names, 1, 1, attachment, *page, report,
-            )
+            save(plan, document, sinks, names, 1, 1, found, report)
         }
         Action::SaveAt { ordinal, names } => {
-            let (attachment, page) = at_ordinal(plan.source, &all, *ordinal)?;
-            save(
-                plan, document, sinks, names, 1, 1, attachment, *page, report,
-            )
+            let found = at_ordinal(plan.source, &all, *ordinal)?;
+            save(plan, document, sinks, names, 1, 1, found, report)
         }
         Action::Attach {
             payload,
@@ -409,17 +416,18 @@ fn remove_at(
     plan: &AttachmentsPlan,
     document: &Document,
     sinks: &dyn Sinks,
-    all: &[(Attachment, Option<usize>)],
+    all: &[Found],
     ordinal: usize,
     names: &Pattern,
     report: &mut Report,
 ) -> Result<(), Refusal> {
-    let (attachment, page) = at_ordinal(plan.source, all, ordinal)?;
-    if let Some(page) = page {
+    let found = at_ordinal(plan.source, all, ordinal)?;
+    let attachment = &found.attachment;
+    if let Some(home) = found.outside_the_catalog() {
         return Err(Refusal::NotInTheTree {
             at: plan.source,
             name: attachment.name.clone(),
-            home: format!("a file attachment annotation on page {page}"),
+            home,
         });
     }
     // The key alone is a spelling, and an `/AF` file's `/UF` can spell a key the tree
@@ -460,11 +468,7 @@ fn remove_at(
 }
 
 /// The inventory's entry at `ordinal`, counted from 1.
-fn at_ordinal(
-    at: usize,
-    all: &[(Attachment, Option<usize>)],
-    ordinal: usize,
-) -> Result<&(Attachment, Option<usize>), Refusal> {
+fn at_ordinal(at: usize, all: &[Found], ordinal: usize) -> Result<&Found, Refusal> {
     ordinal
         .checked_sub(1)
         .and_then(|index| all.get(index))
@@ -1043,79 +1047,193 @@ pub fn parse_iso_8601(text: &str) -> Option<Date> {
     })
 }
 
-/// Most annotation-borne files listed from one document, beside the reader's own bound on
-/// the tree's: a page a producer fills with a thousand attachment icons is one making a reader
-/// work.
-const MAX_ANNOTATION_FILES: usize = 4096;
+/// Most files listed from one document's pages and structure elements, beside the reader's own
+/// bound on the tree's: a page a producer fills with a thousand attachment icons is one making a
+/// reader work.
+const MAX_FILES_OUTSIDE_THE_CATALOG: usize = 4096;
 
-/// Where [`every_home`] stopped short: the page whose annotations held the file past
-/// [`MAX_ANNOTATION_FILES`], counted from 1.
+/// What of the document carries a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Cut {
-    /// The page the first file not listed is filed on, counted from 1.
-    page: usize,
+enum Home {
+    /// §7.7.4's tree, the catalog's `/AF` or a document part's.
+    Document,
+    /// §12.5.6.15's file attachment annotation, by its `/FS`.
+    FileAttachment,
+    /// The `/AF` of a page or of something on it.
+    On(Carrier),
+    /// The `/AF` of a structure element.
+    StructureElement,
 }
 
-/// Every embedded file in every home, each stream once, with the page where the home is an
-/// annotation, and where the walk stopped if the annotations held more files than the bound.
+/// One embedded file, and where it was found.
+#[derive(Debug)]
+struct Found {
+    attachment: Attachment,
+    home: Home,
+    /// The page of the home, counted from 1, where it has one.
+    page: Option<usize>,
+}
+
+impl Found {
+    /// What carries the file, in words, where that is no part of the catalog.
+    fn outside_the_catalog(&self) -> Option<String> {
+        let what = match self.home {
+            Home::Document => return None,
+            Home::FileAttachment => "a file attachment annotation",
+            Home::On(Carrier::Page) => "the associated files (/AF) of the page",
+            Home::On(Carrier::Annotation) => "the associated files (/AF) of an annotation",
+            Home::On(Carrier::XObject) => "the associated files (/AF) of a form or image",
+            Home::On(Carrier::MarkedContent) => "the associated files of a run of content",
+            Home::StructureElement => "the associated files (/AF) of a structure element",
+        };
+        Some(match self.page {
+            Some(page) => format!("{what} on page {page}"),
+            None => what.to_owned(),
+        })
+    }
+}
+
+/// Every embedded file [`every_home`] found, each once, and why there may be more.
+#[derive(Debug, Default)]
+struct Inventory {
+    all: Vec<Found>,
+    /// The streams of `all`. It holds every one of them, so each pointer stays the address of a
+    /// live stream for as long as the set is asked about it.
+    seen: HashSet<*const Stream>,
+    outside_the_catalog: usize,
+    cut: Option<Cut>,
+}
+
+/// Where [`every_home`] stopped short.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Cut {
+    /// The pages and elements carry more than [`MAX_FILES_OUTSIDE_THE_CATALOG`] files; the first
+    /// not listed is on this page, counted from 1, where it is on one.
+    TooMany(Option<usize>),
+    /// A part of the document was not looked through: content nested deeper than this program
+    /// draws, or structure elements past the bound of the tree's walk.
+    Unread(&'static str),
+}
+
+impl Inventory {
+    /// Takes `attachment` in, unless its stream is listed already. `false` where it is one more
+    /// than the bound, and nothing more is to be asked.
+    ///
+    /// The identities are kept in a set, so each candidate costs one lookup rather than a pass
+    /// over every file found so far (review 2500-W17).
+    fn take(&mut self, attachment: Attachment, home: Home, page: Option<usize>) -> bool {
+        let stream = Arc::as_ptr(&attachment.stream);
+        if self.seen.contains(&stream) {
+            return true;
+        }
+        if home != Home::Document {
+            if self.outside_the_catalog >= MAX_FILES_OUTSIDE_THE_CATALOG {
+                self.cut = Some(Cut::TooMany(page));
+                return false;
+            }
+            self.outside_the_catalog = self.outside_the_catalog.saturating_add(1);
+        }
+        self.seen.insert(stream);
+        self.all.push(Found {
+            attachment,
+            home,
+            page,
+        });
+        true
+    }
+}
+
+/// Every embedded file in every home, each stream once, with the page where the home has one, and
+/// where the search stopped if it did.
 ///
-/// One payload filed in two homes is one file, and the tree's entry is the one kept: the
+/// One payload filed in two homes is one file, and the home that comes first is the one kept: the
 /// streams share an `Arc` because the document caches resolved objects by identity, the
-/// argument `pdf_model::attachment::attachments` already rests on. The identities are kept in
-/// a set, so each candidate costs one lookup rather than a pass over every file found so far
-/// (review 2500-W17).
-fn every_home(document: &Document) -> (Vec<(Attachment, Option<usize>)>, Option<Cut>) {
-    let mut all: Vec<(Attachment, Option<usize>)> = attachments(document)
-        .into_iter()
-        .map(|attachment| (attachment, None))
-        .collect();
-    let mut seen: HashSet<*const Stream> = all
-        .iter()
-        .map(|(attachment, _)| Arc::as_ptr(&attachment.stream))
-        .collect();
+/// argument `pdf_model::attachment::attachments` already rests on.
+fn every_home(document: &Document) -> (Vec<Found>, Option<Cut>) {
+    let mut inventory = Inventory::default();
+    for attachment in attachments(document) {
+        inventory.take(attachment, Home::Document, None);
+    }
+    gather(document, &mut inventory);
+    (inventory.all, inventory.cut)
+}
+
+/// The files [`every_home`] finds outside the catalog.
+fn gather(document: &Document, inventory: &mut Inventory) {
     let pages = Pages::new(document);
-    let mut from_annotations = 0_usize;
+    let mut carried = linked::PageFiles::of(document);
     for index in 0..pages.len() {
         let Some(page) = pages.get(index) else {
             continue;
         };
+        let number = Some(index.saturating_add(1));
         for annotation in pdf_model::retrieval::annotations(document, &page) {
             let subtype = document.get_key(&annotation, "Subtype");
             if subtype.as_name().and_then(|name| name.as_str()) != Some("FileAttachment") {
                 continue;
             }
-            let Some(attachment) = of_annotation(document, &annotation) else {
-                continue;
-            };
-            // `all` holds every stream in `seen`, so each pointer stays the address of a live
-            // stream for as long as the set is asked about it.
-            if seen.contains(&Arc::as_ptr(&attachment.stream)) {
-                continue;
+            if let Some(attachment) = of_annotation(document, &annotation)
+                && !inventory.take(attachment, Home::FileAttachment, number)
+            {
+                return;
             }
-            let page = index.saturating_add(1);
-            if from_annotations >= MAX_ANNOTATION_FILES {
-                return (all, Some(Cut { page }));
+        }
+        for (attachment, carrier) in carried.on(&page) {
+            if !inventory.take(attachment, Home::On(carrier), number) {
+                return;
             }
-            from_annotations = from_annotations.saturating_add(1);
-            seen.insert(Arc::as_ptr(&attachment.stream));
-            all.push((attachment, Some(page)));
         }
     }
-    (all, None)
+    if carried.truncated() {
+        inventory.cut = Some(Cut::Unread(
+            "forms nested deeper than this program draws were not searched",
+        ));
+    }
+    let structure = linked::of_the_structure(document);
+    if structure.truncated {
+        inventory.cut = Some(Cut::Unread(
+            "the structure tree has more elements than this program reads",
+        ));
+    }
+    // The page tree is walked for its indices only where an element names a page.
+    let mut indices = None;
+    for (attachment, page) in structure.files {
+        let page = page.and_then(|page| {
+            let indices = indices.get_or_insert_with(|| pages.indices());
+            pdf_model::page::index_in(document, indices, page)
+        });
+        let page = page.map(|index| index.saturating_add(1));
+        if !inventory.take(attachment, Home::StructureElement, page) {
+            return;
+        }
+    }
 }
 
 /// The warning that says [`every_home`] stopped, so that `list` and `extract` never leave
 /// files out without a word (review 2500-W17).
 fn cut_warning(source: usize, cut: Cut) -> Warning {
+    let (page, detail) = match cut {
+        Cut::TooMany(page) => {
+            let from = page.map_or_else(
+                || "the structure tree's files".to_owned(),
+                |page| format!("the files from page {page} on"),
+            );
+            (
+                page,
+                format!(
+                    "the document's pages and structure elements carry more than \
+                     {MAX_FILES_OUTSIDE_THE_CATALOG} embedded files; the first \
+                     {MAX_FILES_OUTSIDE_THE_CATALOG} are the ones answered, and {from} beyond \
+                     them are not"
+                ),
+            )
+        }
+        Cut::Unread(why) => (None, format!("there may be more embedded files: {why}")),
+    };
     Warning {
         source,
-        page: Some(cut.page),
-        detail: format!(
-            "the pages' annotations hold more than {MAX_ANNOTATION_FILES} embedded files; the \
-             first {MAX_ANNOTATION_FILES} are the ones answered, and the files filed from page \
-             {} on beyond them are not",
-            cut.page
-        ),
+        page,
+        detail,
     }
 }
 
@@ -1126,8 +1244,8 @@ fn cut_warning(source: usize, cut: Cut) -> Warning {
 /// otherwise is the machine's and ends the run (exit 2).
 #[expect(
     clippy::too_many_arguments,
-    reason = "the two callers differ only in the ordinal and the count, and a struct for nine \
-              things used once would name the same nine"
+    reason = "the two callers differ only in the ordinal and the count, and a struct for eight \
+              things used once would name the same eight"
 )]
 fn save(
     plan: &AttachmentsPlan,
@@ -1136,10 +1254,13 @@ fn save(
     names: &Pattern,
     ordinal: usize,
     count: usize,
-    attachment: &Attachment,
-    page: Option<usize>,
+    found: &Found,
     report: &mut Report,
 ) -> Result<(), Refusal> {
+    let Found {
+        attachment, page, ..
+    } = found;
+    let page = *page;
     // `%t` is the file's own name where it has one and the filing name otherwise: what a person
     // saving "every attachment into a directory" expects to see.
     let title = attachment.file_name.as_deref().unwrap_or(&attachment.name);

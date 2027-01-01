@@ -1480,7 +1480,8 @@ to PNG, PPM or PGM at a dpi — the oracle backend's own raster byte for byte, a
 boxes as the extent, with or without §12.5.3's annotation pass, each page's report stating the
 sub-pixel strip of raster the page does not reach (ADR 0873) — extracts a page's images through the
 same confined decode the viewer draws them by, or under `--native` as the file the stream already
-is, and lists or saves §7.11.4's embedded files from all three of their homes, over one
+is, and lists or saves §7.11.4's embedded files from all three of their homes and from every part
+of the document §14.13 lets carry one, a structure element's `MathML` among them (ADR 11625), over one
 plan-and-sinks seam a KIO worker, a FUSE filesystem or a menu item calls the same way (RFC 0002 §5).
 **It writes three things by §7.5.6's incremental update** — `attachments --attach`, `--attach
 --to-page N` and `--remove NAME` — and **whole files on `pdf_syntax::serialize`**, RFC 0002 §10's
