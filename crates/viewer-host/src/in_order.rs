@@ -458,6 +458,10 @@ pub enum Press {
     Click((f32, f32)),
     /// A point of §12.9's measurement put down.
     Measure((f32, f32)),
+    /// The editor put up over the text box that was drawn around a point of the viewport.
+    Type((f32, f32)),
+    /// A command chosen from a menu or its button, by its place in [`crate::menu::ENTRIES`].
+    Chosen(usize),
     /// An act of the window's own that is made out of what the viewer holds.
     Act(WindowAct),
     /// One the window keeps itself and knows by this number: `quorra`'s, whose keys carry text.
@@ -470,9 +474,13 @@ impl Press {
     pub const fn may_edit(&self) -> bool {
         match self {
             Self::Key(Key::Tab, _) | Self::Measure(_) => false,
-            Self::Key(..) | Self::Pointer(..) | Self::Click(_) | Self::Act(_) | Self::Own(_) => {
-                true
-            }
+            Self::Key(..)
+            | Self::Pointer(..)
+            | Self::Click(_)
+            | Self::Type(_)
+            | Self::Chosen(_)
+            | Self::Act(_)
+            | Self::Own(_) => true,
         }
     }
 }

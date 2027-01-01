@@ -104,19 +104,8 @@ impl Host {
                 return true;
             }
         }
-        // Enter with the *Text Box* tool in the hand puts a box in the middle of the page (ADR 11313), and
-        // the frame of *Black Out…* moves by the arrows (ADR 11410).
-        if !self.a_control_has_the_keyboard()
-            && let Some(pointed) = viewer_host::annotating::tool_key(self, stated, held)
-        {
-            return self.after_the_gesture(pointed);
-        }
-        if matches!(stated, viewer_host::Key::Enter)
-            && held == viewer_host::Modifiers::default()
-            && !self.a_control_has_the_keyboard()
-            && viewer_host::noting::tool_by_key(self)
-        {
-            return self.after_the_gesture(viewer_host::Pointed::Noted);
+        if let Some(taken) = self.key_of_a_tool(stated, held) {
+            return taken;
         }
         // In a note's box Tab goes from one button to the next, and Space and Enter press one: GTK's
         // own keys there, and none of the page's.
@@ -177,6 +166,26 @@ impl Host {
             return true;
         }
         self.decide_the_key(stated, held, keyboard)
+    }
+
+    /// A key for the tool that is in the hand: Enter with *Text Box* puts a box in the middle of the page
+    /// (ADR 11313) and with *Note* a note, and the frame of *Black Out…* moves by the arrows (ADR 11410).
+    /// `None` where no tool takes it.
+    pub(super) fn key_of_a_tool(
+        &mut self,
+        stated: viewer_host::Key,
+        held: viewer_host::Modifiers,
+    ) -> Option<bool> {
+        if self.a_control_has_the_keyboard() {
+            return None;
+        }
+        if let Some(pointed) = viewer_host::annotating::tool_key(self, stated, held) {
+            return Some(self.after_the_gesture(pointed));
+        }
+        let is_enter =
+            matches!(stated, viewer_host::Key::Enter) && held == viewer_host::Modifiers::default();
+        (is_enter && viewer_host::noting::tool_by_key(self))
+            .then(|| self.after_the_gesture(viewer_host::Pointed::Noted))
     }
 
     /// What `key` comes to as the viewer stands, done; whether it was taken.
@@ -272,6 +281,9 @@ impl Host {
         };
         if let Some(held) = self.holding() {
             self.say(held);
+            return;
+        }
+        if self.keep_the_choice(index) {
             return;
         }
         self.state
@@ -504,6 +516,9 @@ impl Host {
     /// applied one layer out: a binding added to [`viewer_host::keys`] fails to compile in all
     /// three hosts, so "the hosts stay level" is checked rather than agreed to.
     pub(super) fn window_act(&mut self, act: viewer_host::WindowAct) {
+        if self.keep_until_answered(act) {
+            return;
+        }
         match act {
             viewer_host::WindowAct::ScrollBy(by) => self.scroll_the_page_by(by),
             // §14.8.2.5 leaving the program, which needed no message at all (ADR 0519). A `c`

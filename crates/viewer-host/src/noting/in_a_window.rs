@@ -5,8 +5,8 @@ use pdf_syntax::ObjectId;
 use viewer_core::{Answer, Edit, PointerAction, PopupWindow, Query};
 
 use super::{Came, NO_BOX, Noting, Shown, beside_the_marking};
-use crate::answering::Answering;
-use crate::keys::WindowAct;
+use crate::answering::{Answering, NotYet};
+use crate::keys::{Key, Modifiers, WindowAct};
 use crate::native_window::{NativeWindow, WindowState};
 use crate::preferences::Preferences;
 
@@ -170,9 +170,13 @@ pub fn tool_by_key<W: NativeWindow + ?Sized>(window: &mut W) -> bool {
     if !state.showing.annotating.places_a_note() || state.waits_for_its_document() {
         return false;
     }
-    let Some((from, to)) = crate::annotating::box_in_the_middle(&state.viewer, state.viewport)
-    else {
-        return false;
+    let (from, to) = match crate::annotating::box_in_the_middle(&state.viewer, state.viewport) {
+        Ok(Some(place)) => place,
+        Ok(None) => return false,
+        Err(NotYet) => {
+            window.keep_the_undecided(Key::Enter, Modifiers::NONE);
+            return true;
+        }
     };
     let middle = (f32::midpoint(from.0, to.0), f32::midpoint(from.1, to.1));
     crate::annotating::pointed(window, middle, PointerAction::Pressed);

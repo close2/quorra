@@ -8,7 +8,7 @@ Read in the code of this tree on 2026-12-28 (branch of round 3458, on `9e51fdc97
 | **Qt** | `quorra-qt` | Qt Widgets (`crates/viewer-qt/cpp/window.cpp`) |
 | **GTK** | `quorra-gtk` | GTK 4 (`crates/viewer-gtk/src/host/window.rs`) |
 | **WinUI 3** | `Quorra.App` | .NET over the C library (`hosts/windows/Quorra.App/MainWindow.xaml`) |
-| **confined** | `quorra-confined` (winit) and `quorra-gtk --confined` | the page comes from a worker process (`crates/viewer-ui/src/bin/quorra-confined/input.rs:396`, `crates/viewer-gtk/src/confined.rs:1302`) |
+| **confined** | `quorra-confined` (winit) and `quorra-gtk --former-confined-window`; `quorra-gtk --confined` is the GTK window of the row above with its documents read by workers (ADR 11640) | the page comes from a worker process (`crates/viewer-ui/src/bin/quorra-confined/input.rs:396`, `crates/viewer-gtk/src/confined.rs:1302`) |
 
 ## One table for keys, one for menus
 

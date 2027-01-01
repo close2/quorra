@@ -1891,6 +1891,17 @@ impl NativeWindow for Window {
                 }
             }
             Press::Measure(at) => self.measure_now(at),
+            Press::Chosen(index) => {
+                if let Some(entry) = viewer_host::menu::ENTRIES.get(index)
+                    && self.choose_entry(entry).0 != ActKind::Nothing
+                {
+                    self.say(KEPT_FOR_THE_CALLER);
+                }
+            }
+            Press::Type(at) => {
+                let pointed = viewer_host::annotating::type_at(self, at);
+                self.after_the_gesture(pointed);
+            }
             Press::Act(act) => {
                 self.window_act(act);
             }

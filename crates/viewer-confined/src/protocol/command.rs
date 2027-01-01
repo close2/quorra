@@ -769,13 +769,8 @@ pub(crate) fn encode_command(command: &Command) -> Result<Vec<u8>, Uncarried> {
                 Find::Continue => {
                     writer.u8(1);
                 }
-                Find::Show { .. } => {
-                    return Err(Uncarried {
-                        message: "Find::Show",
-                        reason: "the list of finds is made beside the viewer, and a confined \
-                                 window has none",
-                        cause: None,
-                    });
+                Find::Show { page, range } => {
+                    writer.u8(3).usize(*page).usize(range.0).usize(range.1);
                 }
                 Find::Stop => {
                     writer.u8(2);
@@ -1483,6 +1478,13 @@ pub(crate) fn decode_command_holding(
             },
             1 => Find::Continue,
             2 => Find::Stop,
+            3 => Find::Show {
+                page: reader.usize("a find's page")?,
+                range: (
+                    reader.usize("where a find begins")?,
+                    reader.usize("where a find ends")?,
+                ),
+            },
             other => {
                 return Err(ProtocolError::Unrecognised {
                     what: "a find step",

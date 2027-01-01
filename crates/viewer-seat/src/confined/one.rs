@@ -130,6 +130,8 @@ pub(super) struct One {
     /// What each of them would leave out, of those that were read: a job asks this of all its pages before
     /// it draws the first, and no more is held of them.
     losses: BTreeMap<usize, Vec<String>>,
+    /// The size of each, likewise.
+    sizes: BTreeMap<usize, Reply>,
     /// The pages on the screen.
     pages: Pages,
     /// The document, once it is open.
@@ -198,6 +200,7 @@ impl One {
             paper_since: 0,
             paper_coming: RefCell::default(),
             losses: BTreeMap::new(),
+            sizes: BTreeMap::new(),
             pages: Pages::counted_by(shared.count.clone()),
             opened: None,
             opening: false,
@@ -237,6 +240,7 @@ impl One {
             self.paper_since = self.sent;
             self.paper_coming.get_mut().clear();
             self.losses.clear();
+            self.sizes.clear();
         }
         let fields = self.answers.last(Query::Fields);
         let held = |field: &QualifiedName| match fields {
@@ -299,6 +303,7 @@ impl One {
                 .borrow()
                 .iter()
                 .any(|asked| !self.answers.has_heard(asked.as_query(), self.sent))
+                || !self.paper_coming.borrow().is_empty()
                 || self.by_method.owes(self.sent))
     }
 
@@ -354,7 +359,7 @@ impl One {
             }
             self.know_the_page(&answers);
             events.extend(self.take_the_pages(&mut answers));
-            self.take_the_paper(&answers);
+            self.take_the_paper(&mut answers);
             let dropped = self.answers.take(answers, a_page_came);
             self.coming
                 .get_mut()
@@ -468,9 +473,10 @@ impl One {
             .collect()
     }
 
-    /// Notes what each page of a print among `answers` would leave out.
-    fn take_the_paper(&mut self, answers: &[Answered]) {
-        for answer in answers {
+    /// Notes what each page of a print among `answers` would leave out, and takes the pages' sizes out of
+    /// them.
+    fn take_the_paper(&mut self, answers: &mut Vec<Answered>) {
+        for answer in answers.iter() {
             let query = answer.question.as_query();
             if !is_of_the_paper(query) || answer.through < Some(self.paper_since) {
                 continue;
@@ -489,6 +495,25 @@ impl One {
                 };
                 self.losses.insert(page, losses);
             }
+        }
+        let since = self.paper_since;
+        let sizes = answers.extract_if(.., |answer| {
+            matches!(answer.question.as_query(), Query::PrintSize(_))
+        });
+        for answer in sizes {
+            if let Query::PrintSize(page) = answer.question.as_query()
+                && answer.through >= Some(since)
+            {
+                self.sizes.insert(page, answer.reply);
+            }
+        }
+    }
+
+    /// What was answered of a page of a print, which stands until the document or the print changes.
+    fn of_the_paper(&self, query: Query<'_>) -> Option<&Reply> {
+        match query {
+            Query::PrintSize(page) => self.sizes.get(&page),
+            _ => self.answers.since(query, self.paper_since),
         }
     }
 
@@ -541,7 +566,7 @@ impl One {
             return Err(NotYet);
         }
         let reply = if is_of_the_paper(query) {
-            self.answers.since(query, self.paper_since)
+            self.of_the_paper(query)
         } else {
             self.answers.current(query, self.sent)
         }
@@ -553,9 +578,13 @@ impl One {
     /// window shows.
     pub(super) fn query(&self, query: Query<'_>) -> Answer<'_> {
         self.is_wanted(query);
-        self.answers
-            .last(query)
-            .map_or(Answer::None, |reply| self.lent(query, reply))
+        // A page of a print that is over, or of the document before the last change, is no page to print.
+        let last = if is_of_the_paper(query) {
+            self.of_the_paper(query)
+        } else {
+            self.answers.last(query)
+        };
+        last.map_or(Answer::None, |reply| self.lent(query, reply))
     }
 
     /// `reply` as the answer to `query`.
@@ -574,7 +603,7 @@ impl One {
         }
         self.lately.borrow_mut().asked(query, self.heard);
         let mut coming = if is_of_the_paper(query) {
-            if self.answers.since(query, self.paper_since).is_some() {
+            if self.of_the_paper(query).is_some() {
                 return;
             }
             self.paper_coming.borrow_mut()

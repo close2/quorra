@@ -254,6 +254,7 @@ mod scratch_dir;
 pub mod script_asks;
 pub mod script_timers;
 pub mod settings_dialogue;
+pub mod side;
 pub mod signature_strip;
 pub mod signed_changes;
 pub mod smaller;
@@ -354,6 +355,7 @@ pub use restriction::{
     asked, chosen, declined, told, went_ahead,
 };
 pub use said::{Said, Warning};
+pub use side::Side;
 pub use status::{
     cannot_open, drew_after_all, no_pages, on_screen, still_drawing, stopped_drawing,
 };

@@ -106,6 +106,9 @@ fn a_page_mode_naming_a_panel_comes_before_the_collection() {
 /// already have taken.
 #[gtk4::test]
 fn a_reopen_stops_the_preparation_of_the_document_it_replaces() {
+    if super::hearing::is_only_here("the worker prepares its own document") {
+        return;
+    }
     let document = a_document("reopen", "");
     let host = a_window_on(&document);
     let mut host = host.borrow_mut();

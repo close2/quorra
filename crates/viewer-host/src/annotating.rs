@@ -33,14 +33,14 @@ mod in_a_window;
 pub use blacking::{BLACK_OUT_IN_THE_HAND, FRAME_BY_KEY, Keyed, the_selected};
 pub use colours::{Colours, colours_of};
 pub use in_a_window::{
-    Pointed, box_by_key, carry_out, delete_the_held, held_outline, pointed, tool_key,
+    Pointed, box_by_key, carry_out, delete_the_held, held_outline, pointed, tool_key, type_at,
 };
 
 use pdf_model::view::MarkFill;
 use pdf_syntax::ObjectId;
 use viewer_core::{Answer, AttachHome, Command, Edit, Holding, PointerAction, Query};
 
-use crate::answering::Answering;
+use crate::answering::{Answering, NotYet};
 use crate::attaching::Chosen;
 use blacking::Blacking;
 
@@ -563,20 +563,37 @@ pub struct TextBox {
 
 /// Where `annotation` is and what it says, or `None` where the pages shown have it no longer: it was
 /// taken away, or its page has gone out of the arrangement.
-#[must_use]
-pub fn text_box(viewer: &dyn Answering, annotation: ObjectId) -> Option<TextBox> {
-    let (left, top, right, bottom) = bounds(quad_of(viewer, annotation)?);
+///
+/// # Errors
+///
+/// [`NotYet`] where the viewer has not said so since the last command: what it said before is of another
+/// place or of fewer letters.
+pub fn text_box(viewer: &dyn Answering, annotation: ObjectId) -> Result<Option<TextBox>, NotYet> {
+    let place = viewer.ask(Query::Annotation(Holding::Object(annotation)))?;
+    let Answer::Annotation { quad, .. } = place else {
+        return Ok(None);
+    };
+    let (left, top, right, bottom) = bounds(quad);
     let middle = (f32::midpoint(left, right), f32::midpoint(top, bottom));
-    let text = free_text_at(viewer, middle)
-        .filter(|(under, _)| *under == annotation)
-        .map(|(_, text)| text);
-    let ink = colours::ink_of(&viewer.query(Query::FreeTextAt { at: middle }), annotation);
-    Some(TextBox {
+    let says = viewer.ask(Query::FreeTextAt { at: middle })?;
+    let ink = colours::ink_of(&says, annotation);
+    let text = match says {
+        Answer::FreeText {
+            annotation: under,
+            text,
+            ..
+        } if under == annotation => Some(text),
+        _ => None,
+    };
+    Ok(Some(TextBox {
         place: (left, top, right - left, bottom - top),
         text,
         ink,
-    })
+    }))
 }
+
+/// Two corners of a box across from each other, in device pixels of the viewport.
+pub type Corners = ((f32, f32), (f32, f32));
 
 /// How large a box made by key is, in the page's own units: a line of some thirty letters, twice.
 /// A person who wants another size drags its corner.
@@ -586,16 +603,19 @@ const BOX_BY_KEY: (f32, f32) = (200.0, 50.0);
 /// of the viewport: in the middle of what `viewport` shows of the page that is current, and below a
 /// box that stands there already, so that two made one after the other can both be read. `None` where
 /// no page is shown.
-#[must_use]
+///
+/// # Errors
+///
+/// [`NotYet`] where the viewer has not said whether a box stands at a place this would take.
 pub fn box_in_the_middle(
     viewer: &dyn Answering,
     viewport: (u32, u32),
-) -> Option<((f32, f32), (f32, f32))> {
+) -> Result<Option<Corners>, NotYet> {
     let Answer::Page { index, .. } = viewer.query(Query::CurrentPage) else {
-        return None;
+        return Ok(None);
     };
     let Answer::Geometry(page) = viewer.query(Query::PageGeometry(index)) else {
-        return None;
+        return Ok(None);
     };
     #[expect(
         clippy::cast_precision_loss,
@@ -611,7 +631,7 @@ pub fn box_in_the_middle(
         (page.origin.1 + height).min(down),
     );
     if right <= left || bottom <= top {
-        return None;
+        return Ok(None);
     }
     let half = (
         (BOX_BY_KEY.0 * page.scale).min((right - left) * 0.9) / 2.0,
@@ -620,7 +640,10 @@ pub fn box_in_the_middle(
     let x = f32::midpoint(left, right);
     let first = f32::midpoint(top, bottom);
     let mut y = first;
-    while free_text_at(viewer, (x, y)).is_some() {
+    while matches!(
+        viewer.ask(Query::FreeTextAt { at: (x, y) })?,
+        Answer::FreeText { .. }
+    ) {
         let next = y + half.1 * 2.2;
         if next + half.1 > bottom {
             // The page is full to its foot: the middle again, over the box that is there.
@@ -629,10 +652,10 @@ pub fn box_in_the_middle(
         }
         y = next;
     }
-    Some(((x - half.0, y - half.1), (x + half.0, y + half.1)))
+    Ok(Some(((x - half.0, y - half.1), (x + half.0, y + half.1))))
 }
 
-/// Where `annotation` is now, in device pixels of the viewport.
+/// Where `annotation` is, in device pixels of the viewport, as the viewer said last.
 fn quad_of(viewer: &dyn Answering, annotation: ObjectId) -> Option<[f32; 8]> {
     match viewer.query(Query::Annotation(Holding::Object(annotation))) {
         Answer::Annotation { quad, .. } => Some(quad),

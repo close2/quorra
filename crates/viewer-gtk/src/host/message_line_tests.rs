@@ -138,6 +138,9 @@ fn a_damaged_file_says_so_in_a_row_that_was_kept_for_it() {
 /// question of speed.
 #[gtk4::test]
 fn a_row_is_kept_while_the_report_is_made_and_goes_with_the_next_scroll() {
+    if super::hearing::is_only_here("the test waits until the report is made") {
+        return;
+    }
     let host = presented(&document("reporting", "", true));
     let row = {
         let mut host = host.borrow_mut();
@@ -386,6 +389,9 @@ fn a_turned_view_is_said_in_a_row_and_the_page_fits_beneath_it() {
 /// a slow page's is by its length, so no speed of a machine decides it.
 #[gtk4::test]
 fn the_early_drawing_of_a_forms_first_page_is_used() {
+    if super::hearing::is_only_here("the worker has the page to draw early") {
+        return;
+    }
     let path = ScratchFile::holding(
         "quorra-gtk-early-form",
         "it.pdf",

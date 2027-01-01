@@ -54,7 +54,7 @@ use std::path::Path;
 
 use pdf_model::restriction::Operation;
 use viewer_core::{
-    Command, Event, Holding, Matching, PlaceInTheFile, Printing, Query, Sheet, StepPlace,
+    Command, Event, Find, Holding, Matching, PlaceInTheFile, Printing, Query, Sheet, StepPlace,
 };
 
 mod support;
@@ -429,6 +429,13 @@ fn finds_the_same(pair: &mut Pair) {
         window.seat.match_as(Matching::default());
         window.settle();
     }
+    // A row of the list of finds, pressed.
+    pair.did(|| {
+        Command::Find(Find::Show {
+            page: 0,
+            range: (0, 1),
+        })
+    });
 }
 
 /// What is asked before something is begun: whether the document lets it be done, and which pages have

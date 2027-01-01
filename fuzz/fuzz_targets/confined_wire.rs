@@ -194,8 +194,8 @@ fn by_method(data: &[u8]) {
     if let Ok(method) = wire::method(data) {
         let again = wire::method(data).expect("bytes that decoded once decode again");
         assert_eq!(
-            format!("{method:?}"),
-            format!("{again:?}"),
+            printed(&method),
+            printed(&again),
             "the same question decoded twice gave two different questions"
         );
     }
@@ -203,12 +203,26 @@ fn by_method(data: &[u8]) {
         if let Ok(answer) = wire::answered(&method, data) {
             let again = wire::answered(&method, data).expect("bytes that decoded once");
             assert_eq!(
-                format!("{answer:?}"),
-                format!("{again:?}"),
+                printed(&answer),
+                printed(&again),
                 "the same answer decoded twice gave two different answers"
             );
         }
     }
+}
+
+/// `value` as it prints, without the number each picture is given as it is made: two readings of one answer
+/// are two pictures.
+fn printed(value: &impl std::fmt::Debug) -> String {
+    const NUMBER: &str = "PixelSerial(";
+    let whole = format!("{value:?}");
+    let mut parts = whole.split(NUMBER);
+    let mut printed = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        printed.push_str(NUMBER);
+        printed.push_str(part.trim_start_matches(|digit: char| digit.is_ascii_digit()));
+    }
+    printed
 }
 
 fuzz_target!(|data: &[u8]| {
@@ -252,8 +266,8 @@ fuzz_target!(|data: &[u8]| {
         // whose page height was all ones. `Debug` is total where `PartialEq` is not, and what is
         // under test is that the bytes decide the answer.
         assert_eq!(
-            format!("{reply:?}"),
-            format!("{again:?}"),
+            printed(reply),
+            printed(&again),
             "the same answer decoded twice gave two different answers"
         );
     }
@@ -261,8 +275,8 @@ fuzz_target!(|data: &[u8]| {
     if let Ok(events) = &events {
         let again = wire::events(data).expect("bytes that decoded once decode again");
         assert_eq!(
-            format!("{events:?}"),
-            format!("{again:?}"),
+            printed(events),
+            printed(&again),
             "the same events decoded twice gave two different runs"
         );
     }
@@ -270,8 +284,8 @@ fuzz_target!(|data: &[u8]| {
     if let Ok(command) = &command {
         let again = wire::command(data).expect("bytes that decoded once decode again");
         assert_eq!(
-            format!("{command:?}"),
-            format!("{again:?}"),
+            printed(command),
+            printed(&again),
             "the same command decoded twice gave two different commands"
         );
     }
@@ -279,8 +293,8 @@ fuzz_target!(|data: &[u8]| {
     if let Ok(query) = &query {
         let again = wire::query(data).expect("bytes that decoded once decode again");
         assert_eq!(
-            format!("{query:?}"),
-            format!("{again:?}"),
+            printed(query),
+            printed(&again),
             "the same question decoded twice gave two different questions"
         );
     }

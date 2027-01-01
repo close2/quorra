@@ -102,6 +102,8 @@ pub enum Subject {
     OnPaper,
     /// Changes of an earlier sitting that no file holds.
     LeftUnsaved,
+    /// A document that is no longer read, the process that read it being gone.
+    NoLongerRead,
     /// A file that did not open.
     NotOpened,
     /// Whether a save is made although the text under the marks is in what it writes (ADR 11411).

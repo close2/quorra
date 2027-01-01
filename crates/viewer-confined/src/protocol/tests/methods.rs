@@ -96,6 +96,10 @@ fn signature() -> SignedBy {
 }
 
 /// An answer with every field said, to each question whose answer has any.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one answer for each thing a viewer answers by a method, with every field said"
+)]
 fn answers() -> Vec<(Method, Answered)> {
     let topics = [
         Topic::Damage,
@@ -186,7 +190,7 @@ fn answers() -> Vec<(Method, Answered)> {
     let words = PageWords::from_parts(PageWordsParts {
         text: Arc::from("שלום hidden word"),
         runs: vec![(0..8, true)],
-        hidden: vec![9..15],
+        hidden: std::iter::once(9..15).collect(),
         tagged: true,
         unsearched: Some(Unsearched::NamelessLetters),
     });
@@ -350,7 +354,7 @@ fn what_no_viewer_says_is_refused() {
             unsearched: None,
         })
     };
-    assert!(words(vec![(0..2, true)], vec![3..4]).is_some());
+    assert!(words(vec![(0..2, true)], std::iter::once(3..4).collect()).is_some());
     for (runs, hidden) in [
         // Inside a letter, past the end, backwards, out of order, and one over another.
         (vec![(1..2, true)], vec![]),

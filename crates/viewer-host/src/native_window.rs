@@ -46,6 +46,7 @@ use crate::trace::{Topic, Trace};
 mod changes_since;
 pub(crate) mod clean_copies;
 mod closing;
+mod hearing;
 mod launch;
 mod placing;
 mod remembering;
@@ -433,6 +434,8 @@ pub struct WindowState {
     /// owed here, and taken by the window at the end of its pump
     /// ([`WindowState::take_the_panels_owed`]).
     pub panels: crate::panel::PanelsOwed,
+    /// What the viewer was asked and has not said yet, of one that answers later.
+    pub to_hear: hearing::ToHear,
     /// Which list of what was changed the panel shows ([`viewer_seat::Seat::past_count`]), or
     /// nothing while nobody can see one ([`Self::owe_the_changes`]).
     pub changes_shown: Option<u64>,
@@ -833,6 +836,7 @@ impl WindowState {
             trace,
             needle: String::new(),
             panels: crate::panel::PanelsOwed::default(),
+            to_hear: hearing::ToHear::default(),
             changes_shown: None,
             title_shown: (DOCUMENT, 0),
             clock: None,
@@ -1038,6 +1042,7 @@ impl WindowState {
         if self.still_waits() {
             Vec::new()
         } else {
+            self.owe_the_panels_known();
             self.panels.take()
         }
     }
@@ -1068,6 +1073,10 @@ impl WindowState {
                 }
                 _ => false,
             })
+            || self
+                .to_hear
+                .typed()
+                .contains(&hearing::Typed::TextBox(annotation))
     }
 
     /// Whether words typed into `note` wait to be carried out, so that its window says what the note
@@ -1078,13 +1087,20 @@ impl WindowState {
         self.waiting()
             .filter_map(Behind::command)
             .any(|command| crate::loading::note_changed_by(command) == Some(note))
+            || self.to_hear.typed().contains(&hearing::Typed::Note(note))
     }
 
     /// The fields whose last change waits to be carried out ([`crate::loading::fields_changed_behind`]),
     /// for a window that places controls over them.
     #[must_use]
     pub fn fields_waiting(&self) -> Vec<pdf_model::view::QualifiedName> {
-        crate::loading::fields_changed_behind(self.waiting())
+        let on_their_way = self.to_hear.typed().iter().filter_map(|typed| match typed {
+            hearing::Typed::Field(field) => Some(field.clone()),
+            _ => None,
+        });
+        let mut fields = crate::loading::fields_changed_behind(self.waiting());
+        fields.extend(on_their_way);
+        fields
     }
 
     /// What was given and is not carried out: behind a read, come to its turn, or behind a print job.
@@ -1382,6 +1398,13 @@ pub trait NativeWindow {
             remembering::first_page_is_up(self);
         }
         settings::listens(self);
+    }
+
+    /// Takes in what a viewer that answers later has said, with what that leads to put on `queue`: at every
+    /// turn of the window's loop, and when such a viewer has asked for one. Nothing, of one that answers at
+    /// once.
+    fn hear_the_viewer(&mut self, queue: &mut VecDeque<Command>) {
+        hearing::hear(self, queue);
     }
 
     /// The window put up its first frame: what [`Self::first_page_seen`] left for it.
@@ -3850,13 +3873,14 @@ pub trait NativeWindow {
         // handled whole and what it uncovers waits for `Self::take_the_turn`.
         let note = self.state_mut().turn_note.owed(&command);
         let recorded = unsaved_changes::goes(self.state_mut(), &command);
+        self.state_mut().types(&command);
         let again = self.state().showing.keeping.is_putting_back();
         let mut events = if !out && !again && crate::loading::may_turn(&command) {
             self.turn(command)
         } else {
             self.state_mut().viewer.handle(command)
         };
-        unsaved_changes::came(self, recorded.as_ref(), &mut events);
+        unsaved_changes::came(self, recorded, &mut events);
         crate::blackout::in_a_window::attend(self.state_mut());
         self.prepare_what_waits();
         if let Some(note) = note {
@@ -4156,6 +4180,18 @@ pub trait NativeWindow {
             self.keep_a_press(Press::Act(act), given);
         }
         waits
+    }
+
+    /// Whether `act` was kept because the viewer has not answered what it is made out of: it is done as the
+    /// answer comes, or given up where none does. Never of a viewer that answers at once.
+    fn keep_until_answered(&mut self, act: crate::WindowAct) -> bool {
+        hearing::keep_until_answered(self, act)
+    }
+
+    /// Whether the command chosen at `index` of [`crate::menu::ENTRIES`] was kept because the viewer has not
+    /// answered whether there is anything for it to do.
+    fn keep_the_choice(&mut self, index: usize) -> bool {
+        hearing::keep_the_choice(self, index)
     }
 
     /// Carries out `press`, whose turn has come.
@@ -4737,7 +4773,8 @@ pub trait NativeWindow {
     /// told that it is already up. Every window's loop runs it before each command (ADR 5125).
     fn typing_ahead(&mut self, command: &Command) -> crate::typing::Ahead {
         use crate::typing::{Ahead, Step};
-        if crate::blackout::in_a_window::holds_a_save(self, command)
+        if hearing::keeps_a_save(self, command)
+            || crate::blackout::in_a_window::holds_a_save(self, command)
             || saves::asks_where(self, command)
             || saves::is_not_what_was_signed(self, command)
         {

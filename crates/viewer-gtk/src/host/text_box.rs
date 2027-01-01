@@ -11,6 +11,7 @@ use std::rc::Rc;
 use gtk4::glib;
 use gtk4::prelude::*;
 use pdf_syntax::ObjectId;
+use viewer_host::answering::NotYet;
 use viewer_host::native_window::{NativeWindow as _, Sitting};
 use viewer_host::{OpenedOver, Topic, annotating, c_text};
 
@@ -161,6 +162,8 @@ impl Host {
         let frame = gtk4::ScrolledWindow::new();
         frame.set_has_frame(true);
         frame.set_child(Some(&view));
+        // Not seen before it has its place, and there all the same, since it has the keyboard.
+        frame.set_opacity(0.0);
         self.ui.fixed.put(&frame, 0.0, 0.0);
         self.text_box_editor = Some(TextBoxEditor {
             annotation: named,
@@ -195,9 +198,14 @@ impl Host {
         if self.state.waits_for_its_document() {
             return;
         }
-        let Some(found) = annotating::text_box(&self.state.viewer, editor.annotation) else {
-            self.end_the_text_box();
-            return;
+        let found = match annotating::text_box(&self.state.viewer, editor.annotation) {
+            Ok(Some(found)) => found,
+            Ok(None) => {
+                self.end_the_text_box();
+                return;
+            }
+            // It stays as it is until the viewer has said where its box went.
+            Err(NotYet) => return,
         };
         if let Some(colours) = annotating::colours_of(&self.state.viewer, &found) {
             editor.wear(colours);
@@ -218,6 +226,7 @@ impl Host {
             f64::from(left) / scale,
             f64::from(top) / scale,
         );
+        editor.frame.set_opacity(1.0);
     }
 
     /// Takes the editor away and gives the keyboard back to the page. The words are in the document

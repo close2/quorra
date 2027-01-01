@@ -55,6 +55,9 @@ impl Host {
             self.ask_for_windows();
             self.take_the_thread_back();
             self.take_the_drawn(&mut queue);
+            #[cfg(test)]
+            self.waits_for_the_worker(&mut queue);
+            self.hear_the_viewer(&mut queue);
             // A tab opened behind is in front for the first time once `Command::Focus` has run,
             // which is when the core answers `Query::Opening` for it (ADR 1303).
             if queue.is_empty() && self.state.due.is_empty() && self.state.take_the_catalog_owed() {
@@ -76,6 +79,14 @@ impl Host {
         self.pump_search();
         self.pump_presentation();
         self.pump_drawing();
+        #[cfg(test)]
+        {
+            // What the repaint asked is answered by another one.
+            let mut queue = VecDeque::new();
+            if self.waits_for_the_worker(&mut queue) {
+                self.pump(queue);
+            }
+        }
     }
 
     /// One command through the viewer, with what it produced put back on the queue.
@@ -115,7 +126,7 @@ impl Host {
         }
         // Every event the supply caused has been seen, so an offer nothing took is spent.
         if supplied {
-            self.state.arrivals.supplied();
+            self.state.supplied();
         }
     }
 
@@ -271,6 +282,7 @@ impl Host {
                     ),
                 );
                 self.first_frame_shown();
+                self.build_what_waited();
                 // The command line's later documents, and not one moment sooner: nothing page one
                 // does not need happens before page one (`CLAUDE.md` section 2).
                 self.later_open_the_next();

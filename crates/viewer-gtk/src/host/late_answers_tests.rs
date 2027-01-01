@@ -1,0 +1,133 @@
+//! The window over a worker as a person has it: nothing waits, and what was asked is answered at a later turn
+//! of the loop (ADR 11641). The rest of the suite, run over workers, waits for every answer and so cannot
+//! see what goes wrong between two of them. Built on a display, under `Xvfb` in the gates.
+
+use gtk4::prelude::*;
+use viewer_core::{Answer, Query};
+
+use super::Host;
+use super::chrome_tests::{a_window_on, turn_until};
+use super::hearing::Later;
+use super::print_losses_tests::written;
+use crate::scratch_dir::ScratchFile;
+
+/// A page of two words with a text field `name` that holds nothing.
+fn a_form(name: &str) -> ScratchFile {
+    let line = "BT /F 20 Tf 20 200 Td (two words) Tj ET";
+    let contents = format!("<< /Length {} >>\nstream\n{line}\nendstream", line.len());
+    ScratchFile::holding(
+        "viewer-gtk-late",
+        &format!("{name}.pdf"),
+        written(&[
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] /DA (/F 12 Tf 0 g) \
+             /DR << /Font << /F 5 0 R >> >> >> >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Annots [4 0 R] /Contents 6 0 R \
+             /Resources << /Font << /F 5 0 R >> >> >>",
+            "<< /Type /Annot /Subtype /Widget /P 3 0 R /F 4 /FT /Tx /T (name) \
+             /Rect [20 350 220 380] /DA (/F 12 Tf 0 g) >>",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+            &contents,
+        ]),
+    )
+}
+
+/// The control over the field.
+fn the_line(host: &Host) -> Option<gtk4::Entry> {
+    host.placed
+        .iter()
+        .find_map(|placed| placed.widget.downcast_ref::<gtk4::Entry>().cloned())
+}
+
+/// What the field holds, as the viewer said last.
+fn holds(host: &Host) -> Option<String> {
+    let Answer::Fields(fields) = host.state.viewer.query(Query::Fields) else {
+        return None;
+    };
+    fields
+        .first()?
+        .value
+        .as_ref()
+        .map(|value| value.text.clone())
+}
+
+/// Each letter is put behind what the control shows, which no answer from before the letter writes over;
+/// and a save made at once behind them has them all.
+#[gtk4::test]
+fn letters_typed_faster_than_they_are_answered_all_stay() {
+    let _later = Later::from_now_on();
+    let document = a_form("letters");
+    let host = a_window_on(&document);
+    turn_until(&host, "placed the field", |host| the_line(host).is_some());
+    let line = the_line(&host.borrow()).expect("the field was placed above");
+    let context = gtk4::glib::MainContext::default();
+    let word = "answered later";
+    let mut waited = 0_u32;
+    for letter in word.chars() {
+        line.insert_text(&letter.to_string(), &mut -1);
+        waited = waited.saturating_add(u32::from(host.borrow().state.viewer.waits()));
+        for _ in 0..3 {
+            context.iteration(false);
+        }
+    }
+    assert_eq!(line.text(), word);
+    assert!(waited > 0, "no answer was late, so this showed nothing");
+    turn_until(&host, "heard of the last letter", |host| {
+        holds(host).as_deref() == Some(word)
+    });
+    assert_eq!(line.text(), word);
+}
+
+/// The editor comes up over a box that was drawn as soon as the worker has said where it is, and keeps what
+/// is typed into it.
+#[gtk4::test]
+fn a_box_made_by_key_is_typed_into() {
+    let _later = Later::from_now_on();
+    let document = a_form("box");
+    let host = a_window_on(&document);
+    turn_until(&host, "put up its first frame", |host| host.state.presented);
+    let tool = viewer_host::menu::ENTRIES
+        .iter()
+        .position(|entry| entry.label == "Text Box")
+        .expect("the table has it");
+    host.borrow_mut().choose_command(tool);
+    assert!(
+        host.borrow_mut()
+            .key(gtk4::gdk::Key::Return, viewer_host::Modifiers::NONE)
+    );
+    turn_until(&host, "put up the editor", |host| {
+        host.text_box_editor.is_some()
+    });
+    let buffer = host
+        .borrow()
+        .text_box_editor
+        .as_ref()
+        .expect("it came up above")
+        .buffer();
+    let context = gtk4::glib::MainContext::default();
+    for letter in ["o", "n", "e"] {
+        buffer.insert_at_cursor(letter);
+        context.iteration(false);
+    }
+    turn_until(&host, "heard of the last letter", |host| {
+        !host.state.viewer.waits() && !host.state.viewer.owes_an_answer()
+    });
+    assert!(host.borrow().text_box_editor.is_some(), "it stays up");
+    assert_eq!(super::notes::all_of(&buffer), "one");
+}
+
+/// Ctrl+A and Ctrl+C one behind the other: nobody has said yet what is selected, and the copy waits for it
+/// and is made.
+#[gtk4::test]
+fn a_copy_right_behind_the_selection_is_made() {
+    let _later = Later::from_now_on();
+    let document = a_form("copy");
+    let host = a_window_on(&document);
+    turn_until(&host, "put up its first frame", |host| host.state.presented);
+    for key in [gtk4::gdk::Key::a, gtk4::gdk::Key::c] {
+        host.borrow_mut().key(key, viewer_host::Modifiers::CTRL);
+    }
+    turn_until(&host, "copied", |host| {
+        host.ui.status.text().starts_with("copied 9 characters")
+    });
+}

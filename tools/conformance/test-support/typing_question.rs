@@ -32,9 +32,14 @@ pub(crate) fn type_a_note<W: NativeWindow + ?Sized>(window: &mut W, text: &str) 
         to: point(0.6, 0.4),
         colour: [0.0; 3],
     }));
-    let annotation = match window.state().viewer.query(Query::FreeTextAt {
+    let middle = Query::FreeTextAt {
         at: point(0.4, 0.3),
-    }) {
+    };
+    if !window.state().viewer.knows(middle) {
+        // A viewer whose documents are read by workers answers at a later turn of the loop.
+        window.drain(std::collections::VecDeque::new());
+    }
+    let annotation = match window.state().viewer.query(middle) {
         Answer::FreeText { annotation, .. } => Some(annotation),
         _ => None,
     }

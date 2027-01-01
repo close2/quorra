@@ -236,10 +236,11 @@ fn the_switches_the_number_and_the_list_are_of_the_same_finds() {
             .as_ref()
             .is_some_and(|panel| panel.has_the_keyboard_on(3))
     });
-    let Answer::View(view) = host.borrow().state.viewer.query(Query::View) else {
-        panic!("a document is in front");
-    };
-    assert_eq!(view.page, 2, "the page went with the keyboard");
+    turn_until(
+        &host,
+        "brought the page along with the keyboard",
+        |host| matches!(host.state.viewer.query(Query::View), Answer::View(view) if view.page == 2),
+    );
     host.borrow().ui.find.set_search_mode(false);
     says("");
     assert_eq!(host.borrow().state.showing.finds.rows(), []);

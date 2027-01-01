@@ -40,6 +40,9 @@ impl Host {
             {
                 Panel::Rows(vec![panel::PanelRow::saying(panel::READING_THE_OUTLINE)])
             }
+            Tab::Contents if self.state.outline_waits() => {
+                Panel::Rows(vec![panel::PanelRow::saying(panel::READING_THE_OUTLINE)])
+            }
             // The three panels whose whole content is one answer, in the confined window's words
             // as well (ADR 5189).
             Tab::Contents | Tab::Layers | Tab::Articles => {
@@ -146,6 +149,14 @@ impl Host {
         }
     }
 
+    /// The first page is up: a panel that was left for after it is built at the loop's next turn.
+    pub(super) fn build_what_waited(&mut self) {
+        if self.state.owe_what_waited() {
+            let me = self.me.clone();
+            glib::idle_add_local_once(move || with(&me, Self::build_the_panels_owed));
+        }
+    }
+
     /// The list of all that is known about the file, beside the document.
     fn save_what_is_known(&mut self) {
         let said = viewer_host::about::saved_beside(&self.state.viewer, &self.state.showing.path);
@@ -223,6 +234,7 @@ impl Host {
         let row = self.page_sink();
         let show = self.show_page_sink();
         let filled = self.panel_of(tab);
+        self.state.panel_is_built(tab);
         // The list of layers stays where the person scrolled and opened it when only its switches
         // moved, the one just pressed among them.
         if let (Tab::Layers, Panel::Rows(rows)) = (tab, &filled)
@@ -356,6 +368,15 @@ impl Host {
                 );
                 return pages::Answer::Busy;
             };
+            // What the viewer has not said yet is asked for again like a host that is held: a row made now
+            // would be kept without its picture.
+            let asked = [Query::PageLabel(index), Query::Thumbnail(index)];
+            let unknown = asked
+                .iter()
+                .filter(|query| !host.state.viewer.knows(**query));
+            if !held.borrow().holds(index) && unknown.count() > 0 {
+                return pages::Answer::Busy;
+            }
             pages::Answer::Row(held.borrow_mut().row(index, || {
                 let entry = viewer_host::page_entry(&host.state.viewer, index);
                 viewer_host::Held {
