@@ -87,6 +87,7 @@ public sealed partial class MainWindow : Window
     private bool chromed;
     private bool menusBuilt;
     private QuorraWindow? window;
+    private readonly PageTelling telling;
     // Set by the --probe word alone, before the first document opens (ADR 2436).
     private WindowProbe? probe;
     private double scale;
@@ -178,6 +179,8 @@ public sealed partial class MainWindow : Window
                 field => Commit("a drop-down list asked for", open => open.OpeningList(field.Field)),
                 field => Commit("a drop-down list displayed", open => open.OpenedList(field.Field))),
             () => Area.Focus(FocusState.Programmatic));
+        telling = new PageTelling(Area, () => window, () => scale, controls.Over, Guard, Commit);
+        Area.Telling = telling;
         notes = new PageNotes(
             Area.NoteLayer,
             note => Commit("a popup closed", open => open.Activate(note.Number, note.Generation)),
@@ -249,6 +252,7 @@ public sealed partial class MainWindow : Window
             settingsUp?.Leave();
             settingsWatch?.Dispose();
             CompositionTarget.Rendered -= OnRendered;
+            telling.Leave();
             window?.Dispose();
             window = null;
             startPage.Leave();
@@ -412,6 +416,7 @@ public sealed partial class MainWindow : Window
                     timer.Start();
                 }
                 atRest = sized && interval < 0 && !presentOwed;
+                telling.Look();
                 ShowCommands();
                 return;
             }

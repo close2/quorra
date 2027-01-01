@@ -3076,6 +3076,118 @@ function Use-Setting([string]$key, [string]$name, [int]$is, [scriptblock]$then) 
   }
 }
 
+# What a screen reader is told of the pages (ADR 11635), on a document of this script's own: what each element
+# is called and is, and the order, are what its structure states. Two pages of 700 by 300 points: on the first a
+# heading, a paragraph with a link to the second in its midst, and a field that holds Ada; on the second a
+# heading. Without `$Tagged` it is the same pages and no structure.
+function New-Told([string]$path, [switch]$Tagged) {
+  $stream = { param($words) "<< /Length $($words.Length) >>`nstream`n$words`nendstream" }
+  $first = '/H1 <</MCID 0>> BDC BT /F0 24 Tf 60 240 Td (Harbour lights) Tj ET EMC ' +
+    '/P <</MCID 1>> BDC BT /F0 12 Tf 60 200 Td (They burn, as ) Tj ET EMC ' +
+    '/Link <</MCID 2>> BDC BT /F0 12 Tf 160 200 Td (the list) Tj ET EMC ' +
+    '/P <</MCID 3>> BDC BT /F0 12 Tf 220 200 Td ( says.) Tj ET EMC'
+  $structure = if ($Tagged) { '/MarkInfo << /Marked true >> /StructTreeRoot 10 0 R' } else { '' }
+  Write-Objects $path @(
+    "<< /Type /Catalog /Pages 2 0 R /Lang (en-GB) $structure /AcroForm << /Fields [9 0 R] /DA (/F0 12 Tf 0 g) /DR << /Font << /F0 7 0 R >> >> >> >>"
+    '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>'
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 700 300] /Contents 5 0 R /StructParents 0 /Tabs /S /Resources << /Font << /F0 7 0 R >> >> /Annots [8 0 R 9 0 R] >>'
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 700 300] /Contents 6 0 R /StructParents 1 /Resources << /Font << /F0 7 0 R >> >> >>'
+    (& $stream $first)
+    (& $stream '/H1 <</MCID 0>> BDC BT /F0 24 Tf 60 240 Td (The list) Tj ET EMC')
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'
+    '<< /Type /Annot /Subtype /Link /Rect [160 196 210 212] /StructParent 2 /Dest [4 0 R /Fit] >>'
+    '<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /TU (Your name) /V (Ada) /F 4 /Rect [60 80 260 110] /P 3 0 R /StructParent 3 >>'
+    '<< /Type /StructTreeRoot /K 11 0 R /ParentTreeNextKey 4 /ParentTree << /Nums [0 [12 0 R 13 0 R 14 0 R 13 0 R] 1 [16 0 R] 2 14 0 R 3 15 0 R] >> >>'
+    '<< /Type /StructElem /S /Document /P 10 0 R /K [12 0 R 13 0 R 15 0 R 16 0 R] >>'
+    '<< /Type /StructElem /S /H1 /P 11 0 R /Pg 3 0 R /K 0 >>'
+    '<< /Type /StructElem /S /P /P 11 0 R /Pg 3 0 R /K [1 14 0 R 3] >>'
+    '<< /Type /StructElem /S /Link /P 13 0 R /Pg 3 0 R /K [2 << /Type /OBJR /Obj 8 0 R >>] >>'
+    '<< /Type /StructElem /S /Form /P 11 0 R /Pg 3 0 R /K << /Type /OBJR /Obj 9 0 R >> >>'
+    '<< /Type /StructElem /S /H1 /P 11 0 R /Pg 4 0 R /K 0 >>')
+}
+# The page's own elements, in the order they are told in.
+function Read-Told([int]$process) {
+  @(Read-Elements $process | Where-Object { $_.Element.Current.AutomationId -like 'page-*' })
+}
+function Show-Told {
+  $tagged = Join-Path ([IO.Path]::GetTempPath()) 'quorra-told.pdf'
+  $plain = Join-Path ([IO.Path]::GetTempPath()) 'quorra-told-plain.pdf'
+  New-Told $tagged -Tagged
+  New-Told $plain
+  $pages = [System.Windows.Automation.TextPattern]
+  $reader = Start-Window $tagged
+  $id = $reader.Id
+  try {
+    Step 'a tagged page told to a screen reader' {
+      $null = Wait-For $id { $_.Name -eq 'Harbour lights' } 60
+      $told = Read-Told $id
+      $found = ($told | ForEach-Object { "$($_.Kind) '$($_.Name)'" }) -join ', '
+      Write-Host "the page is told as: $found"
+      $order = @('Document page 1 of 2', 'Text Harbour lights', 'Text They burn, as the list says.', 'Hyperlink the list', 'Edit Your name')
+      $named = @($told | Where-Object Name | ForEach-Object { "$($_.Kind) $($_.Name)" } | Where-Object { $_ -in $order })
+      Verdict (($named -join '|') -eq ($order -join '|')) 'a heading, a paragraph, a link and a field are told in the order of the structure' $found
+      $heading = $told | Where-Object Name -eq 'Harbour lights' | Select-Object -First 1
+      $level = $heading.Element.GetCurrentPropertyValue([System.Windows.Automation.AutomationElement]::HeadingLevelProperty)
+      Verdict ("$level" -match '(Level1|80051)$') 'the heading is one of the first level' "$level"
+      $field = $told | Where-Object { $_.Name -eq 'Your name' } | Select-Object -First 1
+      $holds = (Get-Pattern $field $value).Current.Value
+      Verdict ($holds -eq 'Ada') 'the field says what it holds' "'$holds'"
+      # Both begin 60 points from the page's left edge, and the field is 200 points wide.
+      $at = $heading.Element.Current.BoundingRectangle
+      $box = $field.Element.Current.BoundingRectangle
+      $point = $box.Width / 200
+      Verdict ([Math]::Abs($at.Left - $box.Left) -le 2 * $point + 2 -and $at.Top -ge $box.Top - 190 * $point -and $at.Bottom -le $box.Top - 110 * $point) `
+        'the heading is said to be where it is seen' "the heading at $at, the field at $box"
+    }
+    Step 'the text of a page by paragraph and by word' {
+      $page = Read-Told $id | Where-Object Kind -eq 'Document' | Select-Object -First 1
+      $range = (Get-Pattern $page $pages).DocumentRange
+      $all = $range.GetText(-1)
+      Verdict ($all.StartsWith("Harbour lights`nThey burn, as the list says.")) 'the page has its text' "'$all'"
+      $part = $range.FindText('burn', $false, $false)
+      $part.ExpandToEnclosingUnit([System.Windows.Automation.Text.TextUnit]::Paragraph)
+      $paragraph = $part.GetText(-1)
+      $null = $part.Move([System.Windows.Automation.Text.TextUnit]::Word, 1)
+      $word = $part.GetText(-1)
+      Verdict ($paragraph.Trim() -eq 'They burn, as the list says.' -and $word.Trim() -eq 'burn,') `
+        'it is read by paragraph and by word' "the paragraph '$paragraph', a word on '$word'"
+      $link = Read-Told $id | Where-Object Kind -eq 'Hyperlink' | Select-Object -First 1
+      $words = (Get-Pattern $page $pages).RangeFromChild($link.Element).GetText(-1)
+      Verdict ($words.Trim() -eq 'the list') 'a link has its place in the text' "'$words'"
+    }
+    Step 'a link followed by a screen reader' {
+      $page = Read-Told $id | Where-Object Kind -eq 'Document' | Select-Object -First 1
+      $page.Element.SetFocus()
+      Start-Sleep -Milliseconds 700
+      $before = Get-Focus
+      Press (Read-Told $id | Where-Object Kind -eq 'Hyperlink' | Select-Object -First 1)
+      $next = Wait-For $id { $_.Name -eq 'The list' -and $_.Kind -eq 'Text' }
+      $told = Read-Told $id
+      $found = ($told | ForEach-Object { "$($_.Kind) '$($_.Name)'" }) -join ', '
+      Verdict ($null -ne $next -and 'Harbour lights' -notin $told.Name) 'a link pressed turns the page, and the new page is told' $found
+      $after = Get-Focus
+      Verdict ($before -eq "Document 'page 1 of 2'" -and $after -eq "Document 'page 2 of 2'") 'the keyboard is on the page that is shown' "$before, then $after"
+    }
+    Shoot 'told'
+  } finally {
+    if (-not $reader.HasExited) { Stop-Process -Id $id -Force }
+  }
+  $reader = Start-Window $plain
+  $id = $reader.Id
+  try {
+    Step 'an untagged page told to a screen reader' {
+      $said = Wait-For $id { $_.Name -like 'this document states no logical structure*' } 60
+      $told = Read-Told $id
+      $found = ($told | ForEach-Object { "$($_.Kind) '$($_.Name)'" }) -join ', '
+      Verdict ($null -ne $said -and ($told.Name -join ' ') -like '*Harbour lights*' -and 'Your name' -in $told.Name) `
+        'a page without a structure says so, and then its words and its field' $found
+    }
+  } finally {
+    if (-not $reader.HasExited) { Stop-Process -Id $id -Force }
+  }
+}
+Show-Told
+
 Step 'the dark theme' {
   Use-Setting 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' 'AppsUseLightTheme' 0 { Show-Look 'dark' }
 }

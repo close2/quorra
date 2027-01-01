@@ -151,15 +151,15 @@ pub(super) fn finite(numbers: &[f32]) -> bool {
     numbers.iter().all(|number| number.is_finite())
 }
 
-/// The two-call idiom over `float`s, [`copy_out`]'s shape: `needed` is how many there are, and
+/// The two-call idiom over numbers, [`copy_out`]'s shape: `needed` is how many there are, and
 /// `out` takes them when `cap` holds that many.
 ///
 /// # Safety
 ///
-/// `out` is null or writable for `cap` `float`s; `needed` is null or writable.
-pub(super) unsafe fn copy_floats(
-    values: &[f32],
-    out: *mut f32,
+/// `out` is null or writable for `cap` of them; `needed` is null or writable.
+pub(super) unsafe fn copy_items<T: Copy>(
+    values: &[T],
+    out: *mut T,
     cap: usize,
     needed: *mut usize,
 ) -> c_int {

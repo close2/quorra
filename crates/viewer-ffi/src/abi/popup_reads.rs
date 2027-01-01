@@ -11,7 +11,7 @@ use super::layouts::{
     QUORRA_RICH_TAB_AFTER, QUORRA_RICH_TAB_BEFORE, QUORRA_RICH_TAB_CENTRE, QUORRA_RICH_TAB_DECIMAL,
     QUORRA_RICH_TAB_LEFT, QUORRA_RICH_TAB_RIGHT,
 };
-use super::shared::{copy_floats, copy_out, finite};
+use super::shared::{copy_items, copy_out, finite};
 use crate::answers::Popups;
 use crate::kinds::NoteKind;
 use crate::session::Session;
@@ -674,7 +674,7 @@ pub unsafe extern "C" fn quorra_leader_cycles(
     if !finite(&[from, to, margin, cycle]) {
         return Status::OutOfRange64.code();
     }
-    copy_floats(
+    copy_items(
         &viewer_host::popup::leader_cycles(from, to, margin, cycle),
         out,
         cap,
@@ -706,7 +706,7 @@ pub unsafe extern "C" fn quorra_rule_pieces(
         return Status::OutOfRange64.code();
     }
     match rule_pieces(style, thickness, (from, to), margin) {
-        Ok(pieces) => copy_floats(&pieces, out, cap, needed),
+        Ok(pieces) => copy_items(&pieces, out, cap, needed),
         Err(status) => status.code(),
     }
 }

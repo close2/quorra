@@ -14,6 +14,7 @@
     <Compile Include="../Quorra.App/FieldWords.cs" Link="FieldWords.cs" />
     <Compile Include="../Quorra.App/RestingPress.cs" Link="RestingPress.cs" />
     <Compile Include="../Quorra.App/TextLimits.cs" Link="TextLimits.cs" />
+    <Compile Include="../Quorra.App/TextSpans.cs" Link="TextSpans.cs" />
     <Compile Include="../Quorra.App/WaitingFields.cs" Link="WaitingFields.cs" />
   </ItemGroup>
 </Project>

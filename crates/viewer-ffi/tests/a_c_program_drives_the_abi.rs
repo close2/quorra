@@ -912,6 +912,10 @@ fn what_the_window_owed(said: &str) {
         // one, drawn on the drawing thread at the 800 x 1000 viewport, the size the vocabulary's
         // program gets for page two at the same viewport.
         "window frame: 1 picture(s), page 1, 708x1000 shown 708x1000, 2832000 byte(s); ",
+        // What a screen reader is told (ADR 11634): §12.4.2's label with the page counted, and the first
+        // element with words, which is a figure called by its `/Alt` (§14.9.3); past the last is refused.
+        "window told: \"page Cover (1 of 5)\" is a page, its first words are of kind 8, \"PDF Association \
+         logo\", placed 1, past the last is 2, with text, and stands",
         // §12.2's `/DisplayDocTitle` title, then the caption: §12.4.2's label, the page counted,
         // and §12.3.3's item the page is in.
         "window title: PDF 2.0 Application Note 001: Usage of Black Point Compensation — Cover — \

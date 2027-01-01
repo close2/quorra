@@ -1724,7 +1724,8 @@ article order where a thread has beads on the page — saying that the author di
 reading order (ADR 3993), and its fields, links and notes cross as nodes a client can press, a field named by
 Table 226's `/TU` and the others by their `/Contents` or what stands in for one, in §12.5.1's tab order (ADRs 1369, 10055); a tagged page's
 annotation its structure left out crosses the same way, after the structure's own nodes (ADR 1381). The tree is published again wherever the page
-moved, and its focus is the annotation the keyboard is on (ADR 10055). A client's click on a text field or a choice gives the keyboard to that field in all three windows (ADR 1566), and each window tells the bridge whether it has the keyboard, so a client following the active window reaches the page (ADR 1565). A tagged document's page its
+moved, and its focus is the annotation the keyboard is on (ADR 10055). The Windows application tells UI Automation the same of its pages, and nothing is read for it before a
+program asks (ADRs 11633 to 11635). A client's click on a text field or a choice gives the keyboard to that field in all three windows (ADR 1566), and each window tells the bridge whether it has the keyboard, so a client following the active window reaches the page (ADR 1565). A tagged document's page its
 structure reaches nothing on says that instead of the untagged sentence, and names the producer's
 omission where the catalog claims §14.8.1's tagged PDF (ADR 1393); a `Form` element with no text of
 its own is named by its `/T`, else its field's `/TU` or §12.7.4.2 name (ADR 1394), any element with

@@ -525,7 +525,7 @@ how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/select.rs	2e5d
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/viewer/accessibility.rs	5f5a2321d0a923ae
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/viewer/geometry.rs	ab3dd8ef5954eb46
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/viewer/pointer.rs	eec19df98c780ef6
-how-text-is-selected-and-copied.md	Stage 3	crates/viewer-ffi/include/quorra.h	77a638d86660ef4d
+how-text-is-selected-and-copied.md	Stage 3	crates/viewer-ffi/include/quorra.h	74efe4312625398a
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-gtk/src/confined.rs	3f01f6ef58f1e1f4
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-gtk/src/host/input.rs	fd95f3b66a0a2f44
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-gtk/src/host/window.rs	d034b918b926d04a
@@ -552,8 +552,8 @@ how-text-is-selected-and-copied.md	Stage 5	crates/viewer-core/src/open.rs	f259ff
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-core/src/select.rs	2e5d5cf7a476f7ee
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-core/src/viewer/answers.rs	d7e58ace19b21fee
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-core/src/viewer/editing.rs	532d4b3a7a9a1687
-how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ffi/include/quorra.h	77a638d86660ef4d
-how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ffi/src/abi/shared.rs	ed4a130505eb722e
+how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ffi/include/quorra.h	74efe4312625398a
+how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ffi/src/abi/shared.rs	48d0b634401497f1
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ffi/src/events.rs	b413f37fd389884f
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ffi/src/session/editing.rs	85d63d9484be3d1c
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-gtk/src/confined.rs	3f01f6ef58f1e1f4
