@@ -72,6 +72,9 @@ mod context_menu;
 mod context_menu_tests;
 #[cfg(test)]
 mod document_acts_tests;
+pub(crate) mod errands;
+#[cfg(test)]
+mod errands_tests;
 mod finding;
 #[cfg(test)]
 mod finding_tests;
@@ -164,6 +167,7 @@ pub use commenting::{
     Comment, CommentAct, CommentActKind, CommentTextKind, Comments, CommentsTextKind, Run,
 };
 pub use context_menu::AskedKind;
+pub use errands::{ErrandTextKind, HAND_GOES_ON, HAND_SENDS, HAND_SHOWS};
 pub use finding::{FindBarTextKind, FindTextKind, Finds, FindsTextKind, FoundRow};
 pub(crate) use lists::HoldsSettings;
 pub use lists::{AskedList, ListTextKind, Listed, ListedKind};
@@ -262,6 +266,8 @@ pub struct Window {
     bar_said: bool,
     /// The controls and popups the caller was last told of (ADR 2104).
     shown: shown::Shown,
+    /// The errand this window was opened for without a page on the screen, until its document is there.
+    begins: Option<viewer_host::errand::Errand>,
     /// ISO 19005's chooser while it is out, answered once by [`Self::archive`] (ADR 2121).
     choosing: Option<viewer_host::archiving::Choosing>,
     /// What the copy is whose place the caller was asked for, `None` where the place is a plain
@@ -355,6 +361,9 @@ impl Window {
             hearing,
         );
         let mut state = launch.state(path, Trace::off(std::time::Instant::now()));
+        // What is done with a file is the caller's, and it says what it can (`errands`).
+        state.endings =
+            viewer_host::errand::ending::Endings::with(viewer_host::errand::hands::Hands::NONE);
         let mut tools = crate::RibbonState::first();
         // The person's own form, where they stated one or their settings hold one.
         tools.form = state.look.tools.unwrap_or(tools.form); // not a repair: nothing was said.
@@ -376,6 +385,7 @@ impl Window {
             picture_count: 0,
             bar_said: false,
             shown: shown::Shown::default(),
+            begins: None,
             choosing: None,
             copying: None,
             next_list: None,
@@ -1418,6 +1428,7 @@ impl Window {
         if self.state.viewer.is_scrolling() {
             self.read_ahead_at_rest();
         }
+        self.begin_what_is_due();
         self.look_at_the_comments();
         self.look_at_the_finds();
         self.ask_what_the_front_owes();
@@ -1791,6 +1802,28 @@ fn keep_for_the_notices(what: &str) {
 }
 
 impl NativeWindow for Window {
+    fn offer_the_next(&mut self, of: viewer_host::list_dialogue::ListOf) {
+        self.next_list = Some((self.state.showing.sitting(), of));
+    }
+
+    fn show_in_folder(&mut self, path: &Path) -> Result<(), String> {
+        self.for_the_hosts_hands(path, Owed::ShowFile)
+    }
+
+    fn send_the_file(&mut self, path: &Path) -> Result<(), String> {
+        self.for_the_hosts_hands(path, Owed::SendFile)
+    }
+
+    fn begin_beside(
+        &mut self,
+        errand: viewer_host::errand::Errand,
+        path: &Path,
+    ) -> Result<(), String> {
+        self.for_the_hosts_hands(path, |path| {
+            Owed::BeginErrand(errands::place_of(errand), path)
+        })
+    }
+
     fn state(&self) -> &WindowState {
         &self.state
     }

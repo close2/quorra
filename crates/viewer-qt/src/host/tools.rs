@@ -355,32 +355,37 @@ impl Host {
         reason = "a method because the bridge declares every call into the window's `Host` on it"
     )]
     pub(crate) fn tool_picture(&self, label: &str, large: bool, right_to_left: bool) -> Vec<f32> {
-        let size = if large {
-            PictureSize::Ribbon
-        } else {
-            PictureSize::Row
-        };
-        let mut steps = Vec::new();
-        let states = |steps: &mut Vec<f32>, path: &Path| {
-            for command in path.commands() {
-                match *command {
-                    PathCommand::MoveTo(to) => steps.extend([0.0, to.x, to.y]),
-                    PathCommand::LineTo(to) => steps.extend([1.0, to.x, to.y]),
-                    PathCommand::CurveTo(a, b, to) => {
-                        steps.extend([2.0, a.x, a.y, b.x, b.y, to.x, to.y]);
-                    }
-                    PathCommand::Close => steps.push(3.0),
+        picture_steps(label, large, right_to_left)
+    }
+}
+
+/// What [`Host::tool_picture`] states, for a window without a document too.
+pub(crate) fn picture_steps(label: &str, large: bool, right_to_left: bool) -> Vec<f32> {
+    let size = if large {
+        PictureSize::Ribbon
+    } else {
+        PictureSize::Row
+    };
+    let mut steps = Vec::new();
+    let states = |steps: &mut Vec<f32>, path: &Path| {
+        for command in path.commands() {
+            match *command {
+                PathCommand::MoveTo(to) => steps.extend([0.0, to.x, to.y]),
+                PathCommand::LineTo(to) => steps.extend([1.0, to.x, to.y]),
+                PathCommand::CurveTo(a, b, to) => {
+                    steps.extend([2.0, a.x, a.y, b.x, b.y, to.x, to.y]);
                 }
-            }
-        };
-        if let Some(picture) = picture(label) {
-            let shapes = picture.shapes(size, right_to_left);
-            states(&mut steps, &shapes.ink);
-            if let Some(red) = &shapes.destructive {
-                steps.push(4.0);
-                states(&mut steps, red);
+                PathCommand::Close => steps.push(3.0),
             }
         }
-        steps
+    };
+    if let Some(picture) = picture(label) {
+        let shapes = picture.shapes(size, right_to_left);
+        states(&mut steps, &shapes.ink);
+        if let Some(red) = &shapes.destructive {
+            steps.push(4.0);
+            states(&mut steps, red);
+        }
     }
+    steps
 }

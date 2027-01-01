@@ -661,7 +661,7 @@ ADRs 11535, 11536).
    `crates/viewer-core/src/viewer.rs::handle` (a method of `Viewer`). A window does not hold that `Viewer`: it
    holds a `Seat` (`crates/viewer-seat/src/lib.rs`, ADR 11565), which has a method for each of the viewer's a window
    uses, those named below among them, and which alone knows where the document is read: in this process, as in
-   every window there is, or by a confined worker (item 5). Layout (Table 29's `/PageLayout`, or the
+   every window there is, or by a confined worker (item 5). A seat that is never given a size draws nothing: an errand begun without a document has one (`crates/viewer-host/src/errand/desk.rs`, ADR 11657). Layout (Table 29's `/PageLayout`, or the
    reader's own where the document states none, ADR 11241) decides which pages are on screen (`crates/viewer-core/src/layout.rs`), and
    `crates/viewer-core/src/viewer/layout.rs` (`interpret_arranged`, `schedule`) reads those pages
    and asks for their renders. A page is built in one place, `crates/viewer-core/src/open/pages.rs`,

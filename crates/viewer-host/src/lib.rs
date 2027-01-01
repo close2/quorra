@@ -190,6 +190,7 @@ pub mod documents;
 pub mod drawing;
 pub mod dropping;
 pub mod earlier_states;
+pub mod errand;
 pub mod find_list;
 pub mod finding;
 pub mod fit;

@@ -63,10 +63,7 @@ pub(super) fn done(name: &str, account: &Account) -> Saying {
         kind,
         sentence,
         format!("The new file is called {name}. {LOOKED_AT} This document is as it was."),
-        [
-            Some(Act::reply("Open the New File", Reply::OpenTheNewFile)),
-            Some(Act::notices("What Was Taken Out")),
-        ],
+        [Some(Act::notices("What Was Taken Out")), None],
     );
     saying.details = account
         .taken
@@ -241,7 +238,6 @@ mod tests {
     #[test]
     fn what_went_is_counted_and_gone_is_said_where_nothing_was_found() {
         let saying = done("letter.blacked-out.pdf", &two_pages());
-        assert!(!saying.goes_by_itself(), "it is what the person waited for");
         assert_eq!(saying.kind, Kind::Done);
         assert_eq!(
             saying.sentence,

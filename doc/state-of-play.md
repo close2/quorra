@@ -550,6 +550,10 @@ page is offered and never gone to; `--private` remembers nothing and says so in 
 Started without a document, every window shows *Open…*, a place to drop a file and the last files, each with a small picture of its first page unless it is encrypted (ADR 11536); Qt, GTK and the own-drawn one start again with
 what was chosen, the Windows one opens it in place (ADRs 11442 to 11444), and there the menu of the taskbar button holds the last files too. `viewer_host::remembered`, `viewer_host::start`. Not in the confined windows.
 
+**That window has a tile for each errand that is done with one file** (ADR 11657): *Make Smaller…*, *Make an Archive Copy…* and *Black Out…*, one table in `viewer_host::errand`. A tile asks for its file, or takes one
+dropped on it, and shows the errand's own dialogue with no page drawn; *Black Out…* opens the document with the tool in the hand. `--errand smaller file.pdf` leads to the same place. **The line at the end of whatever writes a file** has *Open*, *Show in Folder*, *Send…* and *Next…*, of which
+only what this system can do is there (ADR 11658). In GTK, Qt and `quorra`; through the C interface for the Windows window (ADR 11659), which does not draw it yet.
+
 ### What a person chose, kept for the next window
 
 `viewer_host::kept_settings` is a text file, `settings.txt`: the window's size, the form of the tools, the arrangement

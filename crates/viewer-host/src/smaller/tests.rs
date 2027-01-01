@@ -152,7 +152,7 @@ fn a_file_that_is_not_smaller_is_not_offered() {
         "There is nothing to save: this document has 1.0 kB, and no way makes it smaller."
     );
     let (saying, written) = making.saved(Path::new("/nowhere/a.pdf"));
-    assert!(!written);
+    assert!(written.is_none());
     assert!(saying.sentence.contains("No smaller copy was made"));
 
     let mut other = self::making(1000);
@@ -444,7 +444,7 @@ fn a_document_is_made_smaller_in_the_worker() {
     let directory = crate::scratch_dir::ScratchDir::until_the_test_ends("make-smaller");
     let place = directory.join("smaller.pdf");
     let (saying, written) = making.saved(&place);
-    assert!(written, "{saying:?}");
+    assert!(written.is_some(), "{saying:?}");
     let saved = std::fs::read(&place).expect("saved");
     assert!(saved.len() < document.len());
     let size = pdf_transform::smaller::size(saved.len());

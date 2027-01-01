@@ -299,7 +299,8 @@ internal static partial class Native
     internal const uint QUORRA_ACT_TAKE_OUT = 48;
     internal const uint QUORRA_ACT_COPY_FOR_PEOPLE = 49;
     internal const uint QUORRA_ACT_MAKE_SMALLER = 50;
-    internal const uint QUORRA_ACT_COUNT = 51;
+    internal const uint QUORRA_ACT_NEXT_ERRAND = 51;
+    internal const uint QUORRA_ACT_COUNT = 52;
 
     internal const uint QUORRA_MENU_HEADING = 0;
     internal const uint QUORRA_MENU_LABEL = 1;
@@ -660,7 +661,18 @@ internal static partial class Native
     internal const uint QUORRA_OWED_SIGNATURE_STRIP = 31;
     internal const uint QUORRA_OWED_FINDS = 32;
     internal const uint QUORRA_OWED_SMALLER = 33;
-    internal const uint QUORRA_OWED_KIND_COUNT = 34;
+    internal const uint QUORRA_OWED_SHOW_FILE = 34;
+    internal const uint QUORRA_OWED_SEND_FILE = 35;
+    internal const uint QUORRA_OWED_BEGIN_ERRAND = 36;
+    internal const uint QUORRA_OWED_KIND_COUNT = 37;
+
+    internal const uint QUORRA_ERRAND_SENTENCE = 0;
+    internal const uint QUORRA_ERRAND_ASKS_FOR = 1;
+    internal const uint QUORRA_ERRAND_WORD = 2;
+    internal const uint QUORRA_ERRAND_HEADING = 3;
+    internal const uint QUORRA_HAND_SHOWS = 1;
+    internal const uint QUORRA_HAND_SENDS = 2;
+    internal const uint QUORRA_HAND_GOES_ON = 4;
 
     internal const uint QUORRA_SMALLER_TITLE = 0;
     internal const uint QUORRA_SMALLER_ABOUT = 1;

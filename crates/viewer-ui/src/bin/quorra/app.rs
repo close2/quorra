@@ -421,6 +421,10 @@ pub(crate) struct App {
     pub(crate) copy_to: Option<viewer_host::clean::CopyTo>,
     /// The clean copy being made (ADR 11330).
     pub(crate) cleaner: viewer_host::clean::Cleaner,
+    /// The last file written of each document, and what can be done with it (ADR 11658).
+    pub(crate) endings: viewer_host::errand::ending::Endings,
+    /// What the command line opened this window for, until page one is seen.
+    pub(crate) errand: Option<viewer_host::errand::Errand>,
     /// The card with a list on it, and what its answer is for.
     pub(crate) list_card: viewer_ui::chrome::ListCard,
     /// *Make Smaller…* while it is up, and its card, which makes room for the line the place is typed in.
@@ -1275,6 +1279,8 @@ impl App {
             on_paper: viewer_host::printing::on_paper::OnPaper::default(),
             copy_to: None,
             cleaner: viewer_host::clean::Cleaner::default(),
+            endings: viewer_host::errand::ending::Endings::default(),
+            errand: None,
             list_card: viewer_ui::chrome::ListCard::default(),
             smaller: None,
             smaller_card: viewer_ui::chrome::SmallerCard::default(),

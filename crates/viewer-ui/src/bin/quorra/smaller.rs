@@ -151,12 +151,13 @@ impl App {
             crate::said(&saying.sentence),
             crate::said(&saying.longer)
         );
-        if written {
+        if let Some(written) = written {
             self.put_the_smaller_away();
+            self.raise_the_end(document, written, saying);
         } else {
             self.show_the_smaller();
+            self.raise_about(document, saying);
         }
-        self.raise_about(document, saying);
     }
 
     pub(crate) fn smaller_list(&self, width: u32, height: u32) -> Option<pdf_render::DisplayList> {

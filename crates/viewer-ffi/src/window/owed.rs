@@ -139,11 +139,19 @@ pub enum OwedKind {
     Finds = 32,
     /// The dialogue of *Make Smaller…* came, went or says something else (ADR 11588).
     Smaller = 33,
+    /// A file this window wrote is to be shown where it lies: `quorra_owed_text` is its path. Owed, as the
+    /// two after it, only to a caller that said it can, `quorra_window_hands` (ADR 11659).
+    ShowFile = 34,
+    /// A file this window wrote is to go to the person's program for mail, by its path.
+    SendFile = 35,
+    /// An errand begins with the file at `quorra_owed_text`, beside this window: `quorra_owed_errand` is
+    /// which.
+    BeginErrand = 36,
 }
 
 impl OwedKind {
     /// How many kinds this build defines: `QUORRA_OWED_KIND_COUNT`.
-    pub const COUNT: u32 = 34;
+    pub const COUNT: u32 = 37;
 
     /// The number the header declares, as C sees it.
     #[must_use]
@@ -189,6 +197,9 @@ impl OwedKind {
             31 => Self::Signatures,
             32 => Self::Finds,
             33 => Self::Smaller,
+            34 => Self::ShowFile,
+            35 => Self::SendFile,
+            36 => Self::BeginErrand,
             _ => return None,
         })
     }
@@ -229,6 +240,9 @@ impl OwedKind {
             Self::Comments => "comments\0",
             Self::Finds => "finds\0",
             Self::Smaller => "smaller\0",
+            Self::ShowFile => "show file\0",
+            Self::SendFile => "send file\0",
+            Self::BeginErrand => "begin errand\0",
             Self::FileOpened => "file opened\0",
             Self::FileForgotten => "file forgotten\0",
         }
@@ -350,6 +364,12 @@ pub(crate) enum Owed {
     FileOpened(String),
     /// A file to be gone from it.
     FileForgotten(String),
+    /// A file to be shown where it lies.
+    ShowFile(String),
+    /// A file for the program for mail.
+    SendFile(String),
+    /// An errand, as its place in `Errand::ALL`, and the file it begins with.
+    BeginErrand(usize, String),
 }
 
 impl Owed {
@@ -389,6 +409,9 @@ impl Owed {
             Self::Comments => OwedKind::Comments,
             Self::Finds => OwedKind::Finds,
             Self::Smaller => OwedKind::Smaller,
+            Self::ShowFile(_) => OwedKind::ShowFile,
+            Self::SendFile(_) => OwedKind::SendFile,
+            Self::BeginErrand(..) => OwedKind::BeginErrand,
             Self::FileOpened(_) => OwedKind::FileOpened,
             Self::FileForgotten(_) => OwedKind::FileForgotten,
         }
@@ -402,6 +425,9 @@ impl Owed {
             | Self::Title(text)
             | Self::Clipboard(text)
             | Self::OpenFile(text)
+            | Self::ShowFile(text)
+            | Self::SendFile(text)
+            | Self::BeginErrand(_, text)
             | Self::FileOpened(text)
             | Self::FileForgotten(text)
             | Self::OpenUri(text)
@@ -623,6 +649,19 @@ impl Owing {
             Some(Owed::Archive {
                 target, profile, ..
             }) => Ok((*target, *profile)),
+            Some(_) => Err(crate::Status::WrongKind),
+        }
+    }
+
+    /// Which errand begins with the record at `index`, as its place among `quorra_errand_count`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::document`], for a kind that begins none.
+    pub fn errand(&self, index: usize) -> Result<usize, crate::Status> {
+        match self.records.get(index) {
+            None => Err(crate::Status::OutOfRange),
+            Some(Owed::BeginErrand(errand, _)) => Ok(*errand),
             Some(_) => Err(crate::Status::WrongKind),
         }
     }
@@ -857,6 +896,9 @@ mod tests {
             OwedKind::Comments => Owed::Comments,
             OwedKind::Finds => Owed::Finds,
             OwedKind::Smaller => Owed::Smaller,
+            OwedKind::ShowFile => Owed::ShowFile(words()),
+            OwedKind::SendFile => Owed::SendFile(words()),
+            OwedKind::BeginErrand => Owed::BeginErrand(0, words()),
             OwedKind::FileOpened => Owed::FileOpened(words()),
             OwedKind::FileForgotten => Owed::FileForgotten(words()),
         }

@@ -378,7 +378,7 @@ impl ToolWidgets {
 }
 
 /// The picture of the command called `label` at `size`, drawn in the colour of the words around it.
-pub(super) fn picture(label: &'static str, size: PictureSize) -> Option<gtk4::DrawingArea> {
+pub(crate) fn picture(label: &'static str, size: PictureSize) -> Option<gtk4::DrawingArea> {
     let area = gtk4::DrawingArea::new();
     let mirrored = area.direction() == gtk4::TextDirection::Rtl;
     let shapes = viewer_host::picture::picture(label)?.shapes(size, mirrored);

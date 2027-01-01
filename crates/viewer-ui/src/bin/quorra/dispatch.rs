@@ -1053,10 +1053,7 @@ impl App {
                     viewer_host::tell!("note: {line}");
                 }
                 viewer_host::archiving::Arrived::Finished { path, converted } => {
-                    viewer_host::tell!(
-                        "note: {}",
-                        viewer_host::archiving::write_beside(&path, &converted)
-                    );
+                    self.archive_copy_finished(&path, &converted);
                 }
             }
         }
@@ -1235,6 +1232,7 @@ answers in two places"
             // is kept beside it (ADR 10167).
             Event::Closed(document) => {
                 self.messages.forget(document);
+                self.endings.forget(document);
                 self.signatures.changes.stop(document);
             }
             Event::PassedNoEdit { .. } => {}

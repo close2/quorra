@@ -158,10 +158,7 @@ fn a_word_is_taken_out_into_a_new_file_that_is_opened_from_the_line() {
 
     let done = "1 place on 1 page taken out, and its words are nowhere else in the new file.";
     assert!(button(&window, done, "What Was Taken Out").is_some());
-    assert_eq!(
-        press(&mut window, done, "Open the New File"),
-        ActKind::Nothing
-    );
+    assert_eq!(press(&mut window, done, "Open"), ActKind::Nothing);
     until(&mut window, "it opens beside", |window| {
         window.document_count() == 2
             && window.title().starts_with("away.pdf")

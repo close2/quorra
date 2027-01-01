@@ -1,6 +1,7 @@
 // The window of a program started without a document (ADR 11405): Open…, a place to drop a file, and
 // the last documents. What it shows and what each press means is Rust's.
 
+#include "errands.h"
 #include "host.h"
 #include "parts.h"
 #include "recent.h"
@@ -53,7 +54,8 @@ enum Word : std::size_t {
     kDoNotRemember,
     kLookForIt,
     kSearch,
-    kNoneFound
+    kNoneFound,
+    kErrands
 };
 
 /// How wide the column is where the window is wider.
@@ -130,6 +132,15 @@ public:
         says_ = wrapped(QString(), column);
         says_->hide();
         down->addWidget(says_);
+        errands_ = new Errands(*this, start_, {[this] { close(); }, [this](const QString& what) { say(what); }});
+        down->addWidget(errands_->line());
+        auto* overTiles = plainLabel(word(kErrands), column);
+        QFont bold = overTiles->font();
+        bold.setBold(true);
+        overTiles->setFont(bold);
+        down->addSpacing(12);
+        down->addWidget(overTiles);
+        down->addWidget(errands_->tiles(column));
         remembered_ = new QVBoxLayout;
         remembered_->setSpacing(4);
         down->addLayout(remembered_);
@@ -139,6 +150,8 @@ public:
         new QShortcut(QKeySequence::Open, this, [this] { chooseAFile(); });
         new QShortcut(QKeySequence::Close, this, [this] { close(); });
         open->setFocus();
+        // One that the command line began is read already.
+        QTimer::singleShot(0, this, [this] { errands_->show(); });
     }
 
 protected:
@@ -432,6 +445,7 @@ private:
     Starting& start_;
     rust::Vec<rust::String> words_;
     QLabel* says_ = nullptr;
+    Errands* errands_ = nullptr;
     QVBoxLayout* remembered_ = nullptr;
     QWidget* listed_ = nullptr;
     /// The room of each document's small picture, and how many were looked for.

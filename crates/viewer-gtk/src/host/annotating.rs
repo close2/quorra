@@ -214,7 +214,7 @@ pub(crate) fn choose_a_copy(
 
 /// `gtk4::FileDialog` called `title` for the place of a file to write, starting in the directory and
 /// with the name `begins` gives.
-pub(super) fn choose_a_place(
+pub(crate) fn choose_a_place(
     parent: &gtk4::Window,
     title: &str,
     (directory, name): (Option<PathBuf>, String),

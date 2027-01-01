@@ -204,7 +204,7 @@ fn every_entry_point_is_declared_once_in_the_header_and_nowhere_else() {
     let exported = exported_names();
     assert_eq!(
         exported.len(),
-        675,
+        681,
         "the count `unsafe_position.rs` also states"
     );
     let missing: Vec<&String> = exported.difference(&declared).collect();
@@ -245,6 +245,7 @@ fn every_constant_in_the_header_is_the_number_the_library_gives_it() {
     the_comments(&mut expected);
     the_finds(&mut expected);
     the_smaller(&mut expected);
+    the_errands(&mut expected);
     the_settings(&mut expected);
     the_tabs(&mut expected);
     the_print_job(&mut expected);
@@ -920,6 +921,7 @@ fn the_keyboard(expected: &mut BTreeMap<String, i64>) {
         ("TAKE_OUT", ActKind::TakeOut),
         ("COPY_FOR_PEOPLE", ActKind::CopyForPeople),
         ("MAKE_SMALLER", ActKind::MakeSmaller),
+        ("NEXT_ERRAND", ActKind::NextErrand),
     ] {
         expected.insert(format!("QUORRA_ACT_{name}"), i64::from(kind.code()));
     }
@@ -1168,6 +1170,29 @@ fn the_smaller(expected: &mut BTreeMap<String, i64>) {
             format!("QUORRA_SMALLER_KIND_{name}"),
             i64::from(kind.number()),
         );
+    }
+}
+
+/// What is read of an errand, and what the caller's program can do with a written file (ADR 11659).
+fn the_errands(expected: &mut BTreeMap<String, i64>) {
+    use viewer_ffi::{ErrandTextKind, HAND_GOES_ON, HAND_SENDS, HAND_SHOWS, OwedKind};
+    for (name, value) in [
+        ("ERRAND_SENTENCE", ErrandTextKind::Sentence as i64),
+        ("ERRAND_ASKS_FOR", ErrandTextKind::AsksFor as i64),
+        ("ERRAND_WORD", ErrandTextKind::Word as i64),
+        ("ERRAND_HEADING", ErrandTextKind::Heading as i64),
+        ("HAND_SHOWS", i64::from(HAND_SHOWS)),
+        ("HAND_SENDS", i64::from(HAND_SENDS)),
+        ("HAND_GOES_ON", i64::from(HAND_GOES_ON)),
+    ] {
+        expected.insert(format!("QUORRA_{name}"), value);
+    }
+    for (name, kind) in [
+        ("SHOW_FILE", OwedKind::ShowFile),
+        ("SEND_FILE", OwedKind::SendFile),
+        ("BEGIN_ERRAND", OwedKind::BeginErrand),
+    ] {
+        expected.insert(format!("QUORRA_OWED_{name}"), i64::from(kind.code()));
     }
 }
 

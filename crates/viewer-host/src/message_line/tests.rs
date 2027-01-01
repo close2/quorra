@@ -13,6 +13,7 @@ use viewer_core::{
 use super::kept::{Kept, Line, MOST_KEPT, Notice, ago, so_far};
 use super::room::{Change, Room, moves_the_page, scrolls};
 use crate::clean::Copying;
+use crate::errand::ending::{Made as MadeBy, Written};
 use crate::saving::{Landed, Whither};
 
 use super::{A_MOMENT, ActDoes, Kind, Messages, STANDS_FOR, Saying, Subject, about};
@@ -197,24 +198,60 @@ fn of_the_copies() -> Vec<Saying> {
         kept: vec![(1204, Obstacle::Part)],
         ..Account::default()
     };
+    let file = |name: &str, made| Written {
+        path: std::path::PathBuf::from("/home/a").join(name),
+        bytes: 1_200_000,
+        before: None,
+        made,
+    };
     vec![
         about::copy_begun(&clean()),
         about::copy_stopped(&clean()),
-        about::copy_made(&clean(), "letter.clean.pdf", &made(&[]), &plain),
-        about::copy_made(&clean(), "letter.clean.pdf", &made(&["2 note(s)"]), &plain),
         about::copy_made(
             &clean(),
-            "letter.clean.pdf",
+            &file("letter.clean.pdf", MadeBy::Plain),
+            &made(&[]),
+            &plain,
+        ),
+        about::copy_made(
+            &clean(),
+            &file("letter.clean.pdf", MadeBy::Plain),
+            &made(&["2 note(s)"]),
+            &plain,
+        ),
+        about::copy_made(
+            &clean(),
+            &file("letter.clean.pdf", MadeBy::Plain),
             &crate::clean::Made {
                 stay: vec!["3 that the file holds no picture of".to_owned()],
                 ..made(&[])
             },
             &plain,
         ),
-        about::copy_made(&Copying::Unlocked, "letter.pdf", &made(&[]), &plain),
-        about::copy_made(&Copying::BlackedOut, "letter.pdf", &made(&[]), &plain),
-        about::copy_made(&Copying::BlackedOut, "letter.pdf", &made(&[]), &still),
-        about::copy_made(&Copying::BlackedOut, "letter.pdf", &made(&[]), &unread),
+        about::copy_made(
+            &Copying::Unlocked,
+            &file("letter.pdf", MadeBy::Plain),
+            &made(&[]),
+            &plain,
+        ),
+        about::copy_made(
+            &Copying::BlackedOut,
+            &file("letter.pdf", MadeBy::BlackedOut),
+            &made(&[]),
+            &plain,
+        ),
+        about::copy_made(
+            &Copying::BlackedOut,
+            &file("letter.pdf", MadeBy::BlackedOut),
+            &made(&[]),
+            &still,
+        ),
+        about::copy_made(
+            &Copying::BlackedOut,
+            &file("letter.pdf", MadeBy::BlackedOut),
+            &made(&[]),
+            &unread,
+        ),
         super::taken_out::not_done(&refused),
         about::no_copy(&clean(), "the disk is full"),
     ]

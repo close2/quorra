@@ -40,7 +40,7 @@ pub struct ListRow {
 }
 
 /// The dialogue.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ListAsked {
     /// Its title.
     pub title: String,
@@ -69,14 +69,19 @@ impl ListAsked {
     /// Whether passwords are typed in it, so that [`Self::judged`] has something to say.
     #[must_use]
     pub fn has_passwords(&self) -> bool {
-        self.rows.iter().any(|row| row.role == Role::Password)
+        self.passwords() > 0
+    }
+
+    fn passwords(&self) -> usize {
+        let lines = self.rows.iter().filter(|row| row.role == Role::Password);
+        lines.count()
     }
 
     /// Whether something may be said of an answer that is not given yet, so that a window keeps room for it
     /// under the rows.
     #[must_use]
     pub fn says_something(&self) -> bool {
-        self.has_passwords() || self.people.is_some()
+        self.passwords() > 1 || self.people.is_some()
     }
 
     /// What the chooser for files is called that the second button opens; `None` where it does something
@@ -90,6 +95,14 @@ impl ListAsked {
     /// window asks after every key.
     #[must_use]
     pub fn judged(&self, answer: &ListAnswer) -> Judged {
+        // One line is a password that is there already, for a file that is to be opened: typed once, and
+        // judged by whether it opens it.
+        if self.passwords() == 1 {
+            return Judged {
+                says: String::new(),
+                good: !answer.typed.line(0).is_empty(),
+            };
+        }
         if self.has_passwords() {
             return crate::locked::judged(answer);
         }
@@ -182,6 +195,8 @@ pub enum ListOf {
     EarlierStates,
     /// Which of the last documents is to be opened, or forgotten ([`crate::remembered::asked`]).
     Recent(Vec<crate::remembered::Listed>),
+    /// Which errand is next with the file that was written ([`crate::errand::ending::Written::next_asked`]).
+    Next(crate::errand::ending::Written),
 }
 
 impl ListOf {
@@ -194,7 +209,7 @@ impl ListOf {
             Self::LockedCopy(_) => crate::locked::chosen(answer).map(Copying::Locked),
             Self::UnlockedCopy(_) => Some(Copying::Unlocked),
             Self::TakeOut(_) => Some(Copying::BlackedOut),
-            Self::ForPeople(_) | Self::EarlierStates | Self::Recent(_) => None,
+            Self::ForPeople(_) | Self::EarlierStates | Self::Recent(_) | Self::Next(_) => None,
         }
     }
 }

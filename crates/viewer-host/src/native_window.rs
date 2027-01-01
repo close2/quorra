@@ -390,6 +390,10 @@ pub struct WindowState {
     pub copy_to: Option<crate::clean::CopyTo>,
     /// The clean copy being made (ADR 11330).
     pub cleaner: crate::clean::Cleaner,
+    /// The files that were written of this window's documents, and what it can do with one (ADR 11658).
+    pub endings: crate::errand::ending::Endings,
+    /// The errand this window was opened for, until the first page is on the screen (ADR 11657).
+    pub errand: Option<crate::errand::Errand>,
     /// The dialogue of *Make Smaller…*, while it is open.
     pub smaller: Option<crate::smaller::Making>,
     /// Where lists of unsaved changes are kept; `None` in a window that keeps none (ADR 11291).
@@ -816,6 +820,8 @@ impl WindowState {
             fresh_copy_for: None,
             copy_to: None,
             cleaner: crate::clean::Cleaner::default(),
+            endings: crate::errand::ending::Endings::default(),
+            errand: None,
             smaller: None,
             shelf: None,
             files: crate::remembered::Files::default(),
@@ -1306,6 +1312,7 @@ pub trait NativeWindow {
             ListOf::ForPeople(choosing) => choosing.asked(),
             ListOf::TakeOut(taking) => taking.asked(),
             ListOf::Recent(listed) => crate::remembered::asked(listed),
+            ListOf::Next(written) => written.next_asked(),
             ListOf::EarlierStates => {
                 let state = self.state();
                 crate::earlier_states::asked(
@@ -1382,6 +1389,7 @@ pub trait NativeWindow {
             remembering::first_page_is_up(self);
         }
         settings::listens(self);
+        self.begin_the_errand();
     }
 
     /// The window put up its first frame: what [`Self::first_page_seen`] left for it.
@@ -1473,6 +1481,7 @@ pub trait NativeWindow {
         let expected = state.viewer.may_have_something_to_say(document);
         state.issuers.forget(document);
         state.messages.forget(document);
+        state.endings.forget(document);
         state.messages.expect(document, expected);
     }
 
@@ -2005,6 +2014,7 @@ pub trait NativeWindow {
             Event::Closed(document) => {
                 let state = self.state_mut();
                 state.messages.forget(document);
+                state.endings.forget(document);
                 state.signed_changes.stop(document);
             }
             Event::Damage(_) | Event::PassedNoEdit { .. } => {}
@@ -4818,8 +4828,25 @@ pub trait NativeWindow {
                 self.state_mut()
                     .messages
                     .withdraw(Some(document), Subject::CleanCopy);
-                if let Some(path) = self.state().cleaner.new_file_of(document) {
+                let written = self.state().endings.of(document);
+                if let Some(path) = written.map(|written| written.path.clone()) {
                     remembering::open_one(self, path);
+                }
+            }
+            Reply::ShowInFolder | Reply::SendTheFile | Reply::NextErrand => {
+                let Some(written) = self.state().endings.of(document).cloned() else {
+                    return;
+                };
+                let done = match reply {
+                    Reply::ShowInFolder => self.show_in_folder(&written.path),
+                    Reply::SendTheFile => self.send_the_file(&written.path),
+                    _ => {
+                        self.offer_the_next(ListOf::Next(written));
+                        Ok(())
+                    }
+                };
+                if let Err(why) = done {
+                    self.say_why_not(&why);
                 }
             }
             Reply::CopyTheCommand => {
@@ -5088,10 +5115,80 @@ pub trait NativeWindow {
                     self.say(&line);
                 }
                 crate::archiving::Arrived::Finished { path, converted } => {
-                    let written = crate::archiving::write_beside(&path, &converted);
-                    self.say(&written);
+                    self.archive_copy_finished(&path, &converted);
                 }
             }
+        }
+    }
+
+    /// The archive copy is written beside its document and said: on the terminal as what it is, and in the
+    /// line with what can be done with it (ADR 11658).
+    fn archive_copy_finished(&mut self, path: &Path, converted: &crate::archiving::Converted) {
+        use crate::message_line::about;
+        let document = converted.document;
+        match crate::archiving::put_beside(path, converted) {
+            Ok(written) => {
+                self.say(&crate::archiving::wrote(&written, converted));
+                let saying = about::archived(&written, converted);
+                let saying = self.state_mut().endings.ended(document, written, saying);
+                self.raise(Some(document), saying);
+            }
+            Err(why) => {
+                self.say(&why);
+                self.raise(Some(document), about::no_archive_copy(&why));
+            }
+        }
+    }
+
+    /// The file at `path` is shown where it lies ([`crate::errand::hands`]).
+    ///
+    /// # Errors
+    ///
+    /// The sentence to say, where it could not be.
+    fn show_in_folder(&mut self, path: &Path) -> Result<(), String> {
+        crate::errand::hands::show_in_folder(path)
+    }
+
+    /// The file at `path` goes to the program for mail.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::show_in_folder`].
+    fn send_the_file(&mut self, path: &Path) -> Result<(), String> {
+        crate::errand::hands::send(path)
+    }
+
+    /// `errand` begins with the file at `path`, beside this window and its documents.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::show_in_folder`].
+    fn begin_beside(&mut self, errand: crate::errand::Errand, path: &Path) -> Result<(), String> {
+        crate::errand::hands::begin(errand, path)
+    }
+
+    /// Puts up the short list `of` what is next, whose answer is [`Self::next_chosen`].
+    fn offer_the_next(&mut self, of: ListOf);
+
+    /// The person chose what is next with `written`.
+    fn next_chosen(
+        &mut self,
+        written: &crate::errand::ending::Written,
+        answer: &crate::list_dialogue::ListAnswer,
+    ) {
+        if let Some(errand) = written.next_chosen(answer)
+            && let Err(why) = self.begin_beside(errand, &written.path)
+        {
+            self.say_why_not(&why);
+        }
+    }
+
+    /// The errand this window was opened for begins, now that its first page is there to be seen.
+    fn begin_the_errand(&mut self) {
+        if self.state_mut().errand.take() == Some(crate::errand::Errand::BlackOut) {
+            // The tool is in the hand, and nothing is marked yet that could be asked about.
+            let _asks_nothing = crate::blackout::in_a_window::act(self, crate::blackout::Act::Mark);
+            self.apply_the_chrome();
         }
     }
 

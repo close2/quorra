@@ -64,8 +64,8 @@ type Does = Rc<dyn Fn(Did)>;
 
 /// The dialogue while it is up.
 #[derive(Clone)]
-pub(super) struct Dialogue {
-    window: gtk4::Window,
+pub(crate) struct Dialogue {
+    pub(crate) window: gtk4::Window,
     about: gtk4::Box,
     rows: gtk4::Box,
     drawn: Rc<RefCell<Vec<Drawn>>>,
@@ -92,7 +92,7 @@ struct Drawn {
 }
 
 impl Dialogue {
-    fn put_up(
+    pub(crate) fn put_up(
         parent: &gtk4::Window,
         shown: &Shown,
         does: Does,
@@ -174,7 +174,7 @@ impl Dialogue {
     }
 
     /// What it shows from now on.
-    fn show(&self, shown: &Shown) {
+    pub(crate) fn show(&self, shown: &Shown) {
         self.changing.set(true);
         while let Some(old) = self.about.first_child() {
             self.about.remove(&old);

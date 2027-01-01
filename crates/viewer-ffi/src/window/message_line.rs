@@ -8,7 +8,7 @@
 use std::time::{Instant, UNIX_EPOCH};
 
 use viewer_core::{Command, DocumentId};
-use viewer_host::message_line::{ActDoes, Kind, Message, kept};
+use viewer_host::message_line::{ActDoes, Kind, Message, Reply, kept};
 use viewer_host::native_window::NativeWindow as _;
 
 use super::Window;
@@ -206,7 +206,8 @@ impl Window {
             Some(ActDoes::Notices) => Some((ActKind::Said, 0.0)),
             Some(ActDoes::Reply(reply)) => {
                 self.replied(reply);
-                None
+                let asks = self.next_list.is_some() && reply == Reply::NextErrand;
+                asks.then_some((ActKind::NextErrand, 0.0))
             }
             None => None,
         };

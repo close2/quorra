@@ -2956,10 +2956,10 @@ function Show-BlackOut([string]$look) {
       $came = $false
       for ($press = 0; $press -lt 8 -and -not $came; $press++) {
         Type-Keys '{F6}'
-        $came = (Get-Focus) -eq "Button 'Open the New File'"
+        $came = (Get-Focus) -eq "Button 'Open'"
       }
       Verdict $came 'F6 comes to the line and its first button' "the keyboard at $(Get-Focus)"
-      if ($came) { Type-Keys '{ENTER}' } else { Press (Get-Button $id 'Open the New File') }
+      if ($came) { Type-Keys '{ENTER}' } else { Press (Get-Button $id 'Open') }
       $title = Get-Title $id '*quorra-to-give-away.pdf*page*'
       Verdict ($title -like '*quorra-to-give-away.pdf*page*') 'which opens the new file beside the first' "'$title'"
       Push $id 600 40

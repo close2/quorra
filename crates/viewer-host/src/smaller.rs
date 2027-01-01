@@ -23,6 +23,7 @@ use pdf_transform::weigh::{Share, Weighed};
 use viewer_core::{DocumentId, Secret};
 
 use crate::archiving::Wake;
+use crate::errand::ending::{Made, Written};
 use crate::locked::Told;
 use crate::message_line::{Saying, about};
 use runner::{Answer, Asked, NoAnswer, Running};
@@ -551,27 +552,27 @@ impl Making {
         self.ready().is_some()
     }
 
-    /// Writes the file that is chosen at `place`, and answers what is said of it; whether it is written.
+    /// Writes the file that is chosen at `place`, and answers what is said of it, and the file where it is written.
     #[must_use]
-    pub fn saved(&self, place: &std::path::Path) -> (Saying, bool) {
+    pub fn saved(&self, place: &std::path::Path) -> (Saying, Option<Written>) {
         let Some((file, came)) = self.ready() else {
             return (
                 about::not_smaller("Nothing was finished to be saved."),
-                false,
+                None,
             );
         };
         match crate::saving::copied(place, file) {
             Ok(_) => {
-                let name = place
-                    .file_name()
-                    .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+                let written = Written {
+                    path: place.to_owned(),
+                    bytes: file.len(),
+                    before: Some(self.bytes.len()),
+                    made: Made::Smaller,
+                };
                 let lost = shown::lost(self.way(), came);
-                (
-                    about::smaller(&name, self.bytes.len(), file.len(), &lost),
-                    true,
-                )
+                (about::smaller(&written, &lost), Some(written))
             }
-            Err(why) => (about::not_smaller(&why), false),
+            Err(why) => (about::not_smaller(&why), None),
         }
     }
 }
