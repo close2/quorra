@@ -35,7 +35,10 @@
 //! - **When the title of the section a page is in is first said.** It is read out of the outline after page
 //!   one, by a thread of the window's on one side and of the worker's on the other, and the worker says it
 //!   beside the next command after that. The test goes on once both have said it.
-//! - **[`Query::Attachments`]**, which the confined side answers with "not yet", as `behind_a_pipe` says.
+//! - **The streams of [`Query::Attachments`]**, which stay in the worker until a person takes a file out.
+//!   What a list shows of each file is held to be the same.
+//! - **The pictures of a page that [`viewer_core::ReadPlace`] is drawn for** are held by their pixels, as
+//!   the frame is.
 //!
 //! **No font of the machine is used on either side**, because the worker can reach none and this seat
 //! lends it none unless it is told to: a document that names a font it does not embed would differ by that font.
@@ -50,7 +53,9 @@
 use std::path::Path;
 
 use pdf_model::restriction::Operation;
-use viewer_core::{Command, Event, Holding, Printing, Query, Sheet};
+use viewer_core::{
+    Command, Event, Holding, Matching, PlaceInTheFile, Printing, Query, Sheet, StepPlace,
+};
 
 mod support;
 #[path = "../../viewer-confined/tests/support/three_pages.rs"]
@@ -235,6 +240,197 @@ impl Pair {
     }
 }
 
+/// Everything a window is told by a method and draws from, or decides a word of its own by: one line for
+/// each, as it prints.
+fn told(window: &mut Window) -> Vec<String> {
+    let document = support::DOCUMENT;
+    let seat = &mut window.seat;
+    let marks = seat.signature_marks();
+    let drawn = (seat.marks(document), marks);
+    let seat = &*seat;
+    let boxes = match seat.query(Query::Annotation(Holding::At(PLACES[2]))) {
+        viewer_core::Answer::Annotation { annotation, .. } => vec![annotation],
+        _ => Vec::new(),
+    };
+    let places = [PlaceInTheFile::Page(0), PlaceInTheFile::Page(1)]
+        .into_iter()
+        .chain(boxes.iter().copied().map(PlaceInTheFile::Box))
+        .map(|place| seat.shown_at(place));
+    let mut lines = vec![
+        format!(
+            "past {:?}",
+            (seat.past(document), seat.past_count(document))
+        ),
+        format!("drawn {drawn:?}"),
+        format!("places {:?}", places.collect::<Vec<_>>()),
+        format!("facts {:?}", seat.facts(document)),
+        format!("report {:?}", seat.report(document)),
+        format!("signed {:?}", seat.signed()),
+        format!(
+            "certificates {:?}",
+            (seat.revocation_wanted(document), seat.own_certificate())
+        ),
+        format!(
+            "yes or no {:?}",
+            [
+                seat.report_is_made(document),
+                seat.may_have_something_to_say(document),
+                seat.front_may_have_something_to_say(),
+                seat.holds_a_signature(document),
+                seat.was_signed(document),
+                seat.went_on_over_a_certification(document),
+                seat.file_to_compare(document).is_some(),
+                seat.refuses(Operation::Modify, None),
+            ]
+        ),
+        format!(
+            "counts {:?}",
+            (
+                seat.words_count(document),
+                seat.pages_put_in(document),
+                seat.states_of(document),
+                seat.undrawn(),
+            )
+        ),
+        format!("selected {:?}", seat.selected_words(document)),
+        format!("file {:?}", seat.identifier_of(document)),
+        format!("states {:?}", seat.earlier_states(document)),
+        format!("not imported {:?}", seat.reference_refusals()),
+    ];
+    for at in PLACES {
+        let link = seat.link(Holding::At(at));
+        let signature = seat.signature(Holding::At(at));
+        lines.push(format!("at {at:?} {link:?} {signature:?}"));
+        if let Some(link) = link {
+            lines.push(format!("leads to {:?}", seat.address_of(link)));
+        }
+    }
+    for object in boxes {
+        lines.push(format!("says {:?}", seat.note_says(object)));
+    }
+    if let Ok(viewer_core::Answer::Attachments(files)) = seat.ask(Query::Attachments) {
+        for file in files {
+            lines.push(format!(
+                "a file {:?}",
+                (
+                    (&file.name, &file.file_name, &file.description),
+                    (&file.media_type, file.size, &file.created, &file.modified),
+                    (&file.checksum, &file.relationship),
+                    pdf_model::attachment::compressed_size(&file.stream),
+                )
+            ));
+        }
+    }
+    lines
+}
+
+/// [`told`] on both sides.
+fn tells_the_same(pair: &mut Pair, after: &str) {
+    let here = told(&mut pair.here);
+    // Once asked it is on its way, and what is asked of an answer is asked when that is there.
+    let mut across = told(&mut pair.across);
+    while pair.across.seat.owes_an_answer() {
+        pair.across
+            .hear_until(|window| !window.seat.owes_an_answer());
+        across = told(&mut pair.across);
+    }
+    for (here, across) in here.iter().zip(&across) {
+        assert!(
+            here == across,
+            "{}: after {after}\n here   {}\n across {}",
+            pair.of,
+            around_the_difference(here, across),
+            around_the_difference(across, here)
+        );
+    }
+    assert_eq!(here.len(), across.len(), "{}", pair.of);
+    pair.held.1 = pair.held.1.saturating_add(here.len());
+}
+
+/// What is read for a list beside the page on a thread of the window's: the words and the comments of
+/// each page, the places of a word, and the small pictures.
+fn reads_the_same(pair: &mut Pair) {
+    let of = pair.of.clone();
+    let matching = Matching {
+        whole_words: true,
+        same_capitals: false,
+    };
+    let readers = [&pair.here, &pair.across].map(|window| {
+        (
+            window.seat.words().expect("a document is open"),
+            window.seat.comments().expect("a document is open"),
+        )
+    });
+    let [(words, comments), (words_across, comments_across)] = &readers;
+    assert_eq!(words.page_count(), words_across.page_count(), "{of}");
+    for page in 0..words.page_count().min(3).saturating_add(1) {
+        let parts = |reader: &viewer_core::WordsReader| reader.read(page).map(|read| read.parts());
+        assert_eq!(
+            parts(words),
+            parts(words_across),
+            "{of}: the words of {page}"
+        );
+        // Asked once more it is named and not sent, and is the same.
+        assert_eq!(
+            parts(words),
+            parts(words_across),
+            "{of}: the words of {page}"
+        );
+        assert_eq!(
+            words.places(page, "the", matching),
+            words_across.places(page, "the", matching),
+            "{of}: the places on {page}"
+        );
+        let said = |reader: &viewer_core::CommentsReader| {
+            reader
+                .read(page)
+                .map(|read| (read.page, read.comments, read.more))
+        };
+        assert_eq!(said(comments), said(comments_across), "{of}: {page}");
+    }
+    let pictures = |window: &mut Window| -> Vec<Option<Vec<u8>>> {
+        let document = support::DOCUMENT;
+        let mut readers: Vec<viewer_core::StepPlaceReader> =
+            window.seat.first_page_of(document).into_iter().collect();
+        for entry in window.seat.past(document).iter().take(2) {
+            if let StepPlace::At(reader) = window.seat.step_place(document, entry.at) {
+                readers.push(*reader);
+            }
+        }
+        let target = pdf_render::TargetSpec {
+            width: 60,
+            height: 80,
+            transform: pdf_render::Transform::new(0.1, 0.0, 0.0, -0.1, 0.0, 80.0),
+        };
+        readers
+            .iter()
+            .filter_map(viewer_core::StepPlaceReader::read)
+            .map(|read| support::drawn_on(&read.list, Some(target)))
+            .collect()
+    };
+    let (here, across) = (pictures(&mut pair.here), pictures(&mut pair.across));
+    assert!(here == across, "{of}: {} small pictures", here.len());
+}
+
+/// Words looked for in the capitals they are typed in are found in the same places.
+fn finds_the_same(pair: &mut Pair) {
+    let matching = Matching {
+        whole_words: false,
+        same_capitals: true,
+    };
+    for window in [&mut pair.here, &mut pair.across] {
+        window.seat.match_as(matching);
+        window.settle();
+    }
+    for needle in ["The", "the"] {
+        pair.holds("how words are matched", &[Query::Find(needle)]);
+    }
+    for window in [&mut pair.here, &mut pair.across] {
+        window.seat.match_as(Matching::default());
+        window.settle();
+    }
+}
+
 /// What is asked before something is begun: whether the document lets it be done, and which pages have
 /// something marked for removal.
 fn permits_the_same(pair: &mut Pair) {
@@ -367,6 +563,7 @@ fn both_sides_agree(of: &str, bytes: &[u8]) {
     pair.holds("the opening", &after_each());
     pair.says_the_section();
     pair.holds("the opening", &once());
+    tells_the_same(&mut pair, "the opening");
     let opened = pair.here.seat.in_front().is_some();
     assert_eq!(pair.across.seat.in_front().is_some(), opened, "{of}");
     assert_eq!(opened, of != ASKS_FOR_A_PASSWORD, "{of}");
@@ -377,9 +574,12 @@ fn both_sides_agree(of: &str, bytes: &[u8]) {
         pair.did(|| recorded().into_iter().nth(step).expect("one of them"));
     }
     pair.holds("the last command", &once());
+    tells_the_same(&mut pair, "the last command");
     permits_the_same(&mut pair);
+    finds_the_same(&mut pair);
     if opened {
         prints_the_same(&mut pair);
+        reads_the_same(&mut pair);
     }
     println!(
         "{of}: {} pictures and {} answers are the same; {} pages crossed as marks",
@@ -399,6 +599,17 @@ fn an_invoice_is_the_same_on_both_sides() {
     let place =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../doc/teaching/fixtures/invoice.pdf");
     both_sides_agree("invoice.pdf", &std::fs::read(place).expect("committed"));
+}
+
+/// A document with a signature that holds and one that only looks like it.
+#[test]
+fn a_signed_document_is_the_same_on_both_sides() {
+    let place = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../crates/viewer-core/tests/fixtures/signature_marks/one-signed-one-drawn.pdf");
+    both_sides_agree(
+        "one-signed-one-drawn",
+        &std::fs::read(place).expect("committed"),
+    );
 }
 
 /// The rest of the sample, where the checkout has it.

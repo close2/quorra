@@ -11,6 +11,8 @@ use std::sync::Arc;
 use pdf_model::progress::Speculation;
 use pdf_render::{DisplayList, Point, Rect};
 
+use crate::DocumentId;
+use crate::elsewhere::{ReadsElsewhere, unless_stopped};
 use crate::open::Open;
 use crate::past::Moment;
 
@@ -28,13 +30,37 @@ pub enum StepPlace {
 /// Reads the page a thing was done on, as it was right after.
 #[derive(Debug)]
 pub struct StepPlaceReader {
+    from: From,
+    stop: Speculation,
+}
+
+/// Where a [`StepPlaceReader`] reads.
+#[derive(Debug)]
+enum From {
+    /// In this process.
+    Here(Box<Here>),
+    /// Where the document is.
+    Elsewhere(Arc<dyn ReadsElsewhere>, PictureOf),
+}
+
+/// What a small picture is of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PictureOf {
+    /// The place of this line of what was done ([`crate::Viewer::step_place`]).
+    Step(DocumentId, Moment),
+    /// The first page as its file has it ([`crate::Viewer::first_page_of`]).
+    FirstPage(DocumentId),
+}
+
+/// What a reading in this process holds.
+#[derive(Debug)]
+struct Here {
     document: Arc<pdf_syntax::Document>,
     view: pdf_model::view::ViewState,
     fonts: Arc<pdf_model::FontCache>,
     page: pdf_model::Page,
     /// What it takes of the page in default user space, where that is known.
     place: Option<[f32; 4]>,
-    stop: Speculation,
 }
 
 /// A page read for the picture of a place on it.
@@ -68,23 +94,21 @@ impl StepPlace {
             };
             Some((
                 index,
-                Box::new(StepPlaceReader {
+                page.id,
+                Box::new(StepPlaceReader::here(Here {
                     document: Arc::clone(&then.document),
                     view,
                     fonts,
                     page,
                     place,
-                    stop: Speculation::new(),
-                }),
+                })),
             ))
         });
-        let Some((index, reader)) = then else {
+        let Some((index, page, reader)) = then else {
             return Self::Nowhere;
         };
         // Pages come behind the others and go from there, so a page still here is at its number.
-        let still = open
-            .page(index)
-            .is_some_and(|page| page.id == reader.page.id);
+        let still = open.page(index).is_some_and(|still| still.id == page);
         if still { Self::At(reader) } else { Self::Gone }
     }
 }
@@ -97,14 +121,30 @@ impl StepPlaceReader {
         if document.is_encrypted() {
             return None;
         }
-        Some(Self {
+        Some(Self::here(Here {
             view: pdf_model::view::ViewState::of(&document),
             fonts: Arc::clone(&open.fonts),
             page: open.page(0)?,
             place: None,
-            stop: Speculation::new(),
             document,
-        })
+        }))
+    }
+
+    fn here(here: Here) -> Self {
+        Self {
+            from: From::Here(Box::new(here)),
+            stop: Speculation::new(),
+        }
+    }
+
+    /// The reader of `what` in a document that another process has open: it asks `there`, and where there
+    /// is nothing to be seen it reads nothing.
+    #[must_use]
+    pub fn elsewhere(there: Arc<dyn ReadsElsewhere>, what: PictureOf) -> Self {
+        Self {
+            from: From::Elsewhere(there, what),
+            stop: Speculation::new(),
+        }
     }
 
     /// What stops a reading that nobody waits for any more.
@@ -116,7 +156,19 @@ impl StepPlaceReader {
     /// The page read, or nothing where the reading was stopped.
     #[must_use]
     pub fn read(&self) -> Option<ReadPlace> {
-        let content = self.stop.during(|| {
+        match &self.from {
+            From::Here(here) => here.read(&self.stop),
+            From::Elsewhere(there, what) => {
+                unless_stopped(&self.stop, |stop| there.picture(*what, stop))
+            }
+        }
+    }
+}
+
+impl Here {
+    /// [`StepPlaceReader::read`], until `stop`.
+    fn read(&self, stop: &Speculation) -> Option<ReadPlace> {
+        let content = stop.during(|| {
             pdf_model::content::interpret_with_fonts(
                 &self.document,
                 &self.page,
@@ -124,7 +176,7 @@ impl StepPlaceReader {
                 &self.fonts,
             )
         });
-        if self.stop.is_cancelled() {
+        if stop.is_cancelled() {
             return None;
         }
         let to_list = pdf_model::content::page_transform(&self.page);

@@ -81,7 +81,7 @@ pub(crate) fn decode_steps(bytes: &[u8]) -> Result<Steps, ProtocolError> {
 }
 
 /// Writes whether there is a step, and the step.
-fn encode_step(writer: &mut Writer, step: Option<&Step>) {
+pub(super) fn encode_step(writer: &mut Writer, step: Option<&Step>) {
     writer.bool(step.is_some());
     let Some(Step { deed, pages }) = step else {
         return;
@@ -94,7 +94,7 @@ fn encode_step(writer: &mut Writer, step: Option<&Step>) {
 }
 
 /// [`encode_step`] read back.
-fn decode_step(reader: &mut Reader<'_>) -> Result<Option<Step>, ProtocolError> {
+pub(super) fn decode_step(reader: &mut Reader<'_>) -> Result<Option<Step>, ProtocolError> {
     if !reader.bool("whether there is a thing done")? {
         return Ok(None);
     }
@@ -336,7 +336,7 @@ fn decode_many(reader: &mut Reader<'_>) -> Result<ManyDone, ProtocolError> {
 }
 
 /// Writes what a thing on a page is: one byte, and the mark's where it is one over words.
-fn encode_thing(writer: &mut Writer, thing: Thing) {
+pub(super) fn encode_thing(writer: &mut Writer, thing: Thing) {
     match thing {
         Thing::Note => writer.u8(0),
         Thing::TextBox => writer.u8(1),
@@ -351,7 +351,7 @@ fn encode_thing(writer: &mut Writer, thing: Thing) {
 }
 
 /// [`encode_thing`] read back.
-fn decode_thing(reader: &mut Reader<'_>) -> Result<Thing, ProtocolError> {
+pub(super) fn decode_thing(reader: &mut Reader<'_>) -> Result<Thing, ProtocolError> {
     let what = "a thing on a page";
     Ok(match reader.u8(what)? {
         0 => Thing::Note,

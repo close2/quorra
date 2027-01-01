@@ -167,11 +167,6 @@ const fn is_in_every_question(query: Query<'_>) -> bool {
     }
 }
 
-/// The one this seat does not put to its worker, whose answer would not be a viewer's.
-const fn is_owed(query: Query<'_>) -> bool {
-    matches!(query, Query::Attachments)
-}
-
 /// A window over the three pages, settled at page one.
 fn opened(endless: bool) -> Window {
     let mut window = Window::confined();
@@ -226,19 +221,13 @@ fn no_question_waits_for_a_worker_that_stands_still() {
         window.seat.ask(Query::CurrentPage),
         Ok(Answer::Page { index: 1, .. })
     ));
-    for query in every_question()
-        .into_iter()
-        .filter(|query| !is_owed(*query))
-    {
+    for query in every_question() {
         window.hear_of(query);
     }
     window.hear_until(|window| {
         window.seat.allowed(Operation::Extract).is_ok()
             && window.seat.marked_pages(DOCUMENT).is_ok()
     });
-    for query in every_question().into_iter().filter(|query| is_owed(*query)) {
-        assert!(!window.seat.knows(query), "{query:?} is never answered");
-    }
 }
 
 /// The rest of what a window asks of its seat.
@@ -350,12 +339,13 @@ fn what_is_sent_together_is_done_in_order() {
     );
 }
 
-/// Words that are to be matched otherwise than the worker matches them are not looked up in its stead.
+/// Words that are to be matched otherwise are not answered as they were matched before, and are as soon as
+/// the worker has looked for them so.
 #[test]
-fn a_search_read_otherwise_is_not_answered() {
+fn a_search_read_otherwise_is_answered_anew() {
     let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
     let mut window = opened(false);
-    let find = Query::Find("alpha");
+    let find = Query::Find("alph");
     window.hear_of(find);
     assert!(matches!(window.seat.ask(find), Ok(Answer::Found(places)) if places.len() == 1));
     window.seat.match_as(Matching {
@@ -363,7 +353,8 @@ fn a_search_read_otherwise_is_not_answered() {
         ..Matching::default()
     });
     assert!(matches!(window.seat.ask(find), Err(NotYet)));
-    assert!(matches!(window.seat.query(find), Answer::None));
+    window.hear_of(find);
+    assert!(matches!(window.seat.ask(find), Ok(Answer::Found(places)) if places.is_empty()));
 }
 
 /// **No worker, no reader**: the seat says which program is missing and answers nothing. It is run as a

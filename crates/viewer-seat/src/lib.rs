@@ -109,6 +109,13 @@ impl Seat {
         }
     }
 
+    /// Whether the viewer answers what it is asked after a while, through [`Self::hear`]: a window then puts
+    /// off what costs the first page to ask.
+    #[must_use]
+    pub const fn answers_later(&self) -> bool {
+        matches!(self, Self::Confined(_))
+    }
+
     /// Whether the viewer has yet to be heard on something it was sent, or is reading a page of the
     /// screen: what a window says of a wait, and what [`Self::hear`] ends.
     #[must_use]
@@ -116,6 +123,17 @@ impl Seat {
         match self {
             Self::Here(_) => false,
             Self::Confined(across) => across.waits(),
+        }
+    }
+
+    /// Whether something that was asked is still to be answered, though nothing may have been sent: where a
+    /// window asked for the first time what it draws, [`Self::hear`] brings that. Never of a viewer in this
+    /// process.
+    #[must_use]
+    pub fn owes_an_answer(&self) -> bool {
+        match self {
+            Self::Here(_) => false,
+            Self::Confined(across) => across.owes_an_answer(),
         }
     }
 

@@ -52,7 +52,7 @@ impl Worker for Talking {
 
     fn asks_methods(&mut self, _: &[Method]) {}
 
-    fn by_method(&mut self, _: Method) -> Result<ByMethod, ConfinedError> {
+    fn by_method(&mut self, _: &Method) -> Result<ByMethod, ConfinedError> {
         Ok(ByMethod::Allowed(viewer_core::Allowed::Freely))
     }
 

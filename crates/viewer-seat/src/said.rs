@@ -14,7 +14,7 @@ impl Seat {
     pub fn facts(&self, document: DocumentId) -> Option<Facts> {
         match self {
             Self::Here(viewer) => viewer.facts(document),
-            Self::Confined(_) => None,
+            Self::Confined(across) => across.about(document)?.facts.clone(),
         }
     }
 
@@ -24,7 +24,9 @@ impl Seat {
     pub fn may_have_something_to_say(&self, document: DocumentId) -> bool {
         match self {
             Self::Here(viewer) => viewer.may_have_something_to_say(document),
-            Self::Confined(_) => false,
+            Self::Confined(across) => across
+                .standing(document)
+                .is_some_and(|standing| standing.may_have_something_to_say),
         }
     }
 
@@ -33,7 +35,9 @@ impl Seat {
     pub fn front_may_have_something_to_say(&self) -> bool {
         match self {
             Self::Here(viewer) => viewer.front_may_have_something_to_say(),
-            Self::Confined(_) => false,
+            Self::Confined(across) => across
+                .front_standing()
+                .is_some_and(|standing| standing.may_have_something_to_say),
         }
     }
 
@@ -43,7 +47,9 @@ impl Seat {
     pub fn information_count(&self, document: DocumentId) -> u64 {
         match self {
             Self::Here(viewer) => viewer.information_count(document),
-            Self::Confined(_) => 0,
+            Self::Confined(across) => across
+                .standing(document)
+                .map_or(0, |standing| standing.information_count),
         }
     }
 
@@ -52,7 +58,7 @@ impl Seat {
     pub fn report(&self, document: DocumentId) -> Option<Vec<Told>> {
         match self {
             Self::Here(viewer) => viewer.report(document),
-            Self::Confined(_) => None,
+            Self::Confined(across) => across.about(document)?.report.clone(),
         }
     }
 
@@ -61,7 +67,9 @@ impl Seat {
     pub fn report_is_made(&self, document: DocumentId) -> bool {
         match self {
             Self::Here(viewer) => viewer.report_is_made(document),
-            Self::Confined(_) => false,
+            Self::Confined(across) => across
+                .standing(document)
+                .is_some_and(|standing| standing.report_is_made),
         }
     }
 
@@ -71,7 +79,9 @@ impl Seat {
     pub fn report_waits(&self) -> bool {
         match self {
             Self::Here(viewer) => viewer.report_waits(),
-            Self::Confined(_) => false,
+            Self::Confined(across) => across
+                .front_standing()
+                .is_some_and(|standing| standing.report_waits),
         }
     }
 
@@ -81,7 +91,9 @@ impl Seat {
     pub fn checks_signatures(&self) -> bool {
         match self {
             Self::Here(viewer) => viewer.checks_signatures(),
-            Self::Confined(_) => false,
+            Self::Confined(across) => across
+                .front_standing()
+                .is_some_and(|standing| standing.checks_signatures),
         }
     }
 
@@ -90,7 +102,9 @@ impl Seat {
     pub fn reference_refusals(&self) -> &[Refusal] {
         match self {
             Self::Here(viewer) => viewer.reference_refusals(),
-            Self::Confined(_) => &[],
+            Self::Confined(across) => across
+                .front_about()
+                .map_or(&[], |about| about.reference_refusals.as_slice()),
         }
     }
 
@@ -99,7 +113,9 @@ impl Seat {
     pub fn holds_a_signature(&self, document: DocumentId) -> bool {
         match self {
             Self::Here(viewer) => viewer.holds_a_signature(document),
-            Self::Confined(_) => false,
+            Self::Confined(across) => across
+                .standing(document)
+                .is_some_and(|standing| standing.holds_a_signature),
         }
     }
 
@@ -109,7 +125,9 @@ impl Seat {
     pub fn was_signed(&self, document: DocumentId) -> bool {
         match self {
             Self::Here(viewer) => viewer.was_signed(document),
-            Self::Confined(_) => false,
+            Self::Confined(across) => across
+                .standing(document)
+                .is_some_and(|standing| standing.was_signed),
         }
     }
 
@@ -118,7 +136,9 @@ impl Seat {
     pub fn signed(&self) -> &[SignedBy] {
         match self {
             Self::Here(viewer) => viewer.signed(),
-            Self::Confined(_) => &[],
+            Self::Confined(across) => across
+                .front_about()
+                .map_or(&[], |about| about.signed.as_slice()),
         }
     }
 
@@ -127,7 +147,7 @@ impl Seat {
     pub fn signature(&self, holding: Holding) -> Option<usize> {
         match self {
             Self::Here(viewer) => viewer.signature(holding),
-            Self::Confined(_) => None,
+            Self::Confined(across) => across.under(holding)?.signature,
         }
     }
 
@@ -136,7 +156,7 @@ impl Seat {
     pub fn signature_marks(&mut self) -> Vec<SignatureMark> {
         match self {
             Self::Here(viewer) => viewer.signature_marks(),
-            Self::Confined(_) => Vec::new(),
+            Self::Confined(across) => across.signature_marks(),
         }
     }
 
@@ -146,7 +166,7 @@ impl Seat {
     pub fn revocation_wanted(&self, document: DocumentId) -> &[Wanted] {
         match self {
             Self::Here(viewer) => viewer.revocation_wanted(document),
-            Self::Confined(_) => &[],
+            Self::Confined(across) => across.revocation_wanted(document),
         }
     }
 
@@ -155,7 +175,7 @@ impl Seat {
     pub fn own_certificate(&self) -> Option<&[u8]> {
         match self {
             Self::Here(viewer) => viewer.own_certificate(),
-            Self::Confined(_) => None,
+            Self::Confined(across) => across.front_about()?.own_certificate.as_deref(),
         }
     }
 
@@ -165,7 +185,9 @@ impl Seat {
     pub fn went_on_over_a_certification(&self, document: DocumentId) -> bool {
         match self {
             Self::Here(viewer) => viewer.went_on_over_a_certification(document),
-            Self::Confined(_) => false,
+            Self::Confined(across) => across
+                .standing(document)
+                .is_some_and(|standing| standing.went_on_over_a_certification),
         }
     }
 }

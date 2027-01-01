@@ -137,6 +137,12 @@ impl Held {
             .map(|kept| &kept.reply)
     }
 
+    /// Whether `query` has been answered since command number `sent`, of a page being read or not.
+    pub(super) fn has_heard(&self, query: Query<'_>, sent: u64) -> bool {
+        self.find(query)
+            .is_some_and(|kept| kept.through.is_none_or(|through| through >= sent))
+    }
+
     fn find(&self, query: Query<'_>) -> Option<&Answered> {
         self.0.iter().find(|kept| kept.question.as_query() == query)
     }
@@ -207,6 +213,15 @@ const ALWAYS: [Query<'static>; 10] = [
     Query::TimerDue,
 ];
 
+/// What a window reads as it takes a document in: how it asks to be shown, the title of its tab and the
+/// files it is a collection of. Each is a few objects of the file, and page one is read after them.
+const AS_IT_OPENS: [Query<'static>; 4] = [
+    Query::Opening,
+    Query::Preferences,
+    Query::Properties,
+    Query::Collection,
+];
+
 /// Whether `query` goes down with every exchange.
 pub(super) fn is_always_asked(query: Query<'_>) -> bool {
     ALWAYS.contains(&query)
@@ -262,6 +277,9 @@ impl Lately {
                 questions.push(Question::of(query));
             }
         };
+        if matches!(command.bare(), Command::Open { .. }) {
+            AS_IT_OPENS.into_iter().for_each(&mut add);
+        }
         if let Some(at) = pointer {
             add(Query::LinkAt(at));
             add(Query::TextAt(at));
@@ -311,17 +329,49 @@ impl Lately {
     }
 }
 
+/// A file carried in the document, as a viewer in this process lists it.
+///
+/// **Its streams are empty**: what is in a file stays in the worker until a person takes it out
+/// ([`viewer_core::Command::Extract`]). What a list shows of the stream is how long it is, and that the
+/// worker measured and the dictionary here says (ISO 32000-2 Table 155's `CompressedSize`).
+fn listed(file: &viewer_confined::Attachment) -> pdf_model::attachment::Attachment {
+    let mut dict = pdf_syntax::Dictionary::default();
+    dict.insert(
+        pdf_syntax::Name::new(b"Length".to_vec()),
+        pdf_syntax::Object::Integer(file.compressed_size),
+    );
+    pdf_model::attachment::Attachment {
+        name: file.name.clone(),
+        file_name: file.file_name.clone(),
+        description: file.description.clone(),
+        media_type: file.media_type.clone(),
+        size: file.size,
+        created: file.created.clone(),
+        modified: file.modified.clone(),
+        checksum: file.checksum.clone(),
+        relationship: file.relationship.clone(),
+        thumbnail: None,
+        payload: None,
+        stream: Arc::new(pdf_syntax::Stream {
+            dict,
+            data: pdf_syntax::SharedBytes::default(),
+            decryption_failed: false,
+        }),
+        related: None,
+    }
+}
+
 /// `reply` in the shape a viewer in this process lends it.
 ///
-/// Two replies are not lent from here: a frame's pages are the seat's own ([`super::pages`]), and
-/// [`super::one`] says of the attachments why they are never asked for.
+/// A frame is not lent from here: its pages are the seat's own ([`super::pages`]).
 #[expect(
     clippy::too_many_lines,
     reason = "one arm per reply of the worker's vocabulary, and the count is that enum's"
 )]
 pub(super) fn lent(reply: &Reply) -> Answer<'_> {
     match reply {
-        Reply::None | Reply::Frame(_) | Reply::Attachments(_) => Answer::None,
+        Reply::None | Reply::Frame(_) => Answer::None,
+        Reply::Attachments(files) => Answer::Attachments(files.iter().map(listed).collect()),
         Reply::PrintPage {
             page,
             list,

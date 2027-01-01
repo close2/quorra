@@ -1655,32 +1655,37 @@ pub(super) fn encode_popups(writer: &mut Writer, popups: &[PopupWindow]) {
         // showing it there a `shall` — replies are not displayed "individually but together in
         // the form of threaded comments" — so a panel that received the window without them
         // would be the one place in this program that still breaks the sentence.
-        writer.usize(replies.len());
-        for reply in replies {
-            let Comment {
-                annotation,
-                parent,
-                depth,
-                title,
-                text,
-                modified,
-                subject,
-                created,
-                rich,
-                answers,
-                state,
-            } = reply;
-            writer.object(*annotation).option_object(*parent);
-            writer.usize(*depth);
-            writer
-                .option_str(title.as_deref())
-                .option_str(text.as_deref())
-                .option_str(modified.as_deref())
-                .option_str(subject.as_deref())
-                .option_str(created.as_deref());
-            encode_rich(writer, rich.as_ref());
-            writer.option_object(*answers).option_str(state.as_deref());
-        }
+        encode_replies(writer, replies);
+    }
+}
+
+/// Encodes what was answered to an annotation (§12.5.6.2).
+pub(super) fn encode_replies(writer: &mut Writer, replies: &[Comment]) {
+    writer.usize(replies.len());
+    for reply in replies {
+        let Comment {
+            annotation,
+            parent,
+            depth,
+            title,
+            text,
+            modified,
+            subject,
+            created,
+            rich,
+            answers,
+            state,
+        } = reply;
+        writer.object(*annotation).option_object(*parent);
+        writer.usize(*depth);
+        writer
+            .option_str(title.as_deref())
+            .option_str(text.as_deref())
+            .option_str(modified.as_deref())
+            .option_str(subject.as_deref())
+            .option_str(created.as_deref());
+        encode_rich(writer, rich.as_ref());
+        writer.option_object(*answers).option_str(state.as_deref());
     }
 }
 
@@ -1999,21 +2004,26 @@ pub(super) fn decode_popups(reader: &mut Reader<'_>) -> Result<Vec<PopupWindow>,
                 None
             },
             rich: decode_rich(reader)?,
-            replies: reader.list("a popup's thread", |reader| {
-                Ok(Comment {
-                    annotation: reader.object("a reply")?,
-                    parent: reader.option_object("a reply's parent")?,
-                    depth: reader.usize("a reply's depth")?,
-                    title: reader.option_string("a reply's author")?,
-                    text: reader.option_string("a reply's text")?,
-                    modified: reader.option_string("a reply's modification date")?,
-                    subject: reader.option_string("a reply's subject")?,
-                    created: reader.option_string("a reply's creation date")?,
-                    rich: decode_rich(reader)?,
-                    answers: reader.option_object("what a reply answers")?,
-                    state: reader.option_string("the state a reply sets")?,
-                })
-            })?,
+            replies: decode_replies(reader)?,
+        })
+    })
+}
+
+/// [`encode_replies`] read back.
+pub(super) fn decode_replies(reader: &mut Reader<'_>) -> Result<Vec<Comment>, ProtocolError> {
+    reader.list("a popup's thread", |reader| {
+        Ok(Comment {
+            annotation: reader.object("a reply")?,
+            parent: reader.option_object("a reply's parent")?,
+            depth: reader.usize("a reply's depth")?,
+            title: reader.option_string("a reply's author")?,
+            text: reader.option_string("a reply's text")?,
+            modified: reader.option_string("a reply's modification date")?,
+            subject: reader.option_string("a reply's subject")?,
+            created: reader.option_string("a reply's creation date")?,
+            rich: decode_rich(reader)?,
+            answers: reader.option_object("what a reply answers")?,
+            state: reader.option_string("the state a reply sets")?,
         })
     })
 }

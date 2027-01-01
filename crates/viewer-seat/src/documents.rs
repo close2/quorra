@@ -59,7 +59,7 @@ impl Seat {
     pub fn shown_at(&self, place: PlaceInTheFile) -> Option<[f32; 8]> {
         match self {
             Self::Here(viewer) => viewer.shown_at(place),
-            Self::Confined(_) => None,
+            Self::Confined(across) => across.shown_at(place),
         }
     }
 
@@ -69,7 +69,9 @@ impl Seat {
     pub fn undrawn(&self) -> (usize, usize) {
         match self {
             Self::Here(viewer) => viewer.undrawn(),
-            Self::Confined(_) => (0, 0),
+            Self::Confined(across) => across
+                .front_standing()
+                .map_or((0, 0), |standing| standing.undrawn),
         }
     }
 
@@ -87,7 +89,7 @@ impl Seat {
     pub fn identifier_of(&self, document: DocumentId) -> Option<[Vec<u8>; 2]> {
         match self {
             Self::Here(viewer) => viewer.identifier_of(document),
-            Self::Confined(_) => None,
+            Self::Confined(across) => across.about(document)?.identifier.clone(),
         }
     }
 
@@ -108,7 +110,7 @@ impl Seat {
     pub fn file_to_compare(&self, document: DocumentId) -> Option<FileBytes> {
         match self {
             Self::Here(viewer) => viewer.file_to_compare(document),
-            Self::Confined(_) => None,
+            Self::Confined(across) => across.file_to_compare(document),
         }
     }
 
@@ -126,7 +128,9 @@ impl Seat {
     pub fn states_of(&self, document: DocumentId) -> usize {
         match self {
             Self::Here(viewer) => viewer.states_of(document),
-            Self::Confined(_) => 0,
+            Self::Confined(across) => across
+                .standing(document)
+                .map_or(0, |standing| standing.states),
         }
     }
 
@@ -135,7 +139,7 @@ impl Seat {
     pub fn earlier_states(&self, document: DocumentId) -> Listed {
         match self {
             Self::Here(viewer) => viewer.earlier_states(document),
-            Self::Confined(_) => Listed::default(),
+            Self::Confined(across) => across.earlier_states(document),
         }
     }
 

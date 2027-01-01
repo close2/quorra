@@ -19,7 +19,9 @@ mod keeper;
 mod numbered;
 mod one;
 mod pages;
+mod reads_there;
 mod suspects;
+mod told;
 mod window_wide;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -212,6 +214,9 @@ impl Across {
             for command in self.told.again() {
                 one.send(command);
             }
+            if self.matching != Matching::default() {
+                one.match_as(self.matching);
+            }
             self.documents.insert(id, one);
         }
         self.aim_at(Some(id));
@@ -385,7 +390,7 @@ impl Across {
         let Some(one) = self.aimed() else {
             return Ok(self.nobody.allowed(operation));
         };
-        match one.ask_by_method(Method::Allowed(operation))? {
+        match one.ask_by_method(&Method::Allowed(operation))? {
             Answered::Allowed(allowed) => Ok(allowed.clone()),
             _ => Err(NotYet),
         }
@@ -396,7 +401,7 @@ impl Across {
         let Some(one) = self.documents.get(&document) else {
             return Ok(Vec::new());
         };
-        match one.ask_by_method(Method::MarkedPages(document))? {
+        match one.ask_by_method(&Method::MarkedPages(document))? {
             Answered::MarkedPages(pages) => Ok(pages.clone()),
             _ => Err(NotYet),
         }
@@ -407,7 +412,7 @@ impl Across {
         let answer = self
             .documents
             .get(&document)
-            .and_then(|one| one.by_method(Method::UndoAndRedo(document)));
+            .and_then(|one| one.by_method(&Method::UndoAndRedo(document)));
         match answer {
             Some(Answered::UndoAndRedo(steps)) => (steps.undo.clone(), steps.redo.clone()),
             _ => (None, None),
@@ -417,6 +422,16 @@ impl Across {
     /// Whether the window waits: for the document in front, or for one to open or to close.
     pub(crate) fn waits(&self) -> bool {
         self.aimed().is_some_and(One::waits) || self.documents.values().any(One::comes_or_goes)
+    }
+
+    /// Whether something the window asked is still to be answered: of the document in front, or of the one
+    /// that will be.
+    pub(crate) fn owes_an_answer(&self) -> bool {
+        [self.front, self.aim]
+            .into_iter()
+            .flatten()
+            .filter_map(|id| self.documents.get(&id))
+            .any(One::owes_an_answer)
     }
 
     /// Takes in what has come back, and returns the events of every document, each document's in the
@@ -525,7 +540,7 @@ impl Across {
         let Some(one) = self.aimed() else {
             return Ok(self.nobody.query(query));
         };
-        let answer = one.ask(query, self.matching)?;
+        let answer = one.ask(query)?;
         Ok(self.first_timer(query).unwrap_or(answer))
     }
 
@@ -534,7 +549,7 @@ impl Across {
         let Some(one) = self.shown().or_else(|| self.aimed()) else {
             return self.nobody.query(query);
         };
-        let answer = one.query(query, self.matching);
+        let answer = one.query(query);
         self.first_timer(query).unwrap_or(answer)
     }
 
@@ -647,7 +662,11 @@ impl Across {
     }
 
     /// How words are looked for from now on.
-    pub(crate) const fn match_as(&mut self, matching: Matching) {
-        self.matching = matching;
+    pub(crate) fn match_as(&mut self, matching: Matching) {
+        if std::mem::replace(&mut self.matching, matching) != matching {
+            for one in self.documents.values_mut() {
+                one.match_as(matching);
+            }
+        }
     }
 }

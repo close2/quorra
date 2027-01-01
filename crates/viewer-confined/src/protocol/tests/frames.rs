@@ -742,6 +742,7 @@ fn a_read_ahead_and_its_cancel_cross_and_its_answer_round_trips() {
         FRAME_STEPS,
         FRAME_ALLOWED,
         FRAME_MARKED_PAGES,
+        FRAME_METHOD,
     ] {
         let header = confined_transport::frame::header(kind, 0);
         assert_eq!(parse_frame_header(header), Some((kind, 0)));

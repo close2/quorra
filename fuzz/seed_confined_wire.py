@@ -50,6 +50,7 @@ import re
 import struct
 import subprocess
 import sys
+import time
 
 ONLY_THE_MESSAGES = sys.argv[1:] == ["--messages"]
 if not ONLY_THE_MESSAGES and len(sys.argv) < 4:
@@ -91,6 +92,7 @@ def kinds(module):
 MAGIC = magic()
 QUERY_KIND = kinds("query_kind")
 COMMAND_KIND = kinds("command_kind")
+METHOD_KIND = kinds("method_kind")
 
 
 # The greeting's length, read for `magic`'s reason: a build stamp was put into the greeting, a length
@@ -104,10 +106,10 @@ def greeting_length():
 
 
 HANDSHAKE = greeting_length()
-# The frame layer stays written down, because it is five kinds that do not grow — a command and a
-# question out, events, an answer and a refusal back — and it is the half of the second
+# The frame layer stays written down, because it is a few kinds that do not grow — a command and the two
+# sorts of question out, events, an answer and a refusal back — and it is the half of the second
 # implementation that is worth having by hand.
-FRAME_COMMAND, FRAME_QUERY, FRAME_REFUSAL = 1, 2, 5
+FRAME_COMMAND, FRAME_QUERY, FRAME_REFUSAL, FRAME_METHOD = 1, 2, 5, 20
 # What the transport itself carries the other way: a font a page names and does not embed is asked of
 # the host, which may offer nothing, and a figure of how far the reading is wants no answer.
 RESOURCE_REQUEST, RESOURCE_ANSWER, NOTICE = 0xF0, 0xF1, 0xF2
@@ -186,33 +188,59 @@ QUERIES = {
     "ANNOTATION_OBJECT": an_object(1, 0),
 }
 
+# The same of what a viewer answers by a method: what follows the name of the answer that is held, which
+# is none here, and the discriminant.
+METHODS = {
+    "STANDING": u64(1),
+    "ABOUT": u64(1),
+    "PAST": u64(1),
+    "EARLIER_STATES": u64(1),
+    "SHOWN_AT": u8(1) + usize(0),
+    "SIGNATURE_MARKS": b"",
+    "REFUSES": u8(0) + u8(0),
+    "UNDER": u8(0) + point(10.0, 10.0),
+    "NOTE_SAYS": an_object(1, 0),
+    "MATCH_AS": u8(0) + u8(1),
+    "WORDS": usize(0),
+    "PLACES": usize(0) + text("a") + u8(0) + u8(0),
+    "COMMENTS": usize(0),
+    "PICTURE": u8(1) + u64(1),
+}
+# What is read on a thread beside the worker's is answered with this byte until it is there.
+ANSWERED_LATER = b"\x02"
+
 # The check that makes the paragraph above true rather than hopeful. A question the transport
 # carries and this script does not ask is a question whose *answer* has never been seeded, and the
 # answers are most of what this target decodes — so it stops here rather than seeding 31 of 32 and
 # reporting success.
-def covered():
-    unasked = sorted(QUERY_KIND.keys() - QUERIES.keys(), key=lambda name: QUERY_KIND[name])
+def covered(module, stated, asked):
+    unasked = sorted(stated.keys() - asked.keys(), key=lambda name: stated[name])
     if unasked:
         raise SystemExit(
-            f"{PROTOCOL}'s `query_kind` states {len(QUERY_KIND)} questions and this script asks "
-            f"{len(QUERIES)}. Unasked: {', '.join(unasked)}.\n"
+            f"{PROTOCOL}'s `{module}` states {len(stated)} questions and this script asks "
+            f"{len(asked)}. Unasked: {', '.join(unasked)}.\n"
             "Add one entry per name above, stating the bytes that follow the discriminant, and "
             "re-seed. A question nobody asks is an answer nobody has fuzzed."
         )
-    gone = sorted(QUERIES.keys() - QUERY_KIND.keys())
+    gone = sorted(asked.keys() - stated.keys())
     if gone:
         raise SystemExit(
-            f"this script asks for {', '.join(gone)}, which `{PROTOCOL}`'s `query_kind` no longer "
+            f"this script asks for {', '.join(gone)}, which `{PROTOCOL}`'s `{module}` no longer "
             "states. The format moved; read it and follow."
         )
 
 
-covered()
+covered("query_kind", QUERY_KIND, QUERIES)
+covered("method_kind", METHOD_KIND, METHODS)
 
 # Every question in the order of its number, as it goes down the wire.
 ASKED = [
     (name, u8(QUERY_KIND[name]) + QUERIES[name])
     for name in sorted(QUERIES, key=lambda name: QUERY_KIND[name])
+]
+ASKED_BY_METHOD = [
+    (name, u64(0) + u8(METHOD_KIND[name]) + METHODS[name])
+    for name in sorted(METHODS, key=lambda name: METHOD_KIND[name])
 ]
 
 # The commands sent before the questions, by the name `command_kind` has for each. Small, for the
@@ -225,6 +253,8 @@ def looking(): return u8(COMMAND_KIND["VIEW"]) + viewing(0, 1.25, (0.0, 40.0))
 if ONLY_THE_MESSAGES:
     for name, payload in ASKED:
         print("question", name, payload.hex())
+    for name, payload in ASKED_BY_METHOD:
+        print("method", name, payload.hex())
     for name, payload in [("RESIZE", resize()), ("OPEN", opening(b"%PDF")), ("VIEW", looking())]:
         print("command", name, payload.hex())
     raise SystemExit(0)
@@ -274,6 +304,7 @@ def exchange(worker, document, name, kind, payload, seed_the_payload=True):
         # What no worker reads seeds nothing of its answer, which is what this is for.
         raise SystemExit(f"{document} {name}: refused — {answer.decode(errors='replace')}")
     keep(answer)
+    return answer
 
 
 for document in DOCS:
@@ -298,6 +329,10 @@ for document in DOCS:
     # The first frame answer is held now, so the next names what it carried.
     exchange(worker, document, "frame again",
              FRAME_QUERY, u8(QUERY_KIND["FRAME"]) + u64(1) + u8(1))
+
+    for name, payload in ASKED_BY_METHOD:
+        while exchange(worker, document, name.lower(), FRAME_METHOD, payload) == ANSWERED_LATER:
+            time.sleep(0.01)
 
     worker.stdin.close()
     worker.wait()

@@ -29,6 +29,7 @@ mod commands;
 mod deep_names;
 mod events_queries;
 mod frames;
+mod methods;
 mod panel_answers;
 mod refusals;
 mod script_calls;

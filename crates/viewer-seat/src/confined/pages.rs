@@ -279,6 +279,11 @@ impl Pages {
         )
     }
 
+    /// The document they are of.
+    pub(super) const fn document(&self) -> Option<DocumentId> {
+        self.document
+    }
+
     /// The pages that are on the screen.
     pub(super) fn in_sight(&self) -> Vec<usize> {
         self.shown.iter().map(|shown| shown.page).collect()
