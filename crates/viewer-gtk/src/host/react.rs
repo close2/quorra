@@ -77,12 +77,14 @@ impl Host {
         if self.state.keyboard_is_owed() {
             self.follow_focus();
         }
+        self.open_the_menu_awaited();
         // The window has run dry and is repainted: the next page is read while it rests, and the
         // drawing look armed below takes the read in (ADR 4243).
         self.read_ahead_at_rest();
         self.pump_search();
         self.pump_presentation();
         self.pump_drawing();
+        self.look_at_the_reading();
         #[cfg(test)]
         {
             // What the repaint asked is answered by another one.

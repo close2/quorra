@@ -37,6 +37,9 @@ pub mod stamp;
 #[cfg(any(test, feature = "unheard"))]
 pub mod unheard;
 
+use std::time::Instant;
+
+use pdf_model::progress::Reading;
 use pdf_sandbox::lockdown::Confinement;
 use viewer_confined::{ConfinedError, Traffic};
 use viewer_core::{Answer, Command, DocumentId, Event, Query, Viewer};
@@ -123,6 +126,17 @@ impl Seat {
         match self {
             Self::Here(_) => false,
             Self::Confined(across) => across.waits(),
+        }
+    }
+
+    /// Since when the viewer has been waited for ([`Self::waits`]), and how far the page has got that it
+    /// reads meanwhile, for a window to say of a long wait. `None` where nothing is waited for, and of a
+    /// viewer in this process, whose pages the window reads.
+    #[must_use]
+    pub fn being_read(&self) -> Option<(Instant, Reading)> {
+        match self {
+            Self::Here(_) => None,
+            Self::Confined(across) => across.being_read(),
         }
     }
 

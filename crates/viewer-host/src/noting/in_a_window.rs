@@ -2,7 +2,7 @@
 //! C interface's.
 
 use pdf_syntax::ObjectId;
-use viewer_core::{Answer, Edit, PointerAction, PopupWindow, Query};
+use viewer_core::{Edit, PointerAction, PopupWindow};
 
 use super::{Came, NO_BOX, Noting, Shown, beside_the_marking};
 use crate::answering::{Answering, NotYet};
@@ -70,15 +70,8 @@ pub fn clicked(state: &mut WindowState, at: (f32, f32)) -> (f32, f32) {
         crate::signature_strip::traced(state);
         return told;
     }
-    let comment = match state
-        .viewer
-        .query(Query::Annotation(viewer_core::Holding::At(at)))
-    {
-        Answer::Annotation { annotation, .. } => Some(annotation),
-        _ => None,
-    };
     let open = crate::popup::open(&state.viewer);
-    state.showing.noting.clicked(comment, &open);
+    state.showing.noting.clicked_at(&state.viewer, at, open);
     at
 }
 

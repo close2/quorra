@@ -26,7 +26,7 @@ pub(super) fn every<T: IsA<gtk4::Widget>>(widget: &gtk4::Widget) -> Vec<T> {
 }
 
 /// The menus that stand over the page or the tabs.
-fn menus(host: &Rc<RefCell<Host>>) -> Vec<gtk4::PopoverMenu> {
+pub(super) fn menus(host: &Rc<RefCell<Host>>) -> Vec<gtk4::PopoverMenu> {
     let host = host.borrow();
     let page: &gtk4::Widget = host.ui.page_area.upcast_ref();
     let tabs: &gtk4::Widget = host.ui.documents.upcast_ref();
@@ -45,7 +45,7 @@ fn menus(host: &Rc<RefCell<Host>>) -> Vec<gtk4::PopoverMenu> {
 }
 
 /// The words of a menu's lines, group by group.
-fn lines(menu: &gtk4::PopoverMenu) -> Vec<Vec<String>> {
+pub(super) fn lines(menu: &gtk4::PopoverMenu) -> Vec<Vec<String>> {
     let model = menu.menu_model().expect("the menu has a model");
     (0..model.n_items())
         .filter_map(|group| model.item_link(group, "section"))

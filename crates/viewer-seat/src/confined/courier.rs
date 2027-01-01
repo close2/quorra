@@ -19,6 +19,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use pdf_model::progress::Progress;
 use pdf_sandbox::lockdown::Confinement;
 use pdf_syntax::FileBytes;
 use viewer_confined::wire::Question;
@@ -265,6 +266,8 @@ pub(super) struct Beginning {
     pub(super) questions: Questions,
     /// Whether it is lent the faces of this machine from the first.
     pub(super) lends_faces: bool,
+    /// Where it says how far the page it reads has got.
+    pub(super) progress: Progress,
 }
 
 /// How the serving of one worker came to its end.
@@ -300,6 +303,7 @@ pub(super) fn run(
     wake: &dyn Fn(),
     beginning: Beginning,
 ) {
+    let progress = beginning.progress.clone();
     let mut courier = Courier::new(asks, inbox, wake, beginning);
     let mut again = None;
     let mut died = None;
@@ -309,6 +313,7 @@ pub(super) fn run(
         let over = match Confined::start_with(canceller) {
             Ok(mut confined) => {
                 confined.remember_in(courier.keeper.memory());
+                confined.report_progress_to(progress.clone());
                 let confinement = confined.confinement();
                 courier.serve(&mut confined, Some(confinement), again.take())
             }

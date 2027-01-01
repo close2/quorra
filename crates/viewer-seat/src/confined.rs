@@ -25,7 +25,9 @@ mod told;
 mod window_wide;
 
 use std::collections::{BTreeMap, VecDeque};
+use std::time::Instant;
 
+use pdf_model::progress::Reading;
 use pdf_model::restriction::Operation;
 use pdf_model::view::{QualifiedName, ShownValue};
 use pdf_sandbox::lockdown::Confinement;
@@ -422,6 +424,11 @@ impl Across {
     /// Whether the window waits: for the document in front, or for one to open or to close.
     pub(crate) fn waits(&self) -> bool {
         self.aimed().is_some_and(One::waits) || self.documents.values().any(One::comes_or_goes)
+    }
+
+    /// [`One::being_read`] of the document in front.
+    pub(crate) fn being_read(&self) -> Option<(Instant, Reading)> {
+        self.aimed()?.being_read()
     }
 
     /// Whether something the window asked is still to be answered: of the document in front, or of the one

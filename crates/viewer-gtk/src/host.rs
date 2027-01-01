@@ -546,8 +546,12 @@ pub struct Host {
     /// The page of a print job drawing on a thread of its own while GTK's print operation waits
     /// for it, until it is painted (review 2392-Q04, ADR 4127).
     print_sheet: Option<viewer_host::printing::PrintingPage>,
+    /// The page that a worker reads is looked at, for a bar to go up where that is long.
+    looks_at_the_reading: bool,
     /// The page of a print job that is drawn once the worker that reads the document has answered for it.
     print_awaits: Option<printing::Awaited>,
+    /// The menu a person asked for that opens once the worker has said what it is made out of.
+    menu_awaits: Option<context_menu::Awaited>,
     /// A print job waits for its pages to be counted, until they are or Escape ends it (ADR 10459).
     print_uncounted: bool,
     /// A print job on the press's route, from the dialogue's close until the printer has answered
@@ -755,6 +759,8 @@ impl Host {
                 drawing_armed: None,
                 print_sheet: None,
                 print_awaits: None,
+                menu_awaits: None,
+                looks_at_the_reading: false,
                 print_uncounted: false,
                 press_print: None,
                 script_dialogue: None,

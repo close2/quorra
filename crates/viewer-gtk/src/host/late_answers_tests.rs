@@ -11,7 +11,7 @@ use super::hearing::Later;
 use super::print_losses_tests::written;
 use crate::scratch_dir::ScratchFile;
 
-/// A page of two words with a text field `name` that holds nothing.
+/// A page of two words with a text field `name` that holds nothing, a link and a note.
 fn a_form(name: &str) -> ScratchFile {
     let line = "BT /F 20 Tf 20 200 Td (two words) Tj ET";
     let contents = format!("<< /Length {} >>\nstream\n{line}\nendstream", line.len());
@@ -22,14 +22,28 @@ fn a_form(name: &str) -> ScratchFile {
             "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] /DA (/F 12 Tf 0 g) \
              /DR << /Font << /F 5 0 R >> >> >> >>",
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Annots [4 0 R] /Contents 6 0 R \
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Annots [4 0 R 7 0 R 8 0 R 9 0 R] /Contents 6 0 R \
              /Resources << /Font << /F 5 0 R >> >> >>",
             "<< /Type /Annot /Subtype /Widget /P 3 0 R /F 4 /FT /Tx /T (name) \
              /Rect [20 350 220 380] /DA (/F 12 Tf 0 g) >>",
             "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
             &contents,
+            "<< /Type /Annot /Subtype /Link /P 3 0 R /F 4 /Rect [20 300 220 330] /Border [0 0 0] \
+             /A << /S /URI /URI (https://example.org/) >> >>",
+            "<< /Type /Annot /Subtype /Text /P 3 0 R /F 28 /Rect [300 300 320 320] /Name /Note \
+             /T (Ada) /Contents (Is this right?) /Popup 9 0 R >>",
+            "<< /Type /Annot /Subtype /Popup /P 3 0 R /Rect [320 200 390 290] /Parent 8 0 R >>",
         ]),
     )
+}
+
+/// Whether the window has the size the display gave it and has heard all it asked: a point of the page is
+/// then where it was a moment ago.
+fn rests(host: &Host) -> bool {
+    let (viewer, page) = (&host.state.viewer, &host.ui.page_area);
+    #[expect(clippy::cast_possible_truncation, reason = "a width inside a window")]
+    let shown = (f64::from(host.state.viewport.0) / host.scale).round() as i32;
+    page.is_mapped() && shown == page.width() && !viewer.waits() && !viewer.owes_an_answer()
 }
 
 /// The control over the field.
@@ -85,7 +99,9 @@ fn a_box_made_by_key_is_typed_into() {
     let _later = Later::from_now_on();
     let document = a_form("box");
     let host = a_window_on(&document);
-    turn_until(&host, "put up its first frame", |host| host.state.presented);
+    turn_until(&host, "put up its first frame and rests", |host| {
+        host.state.presented && rests(host)
+    });
     let tool = viewer_host::menu::ENTRIES
         .iter()
         .position(|entry| entry.label == "Text Box")
@@ -140,8 +156,7 @@ fn the_keyboard_follows_a_tab_that_is_answered_later() {
     let document = a_form("tab");
     let host = a_window_on(&document);
     turn_until(&host, "placed the field and rests", |host| {
-        let viewer = &host.state.viewer;
-        the_line(host).is_some() && !viewer.waits() && !viewer.owes_an_answer()
+        the_line(host).is_some() && rests(host)
     });
     let line = the_line(&host.borrow()).expect("the field was placed above");
     let none = viewer_host::Modifiers::default();
@@ -165,4 +180,66 @@ fn the_keyboard_follows_a_tab_that_is_answered_later() {
         holds(host).as_deref() == Some("x") && !host.state.viewer.waits()
     });
     assert_eq!(the_line(&host.borrow()), Some(line));
+}
+
+/// A right click on a link that nothing was asked about yet opens the link's menu, and not the page's: it
+/// opens once the worker has said what is there.
+#[gtk4::test]
+fn a_menu_is_of_what_is_said_to_be_under_it() {
+    let _later = Later::from_now_on();
+    let document = a_form("menu");
+    let host = a_window_on(&document);
+    turn_until(&host, "placed the field and rests", |host| {
+        the_line(host).is_some() && rests(host)
+    });
+    let Answer::Geometry(page) = host.borrow().state.viewer.query(Query::PageGeometry(0)) else {
+        panic!("the page stands on the screen");
+    };
+    // The link's middle is 120 units from the page's left edge and 85 from its upper one.
+    let place = |origin: f32, units: f32| {
+        f64::from(units.mul_add(page.scale, origin)) / host.borrow().scale
+    };
+    let at = (place(page.origin.0, 120.0), place(page.origin.1, 85.0));
+    host.borrow_mut().menu_at(at.0, at.1);
+    assert!(host.borrow().menu_awaits.is_some(), "nothing was late");
+    turn_until(&host, "opened the menu", |host| host.menu_awaits.is_none());
+    let menu = super::context_menu_tests::menus(&host)
+        .pop()
+        .expect("the menu is open");
+    let lines = super::context_menu_tests::lines(&menu).concat();
+    assert!(
+        lines.iter().any(|line| line == "Follow the Link"),
+        "the page's menu stood over a link: {lines:?}"
+    );
+    menu.popdown();
+}
+
+/// A click on a note that nothing was asked about yet puts up the note's box.
+#[gtk4::test]
+fn a_note_clicked_before_it_is_known_has_its_box() {
+    let _later = Later::from_now_on();
+    let document = a_form("note");
+    let host = a_window_on(&document);
+    turn_until(&host, "put up its first frame and rests", |host| {
+        host.state.presented && rests(host)
+    });
+    let Answer::Geometry(page) = host.borrow().state.viewer.query(Query::PageGeometry(0)) else {
+        panic!("the page stands on the screen");
+    };
+    // The note keeps its size whatever the scale is (Table 167), and stands at 300 units from the page's left
+    // edge and 80 from its upper one.
+    let place = |origin: f32, units: f32| {
+        f64::from(units.mul_add(page.scale, origin)) / host.borrow().scale
+    };
+    let at = (place(page.origin.0, 303.0), place(page.origin.1, 83.0));
+    for action in [
+        viewer_core::PointerAction::Pressed,
+        viewer_core::PointerAction::Released,
+    ] {
+        host.borrow_mut().pointer(at.0, at.1, action);
+    }
+    assert!(!host.borrow().state.showing.noting.is_open());
+    turn_until(&host, "put up the note's box", |host| {
+        host.state.showing.noting.is_open()
+    });
 }

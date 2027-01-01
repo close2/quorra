@@ -8,15 +8,17 @@
 
 use std::collections::{BTreeSet, VecDeque};
 
+use pdf_model::progress::Reading;
 use pdf_model::restriction::Operation;
 use pdf_model::view::QualifiedName;
 use pdf_syntax::ObjectId;
-use viewer_core::{Command, DocumentId, Edit, Query};
+use viewer_core::{Answer, Command, DocumentId, Edit, Query, RenderRequest};
 use viewer_seat::Seat;
 
 use super::{NativeWindow, WindowState, unsaved_changes};
 use crate::attaching::Files;
 use crate::blackout::Act;
+use crate::drawing::WARN;
 use crate::in_order::{Behind, Given, Press};
 use crate::keeping::OnItsWay;
 use crate::keys::WindowAct;
@@ -51,6 +53,19 @@ impl Typed {
     }
 }
 
+/// What a window does once its viewer has been heard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Owed {
+    /// A file was supplied, and what became of it is heard.
+    Supplied,
+    /// The keyboard goes where the focus went.
+    Keyboard,
+    /// What is being measured is said.
+    Measure,
+    /// The window fits its page.
+    Fit,
+}
+
 /// What a window has asked its viewer and is still to hear.
 #[derive(Debug, Default)]
 pub struct ToHear {
@@ -58,13 +73,15 @@ pub struct ToHear {
     recorded: VecDeque<(DocumentId, OnItsWay)>,
     /// What was typed or turned in a control, until the viewer's answers are of after it.
     typed: Vec<Typed>,
-    /// Whether a file was supplied and what became of it is still to be heard.
-    supplied: bool,
+    /// What is done once the viewer has been heard.
+    owed: BTreeSet<Owed>,
     /// Whether changes of an earlier sitting are on their way into the document, and whether one of them
     /// holds words that are not written down.
     puts_back: Option<bool>,
-    /// Whether the keyboard has still to go where the focus went.
-    keyboard: bool,
+    /// The page a transition moves to, until it is known where the window shows it.
+    face: Option<RenderRequest>,
+    /// The signature, by its place in its document, whose version is opened once the signatures are known.
+    signed: Option<(DocumentId, usize)>,
     /// The panels that were built while something they show was not known.
     panels: Vec<Tab>,
     /// The documents whose worker is gone for good, which is said once.
@@ -72,6 +89,16 @@ pub struct ToHear {
 }
 
 impl ToHear {
+    /// `what` is owed from now on, or is not any more, as `waits` says; which is returned.
+    fn owes(&mut self, what: Owed, waits: bool) -> bool {
+        if waits {
+            self.owed.insert(what);
+        } else {
+            self.owed.remove(&what);
+        }
+        waits
+    }
+
     /// What came of `recorded`, a command about `document`, is heard later.
     pub(super) fn records(&mut self, document: DocumentId, recorded: OnItsWay) {
         self.recorded.push_back((document, recorded));
@@ -149,6 +176,11 @@ fn is_answered(act: WindowAct, state: &WindowState) -> bool {
         | WindowAct::LockedCopy
         | WindowAct::CopyForPeople
         | WindowAct::UnlockedCopy => may_be_copied(),
+        WindowAct::EarlierStates => {
+            let _ = viewer.earlier_states(state.documents.focused());
+            !viewer.owes_an_answer()
+        }
+        WindowAct::SignedRevision => viewer.knows(Query::Signatures),
         WindowAct::Files(Files::Detach) => viewer.knows(Query::Attachments),
         WindowAct::TrustedLists => viewer.knows(Query::TrustedListReferences),
         WindowAct::FetchRevocation => viewer.knows(Query::RevocationLocations),
@@ -225,6 +257,21 @@ impl WindowState {
         }
     }
 
+    /// How far the first page is that a worker has been reading for [`WARN`] or longer: what a window shows
+    /// of a document that opens in this process for as long ([`crate::Loading::showing`]).
+    #[must_use]
+    pub fn first_page_being_read(&self) -> Option<Reading> {
+        let (since, reading) = self.viewer.being_read()?;
+        (!self.presented && since.elapsed() >= WARN).then_some(reading)
+    }
+
+    /// Whether a window is to look at [`Self::first_page_being_read`] again, because there is or may come to
+    /// be something to say.
+    #[must_use]
+    pub fn first_page_is_read(&self) -> bool {
+        !self.presented && self.viewer.being_read().is_some()
+    }
+
     /// Whether the keyboard cannot go where §12.5.1's focus went yet, because the viewer has not said where
     /// that is or what stands there: it is owed from now on ([`Self::keyboard_is_owed`]).
     pub fn keyboard_waits(&mut self) -> bool {
@@ -232,7 +279,50 @@ impl WindowState {
         let waits = viewer.answers_later()
             && viewer.ended().is_none()
             && (viewer.waits() || !viewer.knows(Query::Focus) || viewer.owes_an_answer());
-        self.to_hear.keyboard = waits;
+        self.to_hear.owes(Owed::Keyboard, waits)
+    }
+
+    /// Whether the viewer has still to say where the page is that the window is to be as large as: the window
+    /// is then fitted when it has.
+    pub fn fit_waits(&mut self) -> bool {
+        let viewer = &self.viewer;
+        let known = match viewer.ask(Query::View) {
+            Ok(Answer::View(view)) => viewer.knows(Query::PageGeometry(view.page)),
+            Ok(_) => true,
+            Err(_) => false,
+        };
+        let waits = viewer.answers_later() && viewer.ended().is_none() && !known;
+        self.to_hear.owes(Owed::Fit, waits)
+    }
+
+    /// Whether the viewer has still to answer what `points` come to, which is then said when it has.
+    pub(super) fn measure_waits(&mut self, points: &[[f32; 2]]) -> bool {
+        let viewer = &self.viewer;
+        let waits = viewer.answers_later()
+            && viewer.ended().is_none()
+            && !viewer.knows(Query::Measure(points));
+        self.to_hear.owes(Owed::Measure, waits)
+    }
+
+    /// Whether the viewer has still to say where the page of `request` stands, which a transition is armed to
+    /// move to: it begins when that is known, since a face put anywhere else is neither page (ADR 1865).
+    pub(super) fn face_waits(&mut self, request: &RenderRequest) -> bool {
+        let viewer = &self.viewer;
+        let waits = self.arming.is_some()
+            && viewer.answers_later()
+            && viewer.ended().is_none()
+            && !viewer.knows(Query::PageGeometry(request.page));
+        self.to_hear.face = waits.then(|| request.clone());
+        waits
+    }
+
+    /// Whether the viewer has still to say which signatures the document in front carries: the version the one
+    /// at `place` signed is then opened when it has.
+    pub(super) fn signed_waits(&mut self, place: usize) -> bool {
+        let viewer = &self.viewer;
+        let waits =
+            viewer.answers_later() && viewer.ended().is_none() && !viewer.knows(Query::Signatures);
+        self.to_hear.signed = waits.then(|| (self.documents.focused(), place));
         waits
     }
 
@@ -240,7 +330,7 @@ impl WindowState {
     /// nor text ([`crate::in_order::KEYBOARD_NOT_SETTLED`]).
     #[must_use]
     pub fn keyboard_is_owed(&self) -> bool {
-        self.to_hear.keyboard
+        self.to_hear.owed.contains(&Owed::Keyboard)
     }
 
     /// The toolkit has built `tab`: where the viewer has not said yet what stands in it, it is owed again
@@ -278,7 +368,7 @@ impl WindowState {
     /// that answers later, that is so once it has been heard.
     pub fn supplied(&mut self) {
         if self.viewer.waits() {
-            self.to_hear.supplied = true;
+            self.to_hear.owes(Owed::Supplied, true);
         } else {
             self.arrivals.supplied();
         }
@@ -302,12 +392,28 @@ pub(super) fn hear(window: &mut (impl NativeWindow + ?Sized), queue: &mut VecDeq
     for event in events {
         window.react(event, queue);
     }
+    if window.state_mut().to_hear.owed.remove(&Owed::Measure) {
+        window.say_what_is_measured();
+    }
+    if window.state_mut().to_hear.owed.remove(&Owed::Fit)
+        && window.state().presenting.owes_placing()
+    {
+        window.fit_the_window();
+    }
+    if let Some(request) = window.state_mut().to_hear.face.take() {
+        window.face_arrived(&request);
+    }
+    if let Some((document, place)) = window.state_mut().to_hear.signed.take()
+        && document == window.state().documents.focused()
+    {
+        window.show_as_signed(place);
+    }
     crate::blackout::in_a_window::attend(window.state_mut());
     window.prepare_what_waits();
     if settled {
         let state = window.state_mut();
         state.to_hear.typed.clear();
-        if std::mem::take(&mut state.to_hear.supplied) {
+        if state.to_hear.owed.remove(&Owed::Supplied) {
             state.arrivals.supplied();
         }
         if let Some(hides) = state.to_hear.puts_back.take() {

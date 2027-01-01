@@ -12,11 +12,12 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
+use std::time::Instant;
 
 use gtk4::gdk::InputSource;
 use gtk4::prelude::*;
 use gtk4::{gio, glib};
-use viewer_host::context_menu::{Asked, CarriedOut, Opened, Thing, open, words};
+use viewer_host::context_menu::{Asked, CarriedOut, Opened, Thing, open, waits, words};
 use viewer_host::menu::{ENTRIES, Entry};
 use viewer_host::native_window::NativeWindow;
 use viewer_host::picture::PictureSize;
@@ -38,6 +39,14 @@ const STRAY: f64 = 12.0;
 /// Whether this window has `entry`. *Find a Command…* has a button and a menu of its own here.
 pub(super) fn has(entry: &Entry) -> bool {
     entry.acts(SYSTEM) != Some(viewer_host::WindowAct::FindCommand)
+}
+
+/// A menu that was asked for before the worker had said what it is made out of.
+pub(super) struct Awaited {
+    asked: Asked,
+    parent: gtk4::Widget,
+    place: gtk4::gdk::Rectangle,
+    since: Instant,
 }
 
 /// Where the popover points, in logical pixels of the widget it stands over.
@@ -118,6 +127,18 @@ impl Host {
             self.say(held);
             return;
         }
+        if waits(&self.state, asked, &has) {
+            self.menu_awaits = Some(Awaited {
+                asked,
+                parent: parent.clone().upcast(),
+                place,
+                since: Instant::now(),
+            });
+            #[cfg(test)]
+            self.pump(std::collections::VecDeque::new());
+            return;
+        }
+        self.menu_awaits = None;
         let Some(opened) = open(&self.state, asked, &has) else {
             return;
         };
@@ -143,6 +164,21 @@ impl Host {
             glib::idle_add_local_once(move || menu.unparent());
         });
         menu.popup();
+    }
+
+    /// Opens the menu that waits for its answers where they are there, and says that it does not open where
+    /// the person has waited for longer than they still mean it.
+    pub(super) fn open_the_menu_awaited(&mut self) {
+        let Some(awaited) = self.menu_awaits.take() else {
+            return;
+        };
+        if !waits(&self.state, awaited.asked, &has) {
+            self.open_the_menu(awaited.asked, &awaited.parent, awaited.place);
+        } else if awaited.since.elapsed() > viewer_host::in_order::KEPT_FOR {
+            self.say(viewer_host::answering::NOT_ANSWERED_YET);
+        } else {
+            self.menu_awaits = Some(awaited);
+        }
     }
 
     /// The line `entry` of the menu `opened` was chosen.

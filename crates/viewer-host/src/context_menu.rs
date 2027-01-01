@@ -446,6 +446,17 @@ pub struct Opened {
     document: DocumentId,
 }
 
+/// Whether the viewer has still to answer what the menu `asked` for is made out of, which is asked here: a
+/// window opens it once it has, since a menu made before would be the page's over a comment or a link.
+#[must_use]
+pub fn waits(window: &WindowState, asked: Asked, has: &dyn Fn(&Entry) -> bool) -> bool {
+    let viewer = &window.viewer;
+    viewer.answers_later() && {
+        let _ = open(window, asked, has);
+        viewer.owes_an_answer()
+    }
+}
+
 /// The menu a person asked for in `window`, or nothing where none opens: in a presentation, which shows
 /// no chrome, and while the page in sight is one the viewer has not reached yet.
 #[must_use]

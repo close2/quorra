@@ -8,7 +8,9 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
 
+use pdf_model::progress::{Progress, Reading};
 use pdf_model::view::{QualifiedName, ShownValue};
 use pdf_sandbox::lockdown::Confinement;
 use pdf_syntax::FileBytes;
@@ -112,6 +114,10 @@ pub(super) struct One {
     heard: u64,
     /// Whether a page of the screen was still being read when it was last heard.
     reading: bool,
+    /// Since when it has been waited for.
+    waits_since: Option<Instant>,
+    /// How far that page has got, which the courier's thread writes while it waits for the worker.
+    progress: Progress,
     /// Whether the worker is gone and another is on its way.
     reopening: bool,
     /// Whether another took its place since the window last asked.
@@ -168,10 +174,12 @@ impl One {
         if let Some(earlier) = earlier {
             keeper.is_earlier(earlier);
         }
+        let progress = Progress::new();
         let beginning = Beginning {
             keeper,
             questions: Questions::counted_by(shared.count.clone()),
             lends_faces: shared.lends_faces,
+            progress: progress.clone(),
         };
         let started = std::thread::Builder::new()
             .name("confined courier".to_owned())
@@ -192,6 +200,8 @@ impl One {
             through: 0,
             heard: 0,
             reading: false,
+            waits_since: None,
+            progress,
             reopening: false,
             replaced: false,
             answers: Held::default(),
@@ -237,6 +247,7 @@ impl One {
             _ => {}
         }
         self.sent = self.sent.saturating_add(1);
+        self.waits_since.get_or_insert_with(Instant::now);
         if !leaves_paper_alone(&command) {
             self.paper_since = self.sent;
             self.paper_coming.get_mut().clear();
@@ -301,6 +312,11 @@ impl One {
         self.ended.is_none() && (self.through < self.sent || self.reading || self.reopening)
     }
 
+    /// Since when the worker has been waited for, and how far the page is that it reads.
+    pub(super) fn being_read(&self) -> Option<(Instant, Reading)> {
+        self.waits_since.map(|since| (since, self.progress.read()))
+    }
+
     /// Whether something that was asked has not been answered since the last command.
     pub(super) fn owes_an_answer(&self) -> bool {
         self.ended.is_none()
@@ -353,6 +369,7 @@ impl One {
         if let (Some(open), Some(file)) = (self.opened.as_mut(), file) {
             open.bytes = Some(file);
         }
+        self.hands_over_the_file(&mut events);
         // Whatever ended the worker, or began it, says nothing of the document.
         let is_told = !answers.is_empty() || !by_method.is_empty() || !events.is_empty();
         if is_told || through > self.through {
@@ -384,7 +401,23 @@ impl One {
             self.ended = ended;
             self.reading = false;
         }
+        if !self.waits() {
+            self.waits_since = None;
+            // The next page begins at nothing.
+            self.progress.store(Reading::default());
+        }
         events
+    }
+
+    /// Puts the file of this document into each grant to convert it: the grant crosses without it, since
+    /// this process holds the file already (`viewer_confined`'s `Event::Archiving`).
+    fn hands_over_the_file(&self, events: &mut [Event]) {
+        let file = self.opened.as_ref().and_then(|open| open.bytes.as_ref());
+        for event in events {
+            if let (Event::Archiving { bytes, .. }, Some(file)) = (event, file) {
+                *bytes = file.clone();
+            }
+        }
     }
 
     /// What this process learns of its document from `event`.

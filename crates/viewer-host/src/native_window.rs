@@ -38,6 +38,7 @@ use pdf_model::view::WidgetAppearances;
 use viewer_core::{Answer, Command, DocumentId, Event, Purpose, Query, SaveNumber};
 use viewer_seat::Seat;
 
+use crate::answering::NotYet;
 use crate::in_order::{Behind, Given, Press};
 use crate::list_dialogue::ListOf;
 use crate::opened_for::OpenedOver;
@@ -1276,6 +1277,9 @@ pub trait NativeWindow {
     /// The document in front as the signature at `place` signed it, in a tab of its own beside it
     /// ([`viewer_core::SignedBy::place`], ADR 10906).
     fn show_as_signed(&mut self, place: usize) {
+        if self.state_mut().signed_waits(place) {
+            return;
+        }
         let state = self.state();
         let Answer::Signatures(signatures) = state.viewer.query(Query::Signatures) else {
             return;
@@ -3673,9 +3677,10 @@ pub trait NativeWindow {
         {
             return;
         }
+        // A viewer that has not said where the page is has not said that it is nowhere.
         let shown = matches!(
-            self.state().viewer.query(Query::PageGeometry(page)),
-            Answer::Geometry(_)
+            self.state().viewer.ask(Query::PageGeometry(page)),
+            Ok(Answer::Geometry(_)) | Err(NotYet)
         );
         if self.state_mut().drawing.superseded(shown) {
             self.state().trace.say(
@@ -4434,7 +4439,16 @@ pub trait NativeWindow {
         if !self.state_mut().showing.measuring.point(at) {
             return;
         }
+        self.say_what_is_measured();
+    }
+
+    /// Says what the points put down so far come to, or, where the viewer has not answered for them, says
+    /// it as the answer is heard.
+    fn say_what_is_measured(&mut self) {
         let points = self.state().showing.measuring.points().to_vec();
+        if points.is_empty() || self.state_mut().measure_waits(&points) {
+            return;
+        }
         let (traced, located) = match self.state().viewer.query(Query::Measure(&points)) {
             Answer::Measured { traced, located } => (Some(traced), located),
             _ => (None, None),
@@ -4528,6 +4542,9 @@ pub trait NativeWindow {
     /// first page too, and that page is not the one a presented page turn leaves (ADR 1303).
     fn face_arrived(&mut self, request: &viewer_core::RenderRequest) {
         if request.document != self.state().documents.focused() {
+            return;
+        }
+        if self.state_mut().face_waits(request) {
             return;
         }
         let origin = self.stands_at(request.page).unwrap_or((0.0, 0.0));

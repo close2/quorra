@@ -6692,6 +6692,7 @@ dependencies = [
 name = "viewer-seat"
 version = "0.1.0"
 dependencies = [
+ "pdf-archive",
  "pdf-font",
  "pdf-model",
  "pdf-render",

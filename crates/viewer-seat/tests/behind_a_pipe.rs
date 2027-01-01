@@ -15,6 +15,7 @@
     reason = "test code: a fixture that cannot exercise the rule must fail loudly"
 )]
 
+use std::fmt::Write as _;
 use std::sync::{Mutex, PoisonError};
 
 use pdf_model::restriction::Operation;
@@ -302,6 +303,56 @@ fn a_page_without_end_holds_back_only_what_it_would_say() {
     assert!(!window.seat.waits(), "nothing more is waited for");
     window.send(PREVIOUS);
     assert!(matches!(window.seat.ask(Query::Focus), Err(NotYet)));
+}
+
+/// A page of `operators` that leave no mark.
+fn a_page_of_many(operators: usize) -> Vec<u8> {
+    let contents = "0 g\n".repeat(operators);
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        "<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Resources << >> /Contents 4 0 R >>"
+            .to_owned(),
+        format!(
+            "<< /Length {} >>\nstream\n{contents}\nendstream",
+            contents.len()
+        ),
+    ];
+    let mut out = String::from("%PDF-2.0\n");
+    let mut table = String::from("0000000000 65535 f \n");
+    for (number, object) in (1..).zip(&objects) {
+        let _ = writeln!(table, "{:010} 00000 n ", out.len());
+        let _ = writeln!(out, "{number} 0 obj\n{object}\nendobj");
+    }
+    let xref = out.len();
+    let _ = write!(
+        out,
+        "xref\n0 5\n{table}trailer << /Size 5 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF"
+    );
+    out.into_bytes()
+}
+
+/// How far a page has got is known while it is read, and only then: what a window says of a long wait.
+#[test]
+fn a_page_being_read_says_how_far_it_has_got() {
+    let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut window = Window::confined();
+    assert!(window.seat.being_read().is_none(), "nothing is open");
+    window.open(a_page_of_many(3_000_000));
+    let mut seen = Vec::new();
+    while window.seat.waits() {
+        // Nothing wakes the window for a figure: it looks.
+        window.hear();
+        if let Some((_, reading)) = window.seat.being_read()
+            && reading.operators > 0
+            && seen.last() != Some(&reading.operators)
+        {
+            seen.push(reading.operators);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(seen.len() > 2 && seen.is_sorted(), "{seen:?}");
+    assert!(window.seat.being_read().is_none(), "the page is there");
 }
 
 /// What was sent together is done in order, and heard in order.

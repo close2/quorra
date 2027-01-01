@@ -54,7 +54,8 @@ use std::path::Path;
 
 use pdf_model::restriction::Operation;
 use viewer_core::{
-    Command, Event, Find, Holding, Matching, PlaceInTheFile, Printing, Query, Sheet, StepPlace,
+    Archiving, Command, Event, Find, Holding, Matching, PlaceInTheFile, Printing, Query, Sheet,
+    StepPlace,
 };
 
 mod support;
@@ -519,6 +520,26 @@ fn prints_the_same(pair: &mut Pair) {
     pair.did(|| Command::Print(Printing::Finish));
 }
 
+/// Each grants a conversion with the file it opened, which the worker's grant crosses without.
+fn hands_over_the_same(pair: &mut Pair, file: &[u8]) {
+    for window in [&mut pair.here, &mut pair.across] {
+        window.events.clear();
+        window.did(Command::Archive(Archiving {
+            target: pdf_archive::Target::parse("2b").expect("a target"),
+            profile: "at-least-a-scan".to_owned(),
+        }));
+        let granted: Vec<_> = window
+            .events
+            .iter()
+            .filter_map(|event| match event {
+                Event::Archiving { bytes, .. } => Some(bytes.whole().expect("it fits")),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(granted, [file], "{}: the file to convert", pair.of);
+    }
+}
+
 /// `text` from a little before the first place where it is not `other`.
 fn around_the_difference(text: &str, other: &str) -> String {
     let same = text
@@ -586,6 +607,7 @@ fn both_sides_agree(of: &str, bytes: &[u8]) {
     finds_the_same(&mut pair);
     if opened {
         prints_the_same(&mut pair);
+        hands_over_the_same(&mut pair, bytes);
         reads_the_same(&mut pair);
     }
     println!(

@@ -26,6 +26,7 @@ pdf-render.workspace = true
 pdf-sandbox.workspace = true
 
 [dev-dependencies]
+pdf-archive.workspace = true
 # The switch that keeps a process from the machine's fonts, as the worker is kept from them: the two
 # sides are held to each other without them (ADR 11570).
 pdf-font.workspace = true

@@ -279,6 +279,8 @@ pub struct Noting {
     stage: u64,
     /// The comment a click was on: where its popup opens, the box is put up.
     clicked: Option<ObjectId>,
+    /// Where the page was clicked while the viewer had not said what is there, and the popups open then.
+    pointed: Option<((f32, f32), Vec<PopupWindow>)>,
     /// Words Escape left, and what for.
     left: Vec<(Left, String)>,
 }
@@ -304,7 +306,7 @@ impl Noting {
     /// Whether the popups are worth asking for: a box is up, or a click may bring one.
     #[must_use]
     pub const fn looks_for_popups(&self) -> bool {
-        self.open.is_some() || self.clicked.is_some()
+        self.open.is_some() || self.clicked.is_some() || self.pointed.is_some()
     }
 
     /// Whether a box is open.
@@ -350,6 +352,7 @@ impl Noting {
     fn put_up(&mut self, about: About, seen: Option<PopupWindow>, awaited: bool) {
         self.stage = self.stage.wrapping_add(1);
         self.clicked = None;
+        self.pointed = None;
         self.open = Some(Open {
             about,
             writing: None,
@@ -434,11 +437,28 @@ impl Noting {
     /// The page is being clicked on `annotation`, or on none, with these popups `open`: where the click
     /// opens the annotation's, the box is put up, and where it closes it, nothing is.
     pub fn clicked(&mut self, annotation: Option<ObjectId>, open: &[PopupWindow]) {
+        self.pointed = None;
         self.clicked = annotation.filter(|&annotation| {
             !open
                 .iter()
                 .any(|window| owner(window) == annotation || window.annotation == annotation)
         });
+    }
+
+    /// [`Self::clicked`] of what is at `at`, which is taken up when the viewer has said what that is
+    /// ([`Self::follow`]).
+    pub fn clicked_at(&mut self, viewer: &dyn Answering, at: (f32, f32), open: Vec<PopupWindow>) {
+        let there = Query::Annotation(viewer_core::Holding::At(at));
+        if !viewer.knows(there) {
+            self.clicked = None;
+            self.pointed = Some((at, open));
+            return;
+        }
+        let comment = match viewer.query(there) {
+            viewer_core::Answer::Annotation { annotation, .. } => Some(annotation),
+            _ => None,
+        };
+        self.clicked(comment, &open);
     }
 
     /// The box of `annotation`, asked for by name: from a menu, or because the keyboard is on it.
@@ -461,7 +481,12 @@ impl Noting {
     /// The popups now open, at each placement: the box follows its comment, comes where a click
     /// opened one, and goes where its comment is out of sight. Returns whether anything of it
     /// changed.
+    ///
+    /// A viewer that has not said which popups are open now has closed none, and the box stays.
     pub fn follow(&mut self, viewer: &dyn Answering, windows: &[PopupWindow]) -> bool {
+        if let Some((at, open)) = self.pointed.take() {
+            self.clicked_at(viewer, at, open);
+        }
         if let Some(clicked) = self.clicked
             && let Some(window) = windows
                 .iter()
@@ -477,7 +502,7 @@ impl Noting {
             About::Comment(comment) => comment,
             About::Card => return false,
             About::New(place) => {
-                let gone = place.now(viewer).is_none();
+                let gone = place.now(viewer).is_none() && place.is_known(viewer);
                 if gone {
                     self.leave_the_words();
                     self.open = None;
@@ -498,6 +523,7 @@ impl Noting {
                 }
                 changed
             }
+            None if !viewer.knows(Query::Popups) => false,
             // What was asked for has no words to show, as a sound has not.
             None if open.awaited => {
                 self.open = None;
