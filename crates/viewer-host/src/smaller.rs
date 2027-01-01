@@ -2,7 +2,7 @@
 //! really comes to, and the one that is saved (ADRs 11056, 11586).
 //!
 //! [`Making`] is the whole of it: it asks `quorra-transform-worker` one thing after another
-//! ([`runner`]), keeps the files that come back, and says at any moment what a dialogue shows
+//! (`runner`), keeps the files that come back, and says at any moment what a dialogue shows
 //! ([`Making::shown`]): rows from the top, each with what it is called, what it holds and what it does. A
 //! window draws the rows, hands back what a person did ([`Did`]) and looks again on its timer
 //! ([`Making::look`]). It has no words, no numbers and no order of its own.

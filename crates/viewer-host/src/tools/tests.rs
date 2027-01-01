@@ -152,6 +152,8 @@ fn a_bar_holds_its_task_but_for_what_the_row_shows() {
     assert_eq!(
         names(&document.shown),
         [
+            "Make Smaller…",
+            "[Line]",
             "Make an Archive Copy…",
             "[Line]",
             "Attach a File…",
