@@ -47,6 +47,11 @@
 # when it goes down behind the command and once when its answer is taken, and it buys seven to ten waits fewer
 # for each command (ADR 11197).
 #
+# **These rows went up on 2027-01-01**, by their upper edges alone, widened as the others are: every
+# `open_sent_kib` (75 bytes to 76) and `frame_sent_kib` on bug1815476 (0.190). A policy has fourteen
+# operations where it had thirteen, a change that breaks a certification being the new one (ADR 11520),
+# and `Command::Restrict` spells one byte for each.
+#
 # **A round that moves a figure on purpose moves its band here and says why.** A round trip taken away is
 # a win to write down: a figure below its band fails too, so that the next change cannot give it back.
 # A figure with no line fails as well; `none` is a line that says it is not judged.
@@ -58,7 +63,7 @@ path = "doc/PDF20_AN001-BPC.pdf"
 pages = 5
 # open: sent 0.073, received 0.146, host 6.775, worker 1723.943.
 open_round_trips = 1
-open_sent_kib = 0.072 .. 0.074
+open_sent_kib = 0.072 .. 0.075
 open_received_kib = 0.144 .. 0.148
 open_host_kinstructions = 5.7 .. 7.8
 open_worker_kinstructions = 1706 .. 1742
@@ -103,7 +108,7 @@ path = "doc/Well-Tagged-PDF-WTPDF-1.0.pdf"
 pages = 57
 # open: sent 0.073, received 0.146, host 6.760, worker 8163.730.
 open_round_trips = 1
-open_sent_kib = 0.072 .. 0.074
+open_sent_kib = 0.072 .. 0.075
 open_received_kib = 0.144 .. 0.148
 open_host_kinstructions = 5.7 .. 7.8
 open_worker_kinstructions = 8082 .. 8246
@@ -148,7 +153,7 @@ path = "doc/ISO_32000-2_sponsored_EC3.pdf"
 pages = 1023
 # open: sent 0.073, received 0.147, host 6.770, worker 17999.814 to 17999.853.
 open_round_trips = 1
-open_sent_kib = 0.072 .. 0.074
+open_sent_kib = 0.072 .. 0.075
 open_received_kib = 0.145 .. 0.149
 open_host_kinstructions = 5.7 .. 7.8
 open_worker_kinstructions = 17819 .. 18180
@@ -193,13 +198,13 @@ path = "doc/pdf.js/test/pdfs/bug1815476.pdf"
 pages = 1
 # open: sent 0.073, received 0.133, host 6.582, worker 1384.020.
 open_round_trips = 1
-open_sent_kib = 0.072 .. 0.074
+open_sent_kib = 0.072 .. 0.075
 open_received_kib = 0.131 .. 0.135
 open_host_kinstructions = 5.5 .. 7.6
 open_worker_kinstructions = 1370 .. 1398
 # frame: sent 0.188, received 2766.808, host 76.345 to 76.441, worker 441668.852 to 441674.540, anon 30.129 to 30.719.
 frame_round_trips = 4
-frame_sent_kib = 0.186 .. 0.190
+frame_sent_kib = 0.186 .. 0.193
 frame_received_kib = 2739.1 .. 2794.5
 frame_host_kinstructions = 75.3 .. 77.5
 frame_worker_kinstructions = 437252 .. 446092
@@ -226,7 +231,7 @@ path = "doc/pdf.js/test/pdfs/xfa_filled_imm1344e.pdf"
 pages = 1
 # open: sent 0.073, received 0.133, host 6.627, worker 132.673.
 open_round_trips = 1
-open_sent_kib = 0.072 .. 0.074
+open_sent_kib = 0.072 .. 0.075
 open_received_kib = 0.131 .. 0.135
 open_host_kinstructions = 5.6 .. 7.7
 open_worker_kinstructions = 131.3 .. 134.0
@@ -253,7 +258,7 @@ path = "doc/pdf.js/test/pdfs/opt_demo.pdf"
 pages = 1
 # open: sent 0.073, received 0.133, host 6.572, worker 257.400.
 open_round_trips = 1
-open_sent_kib = 0.072 .. 0.074
+open_sent_kib = 0.072 .. 0.075
 open_received_kib = 0.131 .. 0.135
 open_host_kinstructions = 5.5 .. 7.6
 open_worker_kinstructions = 254.8 .. 260.0
@@ -280,7 +285,7 @@ path = "made/a-form-in-a-large-file.pdf"
 pages = 1
 # open: sent 0.073, received 0.133, host 6.592, worker 82.854.
 open_round_trips = 1
-open_sent_kib = 0.072 .. 0.074
+open_sent_kib = 0.072 .. 0.075
 open_received_kib = 0.131 .. 0.135
 open_host_kinstructions = 5.5 .. 7.6
 open_worker_kinstructions = 81.8 .. 83.9
