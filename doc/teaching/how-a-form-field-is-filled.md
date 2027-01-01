@@ -226,7 +226,8 @@ There are two shapes of window, and the difference is who draws the field.
   (`crates/viewer-ui/src/bin/quorra/blackout.rs`, ADR 11410) — and then the key table
   for all four hosts (ADR 2092), in which a few keys are each system's own and Alt has rows of its own
   (ADR 11148). One key means something when it is let go too: V, which shows the page as it was signed while it is
-  held, and which a field takes as a letter before the table is asked (ADR 11509). Which `winit` key is which of the table's is
+  held, and which a field takes as a letter before the table is asked (ADR 11509). The space bar does too on the
+  page that the archive's steps show beside the original (ADR 11695). Which `winit` key is which of the table's is
   `crates/viewer-ui/src/winit_input.rs::stated`, one translation for both `winit` windows, and a key that
   was already down as such a window got the keyboard is no press in it (`pressed_elsewhere` beside it, ADR 11573). The
   confined window offers the key to the field the same way over its boundary
@@ -341,7 +342,7 @@ flowchart TD
 `crates/viewer-ui/src/bin/quorra/window.rs`, `crates/viewer-ui/src/bin/quorra/commands.rs`, `crates/viewer-ui/src/bin/quorra/context_menu.rs`, `crates/viewer-ui/src/winit_input.rs`,
 `crates/viewer-ui/src/bin/quorra-confined/typing.rs`, `crates/viewer-gtk/src/controls.rs`, `crates/viewer-qt/src/host/forms.rs`,
 `crates/viewer-qt/cpp/window.cpp`, `crates/viewer-core/src/command.rs`, ADR 0244, ADR 0245,
-ADR 0526, ADR 0713, ADR 1216, ADR 1592, ADR 2092, ADR 2756, ADR 3041, ADR 9086, ADR 9326, ADR 9440, ADR 9520, ADR 9603, ADR 9606, ADR 9750, ADR 9752, ADR 10053, ADR 10262, ADR 10370, ADR 10371, ADR 10374, ADR 11148, ADR 11166, ADR 11188, ADR 11212, ADR 11213, ADR 11250, ADR 11251, ADR 11282, ADR 11293, ADR 11297, ADR 11314, ADR 11354, ADR 11355, ADR 11379, ADR 11410, ADR 11427, ADR 11481, ADR 11509, ADR 11571, ADR 11573, ADR 11574, ADR 11586 and ADR 11667, `crates/viewer-host/src/before_the_document.rs`, `crates/viewer-ui/src/bin/quorra/noting.rs`, `crates/viewer-ui/src/bin/quorra/blackout.rs`, `crates/viewer-ui/src/bin/quorra/signatures.rs`, `crates/viewer-seat/src/kept_edits.rs`, `crates/viewer-ui/src/bin/quorra/message_line.rs`, `crates/viewer-ui/src/bin/quorra/tools.rs`, `crates/viewer-host/src/card_keys.rs`, `crates/viewer-host/src/in_order.rs`, `crates/viewer-ui/src/bin/quorra/app.rs`, and `crates/viewer-ui/src/bin/quorra/typing/keys.rs`,
+ADR 0526, ADR 0713, ADR 1216, ADR 1592, ADR 2092, ADR 2756, ADR 3041, ADR 9086, ADR 9326, ADR 9440, ADR 9520, ADR 9603, ADR 9606, ADR 9750, ADR 9752, ADR 10053, ADR 10262, ADR 10370, ADR 10371, ADR 10374, ADR 11148, ADR 11166, ADR 11188, ADR 11212, ADR 11213, ADR 11250, ADR 11251, ADR 11282, ADR 11293, ADR 11297, ADR 11314, ADR 11354, ADR 11355, ADR 11379, ADR 11410, ADR 11427, ADR 11481, ADR 11509, ADR 11571, ADR 11573, ADR 11574, ADR 11586, ADR 11667 and ADR 11695, `crates/viewer-host/src/before_the_document.rs`, `crates/viewer-ui/src/bin/quorra/noting.rs`, `crates/viewer-ui/src/bin/quorra/blackout.rs`, `crates/viewer-ui/src/bin/quorra/signatures.rs`, `crates/viewer-seat/src/kept_edits.rs`, `crates/viewer-ui/src/bin/quorra/message_line.rs`, `crates/viewer-ui/src/bin/quorra/tools.rs`, `crates/viewer-host/src/card_keys.rs`, `crates/viewer-host/src/in_order.rs`, `crates/viewer-ui/src/bin/quorra/app.rs`, and `crates/viewer-ui/src/bin/quorra/typing/keys.rs`,
 `crates/viewer-ui/src/bin/quorra/typing/obscured.rs`, `crates/pdf-model/src/tab_order.rs` and
 `crates/viewer-core/src/viewer/editing.rs`. Redraw it when a host stops sending whole values, when
 `quorra` places a toolkit control, when a field starts taking Tab, when Tab stops crossing pages, when a new host joins — the .NET host of

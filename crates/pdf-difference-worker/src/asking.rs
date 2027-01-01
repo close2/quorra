@@ -35,6 +35,8 @@ pub(crate) enum Lost {
 /// A document as it crosses: its bytes, or how long the file is whose descriptor goes beside them.
 pub(crate) enum Handed<'a> {
     Bytes(Cow<'a, [u8]>),
+    /// No descriptor crosses on another system.
+    #[cfg(unix)]
     OnDisk(u64),
 }
 
@@ -57,6 +59,7 @@ impl<'a> Handed<'a> {
     pub(crate) fn as_held(&self) -> Held<'_> {
         match self {
             Self::Bytes(bytes) => Held::Bytes(bytes),
+            #[cfg(unix)]
             Self::OnDisk(length) => Held::OnDisk(*length),
         }
     }

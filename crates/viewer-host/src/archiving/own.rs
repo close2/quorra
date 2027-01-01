@@ -45,6 +45,32 @@ pub(super) fn read() -> (Vec<profiles::OperatorProfile>, Vec<profiles::NotOffere
     }
 }
 
+/// Whether the answers become a profile.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(super) enum Keeping {
+    /// Nobody asked for it.
+    #[default]
+    No,
+    /// When the archive is saved.
+    WithTheFile,
+    /// They are this one.
+    Done(Offered),
+}
+
+/// The line that does the same on the command line.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(super) enum Line {
+    /// Nobody asked for it.
+    #[default]
+    Unasked,
+    /// The window is to put it on the clipboard.
+    Made(String),
+    /// It did.
+    Copied,
+    /// There is none, and why.
+    Cannot(String),
+}
+
 /// A profile with a person's answers in it, which a file can be made of.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Own {
@@ -80,10 +106,14 @@ impl Own {
         let taken: Vec<String> = offered().into_iter().map(|one| one.name).collect();
         let base = self.base.split(WITH_ANSWERS).next().unwrap_or(&self.base);
         let first = format!("{base}{WITH_ANSWERS}");
-        std::iter::once(first.clone())
-            .chain((2_usize..).map(|number| format!("{first}-{number}")))
+        // One more number than there are names is enough for one of them to be free.
+        (1..=taken.len().saturating_add(1))
+            .map(|number| match number {
+                1 => first.clone(),
+                number => format!("{first}-{number}"),
+            })
             .find(|name| !taken.contains(name))
-            .unwrap_or(first) // not a repair: the numbers do not end.
+            .unwrap_or(first) // not a repair: there is always one.
     }
 
     /// Keeps it among the person's own profiles; the one that says the same already is taken where there is
@@ -227,6 +257,15 @@ mod tests {
         assert_eq!(word("it's").as_deref(), Some("'it'\\''s'"));
         assert_eq!(word("a\u{1b}[2J"), None);
         assert_eq!(word("a\nb"), None);
+    }
+
+    /// Within `"` both of Windows' shells read a few signs still, and a name that holds one makes no line.
+    #[cfg(windows)]
+    #[test]
+    fn a_name_is_one_word() {
+        assert_eq!(word(r"C:\a\b.pdf").as_deref(), Some(r"C:\a\b.pdf"));
+        assert_eq!(word(r"C:\a b.pdf").as_deref(), Some("\"C:\\a b.pdf\""));
+        assert_eq!(word("100%.pdf"), None);
     }
 
     /// A press is named relative to the profile's file, which the kept one is not beside.

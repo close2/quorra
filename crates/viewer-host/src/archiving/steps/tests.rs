@@ -307,7 +307,7 @@ fn a_copied_line_writes_the_same_file() {
     let directory = crate::scratch_dir::ScratchDir::until_the_test_ends("archive-line");
     *own::FOLDER_OF_A_TEST
         .write()
-        .expect("no test panics with it") = Some(directory.to_path_buf());
+        .expect("no test panics with it") = Some(directory.clone());
     let own_profiles = || {
         let own = offered().into_iter().filter(|one| one.from.is_some());
         own.map(|one| one.name).collect::<Vec<_>>()

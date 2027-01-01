@@ -6,7 +6,7 @@ use pdf_archive_convert::Loss;
 use pdf_archive_convert::facts::{Answer, NO_FILE, is_announced};
 use pdf_transform::smaller::size;
 
-use super::super::own;
+use super::super::own::{self, Keeping, Line};
 use super::{Came, FIRST, FIRST_PROFILES, NEXT, Problem, Row, Step, Steps, TITLE};
 use crate::before_and_after::BeforeAndAfter;
 use crate::smaller::{GO, Id, Kind, Row as Shows, Shown};
@@ -346,7 +346,7 @@ impl Steps {
 
     /// The answers of this document as a profile for others (ADR 11697).
     fn rows_of_the_answers(&self) -> Option<Shows> {
-        if let Some(Ok(own)) = &self.own {
+        if let Keeping::Done(own) = &self.keeping {
             let title = "Your answers are kept as a profile";
             return Some(row(Row::Keep, Kind::One, title, own.name.as_str()));
         }
@@ -355,7 +355,8 @@ impl Steps {
         let name = self.with_the_answers()?.name();
         let title = "Keep my answers for other documents";
         let sentence = format!("They become a profile in step 2, called {name}.");
-        Some(row(Row::Keep, Kind::Tick(self.keep), title, sentence))
+        let kind = Kind::Tick(matches!(self.keeping, Keeping::WithTheFile));
+        Some(row(Row::Keep, kind, title, sentence))
     }
 
     /// The same as a line for the command line; none for a document that lies nowhere.
@@ -364,9 +365,9 @@ impl Steps {
             return None;
         }
         let sentence = match &self.line {
-            Some(Err(why)) => untrusted::said(why, SAID_BYTES),
-            _ if self.copied => "The command is copied. It makes this same archive.".to_owned(),
-            _ if self.answers.is_empty() || matches!(self.own, Some(Ok(_))) => {
+            Line::Cannot(why) => untrusted::said(why, SAID_BYTES),
+            Line::Copied => "The command is copied. It makes this same archive.".to_owned(),
+            _ if self.answers.is_empty() || matches!(self.keeping, Keeping::Done(_)) => {
                 "It makes this same archive where commands are typed.".to_owned()
             }
             _ => "It makes this same archive where commands are typed. Your answers are kept as a profile \

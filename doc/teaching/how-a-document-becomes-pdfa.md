@@ -150,7 +150,9 @@ converter asks, so its answer can be written down in advance**, in a file. That 
    beside the shipped ones from a directory a host names (`archiving.rs::offer_profiles_from`):
    `crates/pdf-archive-convert/src/profiles.rs::operators_profiles` reads its `.toml` files when the
    archive's steps open, never at launch, under a bound on how many and how long, and offers only those
-   that read at all six targets and state a name no other profile states. An operator's file may
+   that read at all six targets and state a name no other profile states. After them stand the person's
+   own, out of a folder beside their settings: each is a profile with the answers they gave in that
+   dialogue and asked to keep (`crates/viewer-host/src/archiving/own.rs`, ADR 11697). An operator's file may
    name a shipped profile as its `[profile] base` and state only the sites it answers
    differently: `crates/pdf-archive-convert/src/base.rs` merges the two files' tables before
    either is checked, a site the file names being wholly the file's, one level deep only. **The file is read by the caller**, never by
@@ -286,7 +288,7 @@ flowchart TD
 `crates/pdf-archive-convert/src/config/steps.rs`, `crates/pdf-archive-convert/src/base.rs`,
 `crates/pdf-archive-convert/src/lib.rs`, `crates/pdf-archive-convert/src/decision/fonts.rs`,
 `doc/profiles/at-least-a-scan.toml`, `doc/profiles/`, ADR 1942, ADR 1954, ADR 9016, ADR 9062, ADR 9134, ADR 9166,
-ADR 9167, ADR 9407, ADR 9431, ADR 9447, ADR 9471, ADR 9554, ADR 9817, ADR 9845, ADR 9846, ADR 9869, ADR 9870, ADR 9871, ADR 9921, ADR 10017 and ADR 11577, `crates/pdf-archive-convert/src/site_answers.rs`. Redraw it when a row carries out more than two steps per
+ADR 9167, ADR 9407, ADR 9431, ADR 9447, ADR 9471, ADR 9554, ADR 9817, ADR 9845, ADR 9846, ADR 9869, ADR 9870, ADR 9871, ADR 9921, ADR 10017, ADR 11577 and ADR 11697, `crates/pdf-archive-convert/src/site_answers.rs`, `crates/viewer-host/src/archiving/own.rs`. Redraw it when a row carries out more than two steps per
 object, when a profile can state a `default` other than `stop`, when a remedy word joins `Kind`,
 when a base may name a base, when a step may follow the picture anywhere but at the four
 forbidden-annotation rows, or when the library starts reading the file itself.
@@ -814,7 +816,10 @@ a form XObject from the annotation's own `/DA`, as Table 177 says the text is fo
 written by the construction itself because no `/DR` defines it — and **no pass over the source saw
 it**: stage 2's fonts read a constructed stream only for the fonts it names that are objects the
 document holds (ADR 6629, ADR 6686), and a dictionary only the inserted stream holds is one no
-rewrite of the document's objects reaches.
+rewrite of the document's objects reaches. A form is clipped to its `/BBox` (§8.10.2), and a line, a mark drawn by hand or a highlight may
+state marks past its annotation's `/Rect`; the box and the `/Rect` are then both written large enough to
+hold them, since §12.5.5 maps the one onto the other (`crates/pdf-model/src/appearance/reach.rs`, ADR
+11696).
 
 **A remedy whose permission asks for a record is carried out only where the file says so.** The
 packet that says so is composed in stage 2: `Prepared::of` calls
@@ -893,7 +898,7 @@ flowchart TD
 `crates/pdf-model/src/appearance.rs`, `crates/pdf-archive-convert/src/inline_filters.rs`,
 `crates/pdf-archive-convert/src/prepare/history_entries.rs`, `crates/pdf-archive-convert/src/xfdf.rs`, ADR 0927, ADR 1014, ADR
 1123, ADR 1285, ADR 2130, ADR 2306, ADR 2394, ADR 2516, ADR 2518, ADR 2562, ADR 2600, ADR 2747, ADR 3358, ADR 4065, ADR 6629,
-ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, ADR 7197, ADR 7229, ADR 7382, ADR 8453, ADR 8501, ADR 8621, ADR 8677, ADR 8701, ADR 8733, ADR 8773, ADR 8878, ADR 9102, ADR 9134, ADR 9166, ADR 9167, ADR 9278, ADR 9407, ADR 9431, ADR 9447, ADR 9601, ADR 9471, ADR 2820, ADR 9487, ADR 9551, ADR 9552, ADR 9592, ADR 9593, ADR 9594, ADR 9597, ADR 9773, ADR 9775, ADR 9777, ADR 9815, ADR 9816, ADR 9818, ADR 9855, ADR 9857, ADR 9858, ADR 9870, ADR 9871, ADR 9872, ADR 9901, ADR 9903, ADR 11579, ADR 11649, ADR 11651 and ADR 11653, `crates/pdf-archive-convert/src/attach.rs`,
+ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, ADR 7197, ADR 7229, ADR 7382, ADR 8453, ADR 8501, ADR 8621, ADR 8677, ADR 8701, ADR 8733, ADR 8773, ADR 8878, ADR 9102, ADR 9134, ADR 9166, ADR 9167, ADR 9278, ADR 9407, ADR 9431, ADR 9447, ADR 9601, ADR 9471, ADR 2820, ADR 9487, ADR 9551, ADR 9552, ADR 9592, ADR 9593, ADR 9594, ADR 9597, ADR 9773, ADR 9775, ADR 9777, ADR 9815, ADR 9816, ADR 9818, ADR 9855, ADR 9857, ADR 9858, ADR 9870, ADR 9871, ADR 9872, ADR 9901, ADR 9903, ADR 11579, ADR 11649, ADR 11651, ADR 11653 and ADR 11696, `crates/pdf-model/src/appearance/reach.rs`, `crates/pdf-archive-convert/src/attach.rs`,
 `crates/pdf-archive-convert/src/attached_pdfs.rs`, `crates/pdf-archive-convert/src/icc.rs`, `crates/pdf-archive-convert/src/signatures/stated.rs`,
 `crates/pdf-archive-convert/src/content_edits.rs`, `crates/pdf-archive-convert/src/prepare/text_bytes.rs`,
 `crates/pdf-archive-convert/src/decision.rs`,
@@ -1102,7 +1107,10 @@ caller through `crates/pdf-archive-convert/src/lib.rs::Converted`'s `conversion`
   line with tabs between its words, and only what a person is asked about or told before anything is kept — what
   was lost and on which pages, or what stands in the way, grouped by the answer that would let it pass. The
   pages are found from the places the validator kept (`Decided::at`), and the window's own words are made from
-  these lines rather than cut out of the sentences above (ADR 11666, ADR 11667).
+  these lines rather than cut out of the sentences above (ADR 11666, ADR 11667). Beside them each page of the
+  archive is drawn and held against the source's, and a page that looks different where no loss announced it is
+  marked as such; `--show-changes` says the same on the error stream once the file is written, and moves no exit status
+  (`crates/quorra-transform/src/bin/quorra-transform/changes.rs`, ADRs 11693 to 11695).
 - **For the archive's later reader**, the file itself: the `xmpMM:History` entries stage 2 composed
   and stage 3 inserted
   (`pdf-model/src/xmp.rs` writes them into the packet). The invoice's output carries three, each an
@@ -1165,7 +1173,7 @@ flowchart TD
 `crates/pdf-model/src/xmp.rs`,
 `crates/quorra-transform/src/bin/quorra-transform.rs`, `crates/pdf-transform/src/executor.rs`,
 `crates/quorra-transform/src/bin/quorra-transform-worker.rs`, `crates/pdf-transform/src/lib.rs`
-(`Exit`, `Report::exit`, `Report::failure_to_json`, `Unopened`, `shortfall_json`), `crates/pdf-transform/src/mend.rs`, ADR 11065, `crates/pdf-archive-convert/src/profiles.rs`, ADR 0927, ADR 2140, ADR 6269, ADR 6653, ADR 7789, ADR 7853, ADR 9134, ADR 9167, ADR 9367, ADR 9391, ADR 9407, ADR 9431, ADR 9447, ADR 9471, ADR 9594, ADR 9595, ADR 9776, ADR 9813, ADR 9818, ADR 9870, ADR 10005, ADR 10224, ADR 10238, ADR 11577, ADR 11579, ADR 11653, ADR 11666 and ADR 11667,
+(`Exit`, `Report::exit`, `Report::failure_to_json`, `Unopened`, `shortfall_json`), `crates/pdf-transform/src/mend.rs`, ADR 11065, `crates/pdf-archive-convert/src/profiles.rs`, ADR 0927, ADR 2140, ADR 6269, ADR 6653, ADR 7789, ADR 7853, ADR 9134, ADR 9167, ADR 9367, ADR 9391, ADR 9407, ADR 9431, ADR 9447, ADR 9471, ADR 9594, ADR 9595, ADR 9776, ADR 9813, ADR 9818, ADR 9870, ADR 10005, ADR 10224, ADR 10238, ADR 11577, ADR 11579, ADR 11653, ADR 11666, ADR 11667, ADR 11693 and ADR 11694, `crates/quorra-transform/src/bin/quorra-transform/changes.rs`,
 `crates/pdf-archive-convert/src/report/records.rs`, `crates/pdf-archive-convert/src/facts.rs`. Redraw it
 when an exit status joins or leaves, when a
 field joins the report without joining both its forms, when the statement page

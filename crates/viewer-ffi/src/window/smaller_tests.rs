@@ -1,5 +1,6 @@
 //! *Make Smaller…* and the archive's three steps as a C caller has them (ADRs 11588, 11667). What the rows say is `viewer_host`'s and tested there.
 
+use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
 use viewer_host::smaller::{COMMAND, Choice, Id};
@@ -181,15 +182,17 @@ fn with_a_smoothed_picture() -> Vec<u8> {
     ];
     let mut file = "%PDF-1.7\n".to_owned();
     let mut table = String::new();
-    for (at, object) in objects.iter().enumerate() {
-        table += &format!("{:010} 00000 n \n", file.len());
-        file += &format!("{} 0 obj\n{object}\nendobj\n", at + 1);
+    for (number, object) in (1..).zip(&objects) {
+        writeln!(table, "{:010} 00000 n ", file.len()).expect("a string takes it");
+        write!(file, "{number} 0 obj\n{object}\nendobj\n").expect("a string takes it");
     }
     let at = file.len();
-    file += &format!(
+    write!(
+        file,
         "xref\n0 6\n0000000000 65535 f \n{table}trailer\n<< /Size 6 /Root 1 0 R >>\n\
          startxref\n{at}\n%%EOF\n"
-    );
+    )
+    .expect("a string takes it");
     file.into_bytes()
 }
 
