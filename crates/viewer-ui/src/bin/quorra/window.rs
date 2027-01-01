@@ -513,7 +513,10 @@ impl ApplicationHandler for App {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
-        if self.state.is_none() || self.media_window_took(id, &event) {
+        if self.state.is_none()
+            || viewer_ui::winit_input::pressed_elsewhere(&event)
+            || self.media_window_took(id, &event)
+        {
             return;
         }
         // Every window event but the pointer's, which arrives faster than a person can read and

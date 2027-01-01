@@ -6,7 +6,27 @@
 //! wheel's travel comes to is [`viewer_host::WheelTravel`]'s and [`viewer_host::ZoomTravel`]'s
 //! (ADRs 0526, 2274). A second copy of either is a second key table, which is the finding.
 
+use winit::event::{ElementState, WindowEvent};
 use winit::keyboard::{Key, NamedKey};
+
+/// Whether `event` is a key somebody pressed before this window had the keyboard, which no `winit`
+/// window acts on (ADR 11573).
+#[must_use]
+pub fn pressed_elsewhere(event: &WindowEvent) -> bool {
+    matches!(
+        event,
+        WindowEvent::KeyboardInput { event, is_synthetic, .. }
+            if made_up_press(event.state, *is_synthetic)
+    )
+}
+
+/// A press winit made up: on X11 and Windows it reports every key that is down as the window gets
+/// the keyboard. The press was made at another window, or its own event is still to come and would
+/// then count twice. What it makes up for a loss of the keyboard is a release, which does end
+/// something here: what a key does while it is held.
+const fn made_up_press(state: ElementState, is_synthetic: bool) -> bool {
+    is_synthetic && matches!(state, ElementState::Pressed)
+}
 
 /// winit's modifier state as the three modifiers [`viewer_host::keys`] reads.
 ///
@@ -151,11 +171,21 @@ pub fn wheel_travel(delta: winit::event::MouseScrollDelta, scale: f32) -> viewer
 
 #[cfg(test)]
 mod tests {
-    use super::{held, stated, wheel_travel};
+    use super::{held, made_up_press, stated, wheel_travel};
     use viewer_host::ZoomTravel;
     use winit::dpi::PhysicalPosition;
-    use winit::event::MouseScrollDelta;
+    use winit::event::{ElementState, MouseScrollDelta};
     use winit::keyboard::{Key, NamedKey};
+
+    /// A key that was down as the window got the keyboard is no press of this window's, and a key's
+    /// own press and both releases still arrive.
+    #[test]
+    fn only_a_press_made_up_for_a_key_already_down_is_left_out() {
+        assert!(made_up_press(ElementState::Pressed, true));
+        assert!(!made_up_press(ElementState::Pressed, false));
+        assert!(!made_up_press(ElementState::Released, true));
+        assert!(!made_up_press(ElementState::Released, false));
+    }
 
     /// Every key the shared table states has a `winit` key in the two `winit` windows.
     ///
