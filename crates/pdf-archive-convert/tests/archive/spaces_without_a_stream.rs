@@ -115,6 +115,7 @@ fn a_default_that_names_no_stream_stood_in_for_nothing_and_goes() {
     // output intent is what licenses it now.
     for (spaces, content, more) in [
         ("/DefaultRGB [/ICCBased 99 0 R]", "", None),
+        ("/DefaultRGB 6 0 R", "", Some("[/ICCBased 99 0 R]")),
         (
             "/DefaultRGB 6 0 R /C0 6 0 R",
             "/C0 cs 0 0 1 sc 20 20 9 9 re f",

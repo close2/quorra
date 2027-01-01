@@ -185,7 +185,10 @@ impl<'d> Holding<'d> {
             .as_ref()?;
         let mut unnamed = Removal::default();
         for ((at, through), name) in entries {
-            if own.contains(name.as_bytes()) || below.contains(name.as_bytes()) {
+            if pdf_archive::stands_in_unnamed(name.as_bytes())
+                || own.contains(name.as_bytes())
+                || below.contains(name.as_bytes())
+            {
                 return None;
             }
             unnamed.at.entry(at).or_default().push((through, name));
