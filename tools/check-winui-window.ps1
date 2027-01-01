@@ -14,6 +14,7 @@
 # 11444) are asked about in every look, in windows whose place for settings and lists is a folder of the check's own. So
 # is taking a word out of a document (ADR 11495), and the new file is opened and searched for it. What an
 # organisation fixes (ADR 11537) is asked about with values of its own in the registry, which needs an administrator.
+# A smaller copy (ADR 11591) is asked for in every look, and once saved, stopped and closed over.
 #
 #   pwsh tools/check-winui-window.ps1 -Window <Quorra.App.exe> -Document <file.pdf> -Shots <directory>
 #
@@ -2033,6 +2034,174 @@ function Show-People([string]$look, [switch]$Whole) {
     Remove-Item $copy -ErrorAction SilentlyContinue
   }
 }
+# *Make Smaller…* (ADRs 11587 and 11591), on a page of words and one of many strokes, which is what makes the file
+# large. The strokes are another place for a block of a thousand each time, so that the file is soon written here
+# and takes its time to be worked through there.
+function New-Drawing([string]$path, [int]$blocks) {
+  $words = 'BT /F0 24 Tf 60 240 Td (harbour lights over the water) Tj ET'
+  $random = [Random]::new(1)
+  $at = { param($most) ($random.NextDouble() * $most).ToString('f5', [Globalization.CultureInfo]::InvariantCulture) }
+  $block = [Text.StringBuilder]::new()
+  for ($one = 0; $one -lt 1000; $one++) { $null = $block.Append("$(& $at 600) $(& $at 250) m $(& $at 600) $(& $at 250) l S`n") }
+  $strokes = [Text.StringBuilder]::new()
+  for ($one = 0; $one -lt $blocks; $one++) {
+    $null = $strokes.Append("q 1 0 0 1 $($one % 40) $([Math]::Floor($one / 40)) cm`n").Append($block).Append("Q`n")
+  }
+  Write-Objects $path @(
+    '<< /Type /Catalog /Pages 2 0 R >>'
+    '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>'
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 700 300] /Contents 5 0 R /Resources << /Font << /F0 7 0 R >> >> >>'
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 700 300] /Contents 6 0 R /Resources << >> >>'
+    "<< /Length $($words.Length) >>`nstream`n$words`nendstream"
+    "<< /Length $($strokes.Length) >>`nstream`n$strokes`nendstream"
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>')
+}
+$drawing = Join-Path ([IO.Path]::GetTempPath()) 'quorra-drawing.pdf'
+$drawings = Join-Path ([IO.Path]::GetTempPath()) 'quorra-many-drawings.pdf'
+New-Drawing $drawing 10
+New-Drawing $drawings 200
+# The programs that work something out for a window of this check, of which one that is closed leaves none.
+function Get-Workers { @(Get-Process quorra-transform-worker -ErrorAction SilentlyContinue) }
+function Wait-Workers([bool]$there, [int]$seconds = 20) {
+  $deadline = (Get-Date).AddSeconds($seconds)
+  while ((Get-Workers).Count -gt 0 -ne $there -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }
+  (Get-Workers).Count -gt 0 -eq $there
+}
+function Get-Way([int]$process, [string]$called, [int]$seconds = 12) {
+  Wait-For $process { $_.Name -like $called -and $_.Kind -eq 'RadioButton' } $seconds
+}
+function Get-Says([int]$process, [string]$wanted, [int]$seconds = 12) {
+  Wait-For $process { $_.Name -like $wanted -and $_.Element.Current.AutomationId -eq 'SmallerSays' } $seconds
+}
+# In every look: a size comes, the keyboard stays where it is, a share opens, and the narrowest window. With
+# `-Whole` once: a size that is typed, the copy that is saved, and the work that is stopped and that is closed over.
+function Show-Smaller([string]$look, [switch]$Whole) {
+  $copy = Join-Path ([IO.Path]::GetTempPath()) 'quorra-smaller-copy.pdf'
+  Remove-Item $copy -ErrorAction SilentlyContinue
+  $one = Start-Window "`"$drawing`""
+  $id = $one.Id
+  $again = $null
+  $button = { param($which) Wait-For $id { $_.Kind -eq 'Button' -and $_.Element.Current.AutomationId -eq $which } }
+  try {
+    $null = Wait-For $id { $_.Kind -eq 'TabItem' -or $_.Name -like 'Tools: *' } 120
+    Set-Size $id $wide 760
+    Come-Forward $id
+    Step "the sizes of a smaller copy in $look" {
+      Run-Command $id 'make smaller'
+      $first = Get-Way $id 'Lose nothing*' 30
+      $focus = Get-Focus
+      Verdict ($first.Help -and (Test-Chosen $first) -and $focus -like "RadioButton 'Lose nothing*") `
+        'the dialogue begins with the way that loses nothing, and the keyboard is there' "the keyboard at $focus"
+      Type-Keys '{DOWN}'
+      $good = Get-Way $id 'Good for the screen*'
+      Verdict ((Test-Chosen $good) -and (Get-Focus) -like "RadioButton 'Good for the screen*") 'an arrow chooses the next' "'$($good.Name)'"
+      $sized = Get-Way $id 'Good for the screen*% less' 90
+      $focus = Get-Focus
+      Verdict ($null -ne $sized -and $focus -like "RadioButton 'Good for the screen*% less'") `
+        'its size comes, and the keyboard stays where it is' "the keyboard at $focus"
+      $says = Get-Says $id '* becomes *'
+      Verdict ($null -ne $says -and (& $button 'PrimaryButton').Element.Current.IsEnabled) 'what it comes to is said, and it can be saved' "'$($says.Name)'"
+      $part = Wait-For $id { $_.Name -like 'Painting*' -and $_.Kind -eq 'Button' -and
+        ($_.Element.GetSupportedPatterns() | Where-Object { $_ -eq $expand::Pattern }) }
+      (Get-Pattern $part $expand).Expand()
+      $largest = Get-Text $id 'Page 2, *'
+      Verdict ($null -ne $largest -and (Get-Pattern $part $expand).Current.ExpandCollapseState -eq 'Expanded') `
+        'a share opens, and its largest stand beneath it' "'$($part.Name)': '$($largest.Name)'"
+      $cut = @(Get-CutButtons $id $look)
+      Verdict ($cut.Count -eq 0) 'every word of its buttons can be read' ($cut -join '; ')
+      Shoot "$look-smaller"
+    }
+    Step "a smaller copy in a narrow window in $look" {
+      Set-Size $id 400 620
+      $still = Get-Way $id 'Good for the screen*'
+      $inside = Test-Inside $id
+      Verdict ((Test-Chosen $still) -and $inside.Whole) 'in a narrow window the dialogue keeps its choice and its edge' $inside.Found
+      (Get-Way $id 'Good for the screen*').Element.SetFocus()
+      Shoot "$look-smaller-narrow"
+      Type-Keys '{TAB}{TAB}{TAB}'
+      Shoot "$look-smaller-narrow-more"
+      if (-not $Whole) { Verdict (Close-Dialogue $id) 'and it closes' "the keyboard at $(Get-Focus)" }
+    }
+    if ($Whole) {
+      Step 'a size that is typed' {
+        Set-Size $id $wide 760
+        (Get-Pattern (Get-Way $id 'At most*') $selection).Select()
+        $line = Wait-For $id { $_.Name -eq 'Megabytes' -and $_.Kind -eq 'Edit' }
+        $line.Element.SetFocus()
+        Type-Keys '0.15'
+        Type-Keys '^a'
+        $says = Get-Says $id '* becomes *' 90
+        $marked = ($line.Element.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern).GetSelection() | ForEach-Object { $_.GetText(-1) }) -join ''
+        Verdict ($null -ne $says -and $marked -eq '0.15' -and (Get-Focus) -eq "Edit 'Megabytes'") `
+          'a size that is typed is reached, and what is marked in its line stays marked' "'$($says.Name)', marked '$marked', the keyboard at $(Get-Focus)"
+        Shoot "$look-smaller-at-most"
+      }
+      Step 'a smaller copy is saved' {
+        (Get-Pattern (Get-Way $id 'Good for the screen*') $selection).Select()
+        $null = Get-Says $id '* becomes *' 90
+        (Get-Way $id 'Good for the screen*').Element.SetFocus()
+        Type-Keys '{ENTER}'
+        $asked = Give-Place $copy "$look-smaller-place"
+        Verdict ($asked.There -and $asked.Typed -eq $copy) 'Enter goes on, and the system asks for the place' "proposed '$($asked.Proposed)'"
+        $said = Get-Text $id 'The smaller copy is written*' 30
+        $gone = $null -eq (Get-Says $id '*' 1)
+        Verdict ($null -ne $said -and $gone) 'the dialogue goes, and the line says what it came to' "'$($said.Name)'"
+        $before, $after = (Get-Item $drawing).Length, $(if (Test-Path $copy) { (Get-Item $copy).Length } else { 0 })
+        Verdict ($after -gt 0 -and $after -lt $before) 'the copy is there and smaller' "$before bytes became $after"
+        Shoot "$look-smaller-saved"
+      }
+      if (Test-Path $copy) { Step 'a smaller copy is opened' {
+        $script:again = Start-Window "`"$copy`""
+        $id = $script:again.Id
+        $null = Wait-For $id { $_.Name -eq 'Next Page' -and $_.Kind -eq 'Button' } 60
+        $page = (Read-Page $id).Words
+        Come-Forward $id
+        Type-Keys '{PGDN}'
+        Verdict ($page -eq '1' -and (Get-Title $id '*quorra-smaller-copy*') -like '*quorra-smaller-copy*') 'and it opens' "page '$page'"
+        Shoot "$look-smaller-opened"
+      } }
+    }
+  } finally {
+    foreach ($open in $one, $script:again) { if ($null -ne $open -and -not $open.HasExited) { Stop-Process -Id $open.Id -Force } }
+    $script:again = $null
+    Remove-Item $copy -ErrorAction SilentlyContinue
+  }
+  if (-not $Whole) { return }
+
+  $one = Start-Window "`"$drawings`""
+  $id = $one.Id
+  try {
+    $null = Wait-For $id { $_.Kind -eq 'TabItem' } 120
+    Set-Size $id $wide 760
+    Come-Forward $id
+    Step 'the work on a smaller copy is stopped' {
+      (Get-Pattern (Get-Tab $id 'Document') $selection).Select()
+      Press (Get-Button $id 'Make Smaller*')
+      $null = Get-Way $id 'Lose nothing*% less' 60
+      $worked = Wait-Workers $true
+      Press (& $button 'SecondaryButton')
+      $says = Get-Says $id 'Stopped.*'
+      $rests = Wait-Workers $false 10
+      Verdict ($worked -and $null -ne $says -and $rests) 'from the tab Document it opens too, and Stop ends the work' "worked: $worked; '$($says.Name)'; $((Get-Workers).Count) still at it"
+      Verdict ((Get-Focus) -like "RadioButton 'Lose nothing*") 'the keyboard goes from Stop to the way that is chosen' "the keyboard at $(Get-Focus)"
+      Shoot "$look-smaller-stopped"
+    }
+    Step 'a dialogue for a smaller copy is closed while it works' {
+      (Get-Pattern (Get-Way $id 'As small as can be read*') $selection).Select()
+      $worked = Wait-Workers $true
+      Shoot "$look-smaller-works"
+      $closed = Close-Dialogue $id
+      $rests = Wait-Workers $false 10
+      Verdict ($worked -and $closed -and $rests) 'closed while it works, nothing goes on working' "worked: $worked, closed: $closed; $((Get-Workers).Count) still at it"
+      $one.Refresh()
+      Verdict ($one.Responding) 'and the window answers' ('{0:n0} MiB' -f ($one.WorkingSet64 / 1MB))
+    }
+  } finally {
+    if (-not $one.HasExited) { Stop-Process -Id $id -Force }
+  }
+}
+Show-Smaller 'light' -Whole
+
 Show-Papers 'light'
 Show-People 'light' -Whole
 Show-Comments 'light'
@@ -3055,6 +3224,7 @@ function Show-Look([string]$look) {
   }
   Show-Papers $look
   Show-People $look
+  Show-Smaller $look
   Show-Comments $look
   Show-LastFiles $look
   Show-Signatures $look

@@ -77,6 +77,7 @@ public sealed partial class MainWindow : Window
     private QuorraSettings? settings;
     // The dialogue of the settings while it is up, and what hears of another window's changes.
     private SettingsDialogue? settingsUp;
+    private SmallerDialogue? smallerUp;
     private SettingsWatch? settingsWatch;
     // Whether the commands are to be shown again once this window is idle.
     private bool showingCommands;
@@ -247,6 +248,7 @@ public sealed partial class MainWindow : Window
             timer.Stop();
             dialogs.Close();
             settingsUp?.Leave();
+            smallerUp?.Leave();
             settingsWatch?.Dispose();
             CompositionTarget.Rendered -= OnRendered;
             window?.Dispose();
@@ -624,6 +626,9 @@ public sealed partial class MainWindow : Window
             case Native.QUORRA_OWED_SETTINGS:
                 settingsUp?.Heard(open);
                 break;
+            case Native.QUORRA_OWED_SMALLER:
+                ChangeTheSmaller(open);
+                break;
             case Native.QUORRA_OWED_FILE_OPENED:
                 jumpList.Opened(owed.Text);
                 break;
@@ -866,7 +871,63 @@ public sealed partial class MainWindow : Window
         {
             Commit("no copy after all", open => open.SaveCopy(shown, null));
         }
+        // The dialogue it was asked from can still be up.
+        if (smallerUp is null)
+        {
+            ToThePage();
+        }
+    }
+
+    // The dialogue of Make Smaller… as the library has it now: put up, changed, or taken down.
+    private void ChangeTheSmaller(QuorraWindow open)
+    {
+        if (open.Smaller() is not SmallerShown shown)
+        {
+            SmallerDialogue? gone = smallerUp;
+            smallerUp = null;
+            gone?.Leave();
+        }
+        else if (smallerUp is not null)
+        {
+            smallerUp.Become(shown);
+        }
+        else
+        {
+            Begin("the dialogue for a smaller copy", () => ShowSmaller(open, shown));
+        }
+    }
+
+    private async Task ShowSmaller(QuorraWindow over, SmallerShown shown)
+    {
+        SmallerDialogue? up = null;
+        try
+        {
+            if (Area.XamlRoot is not null)
+            {
+                up = new SmallerDialogue(Area.XamlRoot, shown, name => (Style)Root.Resources[name],
+                    () => system.TextScaleFactor, Guard, Commit, () => Begin("a smaller copy", () => SaveTheSmaller(over)));
+                smallerUp = up;
+                await dialogs.Alone(up.Show);
+            }
+        }
+        finally
+        {
+            // Where the library took it down there is nothing left to put away, and another can be up by now.
+            if (ReferenceEquals(smallerUp, up))
+            {
+                smallerUp = null;
+                Commit("the dialogue for a smaller copy closed", open => open.CloseSmaller());
+            }
+        }
         ToThePage();
+    }
+
+    private async Task SaveTheSmaller(QuorraWindow over)
+    {
+        if (over.SmallerGoes())
+        {
+            await SaveCopy(over);
+        }
     }
 
     // The dialogue that is a list, and what its answer leaves this window to do: the place of a copy that is made,
@@ -1504,6 +1565,10 @@ public sealed partial class MainWindow : Window
             case Native.QUORRA_ACT_TAKE_OUT:
                 Begin("a list to answer", () => AskAList(open, act));
                 return;
+            case Native.QUORRA_ACT_MAKE_SMALLER:
+                // The window owes a SMALLER record once it has the bytes, at which Act puts the dialogue up.
+                open.OpenSmaller();
+                break;
             case Native.QUORRA_ACT_GO_TO_PAGE:
                 // Tools that were hidden stand again by now, and a field is given the keyboard once it is
                 // laid out.
