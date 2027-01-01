@@ -1,5 +1,5 @@
 //! The window of `quorra-gtk` started without a document (ADR 11405): *Open…*, a place to drop a file,
-//! a tile for each errand that needs no document on the screen ([`errands`]), and the last documents. What it shows and what each press means is [`viewer_host::start`]'s.
+//! a tile for each errand that needs no document on the screen (`errands`), and the last documents. What it shows and what each press means is [`viewer_host::start`]'s.
 
 mod errands;
 

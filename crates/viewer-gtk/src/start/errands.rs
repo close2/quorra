@@ -23,6 +23,9 @@ use crate::host::smaller::Dialogue;
 /// The least width of a tile, two of which stand beside each other in the column.
 const TILE: i32 = 150;
 
+/// The style class of what holds the tiles.
+const TILES: &str = "errand-tiles";
+
 /// What stands on the page for the errand, and over it.
 pub(super) struct Errands {
     /// The line: what is being done, and what came of it.
@@ -91,7 +94,11 @@ pub(super) fn tiles(me: &Rc<Window>) -> gtk4::Box {
     over.add_css_class("heading");
     all.append(&over);
     let flow = gtk4::FlowBox::new();
-    flow.set_selection_mode(gtk4::SelectionMode::None);
+    // A flow box gives the keyboard to the place that is selected in it, so the one that is stands for the
+    // tile the keyboard was on last. It says nothing to the eye.
+    flow.set_selection_mode(gtk4::SelectionMode::Single);
+    flow.add_css_class(TILES);
+    without_a_mark(&flow);
     flow.set_homogeneous(true);
     flow.set_max_children_per_line(3);
     flow.set_row_spacing(6);
@@ -109,15 +116,60 @@ pub(super) fn tiles(me: &Rc<Window>) -> gtk4::Box {
             place.set_focusable(false);
         }
     }
-    flow.add_controller(arrows(all_tiles));
+    if let Some(first) = flow.child_at_index(0) {
+        flow.select_child(&first);
+    }
+    flow.add_controller(arrows(&flow, all_tiles));
+    flow.add_controller(out_of(&all));
     all.append(&flow);
     all
 }
 
-/// The arrows between the tiles, in their order: the one that has the keyboard is the one Tab comes back to.
-fn arrows(tiles: Vec<gtk4::Button>) -> gtk4::EventControllerKey {
+/// Takes the colour of a selected place from `tiles`.
+fn without_a_mark(tiles: &gtk4::FlowBox) {
+    let sheet = gtk4::CssProvider::new();
+    sheet.load_from_data(&format!(
+        "flowbox.{TILES} > flowboxchild:selected {{ background: none; color: inherit; }}"
+    ));
+    gtk4::style_context_add_provider_for_display(
+        &tiles.display(),
+        &sheet,
+        gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
+    );
+}
+
+/// Tab out of `tiles`, to what stands below them or above. A flow box goes to its own next place for it, and
+/// stays where it is when none of them takes the keyboard.
+fn out_of(tiles: &gtk4::Box) -> gtk4::EventControllerKey {
     let keys = gtk4::EventControllerKey::new();
     keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    let tiles = tiles.downgrade();
+    keys.connect_key_pressed(move |_, key, _, _| {
+        let (beside, way): (fn(&gtk4::Widget) -> Option<gtk4::Widget>, _) = match key {
+            gdk::Key::Tab => (gtk4::Widget::next_sibling, gtk4::DirectionType::TabForward),
+            gdk::Key::ISO_Left_Tab => {
+                (gtk4::Widget::prev_sibling, gtk4::DirectionType::TabBackward)
+            }
+            _ => return glib::Propagation::Proceed,
+        };
+        let here = tiles.upgrade().map(gtk4::Box::upcast::<gtk4::Widget>);
+        let mut next = here.as_ref().and_then(beside);
+        while let Some(stop) = next {
+            if stop.child_focus(way) {
+                return glib::Propagation::Stop;
+            }
+            next = beside(&stop);
+        }
+        glib::Propagation::Proceed
+    });
+    keys
+}
+
+/// The arrows between the tiles, in their order: the one that has the keyboard is the one Tab comes back to.
+fn arrows(flow: &gtk4::FlowBox, tiles: Vec<gtk4::Button>) -> gtk4::EventControllerKey {
+    let keys = gtk4::EventControllerKey::new();
+    keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    let flow = flow.downgrade();
     keys.connect_key_pressed(move |_, key, _, held| {
         let Some(at) = tiles.iter().position(gtk4::Button::has_focus) else {
             return glib::Propagation::Proceed;
@@ -140,6 +192,10 @@ fn arrows(tiles: Vec<gtk4::Button>) -> gtk4::EventControllerKey {
         };
         next.set_focusable(true);
         next.grab_focus();
+        let place = next.parent().and_downcast::<gtk4::FlowBoxChild>();
+        if let (Some(flow), Some(place)) = (flow.upgrade(), place) {
+            flow.select_child(&place);
+        }
         tiles[at].set_focusable(false);
         glib::Propagation::Stop
     });

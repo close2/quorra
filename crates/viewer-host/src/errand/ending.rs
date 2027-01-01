@@ -57,7 +57,7 @@ impl Made {
     }
 
     /// The errands that make sense for the file, none of them one that would undo what was done: an
-    /// archive file stays one only as it is, an archive file may have no password (ISO 19005-2 §6.1.3),
+    /// archive file stays one only as it is, an archive file may have no password (ISO 19005-2 section 6.1.3),
     /// and a file for certain people opens here with nobody's key.
     #[must_use]
     pub const fn next(self) -> &'static [Errand] {

@@ -6456,11 +6456,11 @@ errands() {
     mkdir -p "$XDG_CONFIG_HOME/quorra"
     echo 'remember-files = on' > "$XDG_CONFIG_HOME/quorra/settings-more.txt"
     launch "$FIXTURES/drive-errands.pdf"; sleep 2
-    local again open="125 436" opened='first frame on the screen at'
+    local again open="125 549" opened='first frame on the screen at'
     case "$WINDOW" in
-        quorra)     again="200 292"; opened='launch path, process start to first present' ;;
-        quorra-gtk) again="300 195" ;;
-        quorra-qt)  again="300 165" ;;
+        quorra)     again="200 411"; opened='launch path, process start to first present' ;;
+        quorra-gtk) again="306 426" ;;
+        quorra-qt)  again="264 374" ;;
     esac
     # shellcheck disable=SC2086 # a place is two words
     {
@@ -6680,7 +6680,10 @@ errand_tiles() {
     drawn='first frame on the screen at\|launch path, process start to first present'
     press() { in_front; xdotool key --delay 300 "$@"; sleep 0.5; }
     # The file typed where the window asks for it, and the dialogue it leads to.
-    gives_the_file() { in_front; xdotool type --delay 30 "$from"; sleep 0.5; shot "$1-file"
+    gives_the_file() { in_front; xdotool type --delay 30 "$from"; sleep 0.5
+                       # GTK's chooser may have added the end of a name it guessed while this was typed.
+                       [ "$WINDOW" = quorra-gtk ] && xdotool key --delay 300 shift+End Delete
+                       shot "$1-file"
                        xdotool key --delay 300 Return; wait_for 30 named "Lose nothing"; }
     goes_on_to_the_line() { # NAME
         if [ "$WINDOW" = quorra ]; then press Down space; else press Down; fi
@@ -6720,6 +6723,9 @@ errand_tiles() {
     if [ "$WINDOW" = quorra ]; then press Home Down Down Down Return; else pressed "Next…"; fi
     sleep 1; press Down; shot "$step-next-asked"
     press Return
+    # No window manager is here to hand the keyboard on when the chooser closes under the key that answered
+    # it, so GTK's windows never hear it let go, and take the next press for that key held down.
+    [ "$WINDOW" = quorra-gtk ] && named "With drive-drawing.smaller.pdf" && press Return
     if wait_for 20 grep -q "$drawn" "$LOG" && title_has "drive-drawing.smaller.pdf"; then
         verdict "$step-next" works "the written file is open: $(title)"
     else

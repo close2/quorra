@@ -162,7 +162,7 @@ impl Starting {
 }
 
 /// The errands that need no document on the screen (ADR 11657). What each call is for stands at its
-/// declaration in [`crate::bridge`].
+/// declaration in `crate::bridge`.
 #[expect(
     clippy::unused_self,
     clippy::unnecessary_box_returns,

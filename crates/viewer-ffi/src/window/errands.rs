@@ -90,7 +90,7 @@ pub(crate) fn menu_row(errand: Errand) -> Result<usize, Status> {
 }
 
 impl Window {
-    /// The caller's program does what these bits say with a file, [`SHOWS`] and those after it, and is owed
+    /// The caller's program does what these bits say with a file, [`HAND_SHOWS`] and those after it, and is owed
     /// it; of a window that was told of none, the line at the end offers the file to be opened only. Said
     /// before the first file is written.
     ///
