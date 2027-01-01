@@ -252,6 +252,9 @@ pub(super) fn fold(conversion: &mut Conversion, second: Conversion, joined: Join
         unconstructed,
         unmapped_types,
         removed_files,
+        collection,
+        carried_transfers,
+        form_data,
         removed_unreferenced_resources,
         attachments,
         removed_annotations,
@@ -346,6 +349,9 @@ pub(super) fn fold(conversion: &mut Conversion, second: Conversion, joined: Join
     conversion.kept_attachments.extend(kept_attachments);
     conversion.appearances.extend(appearances);
     conversion.removed_files.extend(removed_files);
+    conversion.collection = conversion.collection.take().or(collection);
+    conversion.form_data = conversion.form_data.take().or(form_data);
+    conversion.carried_transfers = conversion.carried_transfers.take().or(carried_transfers);
     conversion
         .removed_unreferenced_resources
         .extend(removed_unreferenced_resources);

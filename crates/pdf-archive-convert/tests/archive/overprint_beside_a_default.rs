@@ -52,10 +52,10 @@ fn source(base: Conforming, page: &str) -> Vec<u8> {
     source_before(base, page, Vec::new())
 }
 
-/// The objects 9 to 11 of a second page, the last of them, which paints in `DeviceRGB` through a
+/// The objects 9 to 11 of a second page, the last of them, which paints in `CalRGB` through a
 /// transfer function that inverts.
 fn an_inverting_page() -> Vec<String> {
-    let content = "/G1 gs 0 0 1 rg 10 10 50 50 re f";
+    let content = "/G1 gs /Cal cs 0 0 1 sc 10 10 50 50 re f";
     vec![
         "<< /Type /ExtGState /TR << /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] /N 1 >> >>"
             .to_owned(),
@@ -63,8 +63,8 @@ fn an_inverting_page() -> Vec<String> {
             "<< /Length {} >> stream\n{content}\nendstream",
             content.len()
         ),
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /ExtGState << /G1 \
-         9 0 R >> >> /Contents 10 0 R >>"
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /ColorSpace << /Cal [/CalRGB << /WhitePoint [0.9505 1 1.089] >>] >> \
+         /ExtGState << /G1 9 0 R >> >> /Contents 10 0 R >>"
             .to_owned(),
     ]
 }

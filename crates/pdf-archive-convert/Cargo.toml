@@ -25,6 +25,7 @@ pdf-model.workspace = true
 pdf-spec.workspace = true
 # A signature the conversion would invalidate is read as §12.8 states it.
 pdf-signature.workspace = true
+pdf-colour.workspace = true
 pdf-render.workspace = true
 pdf-syntax.workspace = true
 render-cpu.workspace = true

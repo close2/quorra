@@ -432,11 +432,12 @@ ISO 19005-2 section 6.4.2 and ISO 19005-4 section 6.4.2 both forbid `/XFA` in th
   processor, and what a PDF viewer draws is a placeholder.
 - **What makes it survivable**: ISO 32000-2 Annex K requires a conforming hybrid file's AcroForm
   entries to be consistent with the XFA information, so the AcroForm this tree already reads *is*
-  the form for a static XFA document. ISO 19005-2 Annex D describes moving the XFA dataset into
-  the file rather than losing it; ISO 19005-4 section 6.4.1's XFDF route (§3.3) is the newer equivalent.
+  the form for a static XFA document. ISO 19005-2 Annex D gives the XFA dataset a place in
+  the file, and the converter puts it there (ADR 11619); ISO 19005-4 section 6.4.1's XFDF route (§3.3) is the newer equivalent.
 - **Default: keep the data, drop the `/XFA` key, and refuse a dynamic form outright** — for a
   dynamic one the AcroForm is not the document and the conversion would produce a placeholder
-  page wearing a conformance claim. `CLAUDE.md` excludes XFA rendering, so this project cannot
+  page wearing a conformance claim. A configuration may say `dynamic = "preserve"`: the form goes, its data
+  is set on a page, and the report and the file's history say so (ADR 11619). `CLAUDE.md` excludes XFA rendering, so this project cannot
   flatten one and will not pretend otherwise. Built, with the distinction taken from the
   **document's own sentence** rather than from the resource: Annex K states no test and says
   outright that whether an XFA schema's pages are materialised as PDF pages is implementation

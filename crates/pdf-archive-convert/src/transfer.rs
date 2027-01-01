@@ -32,8 +32,9 @@
 //! the archive no longer applies it. The record is a condition of the removal: a packet that will
 //! not take it withdraws the removal (`doc/adr/1964`).
 //!
-//! Baking the function into the colours instead would rewrite every colour operand, image sample
-//! and shading drawn under the state — content, behind ADR 0816's fence — so it is not offered.
+//! Where every mark the functions decide is an opaque one in `DeviceRGB` or `DeviceGray`, nothing is
+//! removed this way: `super::carried_transfer` writes the function into those colours before the rows are
+//! decided (ADR 11618), and what reaches this module is a file it could not write so.
 //!
 //! # Kept as a file, at the two targets that hold one
 //!
@@ -77,9 +78,10 @@
 
 use std::collections::{BTreeSet, VecDeque};
 use std::fmt::Write as _;
+use std::sync::Arc;
 
 use pdf_syntax::Document;
-use pdf_syntax::object::{Object, ObjectId};
+use pdf_syntax::object::{Dictionary, Object, ObjectId, Stream};
 
 use super::decision::Because;
 
@@ -446,13 +448,24 @@ fn statement(
     entry_and_reach(document, key, value, &mut BTreeSet::new(), budget, &RECORD)
 }
 
+/// [`statement`], for the functions carried in the colours (`super::carried_transfer`).
+pub(super) fn stated_whole(
+    document: &Document,
+    key: &str,
+    value: &Object,
+    budget: &mut Budget,
+) -> Result<String, Because> {
+    statement(document, key, value, budget)
+}
+
 /// One entry, `/key value`, as a dictionary states it, then every object it reaches that `seen`
 /// does not already hold, in ISO 32000-2 clause 7's syntax with a stream's data decoded.
 ///
 /// Breadth first from the value, so the statement reads in the order a reader resolves it: a
 /// stitching function's own entry before the functions it stitches. A reference already written
 /// is not written twice, which is also what ends a cycle; a caller stating several entries in one
-/// file passes one `seen` across them, so an object two entries reach is written once.
+/// file passes one `seen` across them, so an object two entries reach is written once. A reference to
+/// a chain of references (§7.3.10) is stated as one to the object that holds the value.
 pub(super) fn entry_and_reach(
     document: &Document,
     key: &str,
@@ -461,10 +474,11 @@ pub(super) fn entry_and_reach(
     budget: &mut Budget,
     bounds: &Bounds,
 ) -> Result<String, Because> {
-    let mut out = format!("/{key} {}", written(value)?);
+    let value = at_places(document, value);
+    let mut out = format!("/{key} {}", written(&value)?);
     let mut queue = VecDeque::new();
     let mut first = true;
-    references(value, &mut queue);
+    references(&value, &mut queue);
     while let Some(id) = queue.pop_front() {
         if !seen.insert(id) {
             continue;
@@ -473,7 +487,7 @@ pub(super) fn entry_and_reach(
         if budget.objects > bounds.most_objects {
             return Err(Because::NotBuiltYet(bounds.past));
         }
-        let object = document.get(id);
+        let object = at_places(document, &document.get(id));
         references(&object, &mut queue);
         let separator = if first { ", where" } else { "," };
         first = false;
@@ -503,6 +517,34 @@ pub(super) fn entry_and_reach(
         }
     }
     Ok(out)
+}
+
+/// `value` with every reference in it naming the object that holds what it leads to.
+fn at_places(document: &Document, value: &Object) -> Object {
+    let of_dictionary = |dict: &Dictionary| {
+        let mut out = dict.clone();
+        for (key, value) in dict.iter() {
+            out.insert(key.clone(), at_places(document, value));
+        }
+        out
+    };
+    match value {
+        Object::Reference(id) => Object::Reference(document.place_of(*id).0),
+        Object::Array(items) => Object::Array(
+            items
+                .iter()
+                .map(|item| at_places(document, item))
+                .collect::<Vec<_>>()
+                .into(),
+        ),
+        Object::Dictionary(dict) => Object::Dictionary(of_dictionary(dict)),
+        Object::Stream(stream) => Object::Stream(Arc::new(Stream {
+            dict: of_dictionary(&stream.dict),
+            data: stream.data.clone(),
+            decryption_failed: stream.decryption_failed,
+        })),
+        _ => value.clone(),
+    }
 }
 
 /// Every reference one value holds, without following any, appended to `queue`.

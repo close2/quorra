@@ -841,28 +841,48 @@ const UNKEPT_MARKS_LOSS: &str = "the target does not admit this annotation, so i
      what a window showed of it is on no page of this file: the file states no appearance of it \
      that a page could carry, or the target admits none outside the document's structure tree";
 
-/// One removed annotation the page names: its normal appearance stands outside a tagged document's
-/// structure tree, or no page carries it.
+/// The one line the page describes the `tagging-of-preserved-marks` loss by, for an attached file's pages.
+const FILE_PAGES_LOSS: &str = "the document describes its content in a structure tree, and the pages of \
+     this attached file, which the target does not admit as a file, are drawn on pages this conversion \
+     appended, enclosed as an artifact that no structure element describes (ISO 32000-2 14.8.2.2.2); a \
+     reader that reads the document by its structure passes over them";
+
+/// One thing whose marks the page names: kept outside a tagged document's structure tree, or on no page.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct MarksStated<'a> {
-    /// The requirement the annotation row answers.
+    /// The requirement the row answers.
     pub(super) site: &'static str,
-    /// The annotation, as the removal recorded it.
-    pub(super) removed: &'a super::prepare::RemovedAnnotation,
-    /// Whether a page carries its marks; the loss is the annotation's own where none does.
-    pub(super) kept: bool,
+    /// Whose marks they are.
+    pub(super) of: MarksOf<'a>,
 }
 
-/// Appends one entry per annotation whose marks stand outside the structure tree, the loss
-/// [`super::Loss::TaggingOfPreservedMarks`], or on no page, the loss
+/// Whose marks a [`MarksStated`] names.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum MarksOf<'a> {
+    /// A removed annotation's.
+    Annotation {
+        /// The annotation, as the removal recorded it.
+        removed: &'a super::prepare::RemovedAnnotation,
+        /// Whether a page carries its marks; the loss is the annotation's own where none does.
+        kept: bool,
+    },
+    /// An attached file's, drawn on appended pages.
+    File {
+        /// The file specification, in the source's numbering.
+        at: ObjectId,
+        /// The name it gives the file.
+        name: &'a str,
+    },
+}
+
+/// Appends one entry per annotation or attached file whose marks stand outside the structure tree, the loss
+/// [`super::Loss::TaggingOfPreservedMarks`], and per annotation whose marks are on no page, the loss
 /// [`super::Loss::ForbiddenAnnotation`], to a statement's `text`, the first numbered `index` from
-/// zero, or the bound it would pass (`doc/adr/3518`, ADR 9871).
+/// zero, or the bound it would pass (`doc/adr/3518`, ADR 9871, ADR 11617).
 ///
-/// Every fact is the removal's own record ([`super::prepare::RemovedAnnotation`]): the
-/// annotation's object, its `/Subtype` as the file spells it, and the producer's page it was on —
-/// the same three the report's row subject names it by. The requirement's identifier, citation
-/// and `asks` sentence are the table's, and the loss's line is [`MARKS_LOSS`] or
-/// [`UNKEPT_MARKS_LOSS`].
+/// Every fact is the removal's own record: an annotation's object, its `/Subtype` as the file spells it, and
+/// the producer's page it was on — the same three the report's row subject names it by — or a file's
+/// specification and name. The requirement's identifier, citation and `asks` sentence are the table's.
 pub(super) fn marks_entries(
     out: &mut String,
     target: Target,
@@ -870,7 +890,11 @@ pub(super) fn marks_entries(
     marks: &[MarksStated<'_>],
 ) -> Result<(), &'static str> {
     for (offset, stated) in marks.iter().enumerate() {
-        if out.len() > MOST_STATEMENT_BYTES || stated.removed.subtype.len() > MOST_STATEMENT_BYTES {
+        let said = match stated.of {
+            MarksOf::Annotation { removed, .. } => removed.subtype.as_str(),
+            MarksOf::File { name, .. } => name,
+        };
+        if out.len() > MOST_STATEMENT_BYTES || said.len() > MOST_STATEMENT_BYTES {
             return Err(STATEMENT_TOO_LONG);
         }
         let requirement = table::requirements().find(|requirement| requirement.id == stated.site);
@@ -878,24 +902,40 @@ pub(super) fn marks_entries(
             .and_then(|requirement| requirement.clauses.citation(target))
             .unwrap_or_default();
         let asks = requirement.map_or("", |requirement| requirement.asks);
-        let (loss, line) = if stated.kept {
-            (super::Loss::TaggingOfPreservedMarks, MARKS_LOSS)
-        } else {
-            (super::Loss::ForbiddenAnnotation, UNKEPT_MARKS_LOSS)
+        let (loss, line) = match stated.of {
+            MarksOf::Annotation { kept: true, .. } => {
+                (super::Loss::TaggingOfPreservedMarks, MARKS_LOSS)
+            }
+            MarksOf::Annotation { kept: false, .. } => {
+                (super::Loss::ForbiddenAnnotation, UNKEPT_MARKS_LOSS)
+            }
+            MarksOf::File { .. } => (super::Loss::TaggingOfPreservedMarks, FILE_PAGES_LOSS),
         };
         let loss = loss.word();
         // Writing into a `String` cannot fail, so the `write!` result is discarded deliberately.
         let _ = write!(
             out,
-            "\n{}. Requirement: {} ({citation})\n   Asks: {asks}\n   Loss: {loss}, {line}\n   Object: {} annotation {} {}\n   Page it \
-             was on: {}\n",
+            "\n{}. Requirement: {} ({citation})\n   Asks: {asks}\n   Loss: {loss}, {line}\n",
             index.saturating_add(offset).saturating_add(1),
             stated.site,
-            escaped(&stated.removed.subtype),
-            stated.removed.at.number,
-            stated.removed.at.generation,
-            stated.removed.page.saturating_add(1),
         );
+        let _ = match stated.of {
+            MarksOf::Annotation { removed, .. } => writeln!(
+                out,
+                "   Object: {} annotation {} {}\n   Page it was on: {}",
+                escaped(said),
+                removed.at.number,
+                removed.at.generation,
+                removed.page.saturating_add(1),
+            ),
+            MarksOf::File { at, .. } => writeln!(
+                out,
+                "   Object: embedded file {}, file specification {} {}",
+                escaped(said),
+                at.number,
+                at.generation,
+            ),
+        };
     }
     if out.len() > MOST_STATEMENT_BYTES {
         return Err(STATEMENT_TOO_LONG);

@@ -43,6 +43,7 @@ page-not-held = "discard"
 # by structure passes over it; each page is named in the report and xmpMM:History. Taken at
 # PDF/A-2b, PDF/A-2u and every PDF/A-4 flavour; Level A alone keeps the refusal whatever this says
 # (doc/questions/A1011, ADR 3509). It is no site's key: the condition is the document's tree.
+# The pages of an attached file set as pages stand there the same way (ADR 11617).
 tagging-of-preserved-marks = "discard"
 # A PDF 2.0 element no mapping brings to a type ISO 32000-1 defines is kept with its /S and /NS
 # when the file is written at PDF/A-2, the loss `unmapped-structure-type` (ADR 4815): what goes is
@@ -647,10 +648,12 @@ remedy = "discard"
 
 # ---------------------------------------------------------------------------------------------
 # Transfer functions. The window applied ISO 32000-2 10.5's function to every colour drawn under
-# it, so removing one moves what was shown, and baking it into the colours instead would rewrite
-# every colour, image and shading under it - content, behind ADR 0816's fence. A file whose every
-# TR, TR2 and halftone TransferFunction is Identity converts with nothing moved; any other function
-# stops, and no page is photographed for it, ADR 2394's gate (doc/adr/1964, doc/adr/2893).
+# it, so removing one moves what was shown. A file whose every TR, TR2 and halftone TransferFunction is
+# Identity converts with nothing moved.
+# Where every mark under a function states a grey or an RGB colour and is opaque, the function's result is
+# written into the colours first, the page shows the same, and no profile is asked (ADR 11618).
+# Any other function stops, and no page is photographed for it, ADR 2394's gate (doc/adr/1964,
+# doc/adr/2893).
 # ---------------------------------------------------------------------------------------------
 
 [site."graphics/no-transfer-function-in-a-graphics-state"]
@@ -889,7 +892,8 @@ remedy = "discard"
 # What this profile deliberately leaves at `stop`, because the window WOULD have shown it:
 #
 #   graphics/no-transfer-function-in-a-graphics-state  above: 10.5's transfer functions
-#                                  decide what a screen shows (CLAUDE.md, clause 10)
+#                                  decide what a screen shows, where they cannot be written
+#                                  into the colours
 #   graphics/rendering-intent-entries-name-one-of-four
 #                                  an intent stated outside a content stream decides the colour shown
 #   fonts/font-programs-embedded   where the window drew a font from a face of this machine's,

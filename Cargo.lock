@@ -4046,6 +4046,7 @@ dependencies = [
  "gate-ratchet",
  "md-5",
  "pdf-archive",
+ "pdf-colour",
  "pdf-font",
  "pdf-jpx-write",
  "pdf-model",

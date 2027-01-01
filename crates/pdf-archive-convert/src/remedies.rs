@@ -173,7 +173,7 @@ pub(super) struct Remedies {
     /// The requirements a supplied fact answered, each with the rewrite that carries it out.
     pub(super) supply_sites: BTreeMap<&'static str, Rewrite>,
     /// The media-type `supply` sites an attachment outside the operator's table left unanswered,
-    /// which its `unlisted = "stop"` keeps refused (`doc/adr/3357`).
+    /// which its `unlisted` keeps refused (`doc/adr/3357`, `doc/adr/11616`).
     pub(super) unlisted_stopped: BTreeSet<&'static str>,
     /// What was derived, from what, and by which tool — `A55`'s per-document report.
     pub(super) derived_report: Vec<Derived>,
@@ -282,7 +282,9 @@ impl Remedies {
                 };
                 // Checked before the conversion it would make useless: a file drawn as appended
                 // pages is the shape a tagged document refuses (`super::tagged`).
-                let drawn = if super::tagged::describes_its_content(document) {
+                let drawn = if super::tagged::describes_its_content(document)
+                    && !super::tagged::marks_may_stand_outside(plan.authorised, plan.target)
+                {
                     Err(super::tagged::DRAWN_FILE_IN_A_TAGGED_DOCUMENT.to_owned())
                 } else if shape == super::drawn::Shape::Pdf {
                     super::derived::convert(
@@ -600,19 +602,21 @@ impl Remedies {
         else {
             return;
         };
-        let by_extension = match &supply.fact {
-            Supplied::MediaTypes { by_extension } => by_extension,
+        match &supply.fact {
+            Supplied::MediaTypes {
+                by_extension,
+                unlisted_general,
+            } => {
+                self.supply_media_types(document, judgement, by_extension, *unlisted_general);
+            }
             Supplied::SeparationWinner(winner) => {
                 self.agree_on_one_definition(document, judgement.id, *winner);
-                return;
             }
             Supplied::WriteMode(source) => {
                 self.agree_on_one_write_mode(document, judgement, *source);
-                return;
             }
             Supplied::ConfigurationNames { template, repeated } => {
                 self.name_configurations(document, judgement.id, (template, repeated.as_deref()));
-                return;
             }
             Supplied::ProfileText {
                 description,
@@ -623,53 +627,88 @@ impl Remedies {
                     copyright: copyright.as_deref(),
                 };
                 self.supply_profile_text(document, judgement.id, texts);
-                return;
             }
             Supplied::RoleMap { by_type, preset } => {
                 self.supply_role_map(document, judgement.id, target, by_type, *preset);
-                return;
             }
             Supplied::Language { tag } => {
                 self.supply_language(judgement, tag);
-                return;
             }
             Supplied::FieldDescriptions { by_field } => {
                 self.supply_field_descriptions(document, judgement.id, by_field);
-                return;
             }
-        };
+        }
+    }
+
+    /// `embedded-files/associated-file-media-type`, answered by the operator's table of extensions.
+    ///
+    /// A file the table does not name is the key `unlisted`'s. `stop` keeps the requirement refused
+    /// (`doc/adr/3357`). `discard` writes ISO 32000-2 §14.13.2's value for a type that is not known:
+    ///
+    /// > If the MIME type is not known, the value " application/octet-stream " shall be used.
+    ///
+    /// Nothing goes with it. What the stream states instead of a media type is named beside the value, in
+    /// the report and in the file's history (`doc/adr/11616`). Where no file is the table's and none states
+    /// such a word, the site is left to the decision table, whose answer is that same value.
+    fn supply_media_types(
+        &mut self,
+        document: &Document,
+        judgement: &pdf_archive::Judgement,
+        by_extension: &[(String, String)],
+        unlisted_general: bool,
+    ) {
         // A place list that is itself a prefix leaves the site unanswered, so its refusal stands.
         let Ok(streams) = embedded_streams(document, judgement) else {
             return;
         };
-        if streams.is_empty() {
+        let mut facts: Vec<(ObjectId, SuppliedFact)> = Vec::new();
+        let mut owed = false;
+        for (at, _, name) in streams {
+            let (subject, value) = if let Some(media_type) = for_extension(&name, by_extension) {
+                owed = true;
+                (name, media_type)
+            } else {
+                if !unlisted_general {
+                    self.unlisted_stopped.insert(judgement.id);
+                    return;
+                }
+                let held = document.get(at);
+                let stated = held
+                    .as_stream()
+                    .map_or(Object::Null, |held| document.get_key(&held.dict, "Subtype"));
+                if super::sites::states_a_media_type(&stated) {
+                    continue;
+                }
+                let subject = if stated.is_null() {
+                    name
+                } else {
+                    let Some(word) = word_stated(&stated) else {
+                        self.unlisted_stopped.insert(judgement.id);
+                        return;
+                    };
+                    owed = true;
+                    format!("{name}, whose Subtype read {word}, which is no media type")
+                };
+                (subject, GENERAL_MEDIA_TYPE.to_owned())
+            };
+            facts.push((
+                at,
+                SuppliedFact {
+                    site: judgement.id,
+                    subject,
+                    value,
+                },
+            ));
+        }
+        if !owed {
             return;
         }
-        let mut answered = true;
-        for (at, _, name) in streams {
-            let Some(media_type) = for_extension(&name, by_extension) else {
-                // The format's `unlisted` key is the operator's answer to an attachment their own
-                // table does not name, and `stop` is the only value this row takes: a type is what
-                // the row supplies, and an attachment it holds no type for keeps the requirement
-                // refused. Taking the file out instead is the `discard` remedy's, at the loss
-                // `embedded-file`, and a type guessed here would be the one thing `supply` exists
-                // to avoid.
-                answered = false;
-                continue;
-            };
-            self.supplied.insert(at, media_type.clone());
-            self.supplied_report.push(SuppliedFact {
-                site: judgement.id,
-                subject: name,
-                value: media_type,
-            });
+        for (at, fact) in facts {
+            self.supplied.insert(at, fact.value.clone());
+            self.supplied_report.push(fact);
         }
-        if answered {
-            self.supply_sites
-                .insert(judgement.id, Rewrite::SuppliedMediaType);
-        } else {
-            self.unlisted_stopped.insert(judgement.id);
-        }
+        self.supply_sites
+            .insert(judgement.id, Rewrite::SuppliedMediaType);
     }
 
     /// `graphics/separations-of-one-name-agree`, answered by the operator's choice of definition.
@@ -1135,11 +1174,29 @@ fn most_used<'a, 'b>(held: &'b [(&'a SeparationUse, usize)]) -> Option<&'b &'a S
 ///
 /// The table's `unlisted = "stop"` is the operator's word for that attachment, and it outranks the
 /// decision table's ISO 32000-2 §14.13.2 value, which would otherwise answer the site beside the
-/// types the table supplied (`doc/adr/3357`).
+/// types the table supplied (`doc/adr/3357`). Under `discard` it is met where the stream states a value
+/// in place of a type that is too long to be named in the file's history.
 pub(super) const UNLISTED_STOPS: &str = "the configuration's media-type table names no type for \
-     an attachment's extension, and its unlisted = \"stop\" keeps the requirement refused for it \
-     rather than letting ISO 32000-2 \u{a7}14.13.2's application/octet-stream answer it beside the \
-     types the table supplied";
+     an attachment's extension, and the requirement stays refused for it: unlisted = \"stop\" asks \
+     that, and under unlisted = \"discard\", which writes ISO 32000-2 \u{a7}14.13.2's \
+     application/octet-stream, the file states a value in place of a type that is more than a history \
+     entry holds";
+
+/// ISO 32000-2 §14.13.2's value for a type that is not known.
+const GENERAL_MEDIA_TYPE: &str = "application/octet-stream";
+
+/// The longest word a stream states in place of a media type that is named in the file's history.
+const LONGEST_WORD: usize = 256;
+
+/// What a stream states in place of a media type, as the file writes it; `None` for a value that is no short
+/// text, which a history entry would not keep whole.
+fn word_stated(stated: &Object) -> Option<String> {
+    let mut out = Vec::new();
+    pdf_syntax::write::object(stated, &mut out).ok()?;
+    (out.len() <= LONGEST_WORD)
+        .then(|| String::from_utf8(out).ok())
+        .flatten()
+}
 
 /// Every embedded file stream one judgement's findings name, with the file's own name.
 ///

@@ -576,7 +576,8 @@ pub struct Listed {
     pub type3_width_records: usize,
     /// A recovered structure and the pages the file does not hold.
     pub recovery_records: usize,
-    /// Annotations whose marks stand outside the structure tree (`doc/adr/3518`).
+    /// Annotations and attached files whose marks stand outside the structure tree (`doc/adr/3518`, ADR
+    /// 11617).
     pub marks_records: usize,
     /// Requirements whose loss is stated by the places the source failed them at
     /// (`doc/adr/3995`).
@@ -643,7 +644,7 @@ impl Listed {
             ("Type 3 width record(s)", self.type3_width_records),
             ("recovery record(s)", self.recovery_records),
             (
-                "annotation(s) outside the structure tree",
+                "annotation(s) or file(s) outside the structure tree",
                 self.marks_records,
             ),
             ("requirement record(s)", self.requirement_records),
@@ -1483,6 +1484,14 @@ pub struct Conversion {
     /// What became of each embedded file an embedded-file requirement failed at, one entry per
     /// file (`doc/adr/2536`).
     pub attachments: Vec<AttachmentOutcome>,
+    /// What was done with transfer functions carried in the colours of the marks they decided, and the
+    /// functions (ADR 11618).
+    pub carried_transfers: Option<String>,
+    /// Where the data of an XFA form that went is kept (ADR 11619).
+    pub form_data: Option<String>,
+    /// What is said of a document that is a folder of files (ISO 32000-2 §12.3.5): how many it holds, what
+    /// became of them, and what the folder said of each that left it (ADR 11617).
+    pub collection: Option<String>,
     /// Every annotation this conversion removed for its subtype.
     ///
     /// `doc/pdf-a-conversion-limits.md` section 3.2's condition on the loss, in its own words:
@@ -1796,6 +1805,9 @@ impl Conversion {
             removed_files: Vec::new(),
             removed_unreferenced_resources: Vec::new(),
             attachments: Vec::new(),
+            collection: None,
+            carried_transfers: None,
+            form_data: None,
             removed_annotations: Vec::new(),
             external_data: Vec::new(),
             removed_actions: Vec::new(),
@@ -2310,6 +2322,20 @@ impl Conversion {
                         .map(|entry| Value::text(entry.clone()))
                         .collect(),
                 ),
+            ),
+            (
+                "form_data".to_owned(),
+                self.form_data.clone().map_or(Value::Null, Value::text),
+            ),
+            (
+                "carried_transfer_functions".to_owned(),
+                self.carried_transfers
+                    .clone()
+                    .map_or(Value::Null, Value::text),
+            ),
+            (
+                "collection".to_owned(),
+                self.collection.clone().map_or(Value::Null, Value::text),
             ),
             (
                 "removed_embedded_files".to_owned(),
@@ -3236,6 +3262,15 @@ impl Conversion {
             for outcome in &self.attachments {
                 let _ = writeln!(out, "      {}", outcome.sentence());
             }
+        }
+        if let Some(said) = &self.form_data {
+            let _ = writeln!(out, "  {said}");
+        }
+        if let Some(said) = &self.carried_transfers {
+            let _ = writeln!(out, "  {said}");
+        }
+        if let Some(said) = &self.collection {
+            let _ = writeln!(out, "  {said}");
         }
         if !self.unconstructed.is_empty() {
             let _ = writeln!(

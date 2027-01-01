@@ -879,7 +879,7 @@ fn is_the_identity(matrix: &[f64; 6]) -> bool {
 }
 
 /// A stream of `dict` whose data is written afterwards, stating no filter of its own.
-fn plain(mut dict: Dictionary) -> Stream {
+pub(super) fn plain(mut dict: Dictionary) -> Stream {
     for key in [
         "Filter",
         "DecodeParms",

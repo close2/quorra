@@ -339,6 +339,9 @@ rebuilt document to decide over (ADR 9135).
    file identifier for one, keeps the source's judgement (ADR 9924). The invoice has none, and is read as it is.
    Before that, content that nests `q` past the 28 levels PDF/A-2 admits has its deep part put into form
    XObjects (`crates/pdf-archive-convert/src/nesting.rs::unnested`, ADR 10629), which draw the same, and the document is judged again.
+   Two more such steps follow. A transfer function is written into the grey and RGB colours it decides
+   (`crates/pdf-archive-convert/src/carried_transfer.rs`, ADR 11618), and at part 2 the data of an XFA form that goes is filed where
+   Annex D puts it (`crates/pdf-archive-convert/src/form_data.rs`, ADR 11619).
 2. **A source that already conforms is copied, not rewritten** — where its verdict is `Conforms`,
    its structure was read as written (no `recovered-structure`), `copied_whole` finds nothing in
    its trailer the archive may not carry, and it claims no PDF/UA conformance it does not meet
@@ -953,7 +956,7 @@ second report is taken only where it wrote a file; otherwise the first one's ref
 **A document none of that wrote is written as pictures.** `crates/pdf-archive-convert/src/as_pictures.rs::instead`
 stands after every step. Where the conversion made no file, the profile takes `document-as-images`, no
 row the profile answered `stop` or declined failed, no signature it keeps stopped it, no tool is awaited and
-the pages are not to be built anew from an XFA form, it makes a
+the pages are not to be built anew from an XFA form, and no such form's data is wanted on a page, it makes a
 new document in memory: each page upright, as large as the window shows it, holding its picture with its
 annotations and its text invisible under that
 (`crates/pdf-archive-convert/src/fonts/photographed/whole.rs::every_page`). That document goes through
@@ -1059,6 +1062,9 @@ caller through `crates/pdf-archive-convert/src/lib.rs::Converted`'s `conversion`
   (`PhotographedPage`, ADR 10173), and an envelope says first that the document was not converted and needs a person (ADR 10022).
   Each name, string and number written within a bound is listed with its place (`within_the_limits`, ADR 10628), and each
   ink of two definitions with the names they were given (`inks_renamed`, ADR 10630).
+  The transfer functions carried in colours stand there whole (`carried_transfers`, ADR 11618), with where an XFA form's
+  data went (`form_data`, ADR 11619) and, of a document that is a folder of files, what became of each (`collection`,
+  ADR 11617).
   A document written as pictures says so before its pages, with how many there are, what they carry, how many
   bookmarks and links lead on and how many were left out, which attached files were, and what stopped every other answer
   (`document_as_pictures`, ADRs 11577, 11590 and 11614); each text string written without a byte is named

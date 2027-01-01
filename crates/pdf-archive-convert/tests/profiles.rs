@@ -611,6 +611,14 @@ const DIFFERENCES: &[(&str, &str, &str, &str, &str)] = &[
          as-shown refuses the document that at-least-a-scan writes as one picture a page (ADR 11577)",
     ),
     (
+        "site.\"forms/no-xfa-key\"",
+        "dynamic",
+        "preserve",
+        "stop",
+        "a form whose pages are laid out as it opens was never shown by the window, so as-shown has nothing of it to \
+         archive, and at-least-a-scan keeps what people wrote into it (ADR 11619)",
+    ),
+    (
         "site.\"annotations/file-attachment-only-in-embedded-file-files\".target.\"2a\"",
         "try",
         "-",

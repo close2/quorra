@@ -9,7 +9,7 @@
 use std::fmt::Write as _;
 
 use pdf_archive::{Flavour, Level, Target};
-use pdf_archive_convert::{ArchivePlan, Authorisations, FormAnswers};
+use pdf_archive_convert::{ArchivePlan, Authorisations};
 use pdf_syntax::{Document, Limits};
 use pdf_transform::tool::ToolOutputs;
 
@@ -367,7 +367,7 @@ pub(crate) fn plan_from(text: &str, target: Target) -> ArchivePlan {
         lgc_pack: None,
         departures: Vec::new(),
         claim_conformance: false,
-        forms: FormAnswers::default(),
+        forms: config.form_answers(target),
         derivations: config.derivations(target),
         supplies: config.supplies(target),
         preservations: config.preservations(target),

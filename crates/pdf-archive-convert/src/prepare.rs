@@ -245,8 +245,9 @@ const WIDGET_APPEARANCE_NOT_CONSTRUCTED: &str = "this document asks a processor 
 const DYNAMIC_XFA_DECLINED: &str = "this document states NeedsRendering true, which ISO 32000-2 \
      Table 29 makes the claim that its pages are regenerated when it is first opened — so the \
      pages in the file are not what a reader of this form shows, and the AcroForm this conversion \
-     would keep is not the form. Answer forms/no-xfa-key with dynamic = \"discard\" to remove the \
-     key anyway, accepting a document whose form nothing will build the pages of";
+     would keep is not the form. Answer forms/no-xfa-key to remove the \
+     key and set the form's data on a page of its own with dynamic = \"preserve\", or remove the key alone \
+     with dynamic = \"discard\", accepting a document whose form nothing will build the pages of";
 
 /// The placeholder for a construction no failed requirement asked for.
 ///
@@ -655,6 +656,8 @@ pub(super) struct Prepared {
     /// What became of each embedded file the embedded-file requirements failed at, one entry per
     /// file (`doc/adr/2536`); empty where none failed or the files are derived rather than removed.
     pub(super) attachments: Vec<super::report::AttachmentOutcome>,
+    /// What is said of a document that is a folder of files (ADR 11617).
+    pub(super) collection: Option<String>,
     /// The producer's own bytes kept as embedded files, or why none can be.
     ///
     /// `doc/adr/1270`, and the field is `Err(NOT_ASKED_FOR)` for every conversion whose caller
@@ -866,11 +869,27 @@ impl FailedRows {
             derived_pages_need_an_intent = true;
             failed.insert(DEVICE_GRAY_ROW);
         }
+        // And for one that lists the marks and the files whose pages stand outside the document's structure
+        // tree (ADR 11617): whether any do is known once they are composed.
+        if plan.authorised.tagging_of_preserved_marks_stated
+            && SUBTYPE_REQUIREMENTS
+                .iter()
+                .chain(&ATTACHMENT_REQUIREMENTS)
+                .any(|row| failed.contains(row))
+            && super::tagged::describes_its_content(document)
+            && !states_an_output_intent(document, document.catalog().ok().as_ref())
+        {
+            derived_pages_need_an_intent = true;
+            failed.insert(DEVICE_GRAY_ROW);
+        }
         // And for a page a `preserve` row sets a packet's text on, where the source states no intent of its
         // own: that text paints in Table 51's initial `DeviceGray` as the statement's does, and
         // ISO 19005-2 and ISO 19005-4 section 6.2.4.3 license it through an intent of any family
         // (`doc/adr/2676`). A source stating one licenses the page already.
-        if packets_may_be_preserved(plan, &failed)
+        // The data of a form nobody here lays out is set the same way (ADR 11619).
+        if (packets_may_be_preserved(plan, &failed)
+            || (failed.contains(super::form_data::ROW)
+                && super::form_data::asks_for_a_page(document, plan)))
             && !states_an_output_intent(document, document.catalog().ok().as_ref())
         {
             derived_pages_need_an_intent = true;
@@ -2131,6 +2150,11 @@ impl FormReads {
             if sites::xfa_form_is_dynamic(document) && !plan.forms.remove_dynamic_xfa {
                 return Err(Because::Declined(DYNAMIC_XFA_DECLINED));
             }
+            if super::form_data::asks_for_a_page(document, plan)
+                && super::form_data::for_a_page(document, plan).is_none()
+            {
+                return Err(Because::NotBuiltYet(super::form_data::NO_DATA));
+            }
             sites::interactive_form(document)
         });
         Self {
@@ -2773,7 +2797,7 @@ impl Prepared {
         let FormReads {
             reference_xobjects,
             form,
-            xfa,
+            mut xfa,
         } = FormReads::of(&reads);
         // **The appearances this conversion constructs are content the fonts are prepared for**:
         // a value laid out in a `/DR` font is shown by that font in the written file, so the
@@ -2985,6 +3009,12 @@ impl Prepared {
         } else if preserved.is_ok() {
             unplaced.marks.clear();
         }
+        // A form nobody here lays out goes only with its data on a page (ADR 11619).
+        if let Err(because) = &preserved
+            && super::form_data::asks_for_a_page(document, plan)
+        {
+            xfa = xfa.and(Err(because.clone()));
+        }
         // The signed original, where the signatures' `preserve` asks it attached and the removal
         // is carried out: the bytes every signature was made over, which are `source`'s even where
         // `document` is a structure this reader rebuilt from them (ADR 9166).
@@ -3112,7 +3142,24 @@ impl Prepared {
             embedded_files.as_ref().ok(),
             preserved.as_ref().ok(),
         );
-        let attachments_history = super::report::attachments_history(&attachments);
+        let left = embedded_files.as_ref().ok();
+        let collection = super::cover_sheet::said(
+            document,
+            left.map_or(&BTreeSet::new(), |files| &files.at),
+            &attachments,
+            left.is_none_or(|files| !files.empties_the_folder) || attached.is_ok(),
+        );
+        // A folder that kept every file is as it was, and its history has nothing to say of it.
+        let history: Vec<String> = super::report::attachments_history(&attachments)
+            .into_iter()
+            .chain(
+                collection
+                    .iter()
+                    .filter(|_| left.is_some_and(|files| !files.at.is_empty()))
+                    .cloned(),
+            )
+            .collect();
+        let attachments_history = (!history.is_empty()).then(|| history.join("; "));
         let attached_history = attached
             .as_ref()
             .ok()
@@ -3916,6 +3963,7 @@ impl Prepared {
             unplaced_marks: unplaced.marks,
             parent_tree,
             attachments,
+            collection,
             attached,
             held_clips,
             decided_losses: provenance.decided.to_vec(),
