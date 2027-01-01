@@ -434,7 +434,7 @@ fn document() -> Vec<u8> {
     .into_bytes()
 }
 
-fn shows(viewer: &mut viewer_core::Viewer, id: DocumentId, bytes: Vec<u8>) {
+fn shows(viewer: &mut viewer_seat::Seat, id: DocumentId, bytes: Vec<u8>) {
     viewer
         .handle(viewer_core::Command::Open {
             id,
@@ -442,6 +442,7 @@ fn shows(viewer: &mut viewer_core::Viewer, id: DocumentId, bytes: Vec<u8>) {
             password: None,
             fragment: None,
         })
+        .into_iter()
         .for_each(drop);
 }
 

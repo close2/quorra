@@ -21,7 +21,8 @@ mod taking_out;
 mod tests;
 
 use pdf_model::view::MarkFill;
-use viewer_core::{Answer, Command, DocumentId, Edit, Marking, Marks, Matching, Query, Viewer};
+use viewer_core::{Answer, Command, DocumentId, Edit, Marking, Marks, Matching, Query};
+use viewer_seat::Seat;
 
 pub use crate::annotating::the_selected;
 use crate::answering::Answering;
@@ -66,7 +67,7 @@ pub(crate) const DISCARD: &str = "Discard the Marks";
 #[derive(Debug)]
 pub struct Here<'a> {
     /// The viewer that holds the document.
-    pub viewer: &'a mut Viewer,
+    pub viewer: &'a mut Seat,
     /// The window's lines.
     pub messages: &'a mut Messages,
     /// The document.

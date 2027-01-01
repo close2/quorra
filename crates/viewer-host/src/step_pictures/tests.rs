@@ -2,7 +2,8 @@
 
 use std::time::{Duration, Instant};
 
-use viewer_core::{Command, DocumentId, Edit, Moment, Viewer};
+use viewer_core::{Command, DocumentId, Edit, Moment};
+use viewer_seat::Seat;
 
 use super::{BESIDE, HIGH, MOST_BYTES, STILL, Small, StepPictures, WIDE, bytes_of};
 
@@ -25,7 +26,7 @@ trailer
 ";
 
 struct Window {
-    viewer: Viewer,
+    viewer: Seat,
     pictures: StepPictures,
 }
 
@@ -39,6 +40,7 @@ impl Window {
                 password: None,
                 fragment: None,
             })
+            .into_iter()
             .for_each(drop);
         Self {
             viewer,
@@ -47,7 +49,7 @@ impl Window {
     }
 
     fn does(&mut self, command: Command) {
-        self.viewer.handle(command).for_each(drop);
+        self.viewer.handle(command).into_iter().for_each(drop);
     }
 
     /// Marks an area of the page to be blacked out: ink where there was none. The line it made.

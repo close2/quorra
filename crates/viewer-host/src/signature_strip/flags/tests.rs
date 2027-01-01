@@ -4,7 +4,8 @@
 
 use pdf_difference::{Baselines, Budget, Report, Survey};
 use pdf_syntax::Document;
-use viewer_core::{Command, DocumentId, PageTarget, RotateView, Viewer};
+use viewer_core::{Command, DocumentId, PageTarget, RotateView};
+use viewer_seat::Seat;
 
 use super::super::layout::round;
 use super::super::{Look, Of, Plate, Room, Shape, Strip, Tone, in_a_window};
@@ -33,8 +34,8 @@ fn bytes(name: &str) -> Vec<u8> {
 }
 
 /// `bytes` open, its signatures checked.
-fn opened(bytes: &[u8]) -> Viewer {
-    let mut viewer = Viewer::new(DESK.viewport.0, DESK.viewport.1, DESK.scale);
+fn opened(bytes: &[u8]) -> Seat {
+    let mut viewer = Seat::here(DESK.viewport.0, DESK.viewport.1, DESK.scale);
     for command in [
         Command::Open {
             id: DOCUMENT,
@@ -44,7 +45,7 @@ fn opened(bytes: &[u8]) -> Viewer {
         },
         Command::Report,
     ] {
-        viewer.handle(command).for_each(drop);
+        viewer.handle(command).into_iter().for_each(drop);
     }
     viewer
 }
@@ -72,7 +73,7 @@ const fn stands(report: &Report, came: u64) -> Compared<'_> {
 }
 
 /// The strip beside the document called `name`, compared to the end.
-fn beside(name: &str) -> (Viewer, Strip, Report) {
+fn beside(name: &str) -> (Seat, Strip, Report) {
     let bytes = bytes(name);
     let mut viewer = opened(&bytes);
     let [_, report] = reports(&bytes);
@@ -91,7 +92,7 @@ fn flags(strip: &Strip) -> Vec<&Plate> {
 }
 
 /// The words of the card of `of`.
-fn card(strip: &Strip, viewer: &Viewer, of: Of) -> String {
+fn card(strip: &Strip, viewer: &Seat, of: Of) -> String {
     strip
         .card(of, viewer.signed(), None)
         .expect("it is there")
@@ -293,6 +294,7 @@ fn a_change_on_another_page_is_at_the_foot() {
     assert_eq!(strip.place(of), Some((Some(733), None)));
     viewer
         .handle(Command::GoTo(PageTarget::Index(733)))
+        .into_iter()
         .for_each(drop);
     strip.follow(&mut viewer, DESK, Some(stands(&report, 2)));
     assert!(
@@ -313,6 +315,7 @@ fn a_frame_turns_with_the_view() {
     assert!(wide > high, "three digits lie flat");
     viewer
         .handle(Command::RotateView(RotateView::Right))
+        .into_iter()
         .for_each(drop);
     strip.follow(&mut viewer, DESK, Some(stands(&report, 1)));
     let (wide, high) = shape(&strip);
@@ -386,6 +389,7 @@ fn many_changes_are_gathered_and_leave_the_signatures_their_plates() {
                 height,
                 scale: 1.0,
             })
+            .into_iter()
             .for_each(drop);
         strip.follow(&mut viewer, room, Some(stands(&report, 1)));
         let shown = strip.shown().expect("there is much to say");
@@ -418,7 +422,7 @@ fn many_changes_are_gathered_and_leave_the_signatures_their_plates() {
 }
 
 /// The places a person goes through from the first one, forwards or back, as many as `count`.
-fn tour(viewer: &Viewer, strip: &mut Strip, backward: bool, count: usize) -> Vec<Of> {
+fn tour(viewer: &Seat, strip: &mut Strip, backward: bool, count: usize) -> Vec<Of> {
     let mut open = None;
     (0..count)
         .map_while(|_| {
@@ -487,6 +491,7 @@ fn a_page_is_seen_as_it_was_signed_while_the_key_is_held() {
     };
     viewer
         .handle(Command::AsSigned(Some(signature)))
+        .into_iter()
         .for_each(drop);
     strip.follow(&mut viewer, DESK, Some(stands(&report, 1)));
     assert_eq!(strip.shown(), before.as_ref());
@@ -501,7 +506,10 @@ fn a_page_is_seen_as_it_was_signed_while_the_key_is_held() {
         "a held key repeats itself"
     );
     assert_eq!(strip.asks_to_look(&viewer, None, Hold::LetGo), Look::AsItIs);
-    viewer.handle(Command::AsSigned(None)).for_each(drop);
+    viewer
+        .handle(Command::AsSigned(None))
+        .into_iter()
+        .for_each(drop);
     strip.follow(&mut viewer, DESK, Some(stands(&report, 1)));
     assert!(strip.over(None).strokes.len() > 1, "today's frames again");
     assert_eq!(strip.asks_to_look(&viewer, None, Hold::LetGo), Look::Not);
@@ -511,6 +519,7 @@ fn a_page_is_seen_as_it_was_signed_while_the_key_is_held() {
     assert_eq!(turned, asked);
     viewer
         .handle(Command::AsSigned(Some(signature)))
+        .into_iter()
         .for_each(drop);
     assert_eq!(strip.asks_to_look(&viewer, None, Hold::LetGo), Look::Not);
     assert_eq!(

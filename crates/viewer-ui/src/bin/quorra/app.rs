@@ -9,8 +9,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use pdf_render::TargetSpec;
-use viewer_core::{Answer, Command, Query, Viewer};
+use viewer_core::{Answer, Command, Query};
 use viewer_host::native_window::GivesBack;
+use viewer_seat::Seat;
 use viewer_ui::chrome::{About, Chrome, FindBar, Sidebar};
 
 use crate::arguments::Backend;
@@ -454,7 +455,7 @@ pub(crate) struct App {
     /// the event loop is only in scope where a window event arrives (ADR 1264).
     pub(crate) leaving: bool,
     /// Everything about documents, pages and clicks.
-    pub(crate) viewer: Viewer,
+    pub(crate) viewer: Seat,
     /// The file's name, for the title bar.
     pub(crate) title: String,
     /// The file itself, kept because §7.6.4.1's prompt has to open it again with a password.
@@ -1057,7 +1058,7 @@ pub(crate) struct App {
     /// `None` from the moment it is joined — in `resumed`, for a document ready inside
     /// `viewer_host::drawing::WARN`, or on the [`viewer_host::loading::TICK`] that finds it ready
     /// for one that is not (ADR 1811). So every later event, command and query sees an ordinary
-    /// `Viewer`, and what this file knows of the thread is the bar [`Self::loading`] carries.
+    /// `Seat`, and what this file knows of the thread is the bar [`Self::loading`] carries.
     pub(crate) opening: Option<viewer_host::Loading<crate::Opened>>,
     /// Page one drawn while it is read, on the opening thread at the target the window's size
     /// foretells (ADR 1855): told the window's size, shown while the document opens, and handed to
@@ -1579,7 +1580,7 @@ impl App {
     /// number does. The items themselves are printed, in the core's own words. **Asked rather than
     /// counted from the event**, since Table 29's arrangements were obeyed: the events arrive one
     /// page at a time as each is interpreted, so a title written from the last of them would say
-    /// what one page of a column of four could not draw. `Viewer::undrawn` answers for every page
+    /// what one page of a column of four could not draw. `Seat::undrawn` answers for every page
     /// on the screen, and leaves out the repairs, which took nothing off a page (ADR 11118).
     pub(crate) fn retitle(&self) {
         if let Some(state) = self.state.as_ref() {

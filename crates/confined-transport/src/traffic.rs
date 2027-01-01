@@ -58,6 +58,21 @@ impl Traffic {
         self.bytes_received = self.bytes_received.saturating_add(framed(payload));
     }
 
+    /// What has crossed to one worker and then to the one that took its place, `later` being the
+    /// second's.
+    #[must_use]
+    pub fn and(&self, later: &Self) -> Self {
+        Self {
+            round_trips: self.round_trips.saturating_add(later.round_trips),
+            frames_sent: self.frames_sent.saturating_add(later.frames_sent),
+            answers: self.answers.saturating_add(later.answers),
+            interjections: self.interjections.saturating_add(later.interjections),
+            bytes_sent: self.bytes_sent.saturating_add(later.bytes_sent),
+            bytes_received: self.bytes_received.saturating_add(later.bytes_received),
+            unanswered: later.unanswered,
+        }
+    }
+
     /// What has crossed since `earlier` was read off the same host.
     #[must_use]
     pub fn since(&self, earlier: &Self) -> Self {

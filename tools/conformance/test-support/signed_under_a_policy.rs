@@ -186,14 +186,17 @@ pub(super) fn document() -> Vec<u8> {
     out.into_bytes()
 }
 
-/// Binds [`policy`] to `document`'s signature in `viewer`, as a window's fetch of the policy hands
+/// Binds [`policy`] to `document`'s signature in the viewer `handle` sends to, as a window's fetch of the policy hands
 /// it on (`viewer_core::Command::PolicyCopy`, ADR 2624): the report publishes the policy the
 /// signature names, and the copy whose SHA-1 the signer committed to is handed back for it.
 ///
 /// Answers how many policies were published, so a test can say which half failed.
-pub(super) fn bind(viewer: &mut viewer_core::Viewer, document: viewer_core::DocumentId) -> usize {
-    let published: Vec<_> = viewer
-        .handle(viewer_core::Command::Report)
+pub(super) fn bind(
+    mut handle: impl FnMut(viewer_core::Command) -> Vec<viewer_core::Event>,
+    document: viewer_core::DocumentId,
+) -> usize {
+    let published: Vec<_> = handle(viewer_core::Command::Report)
+        .into_iter()
         .flat_map(|event| match event {
             viewer_core::Event::SignaturePoliciesPublished { policies, .. } => policies,
             _ => Vec::new(),
@@ -201,13 +204,11 @@ pub(super) fn bind(viewer: &mut viewer_core::Viewer, document: viewer_core::Docu
         .collect();
     let count = published.len();
     for policy in published {
-        let _ = viewer
-            .handle(viewer_core::Command::PolicyCopy {
-                document,
-                policy,
-                copy: self::policy(),
-            })
-            .count();
+        let _ = handle(viewer_core::Command::PolicyCopy {
+            document,
+            policy,
+            copy: self::policy(),
+        });
     }
     count
 }

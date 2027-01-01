@@ -108,6 +108,7 @@
 
 mod answering;
 mod asked;
+mod by_method;
 mod memory;
 mod notice;
 mod printing;
@@ -119,6 +120,7 @@ mod script_level;
 mod window_runners;
 mod worker;
 
+pub use by_method::{Answered, Method};
 pub use memory::Memory;
 pub use printing::{CrossedPage, PageLoss};
 pub use protocol::display_list::{Crossing, RasterReason, Uncodable};
@@ -170,7 +172,8 @@ pub mod wire {
         protocol::decode_read_on(bytes)
     }
 
-    /// A question read from the wire, holding whatever its answer needs to outlive the message.
+    /// A question that owns what it asks about: one read from the wire, or one a host keeps to ask
+    /// again or on another thread ([`Self::of`]).
     ///
     /// [`Query::Find`] borrows the string a host already has, and there is no such string on the
     /// receiving side — it arrived in the message. So this owns it, and [`Self::as_query`] lends
@@ -179,6 +182,12 @@ pub mod wire {
     pub struct Question(protocol::OwnedQuery);
 
     impl Question {
+        /// `query`, owned.
+        #[must_use]
+        pub fn of(query: Query<'_>) -> Self {
+            Self(protocol::OwnedQuery::of(query))
+        }
+
         /// The question, borrowed for as long as this value lives.
         #[must_use]
         pub fn as_query(&self) -> Query<'_> {
@@ -1044,7 +1053,9 @@ pub struct Confined {
     /// What the saves this worker hands over are called here.
     saves: saves_named::SavesNamed,
     /// The questions that go down behind the next command, encoded ([`Self::ask_behind`]).
-    behind: Vec<Vec<u8>>,
+    behind: Vec<(u8, Vec<u8>)>,
+    /// What goes down behind those and is answered by a method ([`Self::ask_methods_behind`]).
+    methods_behind: Vec<Method>,
     /// The answers that came before they were asked for. Dropped by whatever may make them another's:
     /// every message that is no question. In the order they were asked, which is the order they are read
     /// in, so that the one looked for is nearly always the first.
@@ -1100,6 +1111,7 @@ impl Confined {
             asked: asked::Asked::default(),
             saves: saves_named::SavesNamed::default(),
             behind: Vec::new(),
+            methods_behind: Vec::new(),
             early: VecDeque::new(),
         })
     }
@@ -1422,6 +1434,7 @@ impl Confined {
         // the level after it.
         if commands.iter().any(sets_the_level) {
             self.behind.clear();
+            self.methods_behind.clear();
             return self.handle_each(commands, page);
         }
         let encoded = commands
@@ -1502,7 +1515,7 @@ impl Confined {
             if bytes > MOST_BEHIND {
                 break;
             }
-            self.behind.push(payload);
+            self.behind.push((protocol::FRAME_QUERY, payload));
         }
         Ok(())
     }
@@ -1521,18 +1534,24 @@ impl Confined {
     }
 
     /// Writes the questions that go behind what was just written, and gives them back.
-    fn send_the_questions(&mut self) -> Result<Vec<Vec<u8>>, ConfinedError> {
-        let asked = std::mem::take(&mut self.behind);
-        self.host.send_together(protocol::FRAME_QUERY, &asked)?;
+    fn send_the_questions(&mut self) -> Result<Vec<(u8, Vec<u8>)>, ConfinedError> {
+        let mut asked = std::mem::take(&mut self.behind);
+        // Most windows ask none: `confined_path` counts what a turn back costs without.
+        if !self.methods_behind.is_empty() {
+            let methods = self.methods_behind.drain(..);
+            asked.extend(methods.map(|method| (method.frame(), method.payload())));
+        }
+        self.host.send_together(&asked)?;
         Ok(asked)
     }
 
     /// Reads the answer of each of `asked`, whose bytes are looked at when they are asked for.
-    fn hear_the_answers(&mut self, asked: Vec<Vec<u8>>) -> Result<(), ConfinedError> {
+    fn hear_the_answers(&mut self, asked: Vec<(u8, Vec<u8>)>) -> Result<(), ConfinedError> {
         self.early.reserve(asked.len());
-        for asked in asked {
+        for (frame, asked) in asked {
             let (kind, payload) = self.receive()?;
             self.early.push_back(Early {
+                frame,
                 asked,
                 kind,
                 payload,
@@ -1725,11 +1744,23 @@ impl Confined {
         reply
     }
 
+    /// The kind and the bytes of the answer to what was asked in `frame` as `asked`, where that came before
+    /// it was asked for.
+    pub(crate) fn take_early(&mut self, frame: u8, asked: &[u8]) -> Option<(u8, Vec<u8>)> {
+        let is_it = |early: &Early| early.frame == frame && early.asked == asked;
+        let at = self.early.iter().position(is_it)?;
+        let Early { kind, payload, .. } = if at == 0 {
+            self.early.pop_front()?
+        } else {
+            self.early.remove(at)?
+        };
+        Some((kind, payload))
+    }
+
     /// Asks `query`, encoded as `payload`, and reads its answer, which may be here already.
     fn ask(&mut self, query: Query<'_>, payload: &[u8]) -> Result<Reply, ConfinedError> {
-        let early = self.early.iter().position(|early| early.asked == payload);
-        let (kind, payload) = match early.and_then(|at| self.early.remove(at)) {
-            Some(Early { kind, payload, .. }) => (kind, payload),
+        let (kind, payload) = match self.take_early(protocol::FRAME_QUERY, payload) {
+            Some(answer) => answer,
             None => self.exchange(protocol::FRAME_QUERY, payload, None)?,
         };
         match kind {
@@ -1764,6 +1795,8 @@ enum Page {
 /// An answer that came before it was asked for ([`Confined::ask_behind`]).
 #[derive(Debug)]
 struct Early {
+    /// The kind of the frame that asked.
+    frame: u8,
     /// The question it answers, encoded.
     asked: Vec<u8>,
     /// The frame's kind.

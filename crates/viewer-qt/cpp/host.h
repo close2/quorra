@@ -58,6 +58,11 @@ rust::Vec<rust::String> menu_bar_shown(rust::Box<Host> host);
 /// the crate's tests and nothing else.
 rust::Vec<rust::String> form_checks(rust::Box<Host> host);
 
+/// Builds the window around `host`, whose print is granted, on Qt's offscreen platform and holds the job
+/// on its first page while the viewer has not answered for it, to the answer or to a `cancel` (ADR
+/// 11567): one sentence for each check that failed. Called by the crate's tests and nothing else.
+rust::Vec<rust::String> uncounted_print_checks(rust::Box<Host> host, bool cancel);
+
 /// Builds the window around `host` on Qt's offscreen platform and checks the line above the page in it
 /// (ADR 11213), on the damaged form `host/tests/window_checks.rs` writes: one sentence for each check
 /// that failed. Called by the crate's tests and nothing else.

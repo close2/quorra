@@ -18,7 +18,8 @@ use std::time::{Duration, Instant};
 
 use pdf_model::progress::Speculation;
 use pdf_render::{Interrupt, Point, Rasterizer as _, Rect, Size, TargetSpec, Transform};
-use viewer_core::{DocumentId, Moment, ReadPlace, StepPlace, StepPlaceReader, Viewer};
+use viewer_core::{DocumentId, Moment, ReadPlace, StepPlace, StepPlaceReader};
+use viewer_seat::Seat;
 
 use crate::native_window::NativeWindow;
 
@@ -98,7 +99,7 @@ impl Drop for Drawing {
 #[derive(Debug, Default)]
 pub struct StepPictures {
     document: Option<DocumentId>,
-    /// [`Viewer::past_count`] as the lines were read.
+    /// [`Seat::past_count`] as the lines were read.
     past: u64,
     /// The act that made each line that has a place.
     lines: BTreeMap<Moment, u64>,
@@ -141,7 +142,7 @@ impl StepPictures {
     /// Whether a window is to draw its lines again.
     pub fn attend(
         &mut self,
-        viewer: &mut Viewer,
+        viewer: &mut Seat,
         document: DocumentId,
         in_sight: Vec<Moment>,
         scale: f32,
@@ -215,7 +216,7 @@ impl StepPictures {
     }
 
     /// The lines as they are now, and of the pictures only those that are still of one.
-    fn follow(&mut self, viewer: &Viewer, document: DocumentId) -> bool {
+    fn follow(&mut self, viewer: &Seat, document: DocumentId) -> bool {
         let past = viewer.past_count(document);
         if past == self.past {
             return false;
@@ -306,7 +307,7 @@ impl StepPictures {
     /// Has the place of a line drawn. Whether it is known by that already that it has none.
     fn begin(
         &mut self,
-        viewer: &mut Viewer,
+        viewer: &mut Seat,
         document: DocumentId,
         (at, made): (Moment, u64),
     ) -> bool {

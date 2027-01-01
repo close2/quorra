@@ -2395,6 +2395,11 @@ pub mod ffi {
         /// in it, on the form the tests write: one sentence per failed check (`cpp/host.h`).
         fn form_checks(host: Box<Host>) -> Vec<String>;
 
+        /// The window built around `host`, whose print is granted, on Qt's offscreen platform, and its
+        /// job held while the viewer has not answered for the page, to the answer or to a `cancel`: one
+        /// sentence per failed check (`cpp/host.h`).
+        fn uncounted_print_checks(host: Box<Host>, cancel: bool) -> Vec<String>;
+
         /// The window built around `host` on Qt's offscreen platform and the line above the page
         /// checked in it, on the damaged form the tests write: one sentence per failed check
         /// (`cpp/host.h`).

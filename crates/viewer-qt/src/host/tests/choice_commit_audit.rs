@@ -150,6 +150,7 @@ fn select_invalid_choice(host: &mut Host) -> usize {
     host.state
         .viewer
         .handle(Command::Focused(FocusMove::Next))
+        .into_iter()
         .for_each(drop);
     assert_eq!(host.focused_control(), i32::try_from(index).unwrap_or(-1));
     host.choose_control(index, &[2]);

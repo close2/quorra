@@ -17,9 +17,8 @@ use std::sync::mpsc::TryRecvError;
 use std::time::{Duration, Instant};
 
 use pdf_syntax::ObjectId;
-use viewer_core::{
-    Answer, Command, CommentsOfPage, CommentsReader, DocumentId, Holding, Query, Viewer,
-};
+use viewer_core::{Answer, Command, CommentsOfPage, CommentsReader, DocumentId, Holding, Query};
+use viewer_seat::Seat;
 
 use crate::answering::Answering;
 
@@ -142,7 +141,7 @@ pub struct CommentList {
     pages: BTreeMap<usize, Held>,
     reader: Option<Arc<CommentsReader>>,
     walk: Option<Walk>,
-    /// [`Viewer::past_count`] as the reader found it.
+    /// [`Seat::past_count`] as the reader found it.
     past: u64,
     rows: Vec<RowId>,
     changes: Vec<Change>,
@@ -183,7 +182,7 @@ pub enum Stepped {
 impl CommentList {
     /// The list brought up to the document in front, the first time by beginning to read it. Whether
     /// anything a window shows of it may have changed.
-    pub fn attend(&mut self, viewer: &Viewer, document: DocumentId) -> bool {
+    pub fn attend(&mut self, viewer: &Seat, document: DocumentId) -> bool {
         let mut changed = self.flash_moves(viewer);
         let Answer::Page { index: page, .. } = Answering::query(viewer, Query::CurrentPage) else {
             return changed;
@@ -227,7 +226,7 @@ impl CommentList {
     }
 
     /// A new reader, and which of the pages held an edit may have moved.
-    fn read_anew(&mut self, viewer: &Viewer) {
+    fn read_anew(&mut self, viewer: &Seat) {
         self.walk = None;
         let Some(reader) = viewer.comments() else {
             return;

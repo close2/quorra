@@ -40,7 +40,8 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use sha2::Digest as _;
-use viewer_core::{DocumentId, Viewer};
+use viewer_core::DocumentId;
+use viewer_seat::Seat;
 
 use crate::list_dialogue::{ListAsked, ListRow, Role};
 use crate::step_pictures::Small;
@@ -414,7 +415,7 @@ impl Files {
     /// for [`crate::start`]. An encrypted one has none, and loses one it had.
     pub fn picture(
         &mut self,
-        viewer: &Viewer,
+        viewer: &Seat,
         documents: impl IntoIterator<Item = DocumentId>,
         remember: Remember,
     ) {

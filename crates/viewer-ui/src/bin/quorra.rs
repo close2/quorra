@@ -156,7 +156,8 @@ mod unsaved_changes;
 #[path = "quorra/window.rs"]
 mod window;
 
-use viewer_core::{Command, DocumentId, Event, PageTarget, RestrictionPolicy, Viewer};
+use viewer_core::{Command, DocumentId, Event, PageTarget, RestrictionPolicy};
+use viewer_seat::Seat;
 // The device renderer and the stand-in policy are `viewer-device`'s, named here so that every
 // module of this window reaches them as `crate::renderer` and `crate::stale` (ADR 2052).
 use viewer_device::{renderer, stale};
@@ -211,7 +212,7 @@ struct Policies {
 
 /// What the opening thread hands the window: the viewer it made, the events the open produced, and
 /// who plays this window's sounds, which that thread looked up before the open (ADR 9352).
-type Opened = (Viewer, Vec<Event>, viewer_host::sound::Hearing);
+type Opened = (Seat, Vec<Event>, viewer_host::sound::Hearing);
 
 /// Text from outside this program — a document's, a worker's, a dropped or typed file's name — as
 /// this host prints it: through the hosts' one escape, so that nothing a document says writes an
@@ -237,7 +238,7 @@ fn open_document(
     opens_at: Option<usize>,
     fragment: Option<&str>,
     policies: Policies,
-) -> (Viewer, Vec<Event>) {
+) -> (Seat, Vec<Event>) {
     let Policies {
         restrictions,
         reader,
@@ -304,21 +305,18 @@ fn open_document(
     // what colour every mark of the first interpretation is, and a preference applied after the
     // page has been drawn would have drawn the other picture first (ADR 1228).
     drop(viewer.handle(Command::Separations(separations)));
-    let mut events: Vec<Event> = viewer
-        .handle(Command::Open {
-            id: DOCUMENT,
-            bytes,
-            password: None,
-            fragment: fragment.map(str::to_owned),
-        })
-        .collect();
+    let mut events: Vec<Event> = viewer.handle(Command::Open {
+        id: DOCUMENT,
+        bytes,
+        password: None,
+        fragment: fragment.map(str::to_owned),
+    });
     // After the fragment rather than before it: Annex O's parameters are what the *URI* asked
     // for and `--page` is what the person at the keyboard asked for a moment later, so where
     // both name a page the second one wins.
     if let Some(page) = opens_at {
-        let turned: Vec<Event> = viewer
-            .handle(Command::GoTo(PageTarget::Index(page.saturating_sub(1))))
-            .collect();
+        let turned: Vec<Event> =
+            viewer.handle(Command::GoTo(PageTarget::Index(page.saturating_sub(1))));
         events.extend(turned);
     }
     (viewer, events)
@@ -422,7 +420,7 @@ fn main() {
     //
     // `viewer-core`'s rule 4 is "no threads the core was not handed", and this keeps it: the core
     // is *made* on that thread and moved back, so it is still single-threaded and still owns none
-    // of its own scheduling. What crosses is a `Viewer` and a `Vec<Event>`, both `Send`.
+    // of its own scheduling. What crosses is a `Seat` and a `Vec<Event>`, both `Send`.
     //
     // **And the thread is a [`viewer_host::Loading`]**, so that page one's interpretation publishes
     // how far it has got, and a page that outlasts `WARN` is a bar in the title rather than a

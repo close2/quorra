@@ -11,7 +11,8 @@
 use std::collections::BTreeSet;
 
 use pdf_difference::{Change, Grade, Kind, What};
-use viewer_core::{PlaceInTheFile, SignedBy, Viewer};
+use viewer_core::{PlaceInTheFile, SignedBy};
+use viewer_seat::Seat;
 
 use super::shapes::Shape;
 use super::{Frame, Of, Said, card, on_page};
@@ -293,7 +294,7 @@ impl Flags {
     }
 
     /// The flags for this frame of `viewer`.
-    pub(super) fn here(&self, viewer: &Viewer) -> Here {
+    pub(super) fn here(&self, viewer: &Seat) -> Here {
         if let Some(hidden) = &self.hidden {
             return Here {
                 on_the_screen: Vec::new(),
@@ -342,7 +343,7 @@ impl Flags {
     }
 
     /// The frames of the quiet changes on the screen: drawn while their card is up.
-    pub(super) fn quiet_frames(&self, viewer: &Viewer) -> Vec<Frame> {
+    pub(super) fn quiet_frames(&self, viewer: &Seat) -> Vec<Frame> {
         self.each
             .iter()
             .filter(|flag| flag.change.grade == Grade::Quiet)

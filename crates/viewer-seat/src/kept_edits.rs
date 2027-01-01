@@ -25,7 +25,7 @@
 //!
 //! # Since the file was opened, and not since the last save
 //!
-//! A save is written beside the document and never over it ([`crate::saving::saved`]), so the file
+//! A save is written beside the document and never over it (`viewer_host::saving`), so the file
 //! another worker opens holds none of what was saved. Sending only what came after the save would
 //! show the person their document without the saved half, and the next save would write a file
 //! without it. So a save drops nothing here; it is remembered as a place in the list, and the new
@@ -104,6 +104,10 @@ pub const RESTORED: &str = "the changes you made were made again in the new conf
                             script, a button or a timer of the document changed was not, except \
                             where one of your changes makes it again";
 
+/// What is said once changes an earlier sitting left unsaved were put back.
+pub const ARE_BACK: &str =
+    "the changes that were not saved are made again; undo takes them out, and nothing is saved yet";
+
 /// What a window says of a save the dead worker never answered.
 pub const SAVE_UNANSWERED: &str = "the save you asked for was not answered before the confined viewer ended, and nothing was \
      written: save again";
@@ -157,7 +161,7 @@ impl Stopped {
         }
     }
 
-    /// The same as the reason nothing is written down of them any more ([`crate::left_unsaved`]).
+    /// The same as the reason nothing is written down of them any more (`viewer_host::left_unsaved`).
     #[must_use]
     pub const fn unlisted(self) -> &'static str {
         match self {
@@ -207,7 +211,7 @@ impl Goes {
     /// Whether `command` goes.
     #[must_use]
     pub fn takes(self, command: &Command) -> bool {
-        let answers = crate::open_file::OpenFile::is_for_the_last_worker(command);
+        let answers = is_for_the_last_worker(command);
         match self {
             Self::Answers => answers,
             Self::Changes => answers || is_a_change(command) || writes_the_document(command),
@@ -444,12 +448,12 @@ impl Kept {
             Edit::SetInformation { key, .. } => {
                 format!(
                     "what you said of the document's {}",
-                    crate::about::spoken(key).to_lowercase()
+                    crate::entry_names::spoken(key).to_lowercase()
                 )
             }
             Edit::TakeOutMetadata { name } => format!(
                 "the removal of {} from what is known about the document",
-                crate::about::spoken(&name.local).to_lowercase()
+                crate::entry_names::spoken(&name.local).to_lowercase()
             ),
             Edit::Note { .. } => "a note".to_owned(),
             Edit::Reply { .. } => "a reply".to_owned(),
@@ -459,7 +463,7 @@ impl Kept {
             Edit::Move { .. } => "the move of an annotation".to_owned(),
             Edit::Resize { .. } => "the new size of an annotation".to_owned(),
         };
-        Some(crate::untrusted::said(&name, NAME_BYTES))
+        Some(pdf_sandbox::untrusted::said(&name, NAME_BYTES))
     }
 
     /// The commands that do it again, in `commands`, each part at the levels it is done at.
@@ -1235,7 +1239,7 @@ impl KeptEdits {
         self.phase = Phase::Together;
         self.restored = true;
         let restored = if std::mem::take(&mut self.of_an_earlier_sitting) {
-            crate::left_unsaved::ARE_BACK
+            ARE_BACK
         } else {
             RESTORED
         };
@@ -1771,14 +1775,11 @@ impl KeptEdits {
             })
     }
 
-    /// The fields a new worker's answers are behind on, as [`crate::loading::fields_changed_behind`]
+    /// The fields a new worker's answers are behind on, as `viewer_host::loading::fields_changed_behind`
     /// names those a queue is: a window writes nothing back into their controls (ADR 10619).
     #[must_use]
     pub fn fields_owed(&self) -> Vec<QualifiedName> {
-        self.owed()
-            .filter_map(crate::loading::field_changed)
-            .cloned()
-            .collect()
+        self.owed().filter_map(field_changed).cloned().collect()
     }
 
     /// The same of the words typed into `note`, whose editor keeps its own (ADR 10619).
@@ -1978,7 +1979,7 @@ impl KeptEdits {
 ///
 /// What is ahead of a tab brought to the front was given for the document the viewer has in front, which is
 /// the one whose file has just been replaced. What waits behind a read keeps its file itself
-/// ([`crate::in_order::Behind`]).
+/// (`viewer_host::in_order::Behind`).
 pub fn take_what_waits_for_the_last_file(
     queue: &mut std::collections::VecDeque<Command>,
     document: DocumentId,
@@ -2006,6 +2007,57 @@ pub fn take_what_waits_for_the_last_file(
         }
     }
     gone
+}
+
+/// Whether `command` answers something the last worker asked, opens a file in it, or speaks of a
+/// save it made, and so is nothing to a worker that replaces it: what is held of these goes with
+/// the worker they were for. What a server answered is such an answer: the request was the last
+/// worker's.
+#[must_use]
+pub fn is_for_the_last_worker(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::InAnswerTo { .. }
+            | Command::Supply { .. }
+            | Command::SupplyFor { .. }
+            | Command::Open { .. }
+            | Command::Answer { .. }
+            | Command::AnswerScripts { .. }
+            | Command::AnswerScript { .. }
+            | Command::Respond { .. }
+            | Command::Unanswered { .. }
+            | Command::PolicyCopy { .. }
+            | Command::RevocationMaterial { .. }
+            | Command::Written { .. }
+    )
+}
+
+/// The field whose value `edit` changes, where that is what it does.
+#[must_use]
+pub fn field_changed(edit: &Edit) -> Option<&QualifiedName> {
+    // Every edit is named, so that one added to the vocabulary is placed here.
+    match edit {
+        Edit::SetField { field, .. }
+        | Edit::Turn { field, .. }
+        | Edit::ChooseFile { field, .. } => Some(field),
+        Edit::Markup { .. }
+        | Edit::Redact { .. }
+        | Edit::DiscardRedactions
+        | Edit::FreeText { .. }
+        | Edit::SetFreeText { .. }
+        | Edit::SetNoteText { .. }
+        | Edit::Attach { .. }
+        | Edit::Detach { .. }
+        | Edit::SetInformation { .. }
+        | Edit::TakeOutMetadata { .. }
+        | Edit::Note { .. }
+        | Edit::Reply { .. }
+        | Edit::State { .. }
+        | Edit::Comments { .. }
+        | Edit::Delete { .. }
+        | Edit::Move { .. }
+        | Edit::Resize { .. } => None,
+    }
 }
 
 /// Whether `command` changes the document as a person's own act, so that what it was done to has to

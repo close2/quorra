@@ -17,6 +17,8 @@ crate-type = ["cdylib", "staticlib", "rlib"]
 [dependencies]
 # The vocabulary this crate is a C spelling of. Nothing here re-decides anything it says.
 viewer-core.workspace = true
+# The viewer a window holds, wherever that viewer lives (ADR 11565).
+viewer-seat.workspace = true
 # `Raster`, `RasterFormat` and `TargetSpec`: what a frame is, on both sides of the boundary.
 pdf-render.workspace = true
 # The rasteriser a C caller is handed for `NeedsRender`, because a display list is not a thing
@@ -46,6 +48,8 @@ pdf-transform.workspace = true
 print-windows.workspace = true
 
 [dev-dependencies]
+# A viewer that has not answered yet, for the tests of this window's waiting (ADR 11567).
+viewer-seat = { workspace = true, features = ["unheard"] }
 # The print job's C program's package, read back (ADR 4586).
 print-job.workspace = true
 # Native harnesses parse Cargo artifact attestations and isolate writable fixtures, and find the

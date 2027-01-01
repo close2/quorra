@@ -10,11 +10,11 @@ use std::time::{Duration, Instant};
 use gtk4::glib;
 use gtk4::prelude::*;
 use pdf_model::view::WidgetAppearances;
-use viewer_core::{Command, Printing, Sheet};
+use viewer_core::{Command, Printing, Query, Sheet};
 use viewer_host::printing::{Held, PrintLosses};
 use viewer_host::{ReaderWords, Settings, trace::Trace};
 
-use super::printing::pages_to_print;
+use super::printing::{held_once_counted, pages_to_print};
 use super::{Host, Opening};
 
 /// A file of `objects`, numbered from 1, with a cross-reference table and the first as root.
@@ -93,8 +93,7 @@ fn printing(label: &str, bytes: &[u8], level: PrintLosses) -> Rc<RefCell<Host>> 
             media: None,
             scale: 300.0 / 72.0,
             page_scale: 1.0,
-        })))
-        .collect();
+        })));
     drop(granted);
     host
 }
@@ -322,5 +321,52 @@ fn the_press_s_route_carries_ranges_order_copies_and_sides_and_refuses_the_rest(
     assert_eq!(
         press_job_of(route, &gtk4::PrintSettings::new(), 4, on_a3, &a4).err(),
         Some(not_on_that_paper(Unpapered::Unlisted))
+    );
+}
+
+/// Every question a job's pages are counted by.
+fn of_a_printed_page(asked: viewer_seat::unheard::Asked<'_>) -> bool {
+    matches!(
+        asked,
+        viewer_seat::unheard::Asked::Query(Query::PrintSize(_) | Query::PrintPage(_))
+    )
+}
+
+/// While the viewer has not answered for a page the job stands in a loop of its own, which the
+/// window's other work goes on in: the answer brings the question the losses put, and Escape ends the
+/// job with nothing printed (ADRs 10459, 11567).
+#[gtk4::test]
+fn a_print_waits_in_its_own_loop_until_its_pages_are_answered_for() {
+    let bytes = a_stamp_with_no_appearance();
+    let host = printing("waits", &bytes, PrintLosses::Ask);
+    let silence = viewer_seat::unheard::for_the_next(5, of_a_printed_page);
+    let turned = Rc::new(std::cell::Cell::new(false));
+    let turn = Rc::clone(&turned);
+    glib::timeout_add_local_once(Duration::ZERO, move || turn.set(true));
+    let held = held_once_counted(&Rc::downgrade(&host), vec![0]);
+    assert!(
+        matches!(held, Some(Held::Ask { .. })),
+        "the answer brings the question: {held:?}"
+    );
+    assert_eq!(silence.left(), 0, "asked until it was answered");
+    assert!(turned.get(), "the window's loop turned meanwhile");
+    assert!(!host.borrow().print_uncounted, "and nothing waits any more");
+    drop(silence);
+
+    let host = printing("escape", &bytes, PrintLosses::Ask);
+    let _silence = viewer_seat::unheard::for_the_next(usize::MAX, of_a_printed_page);
+    let window = Rc::downgrade(&host);
+    glib::timeout_add_local_once(Duration::from_millis(100), move || {
+        let host = window.upgrade().expect("the window stands");
+        assert!(
+            host.borrow_mut().stop_the_printing(),
+            "the wait is what ends"
+        );
+    });
+    assert_eq!(
+        held_once_counted(&Rc::downgrade(&host), vec![0]),
+        Some(Held::Refuse(
+            viewer_host::printing::STOPPED_UNCOUNTED.to_owned()
+        ))
     );
 }

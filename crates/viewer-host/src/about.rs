@@ -19,6 +19,8 @@ use viewer_core::{Answer, Command, Edit, Query};
 use crate::answering::Answering;
 use crate::panel::{PanelRow, RowAction, stamp};
 
+pub use viewer_seat::entry_names::spoken;
+
 /// The four a person changes, by their key, in the order they are read.
 const CHANGED_HERE: [&str; 4] = ["Title", "Author", "Subject", "Keywords"];
 
@@ -30,53 +32,6 @@ pub const ALL_THAT_IS_KNOWN: &str = "All That Is Known About This File";
 
 /// Over the two answers where a file gives two.
 pub const WHICH_IS_RIGHT: &str = "This file says two things. Which is right?";
-
-/// What an entry or a property is called, in words: the ones people know by theirs, and any other by the
-/// name its maker gave it with a space at every new word.
-#[must_use]
-pub fn spoken(name: &str) -> String {
-    match name {
-        "Title" | "title" => "Title",
-        "Author" | "creator" => "Author",
-        "Subject" | "description" => "Subject",
-        "Keywords" => "Keywords",
-        "Creator" | "CreatorTool" => "Written with",
-        "Producer" => "Made into a PDF by",
-        "CreationDate" | "CreateDate" => "Made on",
-        "ModDate" | "ModifyDate" => "Last changed on",
-        "MetadataDate" => "These notes last changed on",
-        "Trapped" => "Prepared for overlapping inks",
-        "DocumentID" => "The document\u{2019}s number",
-        "InstanceID" => "This copy\u{2019}s number",
-        "format" => "Kind of file",
-        "language" => "Language",
-        "rights" => "Rights",
-        "subject" => "Subjects",
-        "part" => "Archive standard, part",
-        "conformance" => "Archive standard, level",
-        other => return words_of(other),
-    }
-    .to_owned()
-}
-
-/// `name` with a space before each word its capitals begin, and a capital first.
-fn words_of(name: &str) -> String {
-    let mut words = String::new();
-    let mut before: Option<char> = None;
-    for letter in name.chars() {
-        match before {
-            None => words.extend(letter.to_uppercase()),
-            Some(before) => {
-                if letter.is_uppercase() && before.is_lowercase() {
-                    words.push(' ');
-                }
-                words.push(if letter == '_' { ' ' } else { letter });
-            }
-        }
-        before = Some(letter);
-    }
-    crate::untrusted::said(&words, crate::untrusted::SENTENCE_BYTES)
-}
 
 /// Whether a title is one nobody gave the document: none, or a file's name a word processor wrote there.
 #[must_use]

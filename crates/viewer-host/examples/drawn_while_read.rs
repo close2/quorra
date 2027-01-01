@@ -9,7 +9,7 @@
 //! [`viewer_host::Loading`] thread, the window's size told to the core once the thread has ended,
 //! the request that follows drawn through [`viewer_host::Drawing`] polled every
 //! [`viewer_host::drawing::POLL`] as a window polls it. Two arms, alternated `rounds` times so a
-//! neighbour's build lands on both: **before**, the opening thread calls `Viewer::anticipate` as
+//! neighbour's build lands on both: **before**, the opening thread calls `Seat::anticipate` as
 //! every window does today; **after**, it calls [`viewer_host::Ahead::anticipate`], which reads
 //! the page on a thread of its own and draws it on the opening thread as it is read, at the target
 //! the window's size foretells, and the drawing thread finishes it. Printed per run, in seconds
@@ -22,10 +22,11 @@
 use std::time::{Duration, Instant};
 
 use pdf_render::Rasterizer as _;
-use viewer_core::{Command, DocumentId, Event, Rendered, Viewer};
+use viewer_core::{Command, DocumentId, Event, Rendered};
 use viewer_host::drawing::{Drawing, POLL};
 use viewer_host::loading::Window;
 use viewer_host::{Ahead, Loading};
+use viewer_seat::Seat;
 
 /// One launch, as a window would make it.
 struct Launch {
@@ -41,16 +42,16 @@ struct Launch {
     clippy::expect_used,
     reason = "a measurement tool should stop loudly where its document is missing"
 )]
-fn open(path: &str) -> (Viewer, Vec<Event>) {
+fn open(path: &str) -> (Seat, Vec<Event>) {
     let bytes = pdf_syntax::FileBytes::on_disk(std::path::Path::new(path)).expect("readable");
-    let mut viewer = Viewer::new(0, 0, 1.0);
+    let mut viewer = Seat::here(0, 0, 1.0);
     let events = viewer.handle(Command::Open {
         id: DocumentId(0),
         bytes,
         password: None,
         fragment: None,
     });
-    (viewer, events.collect())
+    (viewer, events)
 }
 
 #[expect(

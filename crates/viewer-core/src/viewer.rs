@@ -135,11 +135,44 @@ pub struct DocumentId(pub u64);
 pub struct InFront {
     /// The document's name.
     document: DocumentId,
-    /// The file. Held, so that no other can take its address while this stands.
-    file: Arc<pdf_syntax::Document>,
+    /// The file.
+    file: TheFile,
+}
+
+/// The file an [`InFront`] is of. Held, so that no other can take its address while that stands.
+#[derive(Debug, Clone)]
+enum TheFile {
+    /// One this viewer reads.
+    Read(Arc<pdf_syntax::Document>),
+    /// One a viewer behind a pipe reads, by what the host keeps for it.
+    Elsewhere(FileElsewhere),
+}
+
+/// What a host whose viewer is behind a pipe keeps for one file it had opened there, so that its
+/// [`InFront`]s can say whether two are of the same one: a clone is the same file, and another
+/// [`Self::new`] is another.
+#[derive(Debug, Clone, Default)]
+pub struct FileElsewhere(Arc<()>);
+
+impl FileElsewhere {
+    /// A file that is no other.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
 }
 
 impl InFront {
+    /// `document` over `file`, for a host whose viewer is behind a pipe and has no
+    /// [`Viewer::in_front`] to ask.
+    #[must_use]
+    pub const fn elsewhere(document: DocumentId, file: FileElsewhere) -> Self {
+        Self {
+            document,
+            file: TheFile::Elsewhere(file),
+        }
+    }
+
     /// The document's name.
     #[must_use]
     pub const fn document(&self) -> DocumentId {
@@ -149,7 +182,12 @@ impl InFront {
 
 impl PartialEq for InFront {
     fn eq(&self, other: &Self) -> bool {
-        self.document == other.document && Arc::ptr_eq(&self.file, &other.file)
+        self.document == other.document
+            && match (&self.file, &other.file) {
+                (TheFile::Read(one), TheFile::Read(two)) => Arc::ptr_eq(one, two),
+                (TheFile::Elsewhere(one), TheFile::Elsewhere(two)) => Arc::ptr_eq(&one.0, &two.0),
+                _ => false,
+            }
     }
 }
 
@@ -1665,7 +1703,7 @@ impl Viewer {
     pub fn stands_in(&self, document: DocumentId) -> Option<InFront> {
         Some(InFront {
             document,
-            file: Arc::clone(&self.documents.get(&document)?.opened),
+            file: TheFile::Read(Arc::clone(&self.documents.get(&document)?.opened)),
         })
     }
 

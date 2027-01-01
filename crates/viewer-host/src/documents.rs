@@ -2,7 +2,7 @@
 //!
 //! # Why a host needs anything at all here
 //!
-//! [`viewer_core::Viewer`] has held a map of [`viewer_core::DocumentId`] to open documents since
+//! [`viewer_seat::Seat`] has held a map of [`viewer_core::DocumentId`] to open documents since
 //! it existed, and [`viewer_core::Command::Focus`] has said which of them commands apply to for
 //! just as long. What was missing was on this side: every window put one name in the map and
 //! never a second, so a remote go-to asking for a new window, a `GoToE` into an embedded file and
@@ -627,7 +627,7 @@ impl Named {
 /// whether that signature is known not to fit the file.
 #[must_use]
 pub fn as_signed(
-    viewer: &viewer_core::Viewer,
+    viewer: &viewer_seat::Seat,
     document: DocumentId,
     place: usize,
 ) -> (Option<String>, bool) {

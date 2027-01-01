@@ -2,7 +2,7 @@
 //! it rests on beneath it (ADR 11307).
 //!
 //! The report comes in the order a terminal prints it, with every fact in it
-//! ([`viewer_core::Viewer::report`]). A person who opens the list looks for one thing, and wants to know
+//! ([`viewer_seat::Seat::report`]). A person who opens the list looks for one thing, and wants to know
 //! what it means before why. So each entry has a sentence that names the thing, a few words of what it
 //! means for them, and the facts, each a sentence of its own.
 //!
@@ -13,7 +13,8 @@
 use std::time::SystemTime;
 
 use pdf_syntax::Date;
-use viewer_core::{DocumentId, Facts, SignedBy, Told, Topic, Viewer, Word};
+use viewer_core::{DocumentId, Facts, SignedBy, Told, Topic, Word};
+use viewer_seat::Seat;
 
 use super::about::{self, facts_of, named};
 use super::kept::{self, Line, Notice};
@@ -37,7 +38,7 @@ pub(super) const MONTHS: [&str; 12] = [
 
 /// Keeps `notes`, which `viewer` reported of `document`, called `name`: as the entries of its report
 /// where they are that, and as a few sentences otherwise. The caller prints them.
-pub fn keep(viewer: &Viewer, document: DocumentId, name: &str, notes: &[String]) {
+pub fn keep(viewer: &Seat, document: DocumentId, name: &str, notes: &[String]) {
     let report = viewer.report(document).unwrap_or_default();
     let told = report.iter().flat_map(|told| &told.notes);
     let made = told.clone().count();

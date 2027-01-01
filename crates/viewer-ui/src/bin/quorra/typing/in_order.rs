@@ -389,6 +389,10 @@ impl App {
             if let Some(chosen) = turn.front {
                 self.bring_to_front(chosen, queue);
             }
+            if turn.not_yet {
+                self.order.let_go(due.len());
+                self.behind_the_turn.append(due);
+            }
             let Some((press, made)) = turn.press else {
                 return turn.command;
             };

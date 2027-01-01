@@ -52,7 +52,11 @@ fn undo_and_redo_say_what() {
         at: (100.0, 100.0),
         text: "ask_Ada".to_owned(),
     };
-    host.state.viewer.handle(Command::Edit(note)).for_each(drop);
+    host.state
+        .viewer
+        .handle(Command::Edit(note))
+        .into_iter()
+        .for_each(drop);
     host.show_the_tools();
     // The document calls its first page *Cover*. The underscore is doubled, or the letter after it would be one to press.
     assert_eq!(
@@ -72,14 +76,30 @@ fn undo_and_redo_say_what() {
         Some("Undo (Ctrl+Z)\nTakes back: note \"ask_Ada\" on page Cover.")
     );
 
-    host.state.viewer.handle(Command::Undo).for_each(drop);
+    host.state
+        .viewer
+        .handle(Command::Undo)
+        .into_iter()
+        .for_each(drop);
     assert_eq!(
         opened(&host, &menu),
         ["Undo", "Redo: note \"ask__Ada\" on page Cover"]
     );
-    host.state.viewer.handle(Command::Redo).for_each(drop);
-    host.state.viewer.handle(Command::Undo).for_each(drop);
-    host.state.viewer.handle(Command::Undo).for_each(drop);
+    host.state
+        .viewer
+        .handle(Command::Redo)
+        .into_iter()
+        .for_each(drop);
+    host.state
+        .viewer
+        .handle(Command::Undo)
+        .into_iter()
+        .for_each(drop);
+    host.state
+        .viewer
+        .handle(Command::Undo)
+        .into_iter()
+        .for_each(drop);
     assert_eq!(labels(&menu).len(), before.len(), "and nothing else moved");
 }
 

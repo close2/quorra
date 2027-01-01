@@ -19,7 +19,7 @@ use pdf_model::progress::{Parts, Progress};
 use pdf_model::viewer_preferences::PageLayout;
 use viewer_core::{
     Answer, Command, DocumentId, Edit, Entered, Event, Find, FindDirection, PageTarget,
-    PointerAction, Purpose, Query, ReadOut, RenderRequest, Rendered, Viewer, Zoom,
+    PointerAction, Purpose, Query, ReadOut, RenderRequest, Rendered, Zoom,
 };
 use viewer_host::Ahead;
 use viewer_host::in_order::{Behind, next_due};
@@ -28,6 +28,7 @@ use viewer_host::loading::{
     holds_an_edit_up, may_turn, read_again, read_on, turned, turns_whatever_it_meets, uncovers,
     waits,
 };
+use viewer_seat::Seat;
 
 /// The one document these tests open.
 const DOCUMENT: DocumentId = DocumentId(1);
@@ -230,7 +231,7 @@ const NO_ZOOM: &str =
 /// A window's half of a page turn: the viewer, the read it has out, and what waits behind it.
 struct Desk {
     /// The viewer.
-    viewer: Viewer,
+    viewer: Seat,
     /// The read out, which runs when [`Self::land`] is called.
     out: Option<ReadOut>,
     /// What waits behind it.
@@ -258,7 +259,7 @@ impl Desk {
     /// The same window on `bytes`.
     fn on(bytes: Vec<u8>) -> Self {
         let mut desk = Self {
-            viewer: Viewer::new(WINDOW.width, WINDOW.height, WINDOW.scale),
+            viewer: Seat::here(WINDOW.width, WINDOW.height, WINDOW.scale),
             out: None,
             behind: VecDeque::new(),
             requests: Vec::new(),
@@ -276,6 +277,7 @@ impl Desk {
                 password: None,
                 fragment: None,
             })
+            .into_iter()
             .chain(desk.viewer.handle(Command::Layout(PageLayout::OneColumn)))
             .collect();
         desk.take(opened);
@@ -316,7 +318,7 @@ impl Desk {
         if self.out.is_some() {
             return false;
         }
-        let events: Vec<Event> = self.viewer.handle_unread(work).collect();
+        let events: Vec<Event> = self.viewer.handle_unread(work);
         self.take(events);
         let (events, next) = read_again(&mut self.viewer, Some(WINDOW));
         self.out = next;
@@ -335,11 +337,11 @@ impl Desk {
         let progress = Progress::new();
         let events = progress.watch(|| {
             if out || !may_turn(&command) {
-                return self.viewer.handle(command).collect();
+                return self.viewer.handle(command);
             }
             let uncovering = uncovers(&command);
             let certain = turns_whatever_it_meets(&command);
-            let mut events: Vec<Event> = self.viewer.handle_unread(command).collect();
+            let mut events: Vec<Event> = self.viewer.handle_unread(command);
             if certain || uncovering || turned(&events) || self.viewer.awaits_a_read() {
                 self.out = self.viewer.read_out(WINDOW.viewport(), WINDOW.scale);
             }
@@ -363,7 +365,7 @@ impl Desk {
         });
         let progress = Progress::new();
         let events = progress.watch(|| {
-            let mut events: Vec<Event> = self.viewer.anticipated(read, None).collect();
+            let mut events: Vec<Event> = self.viewer.anticipated(read, None);
             let (asked, next) = read_on(
                 &mut self.viewer,
                 Some(WINDOW),
@@ -473,7 +475,7 @@ impl Desk {
 fn in_place(pages: usize, annotation: &str, commands: Vec<Command>) -> Desk {
     let mut desk = Desk::open(pages, annotation);
     for command in commands {
-        let events: Vec<Event> = desk.viewer.handle(command).collect();
+        let events: Vec<Event> = desk.viewer.handle(command);
         desk.take(events);
     }
     desk
@@ -1302,7 +1304,7 @@ fn a_page_added_beside_a_read_waits_for_nothing_and_is_one_edit() {
 #[test]
 fn a_page_reached_while_it_is_read_ahead_is_taken_in_as_a_turn_s_read_is() {
     let opened = || {
-        let mut viewer = Viewer::new(WINDOW.width, WINDOW.height, WINDOW.scale);
+        let mut viewer = Seat::here(WINDOW.width, WINDOW.height, WINDOW.scale);
         for command in [
             Command::Open {
                 id: DOCUMENT,
@@ -1312,7 +1314,7 @@ fn a_page_reached_while_it_is_read_ahead_is_taken_in_as_a_turn_s_read_is() {
             },
             Command::Layout(PageLayout::OneColumn),
         ] {
-            let mut owed: Vec<Event> = viewer.handle(command).collect();
+            let mut owed: Vec<Event> = viewer.handle(command);
             while let Some(event) = owed.pop() {
                 if let Event::NeedsRender(request) = event {
                     owed.extend(viewer.handle(Command::RenderReady {
@@ -1342,7 +1344,7 @@ fn a_page_reached_while_it_is_read_ahead_is_taken_in_as_a_turn_s_read_is() {
         let _ = held.recv();
     })
     .expect("a thread");
-    viewer.handle_unread(scroll()).for_each(drop);
+    viewer.handle_unread(scroll()).into_iter().for_each(drop);
     let arrived = viewer
         .read_ahead_arrived(WINDOW.viewport(), WINDOW.scale)
         .expect("page two is on the screen, and its read is out");
@@ -1363,7 +1365,7 @@ fn a_page_reached_while_it_is_read_ahead_is_taken_in_as_a_turn_s_read_is() {
     events.extend(viewer.read_the_rest());
     let request = asked(events);
 
-    let in_place = asked(opened().handle(scroll()).collect());
+    let in_place = asked(opened().handle(scroll()));
     assert_eq!((request.page, request.target), (1, in_place.target));
     assert_eq!(
         format!("{:?}", request.list),

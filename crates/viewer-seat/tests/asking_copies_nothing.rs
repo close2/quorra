@@ -1,4 +1,5 @@
-//! What the viewer already holds it lends: asking for it copies no pixel and no word (ADR 10458).
+//! What the viewer already holds it lends, and its seat with it: a window's question copies no pixel and no
+//! word (ADRs 10458, 11565).
 //!
 //! The answers can also be owned, for a host whose viewer is behind a pipe, so the types do not
 //! promise it and it is counted here. Each question is asked twice with both answers held: what
@@ -15,7 +16,8 @@ use std::borrow::Cow;
 use std::fmt::Write as _;
 
 use pdf_render::{Raster, RasterFormat};
-use viewer_core::{Answer, Command, DocumentId, Event, Query, Rendered, Viewer};
+use viewer_core::{Answer, Command, DocumentId, Event, Query, Rendered};
+use viewer_seat::Seat;
 
 /// One page with a word on it and a `Stamp` that states no `/AP`, which the page reports: §12.5.6.12
 /// names the standard stamps and gives no artwork for one.
@@ -54,16 +56,14 @@ fn a_page_with_something_to_say() -> Vec<u8> {
 }
 
 /// A viewer showing that page, its pixels handed back.
-fn showing() -> Viewer {
-    let mut viewer = Viewer::new(400, 300, 1.0);
-    let asked: Vec<Event> = viewer
-        .handle(Command::Open {
-            id: DocumentId(1),
-            bytes: a_page_with_something_to_say().into(),
-            password: None,
-            fragment: None,
-        })
-        .collect();
+fn showing() -> Seat {
+    let mut viewer = Seat::here(400, 300, 1.0);
+    let asked: Vec<Event> = viewer.handle(Command::Open {
+        id: DocumentId(1),
+        bytes: a_page_with_something_to_say().into(),
+        password: None,
+        fragment: None,
+    });
     for event in asked {
         let Event::NeedsRender(request) = event else {
             continue;
@@ -85,6 +85,7 @@ fn showing() -> Viewer {
                     data: vec![255; bytes],
                 }),
             })
+            .into_iter()
             .for_each(drop);
     }
     viewer
@@ -110,7 +111,7 @@ impl Carried {
 }
 
 /// What `query`'s answer carries of what the viewer holds.
-fn carried(viewer: &Viewer, query: Query<'_>) -> Carried {
+fn carried(viewer: &Seat, query: Query<'_>) -> Carried {
     let mut carried = Carried::default();
     match (viewer.query(query), viewer.query(query)) {
         (Answer::Frame(one), Answer::Frame(other)) => {

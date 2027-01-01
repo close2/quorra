@@ -46,7 +46,7 @@ use pdf_syntax::FileBytes;
 use sha2::Digest as _;
 use viewer_core::Prefix;
 
-pub use crate::kept_edits::{Codec, List};
+pub use crate::kept_edits::{ARE_BACK, Codec, List};
 use crate::kept_edits::{KeptEdits, Unlisted};
 use crate::message_line::{Saying, about};
 use crate::saving::AsSaved;
@@ -62,10 +62,6 @@ pub const SOON: Duration = Duration::from_secs(3);
 
 /// How often a window looks whether a thread here has something for it.
 pub const LOOK: Duration = Duration::from_millis(100);
-
-/// What the terminal says once changes were put back.
-pub const ARE_BACK: &str =
-    "the changes that were not saved are made again; undo takes them out, and nothing is saved yet";
 
 /// Where the lists lie, and how a command becomes bytes.
 ///

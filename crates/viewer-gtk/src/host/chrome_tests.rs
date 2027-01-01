@@ -973,8 +973,7 @@ fn a_print_job_holds_a_drop_a_press_and_a_tool_button_until_it_ends() {
             media: None,
             scale: 1.0,
             page_scale: 1.0,
-        })))
-        .collect();
+        })));
     drop(begun);
     let Answer::PrintPage(printed) = host.borrow().state.viewer.query(Query::PrintPage(0)) else {
         panic!("the core granted the print operation");

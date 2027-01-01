@@ -101,7 +101,7 @@ fn first_page(document: PathBuf) -> String {
     let workers = Arc::new(KeptWorkers::default());
     let opening = std::thread::spawn(move || {
         let (mut viewer, pages) = open_document(&document, Some(workers));
-        viewer.anticipate().for_each(drop);
+        viewer.anticipate().into_iter().for_each(drop);
         (viewer, pages)
     });
     let Ok((mut viewer, pages)) = opening.join() else {
@@ -124,7 +124,7 @@ fn first_page(document: PathBuf) -> String {
         std::process::exit(1);
     };
     if let Some(prepared) = preparing.and_then(|thread| thread.join().ok()) {
-        viewer.prepared(prepared).for_each(drop);
+        viewer.prepared(prepared).into_iter().for_each(drop);
     }
     format!(
         "pages={pages} commands={} pixels={}",

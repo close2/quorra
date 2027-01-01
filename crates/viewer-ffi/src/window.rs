@@ -1596,8 +1596,8 @@ impl Window {
         self.state.preparing = None;
         let mut queue = VecDeque::new();
         let events: Vec<Event> = match prepared {
-            Some(prepared) => self.state.viewer.prepared(prepared).collect(),
-            None => self.state.viewer.report_in_place().collect(),
+            Some(prepared) => self.state.viewer.prepared(prepared),
+            None => self.state.viewer.report_in_place(),
         };
         for event in events {
             self.react(event, &mut queue);

@@ -279,7 +279,7 @@ fn a_copy_for_people_opens_for_them() {
     };
     let told = crate::locked::Told::of(false, false, viewer_core::Allowed::Freely)
         .expect("nothing stands in the way");
-    let viewer = viewer_core::Viewer::new(9, 9, 1.0);
+    let viewer = viewer_seat::Seat::here(9, 9, 1.0);
     let mut choosing = Choosing::of(told, &viewer, None);
     choosing.add(&[handed_over("anna.cer"), handed_over("dora.cer")]);
     let ticked = |ticked: &[bool]| ListAnswer {
