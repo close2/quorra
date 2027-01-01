@@ -1,0 +1,16 @@
+# 3545 — Only the pages that need it become pictures
+
+2027-01-01, `pdf-viewer-lane5`, branch `round-3545` from def33390b (round 3541).
+
+- **One place says what a page holds.** Whatever the refused object is, the pages that draw with it become pictures, a page that only names it loses the name and keeps its content, and an object nobody draws with makes no picture at all ([ADR 11609](../adr/11609-only-the-pages-that-draw-with-it-become-pictures.md)).
+- **The small files.** A Type 3 font or a pattern with no resources is given the default colour space it paints in ([ADR 11610](../adr/11610-a-font-or-pattern-without-resources-is-given-the-default-it-paints-in.md)); this was the cause of the device-CMYK file whose own output failed its row. A media box no unit fits is written as what the window shows ([ADR 11611](../adr/11611-a-media-box-no-unit-fits-is-written-as-what-the-window-shows.md)). PDF/A-4 writes an integer past 64 bits as a real, which until now no row had asked for ([ADR 11612](../adr/11612-part-four-writes-an-integer-past-64-bits-as-a-real.md)).
+- **An annotation's blend mode at PDF/A-2** is written into its appearance where that shows the same marks, and stays at the loss `later-construct` where it does not ([ADR 11613](../adr/11613-an-annotation-s-blend-mode-goes-into-its-appearance.md)).
+- **A pictured document keeps its attached files**, judged by the rows that judge a source's; a file with no place in the new document is named, and PDF/A-4f is offered where a file is attached ([ADR 11614](../adr/11614-a-pictured-document-keeps-its-attached-files.md)).
+
+**The corpus.** 3411 files at `2b` and `4`, `at-least-a-scan`: results that are whole documents of pictures, 5 before and 0 after. Pages kept as pictures, those documents' included: 199 in 73 files before and 178 in 65 after at `2b`; 198 in 72 and 177 in 64 at `4`. No file that converted stops converting, and no profile takes a loss it did not take. The walk found one fault of this round's own first build, which pictured six files whole for a form their pages only name; the third case above is its answer, and those six have no picture now. veraPDF passes the outputs of the named files, of those six and of every file the tests write for it.
+
+**Left.** An image or a form that does not decode could leave an empty place and its page keep its text, at the loss `undecodable-stream`. A media box restated in other units still asks that the page hold no annotation or pattern. Files an attached file names as related to it are left out of a pictured document by name.
+
+Teaching walks. The PDF/A walk's stages whose files changed were read again, corrected and stamped.
+
+**Gates.** `cargo clippy --all-targets -D warnings` of `pdf-archive`, `pdf-archive-convert` and `quorra-transform`, and the documentation of the first two, without a finding; `cargo nextest run` of the three: 2715 passed, 38 skipped; the archive, profile, annex and redaction tests of `viewer-host`, `viewer-ffi`, `viewer-confined`, `pdf-transform` and `confined-transport`: 143 passed; the Windows lint exit 0; the conformance suite: 612 of 613 passed, the one failure this paragraph's absence, and the records test alone passed after it. Section signs in four comments were corrected after the tests ran, and clippy and the conformance suite after that. No clock was run.

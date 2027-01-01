@@ -507,7 +507,7 @@ pub(super) fn not_held_entry(
 /// The one line the `document-as-images` loss is described by on the page.
 const PICTURED_LOSS: &str = "the document could not be written again as it was, so each page is one \
      picture of itself as this program drew it, with its text invisible under the picture; tags, \
-     layers, form fields, attached files and scripts are not in this document, nor a bookmark or a \
+     layers, form fields and scripts are not in this document, nor a bookmark or a \
      link that leads nowhere in it";
 
 /// Appends the entry for the loss [`super::Loss::DocumentAsImages`] to a statement's `text`, numbered

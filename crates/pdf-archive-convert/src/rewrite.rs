@@ -1582,6 +1582,12 @@ pub enum Rewrite {
     /// ISO 32000-2 Table 166's `/BM` is PDF 2.0's, and the same row paints an annotation stating
     /// none in the `Normal` blend mode, so an annotation stating `Normal` is drawn as before.
     NormalBlendModeRemoved,
+    /// An annotation's `/BM`, which a PDF 2.0 source states and a PDF 1.7 reader does not know, goes
+    /// into its appearance (`super::annotation_blends`, ADR 11613).
+    ///
+    /// The appearance written sets the blend mode in a graphics state and paints the producer's as
+    /// one group, which ISO 32000-1 section 12.5.5 composites with the same backdrop to the same colours.
+    BlendModeIntoAppearance,
     /// A go-to action's `/SD`, which a PDF 2.0 source states, is taken off where the `/D` beside
     /// it names the same page and view (ADR 6893).
     ///
@@ -2358,6 +2364,11 @@ impl Rewrite {
                 "an annotation's /BM /Normal is taken off, since an annotation stating none is \
                  painted in the Normal blend mode, so it is drawn as before"
             }
+            Self::BlendModeIntoAppearance => {
+                "an annotation's /BM is written into its appearance, a form that sets that blend mode \
+                 and paints the producer's appearance as one group, so every reader blends it with the \
+                 page as a PDF 2.0 reader did"
+            }
             Self::StructureDestinationAsPage => {
                 "a destination naming a structure element names the page that element identifies, so \
                  every reader goes where a PDF 2.0 reader went"
@@ -2586,6 +2597,7 @@ impl Rewrite {
             Self::RoleMapFromNamespaces => "role-map-from-namespaces",
             Self::OutputIntentsFromPages => "output-intents-from-pages",
             Self::NormalBlendModeRemoved => "normal-blend-mode-removed",
+            Self::BlendModeIntoAppearance => "blend-mode-into-appearance",
             Self::StructureDestinationRemoved => "structure-destination-removed",
             Self::StructureDestinationAsPage => "structure-destination-as-page",
             Self::DefaultCompensationRemoved => "default-compensation-removed",
@@ -2969,6 +2981,7 @@ impl<'a> Rewriter<'a> {
             actual_texts: prepared.actual_texts.as_ref().ok(),
             ascii_data: prepared.ascii_data.as_ref().ok(),
             damaged_data: prepared.base_standard.as_ref().ok(),
+            blended: prepared.blended.as_ref().ok(),
             unshown_programs: &prepared.owed.unshown_programs,
             unreferenced: prepared.unreferenced.as_ref(),
             type3_widths: prepared.type3_widths.as_ref().ok(),
@@ -3599,15 +3612,18 @@ pub(super) struct DefaultSites {
     /// stream", and A028 leaves a form without one no default at all. Where the content names
     /// nothing, the empty dictionary is that entry exactly, and no name in the form resolves
     /// differently: a form that names a resource still looks it up on the page (§7.8.3's
-    /// earlier-versions rule), so it is not given one.
+    /// earlier-versions rule), so it is not given one. A tiling pattern or a Type 3 font of [`Self::lent`] that is given a
+    /// dictionary stands here beside the forms.
     ///
     /// The value is that dictionary. It is empty but for the default colour spaces of the page
     /// the form is drawn on, which the form was drawn through and which a dictionary of its own
     /// would otherwise hide ([`Self::keep_the_pages_defaults`], ADR 10509).
     unresourced: BTreeMap<ObjectId, Dictionary>,
-    /// Whether a pattern or a Type 3 font that states no `/Resources` was met, which no default is
-    /// written for.
-    unwritten: bool,
+    /// The tiling patterns and Type 3 fonts stating no `/Resources`, each with the streams that are
+    /// drawn with it. One whose streams reference no resource is given a dictionary as a form of
+    /// [`Self::unresourced`] is (ADR 11610): §9.6.4 and §7.8.3 read them against the page's
+    /// resources, whose default A028 does not let answer for them.
+    lent: BTreeMap<ObjectId, Vec<ObjectId>>,
     /// How many objects the walk visited.
     pub(super) visited: usize,
     /// Whether [`MAX_RESOURCE_SITES`] stopped it.
@@ -3706,13 +3722,14 @@ impl DefaultSites {
     /// form that states no resources is drawn through the page's, unless this conversion
     /// `gives_resources` that would stand before them.
     pub(super) fn reach_every_stream(&self, gives_resources: bool) -> bool {
-        !self.cut && !self.unwritten && (self.unresourced.is_empty() || !gives_resources)
+        !self.cut && self.lent.is_empty() && (self.unresourced.is_empty() || !gives_resources)
     }
 
-    /// Gives each form that states no `/Resources` and references none a dictionary holding the
-    /// default colour spaces it is drawn through (`super::page_colours`).
+    /// Gives each form, tiling pattern and Type 3 font that states no `/Resources`, and whose streams
+    /// reference none, a dictionary holding the default colour spaces it is drawn through
+    /// (`super::page_colours`).
     ///
-    /// Where one dictionary would recolour the form on some page, it is given none, and the
+    /// Where one dictionary would recolour it on some page, it is given none, and the
     /// requirement stays failed rather than a page being recoloured in silence (ADR 10509).
     fn keep_the_pages_defaults(&mut self, document: &Document, colours: Option<&PageColours>) {
         let read;
@@ -3735,6 +3752,24 @@ impl DefaultSites {
             }
             self.unresourced.insert(form, own);
             self.direct.insert(form);
+        }
+        for (holder, streams) in &self.lent {
+            if streams.is_empty()
+                || !streams
+                    .iter()
+                    .all(|stream| names_no_resource(document, *stream))
+            {
+                continue;
+            }
+            let Some(stated) = colours.colours_of_all(streams) else {
+                continue;
+            };
+            let mut own = Dictionary::new();
+            if !stated.is_empty() {
+                own.insert(Name::new(&b"ColorSpace"[..]), Object::Dictionary(stated));
+            }
+            self.unresourced.insert(*holder, own);
+            self.direct.insert(*holder);
         }
     }
 
@@ -3770,7 +3805,7 @@ impl DefaultSites {
                 } else if Wanted::Form.matches(document, &Object::Reference(id)) {
                     self.unresourced.insert(id, Dictionary::new());
                 } else {
-                    self.unwritten = true;
+                    self.lent.insert(id, streams_drawn_with(document, id, dict));
                 }
             }
         }
@@ -3881,6 +3916,20 @@ impl DefaultSites {
         }
         self.pages.insert(id, resources);
     }
+}
+
+/// The content streams a tiling pattern or a Type 3 font at `id` is drawn with: the pattern itself, or
+/// the font's glyph procedures; none where one of those is no object of its own.
+fn streams_drawn_with(document: &Document, id: ObjectId, dict: &Dictionary) -> Vec<ObjectId> {
+    let procedures = document.get_key(dict, "CharProcs");
+    let Some(procedures) = procedures.as_dict() else {
+        return vec![id];
+    };
+    procedures
+        .iter()
+        .map(|(_, procedure)| procedure.as_reference())
+        .collect::<Option<_>>()
+        .unwrap_or_default()
 }
 
 /// Which kind of content-stream holder a resource entry has to be to matter.
@@ -4254,6 +4303,9 @@ struct Rewriter<'a> {
     /// The streams written as the bytes this reader decoded from their damaged data
     /// (`super::base_standard`).
     damaged_data: Option<&'a super::base_standard::Answered>,
+    /// The appearances that paint an annotation in the blend mode it states
+    /// (`super::annotation_blends`).
+    blended: Option<&'a super::annotation_blends::Blended>,
     /// The damaged font programs no page shows text with, which leave their descriptors
     /// (`super::unshown_programs`).
     unshown_programs: &'a super::unshown_programs::Unshown,
@@ -4749,6 +4801,15 @@ impl Rewriter<'_> {
             changed = true;
         }
         changed |= self.last_steps(id, &mut out, applied);
+        // After every edit of an appearance dictionary, whose streams the forms paint.
+        if self.wants(Rewrite::BlendModeIntoAppearance)
+            && self
+                .blended
+                .is_some_and(|blended| blended.write(self.document, id, &mut out))
+        {
+            count(applied, Rewrite::BlendModeIntoAppearance);
+            changed = true;
+        }
         changed.then_some(out)
     }
 

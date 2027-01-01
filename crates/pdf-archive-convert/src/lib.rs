@@ -139,6 +139,7 @@
 mod accessibility;
 mod actions;
 mod actual_text;
+mod annotation_blends;
 mod as_drawn;
 mod as_pictures;
 mod ascii_data;
@@ -259,7 +260,7 @@ use pdf_transform::{
 pub use actions::RemovedAction;
 pub use actual_text::RemovedActualText;
 pub use as_drawn::WrittenRun;
-pub use as_pictures::{Carried, DocumentAsPictures, Ways};
+pub use as_pictures::{Carried, DocumentAsPictures, Files, Ways};
 pub use ascii_data::AsciiDataRestated;
 pub use base::ReadFrom;
 pub use base_standard::DamagedDataRestated;
@@ -786,7 +787,7 @@ fn run_every_step(
     pass: Pass,
 ) -> Result<Conversion, Refusal> {
     let mut first = report.clone();
-    let conversion = run_pass(run, sinks, &mut first, (pass, &[]))?;
+    let conversion = run_pass(run, sinks, &mut first, (pass, LeftFailing::NOTHING))?;
     // A file written although it fails a row is one a departure asked for, and it stands.
     let left = if first.outputs.len() == report.outputs.len() {
         left_for_a_picture(run.plan, &conversion)
@@ -795,7 +796,17 @@ fn run_every_step(
     };
     if !left.is_empty() {
         let mut second = report.clone();
-        let pictured = run_pass(run, sinks, &mut second, (pass, &left));
+        let undecodable = conversion
+            .achieved
+            .as_ref()
+            .map_or(LeftFailing::NOTHING.undecodable, |achieved| {
+                &achieved.undecodable
+            });
+        let failing = LeftFailing {
+            rows: &left,
+            undecodable,
+        };
+        let pictured = run_pass(run, sinks, &mut second, (pass, failing));
         if let Ok(mut pictured) = pictured
             && second.outputs.len() > report.outputs.len()
         {
@@ -812,12 +823,37 @@ fn run_every_step(
     Ok(conversion)
 }
 
+/// What a file written without a picture still failed.
+#[derive(Debug, Clone, Copy)]
+struct LeftFailing<'a> {
+    /// The rows, each to be answered by a picture.
+    rows: &'a [&'static str],
+    /// The source's streams that file held and no filter decodes ([`Achieved::undecodable`]).
+    undecodable: &'a BTreeSet<ObjectId>,
+}
+
+impl LeftFailing<'_> {
+    /// No file was written before this one.
+    const NOTHING: Self = Self {
+        rows: &[],
+        undecodable: &BTreeSet::new(),
+    };
+}
+
 /// What the report says was tried before a picture the output's own check asked for.
 const STILL_FAILED_WITHOUT_A_PICTURE: &str = "the file written by the step before it still failed \
      this requirement";
 
 /// The rows a refused output still fails whose site keeps the page as a picture no step has taken.
+///
+/// Section 5.1's row is asked again though pages were kept as pictures for it, where the file still
+/// holds streams no filter decodes: which of them the other rewrites leave is not known before
+/// a file is written, so the first pictures were chosen without them (ADR 11609).
 fn left_for_a_picture(plan: &ArchivePlan, conversion: &Conversion) -> Vec<&'static str> {
+    let achieved_undecodable = conversion
+        .achieved
+        .as_ref()
+        .is_some_and(|achieved| !achieved.undecodable.is_empty());
     conversion
         .achieved
         .iter()
@@ -828,10 +864,11 @@ fn left_for_a_picture(plan: &ArchivePlan, conversion: &Conversion) -> Vec<&'stat
                 && *id != fonts::EMBEDDED_PROGRAMS
                 && !fenced::BLENDED.contains(id)
                 && plan.pictures_at(id)
-                && !conversion
-                    .photographed
-                    .iter()
-                    .any(|page| page.requirements.iter().any(|row| row == id))
+                && (achieved_undecodable && *id == pdf_archive::repairs::BASE_STANDARD
+                    || !conversion
+                        .photographed
+                        .iter()
+                        .any(|page| page.requirements.iter().any(|row| row == id)))
         })
         .collect()
 }
@@ -848,8 +885,7 @@ fn run_pass(
     run: Run<'_>,
     sinks: &dyn Sinks,
     report: &mut Report,
-    // The pass, and the rows a file written without a picture still failed.
-    (pass, left_failing): (Pass, &[&'static str]),
+    (pass, left_failing): (Pass, LeftFailing<'_>),
 ) -> Result<Conversion, Refusal> {
     let Run {
         plan,
@@ -1019,7 +1055,8 @@ fn run_pass(
     let provenance = Provenance {
         // A first preparation keeps no page as a picture (`with_the_pictures_last`), but where a file
         // written without one was refused (`run_every_step`).
-        pictured: left_failing,
+        pictured: left_failing.rows,
+        still_undecodable: Some(left_failing.undecodable),
         along: None,
         pictures: Some(&pictures),
         departure: departure_history.as_deref(),
@@ -1081,6 +1118,7 @@ fn run_pass(
             checked: input.checked(),
             // The source's own bytes are copied, so the conversion wrote nothing to judge.
             unjudged_writings: Vec::new(),
+            undecodable: BTreeSet::new(),
             cuts: input.cuts.clone(),
         });
         let output = copy_the_source(plan, document, sinks)?;
@@ -1122,7 +1160,7 @@ fn run_pass(
     // Fonts the decisions refuse, or would photograph a page for, are written from the outlines
     // the window drew, and the document is converted with them. Not again over a file already
     // written so, nor where the picture is being taken because nothing before it made a file.
-    let may_redraw = pass == Pass::Source && redrawn.is_none() && left_failing.is_empty();
+    let may_redraw = pass == Pass::Source && redrawn.is_none() && left_failing.rows.is_empty();
     if may_redraw
         && let Some(asked) = redrawn::Asked::by_the_decisions(
             plan,
@@ -1827,9 +1865,10 @@ fn marks_to_take_along(
         });
     // A row whose fault an appearance that stays holds is answered with that one's marks.
     let removed = removals.map_or_else(BTreeSet::new, |removals| removals.at.clone());
-    let with_a_fault = fenced::staying::with_a_fault(document, input, &left, &removed);
+    let faults = fenced::staying::faulty_objects(input, &left, &prepared.refused_streams);
+    let with_a_fault = fenced::staying::with_a_fault(document, &faults, &removed);
     let held = with_a_fault.values().flatten().copied();
-    let staying = fenced::staying::unshown(document, input, &left, held);
+    let staying = fenced::staying::unshown(document, &faults, held);
     for (page, held) in with_a_fault {
         shown.entry(page).or_default().extend(held);
     }
@@ -3376,6 +3415,15 @@ fn apply_the_decisions(
             })
             .is_empty(),
     );
+    // Section 5.1's row is named by what it loses, and an integer written as the real of its value
+    // loses nothing, so the write is asked for beside whatever names the row (ADR 11612).
+    if prepared
+        .base_standard
+        .as_ref()
+        .is_ok_and(|answered| answered.integers_written_out)
+    {
+        wanted.insert(Rewrite::IntegerWrittenAsReal);
+    }
     // The target's header over one that named no version ISO 32000-2 defines is written only with
     // its record, so the packet is written whenever the record is, and a packet that will not take
     // it writes no file (`doc/adr/2558`, `doc/adr/2692`). Asked here and not only of the `FileHeader` decision, because a structure
@@ -3421,6 +3469,14 @@ fn apply_the_decisions(
         && lowering::of(document).normal_blends().is_some()
     {
         wanted.insert(Rewrite::NormalBlendModeRemoved);
+    }
+    // And any other blend mode an annotation states goes into its appearance (ADR 11613).
+    let blended = prepared
+        .blended
+        .as_ref()
+        .map_err(|because| Refusal::Assembly((*because).to_owned()))?;
+    if version.major == 1 && !blended.at.is_empty() {
+        wanted.insert(Rewrite::BlendModeIntoAppearance);
     }
     // And a destination naming a structure element names that element's page (ADR 11583).
     if version.major == 1
@@ -4084,6 +4140,9 @@ fn apply_the_decisions(
     // without any departure: stage three's net is narrowed by a departure, never switched off.
     let stands = stands_as_departed(&achieved, departed_ids, omit_identification);
     let mut declined = declined_output(plan, &achieved, &output);
+    if !stands {
+        achieved.undecodable = base_standard::undecodable_still_held(document, &output);
+    }
     if let Some(because) = past_the_rounds {
         declined.detail.push_str(". ");
         declined.detail.push_str(&because);
@@ -4647,6 +4706,7 @@ fn hold_the_output_to_the_target(
         regressions,
         checked: held.checked(),
         unjudged_writings: unjudged::writings(source, input, &output, &held),
+        undecodable: BTreeSet::new(),
         cuts: held.cuts,
     };
     Ok((output, achieved, findings))

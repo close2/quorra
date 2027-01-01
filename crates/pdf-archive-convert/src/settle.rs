@@ -157,8 +157,13 @@ pub(super) fn converted_again(
         redrawn: None,
         pictured: None,
     };
-    let conversion =
-        run_pass(run, &sinks as &dyn Sinks, &mut report, (pass, &[])).map_err(|_| None)?;
+    let conversion = run_pass(
+        run,
+        &sinks as &dyn Sinks,
+        &mut report,
+        (pass, super::LeftFailing::NOTHING),
+    )
+    .map_err(|_| None)?;
     let Some((_, bytes)) = sinks.into_outputs().pop() else {
         return Err(report.refused.into_iter().next());
     };

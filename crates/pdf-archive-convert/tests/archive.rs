@@ -1011,11 +1011,16 @@ fn an_annotation_blending_in(mode: &str) -> Vec<u8> {
     .build()
 }
 
+/// A link whose border this reader draws in Multiply, with no appearance to hold that mode.
+const A_LINK_BLENDING_ITS_BORDER: &str = "<< /Type /Annot /Subtype /Link /Rect [20 30 60 70] /F 4 \
+                                          /Border [0 0 2] /BM /Multiply >>";
+
 #[test]
 fn an_annotation_s_normal_blend_mode_is_taken_off_and_any_other_asks_the_loss_of_keeping_it() {
     // ISO 32000-2 Table 166's `/BM` is "(PDF 2.0)", and the row paints an annotation stating none
     // in the Normal blend mode: `/Normal` taken off is drawn alike, and the file is written as 1.7
-    // (doc/adr/6870). `/Multiply` is one a PDF 1.7 reader would paint as Normal, and stays refused.
+    // (doc/adr/6870). A link with no appearance has its border drawn by the reader, in Normal by a
+    // PDF 1.7 one, and no stream of the file could hold `/Multiply` for it.
     let target = Target::Two(Level::B);
     let (report, output) = convert(
         &an_annotation_blending_in("Normal"),
@@ -1057,18 +1062,20 @@ fn an_annotation_s_normal_blend_mode_is_taken_off_and_any_other_asks_the_loss_of
         "the file's history names the removal"
     );
 
-    let (report, output) = convert(
-        &an_annotation_blending_in("Multiply"),
-        target,
-        Authorisations::default(),
-    );
+    let bordered = Conforming {
+        header: Some("%PDF-2.0"),
+        page: "/Annots [6 0 R]".to_owned(),
+        objects: vec![A_LINK_BLENDING_ITS_BORDER.to_owned()],
+        ..Conforming::part_two()
+    }
+    .build();
+    let (report, output) = convert(&bordered, target, Authorisations::default());
     assert!(output.is_none(), "no file is written");
     assert_eq!(
         conversion(&report).past_iso_32000_1,
         [
-            "the key /BM in a AnnotSquare, which names a blend mode other than Normal, and a PDF \
-             1.7 reader, which reads no blend mode in an annotation, would paint it in Normal \
-             (ISO 32000-2 Table 166) (1): kept as it is, since ISO 32000-1 does not forbid a key it does not define; what it says is read by a PDF 2.0 reader and not by a PDF 1.7 one (the loss later-construct)"
+            "the key /BM in a AnnotLink, which a link states that has no appearance, so its border is \
+             drawn by the reader and no stream of this file can hold the blend mode (1): kept as it is, since ISO 32000-1 does not forbid a key it does not define; what it says is read by a PDF 2.0 reader and not by a PDF 1.7 one (the loss later-construct)"
         ]
     );
 }
@@ -1862,13 +1869,7 @@ fn a_source_later_than_the_standard_is_answered_at_part_two_by_what_it_holds() {
         let source = Conforming {
             header: Some(header),
             page: "/Annots [6 0 R]".to_owned(),
-            objects: vec![
-                "<< /Type /Annot /Subtype /Square /Rect [20 30 60 70] /F 4 /BM /Multiply \
-                 /AP << /N 7 0 R >> >>"
-                    .to_owned(),
-                "<< /Type /XObject /Subtype /Form /BBox [0 0 40 40] /Length 0 >>\nstream\n\nendstream"
-                    .to_owned(),
-            ],
+            objects: vec![A_LINK_BLENDING_ITS_BORDER.to_owned()],
             ..Conforming::part_two()
         }
         .build();
@@ -21752,6 +21753,8 @@ mod the_picture_is_always_had;
 
 #[path = "archive/an_answer_at_its_own_site.rs"]
 mod an_answer_at_its_own_site;
+#[path = "archive/annotation_blends.rs"]
+mod annotation_blends;
 #[path = "archive/annotation_flags.rs"]
 mod annotation_flags;
 #[path = "archive/counted_characters.rs"]
@@ -21796,6 +21799,8 @@ mod linked_popups;
 
 #[path = "archive/default_rgb_page_intent.rs"]
 mod default_rgb_page_intent;
+#[path = "archive/defaults_of_lent_resources.rs"]
+mod defaults_of_lent_resources;
 
 #[path = "archive/attachments_as_pages.rs"]
 mod attachments_as_pages;
@@ -21880,6 +21885,8 @@ mod characters_of_a_given_encoding;
 mod constructed_appearance_fonts;
 #[path = "archive/named_rewrites.rs"]
 mod named_rewrites;
+#[path = "archive/only_the_pages_that_need_it.rs"]
+mod only_the_pages_that_need_it;
 #[path = "archive/overprint_beside_a_default.rs"]
 mod overprint_beside_a_default;
 #[path = "archive/press_assumed.rs"]

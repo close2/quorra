@@ -1269,8 +1269,9 @@ named (`doc/questions/Q2069`). Where a namespace's own `/RoleMapNS` maps a type 
 other element's reading (ADR 4814). A page's `/OutputIntents` is written on the catalog, and taken
 off the pages, where every page states the same array and the catalog none, since §14.11.5 reads a
 page under its own; where the pages differ or the catalog states one it stays refused, the reason
-named (ADR 6869). An annotation's `/BM /Normal`, Table 166's default, is taken off, and any other
-blend mode refused (ADR 6870). A go-to action's `/SD` is taken off where the `/D` beside it names
+named (ADR 6869). An annotation's `/BM /Normal`, Table 166's default, is taken off (ADR 6870), and any other
+blend mode is written into the annotation's appearance, where a PDF 1.7 reader composites it alike (ADR
+11613); a link's border, which no stream holds, keeps its key, named. A go-to action's `/SD` is taken off where the `/D` beside it names
 the same page and view, since §12.3.2.3 has a structure destination behave as a destination on its
 element's page; one beside another place, or standing alone as a destination, is refused, named
 (ADR 6893). A graphics state's `/UseBlackPtComp /Default`, the parameter's initial value, is taken

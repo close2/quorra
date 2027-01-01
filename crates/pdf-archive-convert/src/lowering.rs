@@ -31,7 +31,8 @@
 //!   page means, and the key is refused with that reason (ADR 6869).
 //! - **An annotation's `/BM /Normal`** (ISO 32000-2 Table 166, PDF 2.0) is taken off: the same
 //!   row makes `Normal` the blend mode of an annotation stating none, so nothing drawn changes.
-//!   Any other blend mode is refused, since a PDF 1.7 reader would paint it as `Normal` (ADR 6870).
+//!   Any other blend mode, which a PDF 1.7 reader would paint as `Normal`, goes into the
+//!   annotation's appearance, where that reader knows it (ADR 11613, `super::annotation_blends`).
 //! - **A go-to action's `/SD`** (ISO 32000-2 Table 202, PDF 2.0) is taken off where the `/D`
 //!   beside it names the same page and the same view: §12.3.2.3 has a structure destination
 //!   "behave identically to a destination" on the page its element identifies, so every reader
@@ -150,6 +151,8 @@ pub(super) struct Lowering {
     /// The annotations whose `/BM /Normal` is taken off, with how many places the survey read
     /// it at (ADR 6870).
     normal_blends: Option<(BTreeSet<ObjectId>, usize)>,
+    /// The annotations whose `/BM` names another mode, which their appearance is painted in.
+    carried_blends: BTreeMap<ObjectId, Name>,
     /// The keys taken off the objects stating them, each with how many places the survey read
     /// it at (ADRs 6893, 6894, 6896).
     removals: Vec<Removal>,
@@ -245,6 +248,11 @@ impl Lowering {
             .map(|(annotations, _)| annotations)
     }
 
+    /// The annotations whose `/BM` goes into their appearance, each with the mode it names.
+    pub(super) const fn carried_blends(&self) -> &BTreeMap<ObjectId, Name> {
+        &self.carried_blends
+    }
+
     /// The page each destination naming a structure element is written with, where there is one.
     pub(super) fn destinations(&self) -> Option<&super::structure_destinations::AsPages> {
         self.destinations.as_ref().map(|(pages, _)| pages)
@@ -314,6 +322,14 @@ impl Lowering {
                  /BM is painted in the Normal blend mode (ISO 32000-2 Table 166)"
             )
         });
+        let carried = self.carried_blends.len();
+        let carried = (carried > 0).then(|| {
+            format!(
+                "an annotation's /BM naming another blend mode than Normal ({carried}): written into \
+                 the annotation's appearance, which a PDF 1.7 reader composites the same (ISO 32000-1 \
+                 12.5.5 and 11.4.8)"
+            )
+        });
         let removals = self.removals.iter().map(|removal| {
             format!(
                 "{} ({}): {}",
@@ -343,6 +359,7 @@ impl Lowering {
             .chain(mapped)
             .chain(lifted)
             .chain(blends)
+            .chain(carried)
             .chain(removals)
             .chain(associated)
             .chain(kept)
@@ -436,8 +453,14 @@ fn read(document: &Document) -> Lowering {
     }
     if !blends.is_empty() {
         let read: usize = blends.iter().map(|(_, places)| *places).sum();
-        match normal_blends(document, read) {
-            Ok(annotations) => lowering.normal_blends = Some((annotations, read)),
+        match annotation_blends(document, read) {
+            Ok((normal, carried)) => {
+                lowering.normal_blends = (!normal.is_empty()).then(|| {
+                    let places = normal.len();
+                    (normal, places)
+                });
+                lowering.carried_blends = carried;
+            }
             Err(why) => lowering.later.extend(
                 blends
                     .into_iter()
@@ -746,20 +769,26 @@ fn is_annotation_blend_mode(construct: &Construct) -> bool {
     )
 }
 
-/// The annotations whose `/BM` is taken off, where every one the pages list states `/Normal` and
-/// they are as many as the survey read the key at; otherwise why the key stays.
+/// The annotations whose `/BM` names the mode they are painted in without it, and the ones whose
+/// appearance takes the mode they name, where the two are as many as the survey read the key at;
+/// otherwise why the key stays.
 ///
 /// ISO 32000-2 §12.5.2, Table 166's `/BM` row:
 ///
 /// > If this key is not present, blending shall take place using the Normal blend mode.
 ///
 /// So an annotation stating `/Normal` is painted as one stating nothing, and taking the key off
-/// changes nothing drawn. Another blend mode is one a PDF 1.7 reader, which knows no annotation
-/// `/BM`, would paint as `Normal`, and it stays refused. The annotations are those the pages'
+/// changes nothing drawn; `Compatible` is the same mode (§11.3.5's Table 134). Another blend mode is
+/// one a PDF 1.7 reader, which knows no annotation `/BM`, would paint as `Normal`, and the
+/// appearance takes it (`super::annotation_blends`). The annotations are those the pages'
 /// `/Annots` list; where the survey read the key at more places than that, one it reached
 /// elsewhere would keep it, and the key stays refused rather than half taken off.
-fn normal_blends(document: &Document, read: usize) -> Result<BTreeSet<ObjectId>, &'static str> {
-    let mut annotations = BTreeSet::new();
+fn annotation_blends(
+    document: &Document,
+    read: usize,
+) -> Result<(BTreeSet<ObjectId>, BTreeMap<ObjectId, Name>), &'static str> {
+    let mut normal = BTreeSet::new();
+    let mut carried = BTreeMap::new();
     for page in pdf_model::Pages::new(document)
         .every()
         .into_iter()
@@ -777,26 +806,61 @@ fn normal_blends(document: &Document, read: usize) -> Result<BTreeSet<ObjectId>,
             let Some(id) = entry.as_reference() else {
                 return Err(BLEND_IN_NO_OBJECT);
             };
-            if document
-                .resolve(mode)
+            let mode = document.resolve(mode);
+            let mode = mode
                 .as_name()
-                .is_none_or(|name| name.as_bytes() != b"Normal")
+                .filter(|name| super::sites::BLEND_MODES.contains(&name.as_bytes()))
+                .ok_or(BLEND_UNDEFINED)?;
+            // A pop-up window is drawn from no appearance (§12.5.6.14), so its mode paints nothing.
+            if matches!(mode.as_bytes(), b"Normal" | b"Compatible")
+                || is_of(document, dict, b"Popup")
             {
-                return Err(BLEND_NOT_NORMAL);
+                normal.insert(id);
+                continue;
             }
-            annotations.insert(id);
+            let streams = super::annotation_blends::streams_of(document, dict);
+            // ISO 19005-2 section 6.3.3 asks an appearance of every other annotation without one, which
+            // this conversion constructs, and excepts a link, whose border every reader draws itself.
+            if streams.is_empty() && is_of(document, dict, b"Link") {
+                return Err(BLEND_OF_A_BORDER);
+            }
+            let placed = streams.iter().all(|stream| {
+                document.get(*stream).as_stream().is_some_and(|stream| {
+                    super::annotation_blends::appearance_box(document, &stream.dict).is_some()
+                })
+            });
+            if !placed {
+                return Err(BLEND_NOT_PLACED);
+            }
+            carried.insert(id, mode.clone());
         }
     }
-    if annotations.len() == read {
-        Ok(annotations)
+    if normal.len().saturating_add(carried.len()) == read {
+        Ok((normal, carried))
     } else {
         Err(BLEND_NOT_ALL_LISTED)
     }
 }
 
-/// Why an annotation's `/BM` stays refused where it names a blend mode other than `Normal`.
-const BLEND_NOT_NORMAL: &str = "which names a blend mode other than Normal, and a PDF 1.7 reader, \
-     which reads no blend mode in an annotation, would paint it in Normal (ISO 32000-2 Table 166)";
+/// Whether an annotation is of the subtype `subtype`.
+fn is_of(document: &Document, annotation: &Dictionary, subtype: &[u8]) -> bool {
+    document
+        .get_key(annotation, "Subtype")
+        .as_name()
+        .is_some_and(|name| name.as_bytes() == subtype)
+}
+
+/// Why an annotation's `/BM` stays refused where it names no blend mode.
+const BLEND_UNDEFINED: &str = "which names no blend mode ISO 32000-2 11.3.5 defines, so there is \
+     none to write into the annotation's appearance";
+
+/// Why a link's `/BM` stays refused where the link has no appearance.
+const BLEND_OF_A_BORDER: &str = "which a link states that has no appearance, so its border is drawn \
+     by the reader and no stream of this file can hold the blend mode";
+
+/// Why an annotation's `/BM` stays refused where an appearance's box is not known.
+const BLEND_NOT_PLACED: &str = "which an annotation states whose appearance has no box of some area \
+     that its /BBox and /Matrix give (ISO 32000-2 12.5.5), so a form around it has no place";
 
 /// Why an annotation's `/BM` stays refused where the annotation is not an object of its own.
 const BLEND_IN_NO_OBJECT: &str = "in an annotation written inside its page's Annots array rather \

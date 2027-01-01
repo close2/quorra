@@ -1180,6 +1180,23 @@ fn read_names(streams: Streams<'_>, stated: &Object, into: &mut Names) -> bool {
     }
 }
 
+/// Every name the content streams of `stated` state outside their inline images' data, or `None` where
+/// one of them does not read to its end.
+///
+/// `stated` is a content stream or an array of them, as a page's `/Contents` holds them, by
+/// reference or directly. It is the question [`Exempt`] asks of an owner's streams, for a caller
+/// that asks it of the pages it keeps rather than of the file: a resource whose name is not in the
+/// answer is one these streams do not draw with (ISO 32000-2 §7.8.3).
+#[must_use]
+pub fn names_stated_in(document: &Document, stated: &Object) -> Option<BTreeSet<Vec<u8>>> {
+    let streams = Streams {
+        document,
+        lexed: None,
+    };
+    let mut names = Names::new();
+    read_names(streams, stated, &mut names).then_some(names)
+}
+
 /// [`read_names`] for one stream, `object` being `id` where it is an indirect object; anything else
 /// states no name.
 ///

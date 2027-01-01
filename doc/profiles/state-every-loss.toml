@@ -123,7 +123,7 @@ program-redrawn = "append-statement"
 picture-incomplete = "append-statement"
 # A document no answer of this file brings to its target may be written as a new file of one picture a page,
 # the loss `document-as-images` (doc/adr/11577), which costs its tags, layers, form fields,
-# attached files and scripts; bookmarks, page labels and links are written for the new pages (doc/adr/11590). This profile refuses the document instead: an information site
+# and scripts; bookmarks, page labels and links are written for the new pages (doc/adr/11590). This profile refuses the document instead: an information site
 # keeps or stops here, and a file that stopped over one value would lose every field and tag to it.
 # A profile of a person's own that wants both writes `document-as-images = "append-statement"`, and the
 # appended page then lists the loss, what stopped every other answer, and each page.

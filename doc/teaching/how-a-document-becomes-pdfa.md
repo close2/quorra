@@ -454,7 +454,10 @@ rebuilt document to decide over (ADR 9135).
    photographed, and again for each row those pictures leave unanswered, and `with_the_fewest_pictures`
    gives back each picture another row's made needless, the row on the most pages asked first. Each asking
    is a preparation of its own, so both are bounded, and the report names the rows that kept their pictures
-   unasked (`MOST_GIVEN_BACK`, `MOST_TURNS`, ADR 9923). Each page
+   unasked (`MOST_GIVEN_BACK`, `MOST_TURNS`, ADR 9923). Which pages hold an object is asked in one place
+   for every kind of object, a shading's function or a form or an image: the pages that draw with it
+   become pictures, and a page that only names it keeps its content and loses the name
+   (`crates/pdf-archive-convert/src/fenced/held.rs`, ADR 11609). Each page
    is drawn once for the whole conversion and kept compressed
    (`crates/pdf-archive-convert/src/fonts/photographed/kept.rs`, ADR 10059), a large one in several pictures
    that meet (`crates/pdf-archive-convert/src/fonts/photographed/pictures.rs`, ADR 9978), and its text is laid
@@ -738,7 +741,8 @@ The remedies come in five shapes, and they differ by what happens to the documen
    (`crates/pdf-archive-convert/src/base_standard/text_strings.rs`, ADR 11584).
    A PDF 2.0 source written at part 2 goes the other way: what PDF 1.7 can say is restated, a destination
    naming a structure element as its page's among it (`crates/pdf-archive-convert/src/structure_destinations.rs`,
-   ADR 11583), and any other key PDF 2.0 added stays under `later-construct`
+   ADR 11583), an annotation's blend mode inside its appearance where that shows the same marks
+   (`crates/pdf-archive-convert/src/annotation_blends.rs`, ADR 11613), and any other key PDF 2.0 added stays under `later-construct`
    (`crates/pdf-archive-convert/src/lowering.rs`, ADR 11581).
 3. **A fact supplied** — by the operator, never guessed: a font program named with `--font`, a press
    profile (`crates/pdf-archive-convert/src/supplied_cmyk.rs`, ADR 2130; with none supplied,
@@ -956,9 +960,10 @@ annotations and its text invisible under that
 `run_every_step` as a source does, so it is judged, decided and checked by everything above. It carries the
 document information, the packet and the language, and the ways through the document, its bookmarks, page
 labels and links, written anew for the new pages where each still leads somewhere
-(`crates/pdf-archive-convert/src/as_pictures/ways.rs::carry`, ADR 11590); where no file with them stands it is
-made again with the information and the ways, then with the ways alone, and then with none (`Carried`). PDF/A-2a is not offered it, for want of tags, nor
-PDF/A-4f, for want of an embedded file (ADR 11577).
+(`crates/pdf-archive-convert/src/as_pictures/ways.rs::carry`, ADR 11590), and the attached files, which the rows for
+attached files then judge as they judge a source's (`crates/pdf-archive-convert/src/as_pictures/files.rs::carry`,
+ADR 11614); where no file with all of them stands it is made again with a part of them left out, and at last with none (`Carried`).
+PDF/A-2a is not offered it, for want of tags, nor PDF/A-4f where no file is attached (ADR 11577).
 
 Then the last two checks. `stands_as_departed` is `conforms`, which is the strict verdict (a failure
 the ecosystem tolerates still fails it, ADR 7509), narrowed only by a departure the
@@ -1055,8 +1060,8 @@ caller through `crates/pdf-archive-convert/src/lib.rs::Converted`'s `conversion`
   Each name, string and number written within a bound is listed with its place (`within_the_limits`, ADR 10628), and each
   ink of two definitions with the names they were given (`inks_renamed`, ADR 10630).
   A document written as pictures says so before its pages, with how many there are, what they carry, how many
-  bookmarks and links lead on and how many were left out, and what stopped every other answer
-  (`document_as_pictures`, ADRs 11577 and 11590); each text string written without a byte is named
+  bookmarks and links lead on and how many were left out, which attached files were, and what stopped every other answer
+  (`document_as_pictures`, ADRs 11577, 11590 and 11614); each text string written without a byte is named
   (`text_strings_restated`, ADR 11584); an annotation kept drawing nothing
   is named with why (`undrawn`, ADR 11579).
   Each named loss the archive took is also a warning on the same stream (`warn_of_the_losses_taken`,

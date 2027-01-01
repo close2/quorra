@@ -1,5 +1,7 @@
 # 2888 — A media box past part 2's range is restated in larger units
 
+> **Amended by ADR 11611** (other scales, and a media box written as what the window shows).
+
 Session 2036, an archive round in the audit worktree, on `doc/pdfa-blocking-issues.md` R03's first
 finer remedy. Status: accepted and built. In `pdf-transform`: `archive/larger_units.rs` (new),
 `boundaries::removal`, `preserve::bracket_depths`, the rewriter's `restate_in_larger_units` (after the

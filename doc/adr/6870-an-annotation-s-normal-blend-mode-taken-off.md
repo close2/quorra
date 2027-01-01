@@ -1,5 +1,6 @@
 # 6870 — An annotation's `/BM /Normal` taken off
 
+Superseded in part by ADR 11613 (another mode than `Normal` is drawn into the appearance).
 Superseded in part by ADR 11581 (what is not restated is kept at a loss).
 Session 2833. Status: **accepted**. Context: ADRs 4718, 6853, 6869. Clauses: ISO 32000-2 Table
 166's `/BM` "(PDF 2.0)" and §11.3.5; ISO 19005-2 sections 5.1 and 6.1.2 (paraphrased, ADR 0187).

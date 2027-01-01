@@ -70,7 +70,7 @@ pub use crate::errata::{Erratum, Note};
 pub use crate::examination::Examination;
 pub use crate::finding::{Finding, Findings, MAX_NAMED, MAX_PLACE_NAME_BYTES, Named, Where};
 pub use crate::pages_held::NoPageHeld;
-pub use crate::reach::{Arrival, CutEntry, Entry, Exempt, Limit, Reach};
+pub use crate::reach::{Arrival, CutEntry, Entry, Exempt, Limit, Reach, names_stated_in};
 pub use crate::report::{Judgement, Outcome, Report, Verdict};
 pub use crate::requirement::{Applies, Check, Clauses, Requirement};
 pub use crate::table::document_level::optional_content_groups;

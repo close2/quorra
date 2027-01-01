@@ -1304,6 +1304,10 @@ pub struct Achieved {
     /// verdict is over a reading that was not whole ([`pdf_archive::Report::cuts`]). Not a
     /// failure, and it does not move `conforms`.
     pub cuts: Vec<pdf_syntax::Cut>,
+    /// Where the output was refused, the source's streams it still held whose data no filter
+    /// decodes (ISO 32000-2 §7.4), in the source's numbering: what a conversion that keeps pages as
+    /// pictures then chooses the pages by (ADR 11609). Empty for an output that stands.
+    pub undecodable: BTreeSet<ObjectId>,
 }
 
 /// One unchecked row's objects that this conversion wrote.
@@ -3204,8 +3208,8 @@ impl Conversion {
         if !self.removed_unreferenced_resources.is_empty() {
             let _ = writeln!(
                 out,
-                "  {} named resource(s) no content stream names, exempt under ISO 19005 section \
-                 6.2.2, are no longer in the document:",
+                "  {} named resource(s) that no content stream this file keeps draws with are no longer \
+                 in the document:",
                 self.removed_unreferenced_resources.len()
             );
             for entry in &self.removed_unreferenced_resources {

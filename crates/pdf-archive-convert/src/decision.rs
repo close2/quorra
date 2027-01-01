@@ -844,7 +844,7 @@ pub enum Loss {
     /// did not stand, or a requirement has no other answer.
     ///
     /// The pages look as the window shows them and their text lies invisible under the pictures. What
-    /// is lost is everything else a document holds: tags, layers, form fields, attached files and
+    /// is lost is everything else a document holds: tags, layers, form fields and
     /// scripts. Bookmarks, page labels and links are written again for the new pages, but for those
     /// that led to something the new file does not hold (ADR 11590).
     DocumentAsImages,
@@ -1074,7 +1074,8 @@ impl Loss {
                 "an out-of-range bleed, trim or art box entry is removed from the page, and ISO \
                  32000-2 \u{a7}14.11.2.1's default for it, the crop box, names a different region \
                  from the one that entry named; or a crop box under 3 units is widened to them, \
-                 because the limit admits no narrower one. No mark moves and nothing is deleted; what \
+                 because the limit admits no narrower one; or a media box no unit brings inside the \
+                 range is written as the crop box, which is all a window shows of the page. No mark moves and nothing is deleted; what \
                  changes is the region a reader clips to or a production process trims to. The \
                  report names every entry that went, the page it was on, and the rectangle a \
                  conforming reader computed before and after"
@@ -1529,7 +1530,7 @@ impl Loss {
                 "the document cannot be brought to the target in any way that keeps more, so it is \
                  written as a new file of one picture a page, drawn with its annotations as this \
                  viewer draws them; its text lies invisible under the pictures, to be searched and \
-                 copied, and its tags, layers, form fields, attached files and scripts are gone, with \
+                 copied, and its tags, layers, form fields and scripts are gone, with \
                  every bookmark and link that led to one of them"
             }
             Self::UndrawnAnnotation => {
@@ -2989,6 +2990,15 @@ pub(super) fn kept_as_a_picture(
     plan: &ArchivePlan,
     prepared: &Prepared,
 ) -> Option<Decision> {
+    // Every page that holds what fails the row only names it, so the names leave and no page is a
+    // picture for it: no mark is lost (ADR 11609).
+    if prepared
+        .unreferenced
+        .as_ref()
+        .is_some_and(|removal| removal.answers.contains(judgement.id))
+    {
+        return Some(Decision::Mechanical(Rewrite::UnreferencedResourceRemoved));
+    }
     // The `DeviceCMYK` row's photographed pages are half of its answer, and its own decision
     // carries them (`colour_and_graphics::cmyk_answer_under_part_four`, `doc/adr/3358`).
     let substitutes = prepared.substitutes.as_ref().ok()?;
@@ -4068,7 +4078,15 @@ fn format_followed(
 fn base_standard_answered(prepared: &Prepared, authorised: Authorisations) -> Decision {
     let losses = match base_standard_losses(prepared) {
         Ok(losses) if losses.is_empty() => {
-            return Decision::Mechanical(Rewrite::WholeFileRewritten);
+            let integers = prepared
+                .base_standard
+                .as_ref()
+                .is_ok_and(|answered| answered.integers_written_out);
+            return Decision::Mechanical(if integers {
+                Rewrite::IntegerWrittenAsReal
+            } else {
+                Rewrite::WholeFileRewritten
+            });
         }
         Ok(losses) => losses,
         Err(because) => return Decision::Refused(because),

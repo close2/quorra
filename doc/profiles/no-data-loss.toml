@@ -120,7 +120,7 @@ program-redrawn = "append-statement"
 # pixels, and one that lacks a part this viewer could not draw loses what that part held, which is
 # data: the document stops.
 # Nor is a whole document written as a new file of one picture a page (the loss `document-as-images`, ADR
-# 11577), which keeps the look and the text and loses tags, links, fields, outline and attached files: a
+# 11577), which keeps the look and the text and loses tags, layers, fields and scripts: a
 # document no answer here brings to its target stops.
 
 [site."embedded-files/embedded-file-is-itself-pdfa"]

@@ -68,10 +68,11 @@ picture-incomplete = "discard"
 # viewer shows it, its annotations with it, at the bounds of `picture:page`, and its text lies invisible
 # under the picture. The document information, the metadata packet and the language are carried where a file
 # with them stands. The bookmarks, the page labels and the links are written for the new pages, but for those
-# that led to something this file does not hold (doc/adr/11590). The tags, layers, form fields, attached files
-# and scripts are gone. The report and xmpMM:History say what stopped every other answer. This profile takes it, last of
+# that led to something this file does not hold (doc/adr/11590). The attached files are filed in it and then
+# answered as the rows for attached files below answer them, and one that cannot be filed is named
+# (doc/adr/11614). The tags, layers, form fields and scripts are gone. The report and xmpMM:History say what stopped every other answer. This profile takes it, last of
 # all: a scan of the pages would keep no more. It is tried at every target but 2a, whose tags a picture
-# has not, and 4f, whose embedded file these pages do not hold, and never where a row answered `stop` failed or a document would lose a signature this file keeps.
+# has not, and at 4f only where the document holds a file to attach, and never where a row answered `stop` failed or a document would lose a signature this file keeps.
 document-as-images = "discard"
 # A PDF 2.0 source's associated files - /AF in the catalog or a structure element, /AFRelationship
 # and /Thumb in a file specification - are kept byte for byte when the file is written at PDF/A-2,
@@ -79,8 +80,8 @@ document-as-images = "discard"
 # reader's reading of which attached file is the document's source or data, and the thumbnail,
 # which no page shows. The loss is taken, named in the report and xmpMM:History.
 associated-file-relationship = "discard"
-# Any other key PDF 2.0 added that nothing here restates in PDF 1.7's terms - an annotation's blend
-# mode, a page's own output intent beside the catalog's, black point compensation switched on or off,
+# Any other key PDF 2.0 added that nothing here restates in PDF 1.7's terms - the blend
+# mode of a link's border, a page's own output intent beside the catalog's, black point compensation switched on or off,
 # a language on an annotation - is kept as it is when the file is written at PDF/A-2, the loss
 # `later-construct` (ADR 11581). This viewer and every PDF 2.0 reader show the file as before; a reader
 # of PDF 1.7 passes over the key, so it may paint such an annotation or such a colour otherwise. The
@@ -472,8 +473,10 @@ try = ["discard", "picture:page"]    # the text as it is drawn from the broken p
 # reader repaired is written out with its operands where the page draws the same without it, the
 # loss `content-as-drawn` (ADR 3558); a page holding any other repair inside its content is
 # kept as its picture, the repair drawn in it, and loses its text and its lines as shapes, because no
-# rewrite of the content states what was drawn (ADR 3557); data no filter decodes stays refused by name (ADR
-# 3521). A page box this reader could not read is written as the box it drew the page with (ADR
+# rewrite of the content states what was drawn (ADR 3557). Data no filter decodes says nothing of what it
+# was: the pages that draw with it - through a shading, a pattern, a form, an image or an annotation - are
+# kept as their pictures, every other page stays as it is, and a page that only lists it loses the name
+# (ADR 11609). An integer too wide for 64 bits is written as the real of its value, losing nothing (ADR 11612). A page box this reader could not read is written as the box it drew the page with (ADR
 # 3559).
 [site."conformance/adheres-to-the-base-standard"]
 try = ["discard", "picture:page"]    # the content as it is drawn past the fault
@@ -735,6 +738,8 @@ try = ["discard", "picture:page"]    # the image as it is drawn
 # intersection with the media box; one under 3 units becomes the least box the limit admits around
 # it, so up to 3 units of the page are seen beside it. A bleed, trim or art box decides nothing the
 # window shows: the entry goes and the box is the one ISO 32000-2 14.11.2.1 gives a page without it.
+# A media box past the range is counted in other units, which loses nothing (ADR 2888); where no unit
+# brings it inside, it is written as the crop box, all the window shows of the page (ADR 11611).
 # Both are the loss `page-boundary` (ADR 1210), each entry named in the report. The other mitigation
 # is `stop`, which refuses the document over a box.
 [site."implementation-limits/page-boundary-sizes"]

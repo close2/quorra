@@ -218,7 +218,7 @@ fn a_profile_that_stops_at_the_row_or_takes_no_pictures_keeps_its_refusal() {
 }
 
 #[test]
-fn neither_level_a_nor_level_f_is_offered_pictures() {
+fn neither_level_a_nor_level_f_without_a_file_is_offered_pictures() {
     let source = a_value_nobody_draws();
     for target in [Target::Two(Level::A), Target::Four(Flavour::F)] {
         let (report, output) = convert_with_plan(&source, &shipped("at-least-a-scan", target));
@@ -232,6 +232,133 @@ fn neither_level_a_nor_level_f_is_offered_pictures() {
             "{target}: nothing was tried"
         );
     }
+}
+
+/// [`a_value_nobody_draws`] holding three files: a PDF/A-2b file and a text in the name tree, and a
+/// text an annotation attaches; the first is the catalog's associated file too, as PDF/A-3's writers
+/// name one.
+fn holding_files() -> Vec<u8> {
+    let archive = Conforming::part_two().build();
+    let mut digits = String::new();
+    for byte in &archive {
+        write!(digits, "{byte:02x}").expect("a string takes it");
+    }
+    let attached = format!(
+        "<< /Type /EmbeddedFile /Subtype /application#2Fpdf /Filter /ASCIIHexDecode /Length {} \
+         /Params << /ModDate (D:20200102030405Z) >> >>\nstream\n{digits}>\nendstream",
+        digits.len().saturating_add(1)
+    );
+    file(
+        &[
+            "<< /Type /Catalog /Pages 2 0 R /Lang (en) /AcroForm << /Fields [7 0 R] >> \
+             /Names << /EmbeddedFiles << /Names [(a.pdf) 8 0 R (b.txt) 10 0 R] >> >> /AF [8 0 R] >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [10 20 210 320] /Contents 4 0 R \
+             /Resources << /Font << /F 5 0 R >> >> /Annots [7 0 R 12 0 R] >>",
+            CONTENT,
+            FONT,
+            "<< /Title (Its title) >>",
+            "<< /Type /Annot /Subtype /Widget /FT /Tx /T (a) /V <FEFFDBFFDFFD> /DA (/Helv 9 Tf) \
+             /Rect [100 100 150 120] /F 4 >>",
+            "<< /Type /Filespec /F (a.pdf) /UF (a.pdf) /AFRelationship /Source /EF << /F 9 0 R >> >>",
+            &attached,
+            "<< /Type /Filespec /F (b.txt) /UF (b.txt) /EF << /F 11 0 R >> >>",
+            "<< /Type /EmbeddedFile /Subtype /text#2Fplain /Length 5 >>\nstream\nhello\nendstream",
+            "<< /Type /Annot /Subtype /FileAttachment /Rect [20 30 40 50] /F 4 /FS 13 0 R >>",
+            "<< /Type /Filespec /F (c.txt) /UF (c.txt) /EF << /F 14 0 R >> >>",
+            "<< /Type /EmbeddedFile /Subtype /text#2Fplain /Length 7 >>\nstream\ngoodbye\nendstream",
+        ],
+        "1 0 R",
+    )
+}
+
+/// The files of a document written as pictures are answered as any document's are: one that is itself
+/// PDF/A stays at every target (ISO 19005-2 section 6.8, ISO 19005-4 section 6.9), a text stays where
+/// Annexes A and B of ISO 19005-4 admit any file, and elsewhere it is set on a page or named.
+#[test]
+fn the_attached_files_are_answered_by_the_rows_for_attached_files() {
+    let source = holding_files();
+    for (target, every_file) in [
+        (Target::Two(Level::B), false),
+        (Target::Four(Flavour::Plain), false),
+        (Target::Four(Flavour::F), true),
+    ] {
+        let (report, output) = convert_with_plan(&source, &shipped("at-least-a-scan", target));
+        let said = conversion(&report);
+        let output = written(&report, output);
+        let note = said.document_as_pictures.as_ref().expect("the note");
+        assert_eq!(note.files.filed, 3, "{target}: {}", said.render());
+        assert!(note.files.left_out.is_empty(), "{target}");
+        let held = holds(&output, target);
+        assert_eq!(
+            held.verdict(),
+            Verdict::Conforms,
+            "{target}: {}",
+            held.render()
+        );
+        for_verapdf(
+            &format!(
+                "pictures-with-files-{}.pdf",
+                target.to_string().replace('/', "-")
+            ),
+            &output,
+        );
+        let document = Document::open(output).expect("it opens");
+        let files = pdf_model::attachment::attachments(&document);
+        let archive = files
+            .iter()
+            .find(|file| file.name == "a.pdf")
+            .expect("the archive is kept");
+        assert_eq!(
+            document.decoded_stream_data(&archive.stream).as_deref(),
+            Some(Conforming::part_two().build().as_slice()),
+            "{target}: byte for byte"
+        );
+        assert_eq!(
+            archive.relationship,
+            pdf_model::attachment::Relationship::Source,
+            "{target}"
+        );
+        assert_eq!(
+            archive.modified.as_deref(),
+            Some("D:20200102030405Z"),
+            "{target}"
+        );
+        let texts = files
+            .iter()
+            .filter(|file| ["b.txt", "c.txt"].contains(&file.name.as_str()));
+        assert_eq!(texts.count(), if every_file { 2 } else { 0 }, "{target}");
+        if !every_file {
+            // What is set on a page or removed is named by its own row's answer.
+            let text = said.render();
+            assert!(text.contains("b.txt") && text.contains("c.txt"), "{text}");
+        }
+    }
+}
+
+/// A file no filter decodes is no reason to lose the others, and is named.
+#[test]
+fn a_file_that_cannot_be_filed_is_named() {
+    let source = String::from_utf8(holding_files())
+        .expect("text")
+        .replacen(
+            "/Subtype /text#2Fplain /Length 5",
+            "/Filter /FlateDecode     /Length 5",
+            1,
+        )
+        .into_bytes();
+    let (report, output) =
+        convert_with_plan(&source, &shipped("at-least-a-scan", Target::Two(Level::B)));
+    let said = conversion(&report);
+    assert!(output.is_some(), "{}", said.render());
+    let note = said.document_as_pictures.as_ref().expect("the note");
+    assert_eq!(note.files.filed, 2);
+    assert_eq!(
+        note.files.left_out,
+        ["b.txt, whose data no filter decodes"],
+        "{}",
+        note.sentence()
+    );
 }
 
 #[test]

@@ -67,7 +67,7 @@ default = "stop"
 # `picture-incomplete`, ADR 9980). A picture replaces the page's content the producer wrote, and what
 # it lacks is kept nowhere, so the document stops.
 # Nor is a whole document written as a new file of one picture a page (the loss `document-as-images`, ADR
-# 11577), which keeps the look and the text and loses tags, links, fields, outline and attached files: a
+# 11577), which keeps the look and the text and loses tags, layers, fields and scripts: a
 # document no answer here brings to its target stops.
 
 # A font the file does not embed, and that the window drew from a face of this machine's, is embedded

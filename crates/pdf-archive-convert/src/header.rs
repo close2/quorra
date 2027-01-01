@@ -123,6 +123,12 @@ pub(super) fn history(
                 "; an annotation's /BM /Normal, the blend mode it is painted in without one, is \
                  taken off (doc/adr/6870)"
             });
+            let carried = if lowering.carried_blends().is_empty() {
+                ""
+            } else {
+                "; an annotation's /BM naming another blend mode than Normal is written into its \
+                 appearance, which a PDF 1.7 reader composites the same (doc/adr/11613)"
+            };
             let removals: String = lowering
                 .removals()
                 .iter()
@@ -151,7 +157,7 @@ pub(super) fn history(
             format!(
                 "the source states PDF {stated}{past}, and ISO 19005-2 section 6.1.2 admits only \
                  %PDF-1.0 to %PDF-1.7; nothing in it is past ISO 32000-1 \
-                 {reading}{intents}{blends}{removals}{destinations}{associated}{later}"
+                 {reading}{intents}{blends}{carried}{removals}{destinations}{associated}{later}"
             )
         }
         Some(stated)

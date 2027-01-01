@@ -714,17 +714,18 @@ Not a requirement of ISO 19005: the last answer to every one of them · **built*
   a destination as its page and its place in the new page's space, a web address, a place in another file and
   a page turn as they were. A link or a bookmark that led to anything else, or to a page the file does not
   hold, is left out and counted; a bookmark that leads nowhere and heads others is kept as their heading.
-- **Lost** — tags, layers, form fields, attached files and scripts. The
+- **The attached files** (ADR 11614) — every file the document reaches is filed in the new file, and the rows for
+  attached files then answer each as they do in any document: kept, set on appended pages, or removed and
+  named. One no filter decodes, an encrypted payload, and the other files of a set are left out, each named.
+- **Lost** — tags, layers, form fields and scripts. The
   report, the JSON (`document_as_pictures`) and `xmpMM:History` say so, with what stopped every other answer.
-- **By target** — 2b, 2u, 4 and 4e. Not 2a, whose tags a picture has not, and not 4f: ISO 19005-4 Annex A.2
-  asks an embedded file, and this file has none.
+- **By target** — 2b, 2u, 4, 4e, and 4f where the document holds a file, which ISO 19005-4 Annex A.2 asks.
+  Not 2a, whose tags a picture has not.
 - **From a configuration** — `[profile] document-as-images = "discard"`, which `at-least-a-scan` carries, or
   `= "append-statement"`, which lists it on the appended page. No other shipped profile takes it.
 - **Still refused, by name** — a row a profile answers `stop`; a conversion that would lose a signature the
   profile keeps; a file whose tools' answers are awaited; a document no page of which can be drawn; a form that states
   `/NeedsRendering true`, whose pages in the file are not the ones it shows.
-- **Not built** — the attached files carried into the new file (ADR 11577): each has to meet the target's
-  own rules for an attachment.
 - **Departure** — not needed.
 
 ---

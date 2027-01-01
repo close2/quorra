@@ -27,9 +27,11 @@
 //! dictionary alone, and then with none ([`Carried`]); which one it was is named.
 //!
 //! The bookmarks, the page labels and the links are written again for the new pages, each that still
-//! leads somewhere ([`ways`], ADR 11590). What goes is named by the loss: the text as text, tags,
-//! layers, form fields, attached files and scripts.
+//! leads somewhere ([`ways`], ADR 11590), and the files the document holds are filed in it, where the
+//! second conversion answers for them as it does for any document's ([`files`], ADR 11614). What goes
+//! is named by the loss: the text as text, tags, layers, form fields and scripts.
 
+mod files;
 mod ways;
 
 use std::collections::BTreeMap;
@@ -37,6 +39,7 @@ use std::fmt::Write as _;
 
 use pdf_archive::{Flavour, Target};
 use pdf_model::Pages;
+use pdf_model::attachment::Attachment;
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId, Stream};
 use pdf_syntax::{Document, Limits};
 use pdf_transform::{Declined, Refusal, Report, Sinks};
@@ -49,6 +52,7 @@ use super::sites::xfa_form_is_dynamic;
 use super::to_unicode::unknown::UNICODE_REQUIREMENTS;
 use super::{ArchivePlan, Conversion, Loss, Pass, Run};
 
+pub use files::Files;
 pub use ways::Ways;
 
 /// The entries of ISO 32000-2 Table 349 that are text or a date, and so stand by themselves.
@@ -75,13 +79,17 @@ const MOST_OF_A_DETAIL: usize = 600;
 /// What the new file carries of what says which document it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Carried {
-    /// The information dictionary, the metadata packet, the language, and the ways through the
-    /// document.
+    /// The information dictionary, the metadata packet, the language, the ways through the
+    /// document, and its attached files.
     Everything,
-    /// The information dictionary's text and dates, and the ways through the document.
+    /// The information dictionary's text and dates, the ways through the document, and its attached
+    /// files.
     Information,
-    /// The ways through the document alone: its bookmarks, page labels and links.
+    /// The ways through the document, which are its bookmarks, page labels and links, and its attached
+    /// files.
     Ways,
+    /// All of it but the attached files.
+    WithoutFiles,
     /// None of it.
     Nothing,
 }
@@ -103,9 +111,14 @@ impl Carried {
                 "without the document information, the metadata packet and the language of the source, \
                  because no file with them stood"
             }
+            Self::WithoutFiles => {
+                "with the document information, the metadata and the language the source states, where \
+                 it states them, and without its attached files, because no file with them stood"
+            }
             Self::Nothing => {
                 "without the document information, the metadata packet, the language, the bookmarks, \
-                 the page labels and the links of the source, because no file with them stood"
+                 the page labels, the links and the attached files of the source, because no file with \
+                 them stood"
             }
         }
     }
@@ -122,6 +135,8 @@ pub struct DocumentAsPictures {
     pub carried: Carried,
     /// The bookmarks, page labels and links written for the new pages, and those left out.
     pub ways: Ways,
+    /// The attached files filed in the new file, and those left out.
+    pub files: Files,
     /// The pages the source states and does not hold, where the caller authorised
     /// [`Loss::PageNotHeld`]; `None` where it states no more than were drawn.
     pub not_held: Option<NotHeld>,
@@ -134,14 +149,18 @@ impl DocumentAsPictures {
         let mut out = format!(
             "document-as-images: the document is written as a new file of {} page(s), each one \
              picture of the page as this viewer drew it with its annotations, {}. Its text lies \
-             invisible under the pictures; its tags, layers, form fields, attached files and \
-             scripts are not in the archive.",
+             invisible under the pictures; its tags, layers, form fields and scripts are \
+             not in the archive.",
             self.pages,
             self.carried.words()
         );
         let ways = self.ways.sentence();
         if !ways.is_empty() {
             let _ = write!(out, " Of the ways through it, {ways}.");
+        }
+        let files = self.files.sentence();
+        if !files.is_empty() {
+            let _ = write!(out, " {files}.");
         }
         if let Some(held) = &self.not_held {
             // Writing into a `String` cannot fail.
@@ -214,14 +233,22 @@ pub(super) fn instead(
     if xfa_form_is_dynamic(source) && !plan.forms.remove_dynamic_xfa {
         return first;
     }
+    let files = files::of(source);
+    if files.is_empty() && matches!(plan.target, Target::Four(Flavour::F)) {
+        return first;
+    }
     let mut why = None;
     for carried in [
         Carried::Everything,
         Carried::Information,
         Carried::Ways,
+        Carried::WithoutFiles,
         Carried::Nothing,
     ] {
-        let pictured = match drawn(run, source, (&because, carried)) {
+        if carried == Carried::WithoutFiles && files.is_empty() {
+            continue;
+        }
+        let pictured = match drawn(run, source, (&because, carried, &files)) {
             Ok(pictured) => pictured,
             Err(not_drawn) => {
                 why = Some(not_drawn);
@@ -262,10 +289,10 @@ pub(super) fn instead(
     first
 }
 
-/// Whether a file of pictures can meet `target`: Level A of ISO 19005-2 asks tags, and ISO 19005-4
-/// Annex A.2 asks an embedded file of its level F, and this file has neither.
+/// Whether a file of pictures can meet `target`: Level A of ISO 19005-2 asks tags, which it has not.
+/// ISO 19005-4 Annex A.2 asks an embedded file of its level F, which [`instead`] looks for.
 const fn offered(target: Target) -> bool {
-    Gate::admits(target) && !matches!(target, Target::Four(Flavour::F))
+    Gate::admits(target)
 }
 
 /// Why the first conversion made no file, where it is for want of an answer; `None` where a file was
@@ -349,7 +376,7 @@ fn cut(mut reason: String, most: usize) -> String {
 fn drawn(
     run: Run<'_>,
     source: &Document,
-    (because, carried): (&str, Carried),
+    (because, carried, files): (&str, Carried, &[Attachment]),
 ) -> Result<Pictured, String> {
     let plan = run.plan;
     let empty = an_empty_file();
@@ -383,7 +410,7 @@ fn drawn(
         ("Type", Object::Name(Name::new(&b"Catalog"[..]))),
         ("Pages", Object::Reference(PAGE_TREE)),
     ]);
-    if carried == Carried::Everything {
+    if matches!(carried, Carried::Everything | Carried::WithoutFiles) {
         packet_and_language(source, (&file, &mut spare), &mut written, &mut catalog)?;
     }
     let ways = if carried == Carried::Nothing {
@@ -402,6 +429,17 @@ fn drawn(
             &mut catalog,
         )?
     };
+    let files = if matches!(carried, Carried::WithoutFiles | Carried::Nothing) {
+        Files::default()
+    } else {
+        files::carry(
+            source,
+            files,
+            (&file, &mut spare),
+            &mut written,
+            &mut catalog,
+        )?
+    };
     written.insert(CATALOG, Object::Dictionary(catalog));
     let count = i64::try_from(every.kids.len()).unwrap_or(i64::MAX);
     let kids: Vec<Object> = every.kids.iter().copied().map(Object::Reference).collect();
@@ -413,17 +451,7 @@ fn drawn(
             ("Count", Object::Integer(count)),
         ])),
     );
-    let mut trailer = Dictionary::new();
-    if matches!(carried, Carried::Everything | Carried::Information) {
-        let information = information_of(source);
-        if !information.is_empty() {
-            let at = spare
-                .take(&file)
-                .ok_or_else(|| said(Because::NotBuiltYet(super::attach::NO_SPARE_OBJECT)))?;
-            written.insert(at, Object::Dictionary(information));
-            trailer.insert(Name::new(&b"Info"[..]), Object::Reference(at));
-        }
-    }
+    let trailer = trailer_of(source, carried, (&file, &mut spare), &mut written)?;
     let bytes = pdf_syntax::write::incremental_update_extending(&file, &written, &[], &trailer)
         .map_err(|error| error.to_string())?;
     let document =
@@ -439,11 +467,34 @@ fn drawn(
                 pages: every.kids.len(),
                 carried,
                 ways,
+                files,
                 not_held,
             },
             pages: every.pages,
         },
     })
+}
+
+/// The new file's trailer entries: the document information the source states, where it is carried.
+fn trailer_of(
+    source: &Document,
+    carried: Carried,
+    (file, spare): (&Document, &mut Spare),
+    written: &mut BTreeMap<ObjectId, Object>,
+) -> Result<Dictionary, String> {
+    let mut trailer = Dictionary::new();
+    if matches!(carried, Carried::Ways | Carried::Nothing) {
+        return Ok(trailer);
+    }
+    let information = information_of(source);
+    if !information.is_empty() {
+        let at = spare
+            .take(file)
+            .ok_or_else(|| super::attach::NO_SPARE_OBJECT.to_owned())?;
+        written.insert(at, Object::Dictionary(information));
+        trailer.insert(Name::new(&b"Info"[..]), Object::Reference(at));
+    }
+    Ok(trailer)
 }
 
 /// Puts the source's language and its metadata packet into the new file's `catalog`, where it states
