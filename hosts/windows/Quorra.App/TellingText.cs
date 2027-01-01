@@ -191,7 +191,7 @@ internal sealed partial class PageTextRange : ITextRangeProvider
                 }
                 if (!place.IsEmpty && place.Width > 0 && place.Height > 0)
                 {
-                    all.AddRange([place.X, place.Y, place.Width, place.Height]);
+                    all.AddRange(new double[] { place.X, place.Y, place.Width, place.Height });
                 }
             }
         }

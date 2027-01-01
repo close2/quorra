@@ -60,7 +60,7 @@ internal sealed unsafe class Telling : IDisposable
     internal int Find(ulong id) => byId.TryGetValue(id, out int index) ? index : -1;
 
     /// <summary>What stands in the element at <paramref name="index"/>, or at the top under -1.</summary>
-    internal IReadOnlyList<int> In(int index) => within.TryGetValue(index, out List<int>? found) ? found : [];
+    internal IReadOnlyList<int> In(int index) => within.TryGetValue(index, out List<int>? found) ? found : Array.Empty<int>();
 
     /// <summary>Whether a QUORRA_ACCESSIBLE_IS_* holds of the element at <paramref name="index"/>.</summary>
     internal bool Is(int index, uint flag) => (elements[index].flags & flag) != 0;
