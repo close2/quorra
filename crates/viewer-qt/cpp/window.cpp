@@ -3977,6 +3977,9 @@ void MainWindow::applyUpdates()
     if (update.free_text) {
         QTimer::singleShot(0, this, [this] { editFreeText(); });
     }
+    if (update.smaller) {
+        QTimer::singleShot(0, this, [this] { showTheSmaller(); });
+    }
     if (update.settings) {
         QTimer::singleShot(0, this, [this] { openSettings(false, 0); });
     }
@@ -4321,6 +4324,52 @@ void MainWindow::askAList()
     }
     host_->list_answer(answered ? row : -1, other);
     applyUpdates();
+}
+
+void MainWindow::showTheSmaller()
+{
+    if (busy_) {
+        // A call is running whose end shows it: what is asked for here is what holds then.
+        QTimer::singleShot(0, this, [this] { showTheSmaller(); });
+        return;
+    }
+    const QtSmaller now = [this] {
+        Busy guard(busy_);
+        return host_->smaller();
+    }();
+    if (!now.up) {
+        if (smaller_ != nullptr) {
+            smaller_->goes();
+        }
+        return;
+    }
+    if (smaller_ != nullptr) {
+        smaller_->show(now);
+        return;
+    }
+    const auto asks = [this](auto call) {
+        return [this, call](auto... what) {
+            {
+                Busy guard(busy_);
+                call(*host_, what...);
+            }
+            applyUpdates();
+        };
+    };
+    SmallerAsks done;
+    done.pressed = asks([](Host& host, std::uint32_t id) { host.smaller_pressed(id); });
+    done.typed = asks([](Host& host, std::uint32_t id, const QString& typed) {
+        const QByteArray utf8 = typed.toUtf8();
+        host.smaller_typed(id, rust::Str(utf8.constData(), static_cast<std::size_t>(utf8.size())));
+    });
+    done.stopped = asks([](Host& host) { host.smaller_stopped(); });
+    done.closed = asks([](Host& host) { host.smaller_closed(); });
+    done.on = asks([](Host& host) { host.smaller_goes(); });
+    auto* dialog = new SmallerDialog(this, std::move(done), now);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowModality(Qt::WindowModal);
+    smaller_ = dialog;
+    dialog->open();
 }
 
 void MainWindow::openSettings(bool document, std::size_t page)

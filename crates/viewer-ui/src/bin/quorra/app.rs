@@ -423,6 +423,10 @@ pub(crate) struct App {
     pub(crate) cleaner: viewer_host::clean::Cleaner,
     /// The card with a list on it, and what its answer is for.
     pub(crate) list_card: viewer_ui::chrome::ListCard,
+    /// *Make Smaller…* while it is up, and its card, which makes room for the line the place is typed in.
+    pub(crate) smaller: Option<viewer_host::smaller::Making>,
+    /// Its card.
+    pub(crate) smaller_card: viewer_ui::chrome::SmallerCard,
     /// What [`Self::list_card`] asks, of which document.
     pub(crate) list_asks: Option<(viewer_core::DocumentId, viewer_host::list_dialogue::ListOf)>,
     /// Where lists of unsaved changes are kept; `None` in a window that keeps none (ADR 11291).
@@ -1079,6 +1083,8 @@ pub(crate) struct App {
     /// scrolls, until the loop takes it in (`doc/questions/A1203`, ADRs 4227 and 10246):
     /// `App::read_ahead`.
     pub(crate) reading_ahead: Option<viewer_host::loading::ReadingAhead>,
+    /// The moves of the view a person asked for before the document was there (ADR 11574).
+    pub(crate) before_the_document: viewer_host::before_the_document::BeforeTheDocument,
     /// The commands that came behind a turn whose read is out — a second turn, and every command
     /// after it — handed on in order once the read is in (ADR 2344).
     pub(crate) behind_the_turn: std::collections::VecDeque<viewer_host::in_order::Behind>,
@@ -1270,6 +1276,8 @@ impl App {
             copy_to: None,
             cleaner: viewer_host::clean::Cleaner::default(),
             list_card: viewer_ui::chrome::ListCard::default(),
+            smaller: None,
+            smaller_card: viewer_ui::chrome::SmallerCard::default(),
             list_asks: None,
             lists_due: false,
             changes: crate::sidebar::Changes::default(),
@@ -1427,6 +1435,7 @@ impl App {
             moved_beside_the_read: false,
             keyboard: crate::typing::Keyboard::default(),
             reading_ahead: None,
+            before_the_document: viewer_host::before_the_document::BeforeTheDocument::default(),
             behind_the_turn: std::collections::VecDeque::new(),
             presses: crate::typing::Keeping::default(),
             drawn_on: None,

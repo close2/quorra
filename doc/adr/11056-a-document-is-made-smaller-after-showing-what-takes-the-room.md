@@ -1,7 +1,7 @@
 # 11056 — A document is made smaller after showing what takes the room
 
 Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3462; the heavy page, the size to aim at and the measurements by session 3468. Built on the command line: `--what` and `--draw-heavy` of point 7, by ADR 11141;
-`--images` with point 6, by ADR 11142; `--at-most`, by ADR 11143; `--paths shorten`, by ADRs 11561 to 11563. Not built: the window (points 1 to 3 and 5).
+`--images` with point 6, by ADR 11142; `--at-most`, by ADR 11143; `--paths shorten`, by ADRs 11561 to 11563. The window (points 1 to 3 and 5), by ADRs 11585 to 11588: in GTK, Qt and `quorra`. Not built: it on Windows, the page to compare of point 3, *repeated shapes once* of point 2, and the way to *Split…* of point 5.
 Clauses: ISO 32000-2 §8.9.5.1, §7.4.9, §8.3.3, §9.3.6. Keys in square brackets are rows of `doc/products/tools-sources.md`.
 
 ## Context

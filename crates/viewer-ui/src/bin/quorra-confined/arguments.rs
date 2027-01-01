@@ -205,6 +205,8 @@ pub(crate) fn read(
             faces = true;
         } else if let Some(list) = argument.strip_prefix("--trace=") {
             topics = viewer_host::parse_topics(list)?;
+        } else if argument.starts_with("--") {
+            return Err(format!("{argument} is not an option this program has"));
         } else if path.is_none() {
             path = Some(PathBuf::from(argument));
         } else {

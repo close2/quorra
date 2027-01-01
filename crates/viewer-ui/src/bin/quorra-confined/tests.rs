@@ -967,6 +967,15 @@ fn every_carried_act_word_is_taken_and_the_rest_refused() {
     );
 }
 
+/// A word that begins as an option and is none is said to be one this program has not, as every other
+/// window says it, and never taken for the document's name.
+#[test]
+fn an_unknown_option_is_no_file() {
+    let typed = ["--continous", "document.pdf"].map(str::to_owned);
+    let refused = crate::arguments::read(viewer_host::policy::Words::default(), typed.into_iter());
+    assert!(refused.is_err_and(|said| said == "--continous is not an option this program has"));
+}
+
 /// The person's file of settings is under this window's command line, on the side that has the
 /// filesystem: its size, its arrangement and its levels are the window's, a word typed is nearer,
 /// and a script's level kept from another window changes nothing here (ADRs 1616, 11240).

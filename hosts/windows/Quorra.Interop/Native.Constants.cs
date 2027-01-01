@@ -298,7 +298,8 @@ internal static partial class Native
     internal const uint QUORRA_ACT_OPEN_RECENT = 47;
     internal const uint QUORRA_ACT_TAKE_OUT = 48;
     internal const uint QUORRA_ACT_COPY_FOR_PEOPLE = 49;
-    internal const uint QUORRA_ACT_COUNT = 50;
+    internal const uint QUORRA_ACT_MAKE_SMALLER = 50;
+    internal const uint QUORRA_ACT_COUNT = 51;
 
     internal const uint QUORRA_MENU_HEADING = 0;
     internal const uint QUORRA_MENU_LABEL = 1;
@@ -658,7 +659,29 @@ internal static partial class Native
     internal const uint QUORRA_OWED_FILE_FORGOTTEN = 30;
     internal const uint QUORRA_OWED_SIGNATURE_STRIP = 31;
     internal const uint QUORRA_OWED_FINDS = 32;
-    internal const uint QUORRA_OWED_KIND_COUNT = 33;
+    internal const uint QUORRA_OWED_SMALLER = 33;
+    internal const uint QUORRA_OWED_KIND_COUNT = 34;
+
+    internal const uint QUORRA_SMALLER_TITLE = 0;
+    internal const uint QUORRA_SMALLER_ABOUT = 1;
+    internal const uint QUORRA_SMALLER_SAYS = 2;
+    internal const uint QUORRA_SMALLER_GO = 3;
+    internal const uint QUORRA_SMALLER_STOP = 4;
+    internal const uint QUORRA_SMALLER_CLOSE = 5;
+    internal const uint QUORRA_SMALLER_ROW = 6;
+    internal const uint QUORRA_SMALLER_VALUE = 7;
+    internal const uint QUORRA_SMALLER_SENTENCE = 8;
+    internal const uint QUORRA_SMALLER_TYPED = 9;
+    internal const uint QUORRA_SMALLER_ALOUD = 10;
+    internal const uint QUORRA_SMALLER_KIND_BAR = 0;
+    internal const uint QUORRA_SMALLER_KIND_PART = 1;
+    internal const uint QUORRA_SMALLER_KIND_REST = 2;
+    internal const uint QUORRA_SMALLER_KIND_ONE = 3;
+    internal const uint QUORRA_SMALLER_KIND_CHOICE = 4;
+    internal const uint QUORRA_SMALLER_KIND_LINE = 5;
+    internal const uint QUORRA_SMALLER_KIND_TICK = 6;
+    internal const uint QUORRA_SMALLER_KIND_MORE = 7;
+    internal const uint QUORRA_SMALLER_KIND_WORDS = 8;
 
     internal const uint QUORRA_BOX_NAME = 0;
     internal const uint QUORRA_BOX_WHO = 1;

@@ -55,6 +55,7 @@ const fn label(asks: &Asks) -> &'static str {
         Asks::Copy(Some(Copying::Unlocked)) => "Save a copy without a password as:",
         Asks::Copy(Some(Copying::Unsigned)) => "Save a copy without signatures as:",
         Asks::Copy(Some(Copying::BlackedOut)) => "Save the new file as:",
+        Asks::Copy(Some(Copying::Smaller)) => "Save the smaller copy as:",
     }
 }
 
@@ -150,6 +151,14 @@ impl App {
                 "{} is there already; nothing was written",
                 place.display()
             )));
+            if copying == Some(Copying::Smaller) {
+                self.show_the_smaller();
+            }
+            return;
+        }
+        // It is made already.
+        if copying == Some(Copying::Smaller) {
+            self.save_the_smaller(&place);
             return;
         }
         // Nothing is made anew for a document as it once was: its bytes are the file.
@@ -194,6 +203,7 @@ impl App {
                 if let Some(Asks::Certificate(choosing)) = asks {
                     self.a_certificate_chosen(*choosing, None);
                 }
+                self.show_the_smaller();
             }
             Key::Named(NamedKey::Enter) => {
                 let typed = std::mem::take(&mut self.filing.line.needle);
@@ -214,6 +224,8 @@ impl App {
                         Asks::Certificate(_) => {}
                         Asks::Version => self.save_a_copy(typed.into(), None),
                     }
+                } else {
+                    self.show_the_smaller();
                 }
             }
             Key::Named(NamedKey::Backspace) => {

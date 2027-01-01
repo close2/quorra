@@ -522,8 +522,13 @@ impl Walk<'_> {
         if numbers.0 == 0 {
             return None;
         }
-        let packed_now = flate_encode(&written, self.level)?;
-        let before = packed(&content, self.level).min(stream.data.len());
+        // The one does not wait for the other, and on a page of a million lines they are ten
+        // seconds of the twelve this takes (ADR 11601).
+        let (packed_now, before) = rayon::join(
+            || flate_encode(&written, self.level),
+            || packed(&content, self.level).min(stream.data.len()),
+        );
+        let packed_now = packed_now?;
         if packed_now.len() >= before {
             return None;
         }

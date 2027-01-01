@@ -8,6 +8,7 @@ use viewer_confined::{Canceller, Confined, ConfinedError, Reopen, Resume};
 use viewer_core::Command;
 use viewer_host::kept_edits::{Goes, WINDOW_STOPPED, not_done};
 use viewer_host::trace::Topic;
+use viewer_ui::chrome::Chrome;
 
 use crate::exchange::Held;
 use crate::{DOCUMENT, Host, OVERSIZE, Opened, Presentation, start_worker};
@@ -156,6 +157,25 @@ impl Host {
         self.held.clear();
         self.waiting = None;
         self.retitle();
+        self.show_why_it_is_empty();
+    }
+
+    /// Puts why the window stopped on the window itself where no page is on it: a title is cut short, and
+    /// a person who began this from a desktop has no terminal to read (ADR 11575).
+    fn show_why_it_is_empty(&mut self) {
+        if self.window.is_none() || self.screen.shows_a_page() {
+            return;
+        }
+        if self.chrome.is_none() {
+            match Chrome::new() {
+                Ok(chrome) => self.chrome = Some(chrome),
+                Err(said) => {
+                    viewer_host::say!("note: this build cannot draw words on its window ({said})");
+                    return;
+                }
+            }
+        }
+        self.card_changed();
     }
 
     /// What went with the worker whether another is started or not: the prompt about a file it held,

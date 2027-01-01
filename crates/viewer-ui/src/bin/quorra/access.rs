@@ -158,6 +158,7 @@ impl App {
                 .as_ref()
                 .map(viewer_ui::chrome::panel_aloud),
             Card::List => self.list_card.aloud(),
+            Card::Smaller => self.smaller_card.aloud(),
             Card::Archive => None,
         }
     }

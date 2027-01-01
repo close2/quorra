@@ -330,6 +330,8 @@ pub enum Does {
     BlackOut(crate::blackout::Act),
     /// The dialogue of *Save a Clean Copy…*, which no key states (ADR 11330).
     CleanCopy,
+    /// The dialogue of *Make Smaller…*, which no key states (ADR 11586).
+    MakeSmaller,
     /// The dialogue of *Save a Copy with a Password…*, which no key states (ADR 11375).
     LockedCopy,
     /// The one of *Save a Copy for Certain People…*, which no key states (ADR 11547).
@@ -569,6 +571,7 @@ impl Entry {
             | Does::StepComment { .. }
             | Does::HiddenNotices
             | Does::CleanCopy
+            | Does::MakeSmaller
             | Does::LockedCopy
             | Does::CopyForPeople
             | Does::UnlockedCopy
@@ -615,6 +618,7 @@ impl Entry {
             | Does::StepComment { .. }
             | Does::HiddenNotices
             | Does::CleanCopy
+            | Does::MakeSmaller
             | Does::LockedCopy
             | Does::CopyForPeople
             | Does::UnlockedCopy
@@ -739,6 +743,7 @@ pub fn chosen(system: System, window: &mut WindowState, entry: &Entry) -> Chosen
         | Does::WhatIChanged
         | Does::BlackOut(_)
         | Does::CleanCopy
+        | Does::MakeSmaller
         | Does::LockedCopy
         | Does::CopyForPeople
         | Does::UnlockedCopy
@@ -839,6 +844,7 @@ pub fn decided(
         Does::WhatIChanged => Decided::Window(WindowAct::ShowChanges),
         Does::BlackOut(act) => Decided::Window(WindowAct::BlackOut(act)),
         Does::CleanCopy => Decided::Window(WindowAct::CleanCopy),
+        Does::MakeSmaller => Decided::Window(WindowAct::MakeSmaller),
         Does::LockedCopy => Decided::Window(WindowAct::LockedCopy),
         Does::CopyForPeople => Decided::Window(WindowAct::CopyForPeople),
         Does::UnlockedCopy => Decided::Window(WindowAct::UnlockedCopy),

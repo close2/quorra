@@ -22,6 +22,8 @@ pub enum Card {
     Archive,
     /// The ticks of a clean copy, or a file's earlier states.
     List,
+    /// The ways to make the document smaller.
+    Smaller,
     /// The print panel, by what it asks now: a panel whose question has changed is another card.
     Print(crate::print_route::panel::Stage),
 }

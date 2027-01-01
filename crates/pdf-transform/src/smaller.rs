@@ -30,6 +30,7 @@ pub mod at_most;
 mod digits;
 pub mod dots;
 mod eye;
+pub mod facts;
 mod page;
 mod painting;
 mod picture;
@@ -39,7 +40,7 @@ pub mod shorten;
 mod uses;
 
 use std::cell::OnceCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use pdf_model::Pages;
@@ -320,16 +321,17 @@ impl<'a> Losses<'a> {
             .filter(|shorter| !shorter.edits.is_empty());
         let Some(shorter) = shorter else {
             return plain
-                .get_or_init(|| draw(document, dots, streams, self.budget, edits))
+                .get_or_init(|| draw(document, dots, streams, self.budget, edits, BTreeSet::new()))
                 .clone();
         };
         over_shorter
             .get_or_init(|| {
+                let packed = shorter.edits.keys().copied().collect();
                 let shorter = document.supplemented(Some(Arc::new(Supplement::over(
                     document.supplement().map(Arc::as_ref),
                     shorter.edits.clone(),
                 ))));
-                draw(&shorter, dots, streams, self.budget, edits)
+                draw(&shorter, dots, streams, self.budget, edits, packed)
             })
             .clone()
     }
@@ -339,6 +341,18 @@ impl<'a> Losses<'a> {
         self.album
             .get_or_init(|| dots::Album::of(document, streams))
     }
+}
+
+/// Whether a page may be heavy: whether its painting takes as much as [`HEAVY`] as it is stored. None
+/// has to be read for it.
+pub(crate) fn may_be_heavy(document: &Document, budget: &Budget) -> bool {
+    let desk = page::Desk::new(document, DOTS, Streams::DEFAULT, budget, BTreeMap::new());
+    let pages = Pages::new(document);
+    let every = pages.every();
+    every
+        .iter()
+        .flatten()
+        .any(|page| desk.as_stored(page) >= HEAVY)
 }
 
 /// What drawing a document's heavy pages comes to.
@@ -353,12 +367,14 @@ pub(crate) struct Heavy {
 /// Draws the heavy pages of a document at `dots` an inch.
 ///
 /// `edits` are what the rewrite already changes; a page both change is written with both.
+/// `packed` are the streams that were packed at the level of `streams` a moment ago.
 pub(crate) fn draw(
     document: &Document,
     dots: u16,
     streams: Streams,
     budget: &Budget,
     edits: &Edits,
+    packed: BTreeSet<ObjectId>,
 ) -> Heavy {
     let pages = Pages::new(document);
     let every = pages.every();
@@ -369,7 +385,7 @@ pub(crate) fn draw(
             *uses = uses.saturating_add(1);
         }
     }
-    let mut desk = page::Desk::new(document, dots, streams, budget, shared);
+    let mut desk = page::Desk::new(document, dots, streams, budget, shared).with_packed(packed);
     let mut heavy = Heavy::default();
     for (index, page) in every.iter().enumerate() {
         let Some(page) = page else {

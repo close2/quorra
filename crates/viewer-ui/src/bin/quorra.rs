@@ -137,6 +137,8 @@ mod settings;
 mod sidebar;
 #[path = "quorra/signatures.rs"]
 mod signatures;
+#[path = "quorra/smaller.rs"]
+mod smaller;
 #[path = "quorra/start.rs"]
 mod start;
 #[path = "quorra/surface.rs"]

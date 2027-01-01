@@ -92,6 +92,7 @@ const fn has(act: WindowAct) -> bool {
         | WindowAct::FetchRevocation
         | WindowAct::SaveRevocation
         | WindowAct::SaveCopy
+        | WindowAct::MakeSmaller
         | WindowAct::CleanCopy
         | WindowAct::LockedCopy
         | WindowAct::CopyForPeople

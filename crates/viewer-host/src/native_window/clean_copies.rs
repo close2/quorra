@@ -6,7 +6,7 @@ use pdf_syntax::FileBytes;
 
 use super::{NativeWindow, WindowState};
 use crate::answering::{NOT_ANSWERED_YET, NotYet};
-use crate::clean::{Choosing, CopyTo};
+use crate::clean::{Choosing, CopyTo, Copying};
 use crate::locked::Told;
 use crate::message_line::about;
 
@@ -65,6 +65,10 @@ pub(super) fn make(
     let Some(copying) = copy.copying.clone() else {
         return;
     };
+    if copying == Copying::Smaller {
+        super::smaller::begin(window, document, bytes);
+        return;
+    }
     let password = window.state().kept.lend(document);
     let started = bytes.and_then(|bytes| {
         window

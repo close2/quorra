@@ -405,6 +405,15 @@ impl ApplicationHandler for App {
             };
             event_loop.set_control_flow(flow);
         }
+        // And so does a size typed for *Make Smaller…*, which is taken once nobody types.
+        if let Some(due) = self.look_at_the_smaller() {
+            let flow = match event_loop.control_flow() {
+                ControlFlow::Poll => ControlFlow::Poll,
+                ControlFlow::Wait => ControlFlow::WaitUntil(due),
+                ControlFlow::WaitUntil(wake) => ControlFlow::WaitUntil(wake.min(due)),
+            };
+            event_loop.set_control_flow(flow);
+        }
         // And the words about a button come in theirs.
         if let Some(due) = self.look_at_the_tip() {
             let flow = match event_loop.control_flow() {
@@ -900,6 +909,12 @@ impl App {
             }
             return;
         }
+        if self.smaller_card.shown() {
+            if self.cards.on_the_screen(self.card_up()) {
+                self.pressed_the_smaller(at, element);
+            }
+            return;
+        }
         if self.archive_card.shown() {
             // Pressed at the page, before the list was on the screen.
             if !self.cards.on_the_screen(self.card_up()) {
@@ -1148,6 +1163,10 @@ impl App {
             self.list_key(key);
             return;
         }
+        if card == Some(Card::Smaller) {
+            self.smaller_key(key);
+            return;
+        }
         // And the archive card, for the menu's reason (ADR 1966).
         if card == Some(Card::Archive) {
             self.archive_key(key);
@@ -1230,6 +1249,7 @@ impl App {
             self.list_card
                 .shown()
                 .then_some(Card::List)
+                .or_else(|| self.smaller_card.shown().then_some(Card::Smaller))
                 .or_else(|| self.archive_card.shown().then_some(Card::Archive))
         }
     }
@@ -1393,6 +1413,7 @@ impl App {
             viewer_host::WindowAct::Files(files) => self.ask_for_files(files),
             viewer_host::WindowAct::SaveCopy => self.ask_for_a_copy(None),
             viewer_host::WindowAct::CleanCopy => self.ask_for_a_clean_copy(),
+            viewer_host::WindowAct::MakeSmaller => self.make_smaller(),
             viewer_host::WindowAct::LockedCopy => self.ask_for_a_lock(false),
             viewer_host::WindowAct::CopyForPeople => self.ask_for_the_people(),
             viewer_host::WindowAct::UnlockedCopy => self.ask_for_a_lock(true),
@@ -1651,6 +1672,14 @@ impl App {
             height: size.height.saturating_sub(self.room.row()).max(1),
             scale,
         });
+        self.move_as_asked_before();
+    }
+
+    /// Carries out what a person asked of the view while the document was still being opened (ADR 11574).
+    pub(super) fn move_as_asked_before(&mut self) {
+        for command in self.before_the_document.take() {
+            self.dispatch(command);
+        }
     }
 
     /// Takes in the viewer the opening thread opened, and what its open said.
@@ -1680,7 +1709,11 @@ impl App {
         // this one draws. Taken before `receive`, so that the panel's lists do not ask for
         // the outline on this thread first.
         self.prepare();
+        // A list of commands that is up, and what is typed in it, was asked of a window that held no
+        // document, so this one takes no other's place under it (ADR 11602).
+        let searching = std::mem::take(&mut self.commands.search);
         self.receive(events);
+        self.commands.search = searching;
     }
 
     /// Starts the thread that reads what page one does not need, or makes a signed document's report

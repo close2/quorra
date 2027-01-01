@@ -204,7 +204,7 @@ fn every_entry_point_is_declared_once_in_the_header_and_nowhere_else() {
     let exported = exported_names();
     assert_eq!(
         exported.len(),
-        663,
+        675,
         "the count `unsafe_position.rs` also states"
     );
     let missing: Vec<&String> = exported.difference(&declared).collect();
@@ -244,6 +244,7 @@ fn every_constant_in_the_header_is_the_number_the_library_gives_it() {
     the_box_of_a_note(&mut expected);
     the_comments(&mut expected);
     the_finds(&mut expected);
+    the_smaller(&mut expected);
     the_settings(&mut expected);
     the_tabs(&mut expected);
     the_print_job(&mut expected);
@@ -918,6 +919,7 @@ fn the_keyboard(expected: &mut BTreeMap<String, i64>) {
         ("OPEN_RECENT", ActKind::OpenRecent),
         ("TAKE_OUT", ActKind::TakeOut),
         ("COPY_FOR_PEOPLE", ActKind::CopyForPeople),
+        ("MAKE_SMALLER", ActKind::MakeSmaller),
     ] {
         expected.insert(format!("QUORRA_ACT_{name}"), i64::from(kind.code()));
     }
@@ -1131,6 +1133,44 @@ fn the_box_of_a_note(expected: &mut BTreeMap<String, i64>) {
     }
 }
 
+/// What is read of the dialogue of *Make Smaller…*, and what its rows are (ADR 11588).
+fn the_smaller(expected: &mut BTreeMap<String, i64>) {
+    use viewer_ffi::SmallerTextKind;
+    use viewer_host::smaller::Kind;
+    let shade = (0, 0, 0);
+    for (name, value) in [
+        ("TITLE", SmallerTextKind::Title as i64),
+        ("ABOUT", SmallerTextKind::About as i64),
+        ("SAYS", SmallerTextKind::Says as i64),
+        ("GO", SmallerTextKind::Go as i64),
+        ("STOP", SmallerTextKind::Stop as i64),
+        ("CLOSE", SmallerTextKind::Close as i64),
+        ("ROW", SmallerTextKind::Row as i64),
+        ("VALUE", SmallerTextKind::Value as i64),
+        ("SENTENCE", SmallerTextKind::Sentence as i64),
+        ("TYPED", SmallerTextKind::Typed as i64),
+        ("ALOUD", SmallerTextKind::Aloud as i64),
+    ] {
+        expected.insert(format!("QUORRA_SMALLER_{name}"), value);
+    }
+    for (name, kind) in [
+        ("BAR", Kind::Bar(Vec::new())),
+        ("PART", Kind::Part { open: false, shade }),
+        ("REST", Kind::Rest { shade }),
+        ("ONE", Kind::One),
+        ("CHOICE", Kind::Choice { on: false, of: 0 }),
+        ("LINE", Kind::Line(String::new())),
+        ("TICK", Kind::Tick(false)),
+        ("MORE", Kind::More(false)),
+        ("WORDS", Kind::Words),
+    ] {
+        expected.insert(
+            format!("QUORRA_SMALLER_KIND_{name}"),
+            i64::from(kind.number()),
+        );
+    }
+}
+
 /// What is read of the find bar, of the list of finds and of a row of it (ADR 11513).
 fn the_finds(expected: &mut BTreeMap<String, i64>) {
     use viewer_ffi::{FindBarTextKind, FindTextKind, FindsTextKind};
@@ -1295,6 +1335,7 @@ fn the_window(expected: &mut BTreeMap<String, i64>) {
         ("MARKED_BAR", OwedKind::MarkedBar),
         ("COMMENTS", OwedKind::Comments),
         ("FINDS", OwedKind::Finds),
+        ("SMALLER", OwedKind::Smaller),
         ("FILE_OPENED", OwedKind::FileOpened),
         ("FILE_FORGOTTEN", OwedKind::FileForgotten),
     ] {

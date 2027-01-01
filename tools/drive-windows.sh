@@ -183,6 +183,8 @@ WINDOW_STEPS+=(errands)
 WINDOW_STEPS+=(files_after_page_one)
 # The find bar's number and *Whole words*, and the list of every find beside the page (ADRs 11479, 11481).
 WINDOW_STEPS+=(finds_counted)
+# A copy that takes less room: its sizes, the copy, the work stopped and closed over (ADRs 11587, 11588).
+WINDOW_STEPS+=(made_smaller)
 in_list() { # name item…
     local name=$1 item
     shift
@@ -309,7 +311,7 @@ trap finish EXIT
 
 # --- the fixtures ----------------------------------------------------------------------------------
 python3 - "$FIXTURES" <<'PY' || { echo "drive-windows: the fixtures need python3's pikepdf" >&2; exit 2; }
-import sys, pikepdf
+import random, sys, pikepdf
 from pikepdf import Name, Dictionary, Array, String
 out = sys.argv[1]
 
@@ -372,6 +374,21 @@ for number in range(1, 43):
              + (" and the quince" if number == 7 and row == 21 else "") + ".) Tj ET" for row in range(1, 39)]
     leaf.Contents = pdf.make_stream("\n".join(text).encode())
 pdf.save(f"{out}/drive-errands.pdf")
+
+# drive-drawing.pdf and drive-drawings.pdf: words, and then a page of strokes whose numbers have places
+# nobody sees, a few thousand of them for a copy that is soon made and many for work that lasts.
+strokes = random.Random(1)
+block = "".join(f"{strokes.random() * 600:.5f} {strokes.random() * 250:.5f} m"
+                f" {strokes.random() * 600:.5f} {strokes.random() * 250:.5f} l S\n" for _ in range(1000))
+for name, blocks in (("drive-drawing", 5), ("drive-drawings", 200)):
+    pdf = pikepdf.new()
+    words = pdf.add_blank_page(page_size=(700, 300))
+    words.Resources = Dictionary(Font=Dictionary(F1=pdf.make_indirect(
+        Dictionary(Type=Name.Font, Subtype=Name.Type1, BaseFont=Name.Helvetica))))
+    words.Contents = pdf.make_stream(b"BT /F1 24 Tf 60 240 Td (harbour lights over the water) Tj ET")
+    pdf.add_blank_page(page_size=(700, 300)).Contents = pdf.make_stream(
+        "".join(f"q 1 0 0 1 {one % 40} {one // 40} cm\n{block}Q\n" for one in range(blocks)).encode())
+    pdf.save(f"{out}/{name}.pdf")
 
 # drive-note.pdf: drive-errands.pdf's first page with a note by Ada beside its lines.
 pdf = pikepdf.open(f"{out}/drive-errands.pdf")
@@ -1864,14 +1881,15 @@ controls_show() {
 }
 # bus_reads SEEN: whether reopened.py reads SEEN off the bus.
 bus_reads() { [ "$(timeout 30 python3 "$OUT/reopened.py" "$APP" "$WINDOW" 2>/dev/null)" = "$1" ]; }
-# named.py PID START: fails unless something showing has a name or a text that begins so: GTK's status
-# has its words as its text alone.
+# named.py PID START [HOLDS]: fails unless something showing has a name or a text that begins with START
+# and has HOLDS after it: GTK's status has its words as its text alone.
 cat > "$OUT/named.py" <<'PY'
 import sys
 import gi
 gi.require_version("Atspi", "2.0")
 from gi.repository import Atspi
 pid, start = int(sys.argv[1]), sys.argv[2]
+holds = sys.argv[3] if len(sys.argv) > 3 else ""
 def named(node, depth):
     if node is None or depth > 40:
         return False
@@ -1879,7 +1897,7 @@ def named(node, depth):
         words = [node.get_name() or ""]
         if node.get_text_iface() is not None:
             words.append(Atspi.Text.get_text(node.get_text_iface(), 0, -1) or "")
-        if any(said.startswith(start) for said in words) and node.get_state_set().contains(Atspi.StateType.SHOWING):
+        if any(said.startswith(start) and holds in said[len(start):] for said in words) and node.get_state_set().contains(Atspi.StateType.SHOWING):
             return True
         return any(named(node.get_child_at_index(at), depth + 1) for at in range(node.get_child_count()))
     except gi.repository.GLib.Error:
@@ -1888,8 +1906,8 @@ desktop = Atspi.get_desktop(0)
 applications = [desktop.get_child_at_index(at) for at in range(desktop.get_child_count())]
 sys.exit(not any(named(one, 0) for one in applications if one is not None and one.get_process_id() == pid))
 PY
-# named START: whether named.py finds it.
-named() { timeout 20 python3 "$OUT/named.py" "$APP" "$1" 2>/dev/null; }
+# named START [HOLDS]: whether named.py finds it.
+named() { timeout 20 python3 "$OUT/named.py" "$APP" "$@" 2>/dev/null; }
 # extents_answer: whether extents.py answers anything at all for the field N.
 extents_answer() { [ -n "$(timeout 30 python3 "$OUT/extents.py" "$APP" "$WINDOW" 2>/dev/null)" ]; }
 # activity_is STATE: whether active.py says STATE of the window.
@@ -6146,6 +6164,12 @@ by_right_click() { # x y
     xdotool mousemove $((x + $1)) $((y + $2)) click 3
     sleep 1.3
 }
+# in_front: the keyboard to the window that came up last, a dialogue where one is up, and its number in
+# `asked_in`.
+in_front() {
+    asked_in=$(xdotool search --onlyvisible --pid "$APP" 2>/dev/null | tail -1)
+    xdotool windowfocus --sync "$asked_in" 2>/dev/null; sleep 0.5
+}
 # begin: what follows is the errand, and what came before it was only the way to its start.
 begin() { STEPS_TAKEN=0; ERRAND_MARK=$(lines); }
 # done_in NAME MOST PATTERN: the errand's result, its line in the window's log, and its length.
@@ -6323,8 +6347,6 @@ errands() {
 
     # And taken out into a new file, which is looked through for the word before the line says that it is
     # gone (ADRs 11451, 11452): from the line's button, through the dialogue and the place it offers.
-    in_front() { asked_in=$(xdotool search --onlyvisible --pid "$APP" 2>/dev/null | tail -1)
-                 xdotool windowfocus --sync "$asked_in" 2>/dev/null; sleep 0.5; }
     by_enter() { in_front; one_step; xdotool key --delay 300 Return; sleep 1.5; }
     # A dialogue's button is asked where it is: one more line in the dialogue moves it, and the place
     # measured beside it is for a window that publishes none.
@@ -6571,6 +6593,75 @@ finds_counted() {
     else
         verdict "$step" wrong "the last row does not go to page 3: $(title)"
     fi
+}
+
+# made_smaller: a copy that takes less room, by the keys of each window. Its sizes come and an arrow
+# chooses among its ways, the copy is saved where it is offered, is smaller and opens; the work on a large
+# drawing is stopped, and is closed over, and nothing goes on working either time.
+made_smaller() {
+    local step=made-smaller copy="$FIXTURES/drive-drawing.smaller.pdf" from="$FIXTURES/drive-drawing.pdf"
+    local written
+    if [ -z "$BUS" ]; then verdict "$step" manual "no accessibility bus"; return; fi
+    at_work() { heavy_descendants "$APP" | grep -q quorra-transfor; }
+    at_rest() { ! at_work; }
+    # Words typed into the search of commands, and then a key given to the dialogue, which is a window of
+    # its own in the two toolkits.
+    asked_for() { key alt+q; xdotool type --delay 100 "make smaller"; sleep 0.5; xdotool key --delay 300 Return
+                  wait_for 20 named "Lose nothing" && in_front; }
+    press() { in_front; xdotool key --delay 300 "$@"; sleep 0.5; }
+
+    # An arrow chooses in the two toolkits, and goes to what the space bar chooses in quorra's card.
+    next_way() { if [ "$WINDOW" = quorra ]; then press Down space; else press Down; fi; }
+
+    rm -f "$copy"
+    launch "$from"
+    asked_for || { shot "$step-sizes"; verdict "$step-sizes" wrong "the dialogue does not come up"; return; }
+    next_way
+    if wait_for 60 named "Good for the screen" "% less" && wait_for 60 named "" " becomes "; then
+        verdict "$step-sizes" works "the way an arrow chose has its size"
+    else
+        verdict "$step-sizes" wrong "no size beside the way an arrow chose"
+    fi
+    shot "$step-sizes"
+    written=$(lines)
+    press Return; sleep 1; shot "$step-place"; press Return
+    if ! wait_for 30 said_since "$written" "The smaller copy is written"; then
+        shot "$step-saved"; verdict "$step-saved" wrong "no line that says it is written: $LOG"
+    elif [ "$(stat -c %s "$copy" 2>/dev/null || echo 0)" -eq 0 ] || [ "$(stat -c %s "$copy")" -ge "$(stat -c %s "$from")" ]; then
+        verdict "$step-saved" wrong "$(stat -c %s "$from") bytes became $(stat -c %s "$copy" 2>/dev/null || echo none)"
+    else
+        shot "$step-saved"
+        verdict "$step-saved" works "$(stat -c %s "$from") bytes became $(stat -c %s "$copy")"
+        launch "$copy"; key End
+        expect_title "$step-opened" "page 2 of 2"
+    fi
+    rm -f "$copy"
+
+    launch "$FIXTURES/drive-drawings.pdf"
+    asked_for || { shot "$step-stopped"; verdict "$step-stopped" wrong "the dialogue does not come up"; return; }
+    next_way
+    if ! wait_for 20 at_work; then
+        verdict "$step-stopped" wrong "nothing was at work, so nothing was seen"
+    else
+        if [ "$WINDOW" = quorra ]; then press s; else pressed Stop; fi
+        if wait_for 10 named "Stopped." && wait_for 5 at_rest; then
+            verdict "$step-stopped" works "the work has ended and the dialogue says so"
+        else
+            verdict "$step-stopped" wrong "still at work: $(heavy_descendants "$APP" | tr '\n' ' ')"
+        fi
+    fi
+    shot "$step-stopped"
+    next_way
+    if ! wait_for 20 at_work; then
+        verdict "$step-closed" wrong "nothing was at work, so nothing was seen"; return
+    fi
+    press Escape
+    if wait_for 5 at_rest && ! named "Lose nothing"; then
+        verdict "$step-closed" works "closed while it worked, and nothing goes on working"
+    else
+        verdict "$step-closed" wrong "still up or at work: $(heavy_descendants "$APP" | tr '\n' ' ')"
+    fi
+    shot "$step-closed"
 }
 
 # A list can name a function that is not there; the drive stops before its first window rather

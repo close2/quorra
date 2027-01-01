@@ -270,6 +270,7 @@ This is where PDF's *meaning* lives. In `crates/pdf-model/src/content/`:
 | step | where | clause |
 |---|---|---|
 | the bytes arrive a window at a time, parts of `/Contents` chained | `crates/pdf-model/src/content/reader.rs::ContentReader` (`for_page`) | §7.8.2, Table 31 |
+| a long stream is held whole and read in pieces side by side, where it has places to cut it | `crates/pdf-model/src/content/divide.rs` (ADRs 1880, 1894, 11183, 11576) | §7.8.2 |
 | a keyword becomes an operator | `crates/pdf-model/src/content/reader.rs::Operator` (`Operator::of`) | Annex A |
 | the operator loop, one dispatch to one method per family of Table 50 | `crates/pdf-model/src/content/run.rs` (`Interpreter::run_from`, `Interpreter::run_operator`) | Annex A, §8.2 |
 | path construction and painting | `crates/pdf-model/src/content/path.rs` (`begin_subpath`, `end_path`) | §8.5 |
@@ -337,7 +338,7 @@ bound that cut a `/ToUnicode` is no repair, and the page names it as a limit rea
 
 ```mermaid
 flowchart TD
-    CONTENT["the page's /Contents parts, decoded a window at a time<br/>ContentReader::for_page, never assembled"]
+    CONTENT["the page's /Contents parts, decoded a window at a time<br/>ContentReader::for_page; a long stream that is divided is held whole"]
     READER["ContentReader<br/>pdf-model/src/content/reader.rs<br/>clause 7.8.2, ADR 0365"]
     OPERATOR["Operator::of<br/>pdf-model/src/content/reader.rs"]
     RUN["Interpreter::run_from, run_operator<br/>one method per operator family<br/>pdf-model/src/content/run.rs"]
@@ -363,7 +364,7 @@ flowchart TD
 ```
 
 **Maintenance note.** Depends on: `crates/pdf-model/src/content.rs`,
-`crates/pdf-model/src/content/reader.rs`, `crates/pdf-model/src/content/run.rs` with `run/`,
+`crates/pdf-model/src/content/reader.rs`, `crates/pdf-model/src/content/divide.rs`, `crates/pdf-model/src/content/run.rs` with `run/`,
 `crates/pdf-model/src/content/path.rs`, `crates/pdf-model/src/content/pattern.rs`,
 `crates/pdf-model/src/content/colour.rs`,
 `crates/pdf-model/src/content/colour_marks.rs`, `crates/pdf-model/src/content/marked.rs`,
@@ -665,6 +666,8 @@ ADRs 11535, 11536).
    `crates/viewer-core/src/viewer/layout.rs` (`interpret_arranged`, `schedule`) reads those pages
    and asks for their renders. A page is built in one place, `crates/viewer-core/src/open/pages.rs`,
    where the quarters a person has turned the view by are added to its `/Rotate` (ADR 11248).
+   A move asked for while the document is still being opened is kept, and sent once it is there
+   (`crates/viewer-host/src/before_the_document.rs`, ADR 11574).
    A `Command::Open` that carries a credential for a document held open without its key — one
    whose embedded file asked for it at §7.6.6's `/AuthEvent /EFOpen` — is answered by
    `crates/viewer-core/src/viewer/authorizing.rs` and not by a fresh open (ADR 9022).
@@ -802,7 +805,7 @@ ADR 11568, ADR 11569, ADR 11572, ADR 11593, ADR 11597,
 `crates/viewer-ui/src/bin/quorra/dispatch.rs`,
 `crates/viewer-confined/src/lib.rs`, `crates/viewer-confined/src/protocol.rs` with `crates/viewer-confined/src/protocol/`,
 `doc/ui-boundary.md`, ADR 2256, ADR 0116, ADR 0391, ADR 0461, ADR 0607,
-ADR 1831, ADR 1855, ADR 1892, ADR 2070, ADR 1986, ADR 3285, ADR 8365, ADR 11214, ADR 11241, ADR 11248, ADR 11264, ADR 11283, ADR 11509, ADR 11535, ADR 11536 and ADR 11565, `crates/viewer-core/src/step_place.rs`, `crates/viewer-core/src/viewer/looking.rs`. Redraw it when a window holds the confined side of a `Seat`, when a host stops answering a `Rendered` it answered, when the render thread's
+ADR 1831, ADR 1855, ADR 1892, ADR 2070, ADR 1986, ADR 3285, ADR 8365, ADR 11214, ADR 11241, ADR 11248, ADR 11264, ADR 11283, ADR 11509, ADR 11535, ADR 11536, ADR 11565 and ADR 11574, `crates/viewer-host/src/before_the_document.rs`, `crates/viewer-core/src/step_place.rs`, `crates/viewer-core/src/viewer/looking.rs`. Redraw it when a window holds the confined side of a `Seat`, when a host stops answering a `Rendered` it answered, when the render thread's
 duties move, or when `Command` or `Event` gain a variant on the path from `NeedsRender` to a
 present. This is the stage that changed most often, and the one to check first.
 

@@ -26,6 +26,7 @@ impl Host {
             WindowAct::UnlockedCopy => self.ask_for_a_lock(true),
             WindowAct::CopyForPeople => self.ask_for_the_people(),
             WindowAct::EarlierStates => self.ask_for_an_earlier_state(),
+            WindowAct::MakeSmaller => self.make_smaller(),
             WindowAct::Remembered(wants) => self.ask_what_is_wanted(wants),
             _ => {}
         }

@@ -420,6 +420,10 @@ impl App {
     ) {
         let mut due = VecDeque::new();
         while let Some(command) = self.next_command(&mut queue, &mut due, &mut arrived) {
+            let opening = self.opening.is_some();
+            let Some(command) = self.before_the_document.keep(command, opening) else {
+                continue;
+            };
             // **A second turn waits for the first turn's read, and every command after it**, in
             // order (ADR 2344), and a scroll, zoom or resize does not (ADR 10139), nor an edit behind
             // a view that waits (ADR 10181):
@@ -2724,15 +2728,13 @@ impl App {
         at: (f32, f32),
         element: winit::event::ElementState,
     ) {
-        let Some((width, height, scale)) = self.window() else {
+        let (Some(window), Some(chrome)) = (self.window(), self.chrome.as_ref()) else {
             return;
         };
         if element != winit::event::ElementState::Pressed {
             return;
         }
-        if self.archive_card.press(at, width, height, scale)
-            == viewer_ui::chrome::ArchivePress::Chose
-        {
+        if self.archive_card.press(chrome, at, window) == viewer_ui::chrome::ArchivePress::Chose {
             self.redraw();
         }
     }
