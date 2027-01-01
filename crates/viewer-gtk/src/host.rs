@@ -546,6 +546,8 @@ pub struct Host {
     /// The page of a print job drawing on a thread of its own while GTK's print operation waits
     /// for it, until it is painted (review 2392-Q04, ADR 4127).
     print_sheet: Option<viewer_host::printing::PrintingPage>,
+    /// The page of a print job that is drawn once the worker that reads the document has answered for it.
+    print_awaits: Option<printing::Awaited>,
     /// A print job waits for its pages to be counted, until they are or Escape ends it (ADR 10459).
     print_uncounted: bool,
     /// A print job on the press's route, from the dialogue's close until the printer has answered
@@ -752,6 +754,7 @@ impl Host {
                 shown: pictures::HeldUp::default(),
                 drawing_armed: None,
                 print_sheet: None,
+                print_awaits: None,
                 print_uncounted: false,
                 press_print: None,
                 script_dialogue: None,

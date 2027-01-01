@@ -32,7 +32,7 @@ pub use viewer_seat::NotYet;
 /// A viewer a window can ask questions of: in this process, or behind a confined worker's pipe.
 ///
 /// [`Self::ask`] is the one a host writes, so a host that does not say what it knows does not compile,
-/// and [`Self::query`] cannot disagree with it (ADR 10459).
+/// and [`Self::query`] says what it says wherever it says something (ADR 10459).
 pub trait Answering {
     /// What the viewer answers to `query`: "there is nothing" is an [`Answer::None`], and "nobody has
     /// said yet" is [`NotYet`].
@@ -48,6 +48,9 @@ pub trait Answering {
 
     /// [`Self::ask`] for an asker to whom a silence and [`Answer::None`] are the same, which is one
     /// that draws the answer and draws it again when it comes.
+    ///
+    /// A viewer that keeps what it answered last says that, where the window still shows what it was said of
+    /// ([`Seat::query`]): a control taken down for a moment has lost the keyboard for good (ADR 11642).
     fn query(&self, query: Query<'_>) -> Answer<'_> {
         self.ask(query).unwrap_or(Answer::None)
     }
@@ -122,6 +125,10 @@ impl Answering for Seat {
 
     fn ask(&self, query: Query<'_>) -> Result<Answer<'_>, NotYet> {
         Seat::ask(self, query)
+    }
+
+    fn query(&self, query: Query<'_>) -> Answer<'_> {
+        Seat::query(self, query)
     }
 
     fn knows(&self, query: Query<'_>) -> bool {

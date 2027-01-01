@@ -321,9 +321,13 @@ impl Host {
     /// including a push-button the page draws itself (ADR 1357), the window's focus is cleared so
     /// that the next Space or Enter reaches [`viewer_host::pressed`]. Done from an idle because
     /// GTK's own focus move for the same key runs after this controller has returned.
+    ///
+    /// Where a worker has still to say what the focus is on, the keyboard is on nothing until it has, and
+    /// this is done again ([`Self::pump`]).
     pub(super) fn follow_focus(&mut self) {
+        let waits = self.state.keyboard_waits();
         let control = match self.state.viewer.query(Query::Focus) {
-            Answer::Focus { object, .. } => self
+            Answer::Focus { object, .. } if !waits => self
                 .placed
                 .iter()
                 .find(|placed| placed.key.1 == object)

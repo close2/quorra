@@ -16,7 +16,7 @@ use viewer_core::{
     Query, Selected,
 };
 
-use super::courier::{Answered, a_page_came};
+use super::courier::{Answered, a_page_came, put_in_place};
 
 /// How many answers are held whose question names a place, a page or a word, beside one of each that
 /// does not: more than the rows a panel shows at once.
@@ -148,14 +148,18 @@ impl Held {
     }
 
     /// Takes in `answers`, and gives back the questions whose answers it no longer holds. `came` says that
-    /// a page which was being read is there now.
-    pub(super) fn take(&mut self, answers: Vec<Answered>, came: bool) -> Vec<Question> {
+    /// a page which was being read is there now, and `reading` that one still is.
+    pub(super) fn take(
+        &mut self,
+        answers: Vec<Answered>,
+        came: bool,
+        reading: bool,
+    ) -> Vec<Question> {
         if came {
             a_page_came(&mut self.0);
         }
         for answer in answers {
-            self.0.retain(|kept| kept.question != answer.question);
-            self.0.push(answer);
+            put_in_place(&mut self.0, answer, reading);
         }
         let mut dropped = self.drop_the_oldest(MOST_PICTURES, is_a_picture);
         dropped.extend(

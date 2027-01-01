@@ -15,8 +15,9 @@ use pdf_syntax::FileBytes;
 use viewer_confined::wire::Question;
 use viewer_confined::{Answered as Made, Canceller, ConfinedError, Method, Reply, Traffic};
 use viewer_core::{
-    Answer, Command, DocumentId, Event, FileElsewhere, Matching, PointerAction, PrintPage, Query,
-    ReadsElsewhere, RenderToken, Rendered, RestrictionOverride, RestrictionScope, Secret, Viewing,
+    Answer, Command, DocumentId, Event, FileElsewhere, Matching, PointerAction, PrintPage,
+    Printing, Query, ReadsElsewhere, RenderToken, Rendered, RestrictionOverride, RestrictionScope,
+    Secret, Viewing,
 };
 
 use super::by_method::ByMethod;
@@ -240,7 +241,12 @@ impl One {
             self.paper_since = self.sent;
             self.paper_coming.get_mut().clear();
             self.losses.clear();
-            self.sizes.clear();
+            if !matches!(
+                command,
+                Command::Print(Printing::Paper(_) | Printing::OntoPress)
+            ) {
+                self.sizes.clear();
+            }
         }
         let fields = self.answers.last(Query::Fields);
         let held = |field: &QualifiedName| match fields {
@@ -360,7 +366,7 @@ impl One {
             self.know_the_page(&answers);
             events.extend(self.take_the_pages(&mut answers));
             self.take_the_paper(&mut answers);
-            let dropped = self.answers.take(answers, a_page_came);
+            let dropped = self.answers.take(answers, a_page_came, reading);
             self.coming
                 .get_mut()
                 .retain(|question| !dropped.contains(question));

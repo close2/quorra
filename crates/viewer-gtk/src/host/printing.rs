@@ -752,17 +752,21 @@ impl Host {
         let Ok(index) = usize::try_from(page) else {
             return;
         };
-        let Answer::PrintPage(printed) = self.state.viewer.query(Query::PrintPage(index)) else {
-            // Not deferred, so GTK reads the stop once `draw-page` returns, and spools nothing
-            // blank in the page's place (ADR 8269).
-            let why = not_to_print(index);
-            self.say(&why);
-            sheet.stop_on(stopped_at(&why));
-            return;
-        };
-        let drawing = viewer_host::printing::PrintingPage::start(printed);
+        match self.answer_of_a_print_page(index) {
+            Ok(Some(printed)) => {
+                self.print_sheet = Some(viewer_host::printing::PrintingPage::start(printed));
+            }
+            Ok(None) => {
+                // Not deferred, so GTK reads the stop once `draw-page` returns, and spools nothing
+                // blank in the page's place (ADR 8269).
+                let why = not_to_print(index);
+                self.say(&why);
+                sheet.stop_on(stopped_at(&why));
+                return;
+            }
+            Err(NotYet) => self.print_awaits = Some(Awaited::Page(index)),
+        }
         sheet.defer();
-        self.print_sheet = Some(drawing);
         self.say(&drawing_note(index, sheet.of()));
         let me = self.me();
         glib::timeout_add_local(viewer_host::printing::POLL, move || {
@@ -776,9 +780,65 @@ impl Host {
         });
     }
 
+    /// The page of the print at `index` as the viewer answers it, `None` where there is none to print: a
+    /// worker that has gone for good answers for none.
+    ///
+    /// # Errors
+    ///
+    /// [`NotYet`] where a worker has still to answer.
+    fn answer_of_a_print_page(
+        &self,
+        index: usize,
+    ) -> Result<Option<Box<viewer_core::PrintPage>>, NotYet> {
+        let viewer = &self.state.viewer;
+        if !viewer.knows(Query::PrintPage(index)) && viewer.ended().is_none() {
+            return Err(NotYet);
+        }
+        Ok(match viewer.query(Query::PrintPage(index)) {
+            Answer::PrintPage(printed) => Some(printed),
+            _ => None,
+        })
+    }
+
+    /// The deferred page a worker had not answered for, looked at once: it starts drawing as the answer is
+    /// there. Answers whether the page is over, because the person stopped the job or there is no such page.
+    fn mind_the_awaited_page(&mut self, sheet: &dyn Spooling) -> bool {
+        let why = match self.print_awaits {
+            None => return false,
+            Some(Awaited::Stopped(index)) => {
+                let number = index.saturating_add(1);
+                sheet.cancel();
+                format!("printing was stopped at page {number}")
+            }
+            Some(Awaited::Page(index)) => match self.answer_of_a_print_page(index) {
+                Err(NotYet) => return false,
+                Ok(Some(printed)) => {
+                    self.print_awaits = None;
+                    self.print_sheet = Some(viewer_host::printing::PrintingPage::start(printed));
+                    return false;
+                }
+                Ok(None) => {
+                    let why = not_to_print(index);
+                    sheet.stop_on(stopped_at(&why));
+                    why
+                }
+            },
+        };
+        self.print_awaits = None;
+        sheet.finish();
+        self.say(&why);
+        true
+    }
+
     /// The page [`Self::start_a_printed_page`] deferred, looked at once, and finished on its
     /// sheet once its draw is over ([`finish_the_printed_page`]). Answers whether it is.
     fn mind_the_printed_page(&mut self, sheet: &dyn Spooling) -> bool {
+        if self.mind_the_awaited_page(sheet) {
+            return true;
+        }
+        if self.print_awaits.is_some() {
+            return false;
+        }
         let Some(drawing) = self.print_sheet.as_mut() else {
             // Nothing deferred any longer: the operation ended without this page.
             return true;
@@ -846,6 +906,10 @@ impl Host {
             print.stop();
             return true;
         }
+        if let Some(Awaited::Page(index)) = self.print_awaits {
+            self.print_awaits = Some(Awaited::Stopped(index));
+            return true;
+        }
         let Some(drawing) = self.print_sheet.as_ref() else {
             return false;
         };
@@ -890,6 +954,19 @@ impl Host {
         });
     }
 
+    /// Gives the press's job the page it asked for, where the viewer has answered for it.
+    fn start_the_page_awaited(&mut self) {
+        let Some(Awaited::Page(index)) = self.print_awaits else {
+            return;
+        };
+        if let Ok(answer) = self.answer_of_a_print_page(index) {
+            self.print_awaits = None;
+            if let Some(print) = self.press_print.as_mut() {
+                print.start(index, answer);
+            }
+        }
+    }
+
     /// The press's job looked at once ([`viewer_host::print_route::PressPrint::wait`]): the next
     /// page started, or the job ended on its sentence. Answers whether it is over.
     fn mind_the_press_print(&mut self) -> bool {
@@ -898,25 +975,25 @@ impl Host {
         };
         let (scale, of) = (print.scale(), print.of());
         match print.wait(std::time::Duration::ZERO) {
-            viewer_host::print_route::Progress::Waiting => false,
+            viewer_host::print_route::Progress::Waiting => {
+                self.start_the_page_awaited();
+                false
+            }
             viewer_host::print_route::Progress::Next(index) => {
+                // Known since the pages were counted, and the same on every paper.
                 if let Answer::PrintSize(size) = self.state.viewer.query(Query::PrintSize(index)) {
                     self.dispatch(Command::Print(Printing::Paper(
                         viewer_host::print_route::own_size_sheet(size, scale),
                     )));
                 }
-                let answer = match self.state.viewer.query(Query::PrintPage(index)) {
-                    Answer::PrintPage(printed) => Some(printed),
-                    _ => None,
-                };
                 self.say(&drawing_note(index, i32::try_from(of).unwrap_or(i32::MAX)));
-                if let Some(print) = self.press_print.as_mut() {
-                    print.start(index, answer);
-                }
+                self.print_awaits = Some(Awaited::Page(index));
+                self.start_the_page_awaited();
                 false
             }
             viewer_host::print_route::Progress::Over { notes, ending } => {
                 self.press_print = None;
+                self.print_awaits = None;
                 for note in &notes {
                     self.say(note);
                 }
@@ -2194,6 +2271,15 @@ mod placement_tests {
     }
 }
 
+/// The page of a print job that is to be drawn and that a worker has still to answer for, by its index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Awaited {
+    /// It is drawn as it comes.
+    Page(usize),
+    /// The person stopped the job while it was waited for.
+    Stopped(usize),
+}
+
 /// What a print job ends on: a reason it was stopped for outlives GTK's `Cancel`, and a page that
 /// cannot be drawn stops the job rather than going to paper blank (ADR 8269).
 #[cfg(test)]
@@ -2315,6 +2401,42 @@ mod ending_tests {
             sheet.done.into_inner(),
             vec![format!("stop: {}", stopped_at(why)), "finish".to_owned()]
         );
+    }
+
+    /// The page a worker has not answered for yet when GTK asks for it is drawn as the answer comes, and not
+    /// taken for one that will not print; and a job the person stops before that ends on the stop.
+    #[gtk4::test]
+    fn a_page_answered_later_is_drawn_when_it_is_there() {
+        use viewer_core::{Command, Printing, Sheet};
+        let _later = super::super::hearing::Later::from_now_on();
+        let host = super::super::chrome_tests::a_window();
+        let paper = Sheet {
+            media: None,
+            scale: 1.0,
+            page_scale: 1.0,
+        };
+        for (stops, ends) in [
+            (false, ["defer", "paint", "finish"]),
+            (true, ["defer", "cancel", "finish"]),
+        ] {
+            let started = Command::Print(Printing::Start(paper));
+            host.borrow_mut().told(started);
+            let sheet = std::rc::Rc::new(Recorded::default());
+            host.borrow_mut()
+                .start_a_printed_page(std::rc::Rc::clone(&sheet) as _, 0);
+            assert!(
+                host.borrow().print_awaits.is_some(),
+                "the page was there at once"
+            );
+            if stops {
+                assert!(host.borrow_mut().stop_the_printing());
+            }
+            super::super::chrome_tests::turn_until(&host, "finished the sheet", |_| {
+                sheet.done.borrow().len() == ends.len()
+            });
+            assert_eq!(*sheet.done.borrow(), ends);
+            host.borrow_mut().told(Command::Print(Printing::Finish));
+        }
     }
 
     /// A page the viewer gave no target, its reports saying why, stops the job on that reason.

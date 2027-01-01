@@ -131,3 +131,38 @@ fn a_copy_right_behind_the_selection_is_made() {
         host.ui.status.text().starts_with("copied 9 characters")
     });
 }
+
+/// §12.5.1's Tab gives the keyboard to the control over the field it reaches, though the worker says only
+/// later which that is; a letter pressed in between is said to be nothing, since it may have been text.
+#[gtk4::test]
+fn the_keyboard_follows_a_tab_that_is_answered_later() {
+    let _later = Later::from_now_on();
+    let document = a_form("tab");
+    let host = a_window_on(&document);
+    turn_until(&host, "placed the field and rests", |host| {
+        let viewer = &host.state.viewer;
+        the_line(host).is_some() && !viewer.waits() && !viewer.owes_an_answer()
+    });
+    let line = the_line(&host.borrow()).expect("the field was placed above");
+    let none = viewer_host::Modifiers::default();
+    host.borrow_mut().key(gtk4::gdk::Key::Tab, none);
+    assert!(host.borrow().state.keyboard_is_owed(), "nothing was late");
+    host.borrow_mut().key(gtk4::gdk::Key::_1, none);
+    assert_eq!(
+        host.borrow().ui.status.text(),
+        viewer_host::in_order::KEYBOARD_NOT_SETTLED
+    );
+    turn_until(&host, "gave the field the keyboard", |host| {
+        let focused = GtkWindowExt::focus(&host.ui.window);
+        focused.is_some_and(|focused| {
+            focused == *line.upcast_ref::<gtk4::Widget>() || focused.is_ancestor(&line)
+        })
+    });
+    assert!(!host.borrow().state.keyboard_is_owed());
+    // What comes of a letter takes no control down either, so the next one goes where this one went.
+    line.insert_text("x", &mut -1);
+    turn_until(&host, "heard of the letter", |host| {
+        holds(host).as_deref() == Some("x") && !host.state.viewer.waits()
+    });
+    assert_eq!(the_line(&host.borrow()), Some(line));
+}

@@ -135,6 +135,27 @@ pub(super) fn a_page_came(answers: &mut [Answered]) {
     }
 }
 
+/// Puts `answer` in the place of the one given to the same question before.
+///
+/// While a page is `reading` there is nothing on the screen for the worker to answer out of: no field, no
+/// link, nothing marked. The window still shows the page as it was, so what was said of that one stands
+/// until the other is there, and only counts as asked again. Taken for an answer, it would have the window
+/// take its controls down and put up new ones, and the person typing in one would lose the keyboard.
+pub(super) fn put_in_place(answers: &mut Vec<Answered>, answer: Answered, reading: bool) {
+    let standing = answers
+        .iter()
+        .position(|old| old.question == answer.question)
+        .map(|at| answers.remove(at));
+    // The last answered stands last, which is what the oldest are told by.
+    answers.push(match standing {
+        Some(standing) if reading && is_of_the_page(answer.question.as_query()) => Answered {
+            through: answer.through,
+            ..standing
+        },
+        _ => answer,
+    });
+}
+
 /// Where this thread leaves what was said, for the window to take when it comes to it.
 ///
 /// **Later answers take the place of earlier ones**, so a window that is slow to take them finds one
@@ -166,8 +187,7 @@ impl Inbox {
             a_page_came(&mut before.answers);
         }
         for answer in said.answers {
-            before.answers.retain(|old| old.question != answer.question);
-            before.answers.push(answer);
+            put_in_place(&mut before.answers, answer, said.reading);
         }
         for made in said.by_method {
             before.by_method.retain(|old| old.method != made.method);

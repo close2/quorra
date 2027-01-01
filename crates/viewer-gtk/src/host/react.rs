@@ -73,6 +73,10 @@ impl Host {
         }
         self.build_the_panels_owed();
         self.refresh();
+        // The controls the focus may have gone to are placed by the repaint.
+        if self.state.keyboard_is_owed() {
+            self.follow_focus();
+        }
         // The window has run dry and is repainted: the next page is read while it rests, and the
         // drawing look armed below takes the read in (ADR 4243).
         self.read_ahead_at_rest();

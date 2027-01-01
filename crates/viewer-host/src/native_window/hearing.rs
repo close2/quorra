@@ -63,6 +63,8 @@ pub struct ToHear {
     /// Whether changes of an earlier sitting are on their way into the document, and whether one of them
     /// holds words that are not written down.
     puts_back: Option<bool>,
+    /// Whether the keyboard has still to go where the focus went.
+    keyboard: bool,
     /// The panels that were built while something they show was not known.
     panels: Vec<Tab>,
     /// The documents whose worker is gone for good, which is said once.
@@ -221,6 +223,24 @@ impl WindowState {
         if self.viewer.answers_later() {
             self.to_hear.typed.extend(Typed::of(command));
         }
+    }
+
+    /// Whether the keyboard cannot go where §12.5.1's focus went yet, because the viewer has not said where
+    /// that is or what stands there: it is owed from now on ([`Self::keyboard_is_owed`]).
+    pub fn keyboard_waits(&mut self) -> bool {
+        let viewer = &self.viewer;
+        let waits = viewer.answers_later()
+            && viewer.ended().is_none()
+            && (viewer.waits() || !viewer.knows(Query::Focus) || viewer.owes_an_answer());
+        self.to_hear.keyboard = waits;
+        waits
+    }
+
+    /// Whether the keyboard is owed to where the focus went: a letter pressed meanwhile is neither a command
+    /// nor text ([`crate::in_order::KEYBOARD_NOT_SETTLED`]).
+    #[must_use]
+    pub fn keyboard_is_owed(&self) -> bool {
+        self.to_hear.keyboard
     }
 
     /// The toolkit has built `tab`: where the viewer has not said yet what stands in it, it is owed again

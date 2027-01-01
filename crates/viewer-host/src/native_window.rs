@@ -4139,7 +4139,7 @@ pub trait NativeWindow {
         if !held.ctrl
             && !held.alt
             && key.writes()
-            && crate::in_order::a_press_waits(&state.behind_the_turn)
+            && (state.keyboard_is_owed() || crate::in_order::a_press_waits(&state.behind_the_turn))
         {
             self.say(crate::in_order::KEYBOARD_NOT_SETTLED);
             return true;

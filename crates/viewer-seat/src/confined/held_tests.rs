@@ -19,14 +19,14 @@ fn answered(query: Query<'_>, count: usize, through: u64) -> Answered {
 #[test]
 fn an_answer_is_current_until_something_is_sent() {
     let mut held = Held::default();
-    held.take(vec![answered(Query::PageCount, 3, 1)], false);
+    held.take(vec![answered(Query::PageCount, 3, 1)], false, false);
     assert!(matches!(
         held.current(Query::PageCount, 1),
         Some(Reply::Count(3))
     ));
     assert!(held.current(Query::PageCount, 2).is_none());
     assert!(matches!(held.last(Query::PageCount), Some(Reply::Count(3))));
-    held.take(vec![answered(Query::PageCount, 4, 2)], false);
+    held.take(vec![answered(Query::PageCount, 4, 2)], false, false);
     assert!(matches!(
         held.current(Query::PageCount, 2),
         Some(Reply::Count(4))
@@ -43,8 +43,9 @@ fn a_page_that_came_makes_what_was_said_of_it_old() {
             answered(Query::Focus, 0, 1),
         ],
         false,
+        false,
     );
-    held.take(vec![answered(Query::Fields, 0, 1)], true);
+    held.take(vec![answered(Query::Fields, 0, 1)], true, false);
     assert!(held.current(Query::PageCount, 1).is_some());
     assert!(held.current(Query::Focus, 1).is_none());
     assert!(held.last(Query::Focus).is_some());
@@ -54,16 +55,40 @@ fn a_page_that_came_makes_what_was_said_of_it_old() {
     );
 }
 
+/// While a page is read the worker has nothing on its screen, and says so of every question about it: the
+/// window, which still shows the page before, keeps what was said of that one. An answer that is about no
+/// page is taken as it is, and so is the first to a question.
+#[test]
+fn a_page_being_read_says_nothing_of_the_one_still_shown() {
+    let mut held = Held::default();
+    let said = |count, through| {
+        vec![
+            answered(Query::PageCount, count, through),
+            answered(Query::Fields, count, through),
+        ]
+    };
+    held.take(said(3, 1), false, false);
+    held.take(said(0, 2), false, true);
+    assert!(matches!(held.last(Query::PageCount), Some(Reply::Count(0))));
+    assert!(matches!(held.last(Query::Fields), Some(Reply::Count(3))));
+    assert!(held.has_heard(Query::Fields, 2), "it was asked again");
+    held.take(vec![answered(Query::Popups, 0, 2)], false, true);
+    assert!(held.last(Query::Popups).is_some());
+    held.take(said(5, 2), true, false);
+    assert!(matches!(held.last(Query::Fields), Some(Reply::Count(5))));
+}
+
 /// What names a page or a place is held up to a number, pictures up to a smaller one, the oldest going
 /// first and by name, so that they are asked for again.
 #[test]
 fn no_more_is_held_than_the_bounds() {
     let mut held = Held::default();
-    held.take(vec![answered(Query::PageCount, 1, 1)], false);
+    held.take(vec![answered(Query::PageCount, 1, 1)], false, false);
     let dropped = held.take(
         (0..MOST_PICTURES + 2)
             .map(|page| answered(Query::Thumbnail(page), page, 1))
             .collect(),
+        false,
         false,
     );
     assert_eq!(
@@ -77,6 +102,7 @@ fn no_more_is_held_than_the_bounds() {
         (0..MOST_PARTICULAR)
             .map(|page| answered(Query::PageLabel(page), page, 1))
             .collect(),
+        false,
         false,
     );
     assert_eq!(dropped.len(), MOST_PICTURES, "the pictures were older");
