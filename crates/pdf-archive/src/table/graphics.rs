@@ -1035,15 +1035,15 @@ const RENDERING_INTENTS: [&[u8]; 4] = [
 ///
 /// Two of ISO 32000's dictionaries carry no required `Type`: a graphics state parameter
 /// dictionary and an annotation. Both are reached through a fixed key — a resource
-/// dictionary's `ExtGState` table and a page's `Annots` array — so the position is what
-/// identifies them, and the walk carries it down.
+/// dictionary's `ExtGState` table, a shading pattern's `ExtGState` entry and a page's `Annots`
+/// array — so the position is what identifies them, and the walk carries it down.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Position {
     /// Nowhere in particular: only the dictionary's own entries say what it is.
     Anywhere,
     /// A resource dictionary's `ExtGState` table, whose entries are graphics states.
     GraphicsStateTable,
-    /// One entry of such a table.
+    /// One entry of such a table, or what a shading pattern's own `ExtGState` names.
     GraphicsState,
     /// A page's `Annots` array, whose entries are annotations.
     AnnotationArray,
@@ -1073,12 +1073,13 @@ fn for_each_dictionary(exam: &Examination<'_>, mut visit: impl FnMut(&Site<'_>))
     let positions = exam.graphics_positions();
     for (id, object) in exam.objects() {
         let at = positions.get(id).copied().unwrap_or(Position::Anywhere);
-        descend(object, *id, at, 0, &mut visit);
+        descend(exam.document, object, *id, at, 0, &mut visit);
     }
 }
 
 /// One object's own structure, and the dictionaries inside it.
 fn descend(
+    document: &Document,
     object: &Object,
     id: ObjectId,
     at: Position,
@@ -1097,7 +1098,7 @@ fn descend(
                 Position::Anywhere
             };
             for item in items.iter() {
-                descend(item, id, each, deeper, visit);
+                descend(document, item, id, each, deeper, visit);
             }
             return;
         }
@@ -1114,17 +1115,38 @@ fn descend(
             Position::GraphicsState
         } else {
             match key.as_bytes() {
-                b"ExtGState" => Position::GraphicsStateTable,
+                b"ExtGState" => what_ext_g_state_holds(document, dict),
                 b"Annots" => Position::AnnotationArray,
                 _ => Position::Anywhere,
             }
         };
-        descend(value, id, child, deeper, visit);
+        descend(document, value, id, child, deeper, visit);
     }
 }
 
-/// Which cross-referenced objects a resource dictionary's `ExtGState` table or a page's `Annots`
-/// array names.
+/// What the `ExtGState` entry of `holder` is: a table of graphics states, or one of them.
+///
+/// The key has two meanings. A resource dictionary's entry is, by ISO 32000-2 §7.8.3's Table 34,
+/// a table "that maps resource names to graphics state parameter dictionaries". A shading
+/// pattern's, by §8.7.4.1's Table 75, is the dictionary itself:
+///
+/// > A graphics state parameter dictionary (see 8.4.5, "Graphics state parameter dictionaries")
+/// > containing graphics state parameters to be put into effect temporarily while the shading
+/// > pattern is painted.
+///
+/// `PatternType` tells them apart: a pattern has to state it, and no resource dictionary has such
+/// an entry. A tiling pattern states no `ExtGState` of its own; its graphics states are in its
+/// resources.
+fn what_ext_g_state_holds(document: &Document, holder: &Dictionary) -> Position {
+    if document.get_key(holder, "PatternType").as_integer() == Some(2) {
+        Position::GraphicsState
+    } else {
+        Position::GraphicsStateTable
+    }
+}
+
+/// Which cross-referenced objects a resource dictionary's `ExtGState` table, a shading pattern's
+/// `ExtGState` or a page's `Annots` array names.
 ///
 /// A pass of its own, because [`descend`] does not follow references and an indirect graphics
 /// state is therefore reached at the top level, where the key its parent filed it under is out
@@ -1164,13 +1186,16 @@ fn collect_positions(
         Object::Stream(stream) => &stream.dict,
         _ => return,
     };
+    let held = what_ext_g_state_holds(document, dict);
     if let Some(reference) = dict
         .get("ExtGState")
         .and_then(|value| crate::named(document, value))
     {
-        found.insert(reference, Position::GraphicsStateTable);
+        found.insert(reference, held);
     }
-    if let Object::Dictionary(table) = document.get_key(dict, "ExtGState") {
+    if held == Position::GraphicsStateTable
+        && let Object::Dictionary(table) = document.get_key(dict, "ExtGState")
+    {
         for (_, value) in table.iter() {
             if let Some(reference) = crate::named(document, value) {
                 found.insert(reference, Position::GraphicsState);
@@ -1204,7 +1229,7 @@ fn is_xobject(document: &Document, dict: &Dictionary, subtype: &[u8]) -> bool {
 ///
 /// Two routes because the `Type` entry is optional there — a dictionary that says so is one,
 /// and so is anything a resource dictionary's `ExtGState` table names, which is the only way
-/// the `gs` operator can reach one.
+/// the `gs` operator can reach one, and what a shading pattern's `ExtGState` names.
 fn is_graphics_state(document: &Document, site: &Site<'_>) -> bool {
     site.position == Position::GraphicsState
         || states_name(document, site.dict, "Type", b"ExtGState")
@@ -1911,10 +1936,8 @@ fn icc_profiles_carry_the_tags_a_permitted_edition_requires(
 ) {
     let document = exam.document;
     for_each_colour_space(exam, b"ICCBased", |id, items| {
-        let Some(entry) = items.get(1) else {
-            return;
-        };
-        let Object::Stream(stream) = document.resolve(entry) else {
+        let Some(stream) = profile_stream(document, items) else {
+            findings.record(Where::object(id).named("ICCBased"), NO_PROFILE_STREAM);
             return;
         };
         let Some(data) = document.decoded_stream_data(&stream) else {
@@ -2258,10 +2281,8 @@ fn icc_profiles_carry_the_tags_their_version_requires(
 ) {
     let document = exam.document;
     for_each_colour_space(exam, b"ICCBased", |id, items| {
-        let Some(entry) = items.get(1) else {
-            return;
-        };
-        let Object::Stream(stream) = document.resolve(entry) else {
+        let Some(stream) = profile_stream(document, items) else {
+            findings.record(Where::object(id).named("ICCBased"), NO_PROFILE_STREAM);
             return;
         };
         let Some(data) = document.decoded_stream_data(&stream) else {
@@ -2303,10 +2324,7 @@ fn icc_profiles_carry_the_tags_their_version_requires(
 fn icc_profiles_claim_a_permitted_edition(exam: &Examination<'_>, findings: &mut Findings) {
     let document = exam.document;
     for_each_colour_space(exam, b"ICCBased", |id, items| {
-        let Some(entry) = items.get(1) else {
-            return;
-        };
-        let Object::Stream(stream) = document.resolve(entry) else {
+        let Some(stream) = profile_stream(document, items) else {
             return;
         };
         let Some(data) = document.decoded_stream_data(&stream) else {
@@ -2332,10 +2350,7 @@ fn icc_profiles_claim_a_permitted_edition(exam: &Examination<'_>, findings: &mut
 fn icc_profiles_conform_to_the_base_standard(exam: &Examination<'_>, findings: &mut Findings) {
     let document = exam.document;
     for_each_colour_space(exam, b"ICCBased", |id, items| {
-        let Some(entry) = items.get(1) else {
-            return;
-        };
-        let Object::Stream(stream) = document.resolve(entry) else {
+        let Some(stream) = profile_stream(document, items) else {
             return;
         };
         let place = Where::object(id).named("ICCBased");
@@ -2399,6 +2414,24 @@ fn for_each_colour_space(
     let document = exam.document;
     for (id, object) in exam.objects() {
         descend_for_family(document, object, *id, family, 0, &mut visit);
+    }
+}
+
+/// What the tag row of each part says of an `ICCBased` array that leads to no stream. It is said
+/// once, there: every other ICC row asks something of a profile, and here there is none.
+const NO_PROFILE_STREAM: &str = "an ICCBased colour space names no stream, so it has no ICC \
+                                 profile at all, where ISO 32000-2 §8.6.5.5 makes the array's \
+                                 second element the stream that holds one";
+
+/// The stream an `ICCBased` colour space's array names, where it names one.
+///
+/// ISO 32000-2 §8.6.5.5:
+///
+/// > An ICCBased colour space shall be an array: \[/ICCBased stream ]
+fn profile_stream(document: &Document, items: &[Object]) -> Option<Arc<Stream>> {
+    match document.resolve(items.get(1)?) {
+        Object::Stream(stream) => Some(stream),
+        _ => None,
     }
 }
 
@@ -5471,6 +5504,113 @@ mod tests {
             "<< /Type /Halftone /HalftoneType 5 /Default 5 0 R >>",
         );
         assert_eq!(found(&component, halftone_type_is_one_or_five), 1);
+    }
+
+    /// ISO 32000-2 §8.7.4.1's Table 75 makes a shading pattern's `ExtGState` one graphics state
+    /// parameter dictionary, where a resource dictionary's is a table of them (§7.8.3, Table 34).
+    /// So what ISO 19005-2 sections 6.2.5, 6.2.6 and 6.2.10 and ISO 19005-4 sections 6.2.5 and
+    /// 6.2.9 say of such a dictionary is asked of the pattern's, written in the pattern or as an
+    /// object of its own, and a tiling pattern's resources keep the table's reading.
+    #[test]
+    fn a_shading_patterns_graphics_state_is_judged_as_one() {
+        let of = |pattern: &str, other: &str| {
+            document_of(&[
+                "<< /Type /Catalog /Pages 2 0 R >>",
+                "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] \
+                 /Resources << /Pattern << /P0 4 0 R >> >> >>",
+                pattern,
+                other,
+                "<< /FunctionType 2 /Domain [0 1] /N 1 >>",
+            ])
+        };
+        let state = "<< /TR 6 0 R /TR2 6 0 R /RI /Glossy /BM /NotAMode \
+                     /HT << /HalftoneType 10 >> >>";
+        let direct = of(
+            &format!("<< /PatternType 2 /Shading 5 0 R /ExtGState {state} >>"),
+            "<< /ShadingType 2 >>",
+        );
+        let indirect = of("<< /PatternType 2 /ExtGState 5 0 R >>", state);
+        let tiling = of(
+            "<< /PatternType 1 /Resources << /ExtGState 5 0 R >> /Length 0 >> stream\n\nendstream",
+            &format!("<< /GS0 {state} >>"),
+        );
+        for (written, document) in [
+            ("in the pattern", &direct),
+            ("as an object", &indirect),
+            ("in a tiling pattern's resources", &tiling),
+        ] {
+            let states = |key| {
+                let mut findings = Findings::default();
+                let exam = Examination::new(document, Target::Four(Flavour::Plain));
+                super::forbidden_graphics_state_key(&exam, &mut findings, key);
+                findings.seen()
+            };
+            assert_eq!(states("TR"), 1, "{written}");
+            for (row, predicate) in [
+                (
+                    "TR2",
+                    super::second_transfer_function_is_default as fn(&Examination<'_>, &mut _),
+                ),
+                ("HalftoneType", halftone_type_is_one_or_five),
+                ("BM", super::graphics_state_blend_modes_are_defined),
+                ("RI", super::rendering_intent_entries_name_one_of_four),
+            ] {
+                assert_eq!(found(document, predicate), 1, "{row}, {written}");
+            }
+        }
+        // A key of a pattern's own state is no graphics state, whatever it leads to.
+        let inner = of(
+            "<< /PatternType 2 /ExtGState << /Font [5 0 R 1] /SMask 5 0 R >> >>",
+            "<< /TR 6 0 R >>",
+        );
+        let exam = Examination::new(&inner, Target::Four(Flavour::Plain));
+        assert_eq!(exam.graphics_positions().get(&ObjectId::new(5, 0)), None);
+    }
+
+    /// ISO 32000-2 §8.6.5.5 makes an `ICCBased` space's second element a stream, and ISO 19005-2
+    /// and -4 section 6.2.4.2 have that stream hold a profile of a stated edition. A space that
+    /// leads to no stream has no profile, and the tag row of each part says so, once a space.
+    #[test]
+    fn an_icc_based_space_that_names_no_stream_has_no_profile() {
+        for space in [
+            "[/ICCBased 99 0 R]",
+            "[/ICCBased]",
+            "[/ICCBased null]",
+            "[/ICCBased << /N 3 >>]",
+            "[/ICCBased /DeviceRGB]",
+        ] {
+            let document = document_of(&[
+                "<< /Type /Catalog /Pages 2 0 R >>",
+                "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Contents 4 0 R \
+                 /Resources << /ColorSpace << /CS0 5 0 R >> >> >>",
+                "<< /Length 31 >> stream\n/CS0 cs 1 0 0 sc 0 0 9 9 re f  \nendstream",
+                space,
+            ]);
+            assert_eq!(
+                found_for(
+                    &document,
+                    Target::Two(Level::B),
+                    super::icc_profiles_carry_the_tags_a_permitted_edition_requires,
+                ),
+                1,
+                "{space} at part 2"
+            );
+            assert_eq!(
+                found(
+                    &document,
+                    super::icc_profiles_carry_the_tags_their_version_requires
+                ),
+                1,
+                "{space} at part 4"
+            );
+            assert_eq!(
+                found(&document, super::icc_profiles_conform_to_the_base_standard),
+                0,
+                "{space}: said once"
+            );
+        }
     }
 
     /// The positions and the halftones named are each found once per examination and shared by

@@ -2777,3 +2777,150 @@ fn protect_makes_a_copy_for_certain_people() {
     let granted = opened.permissions().expect("it is encrypted");
     assert!(granted.print && !granted.copy && !granted.modify && !granted.owner);
 }
+
+/// Two pages whose parts carry a file each, by every subclause of ISO 32000-2 §14.13 that names
+/// one no catalog entry leads to: the page (§14.13.4), a run of its content (§14.13.5, by the
+/// property list's `MCAF` on page one and by §14.13.10's EXAMPLE 2, the array itself, on page
+/// two), a structure element (§14.13.6), a form in a form, an image and an annotation's
+/// appearance (§14.13.7), and an annotation (§14.13.9). One file is the element's and the form's.
+fn files_carried_by_parts() -> Vec<u8> {
+    let stream = |dict: &str, text: &str| {
+        format!(
+            "<< {dict} /Length {} >>\nstream\n{text}\nendstream",
+            text.len()
+        )
+    };
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 5 0 R >>".to_owned(),
+        "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 8 0 R /AF [20 0 R] \
+         /Annots [12 0 R] /Resources << /XObject << /Outer 9 0 R >> \
+         /Properties << /MC0 << /MCAF [21 0 R] >> >> >> >>"
+            .to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 13 0 R \
+         /Resources << /XObject << /Outer 9 0 R >> /Properties << /MC0 [22 0 R] >> >> >>"
+            .to_owned(),
+        "<< /Type /StructTreeRoot /K 6 0 R >>".to_owned(),
+        "<< /S /Document /P 5 0 R /K 7 0 R >>".to_owned(),
+        "<< /S /Formula /P 6 0 R /Pg 4 0 R /AF [23 0 R 25 0 R] >>".to_owned(),
+        stream("", "/Outer Do /AF /MC0 BDC 0 0 9 9 re f EMC"),
+        stream(
+            "/Type /XObject /Subtype /Form /BBox [0 0 9 9] \
+             /Resources << /XObject << /Inner 10 0 R /Im 11 0 R >> >>",
+            "/Inner Do",
+        ),
+        stream(
+            "/Type /XObject /Subtype /Form /BBox [0 0 9 9] /AF [25 0 R]",
+            "",
+        ),
+        stream(
+            "/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 \
+             /ColorSpace /DeviceGray /AF [26 0 R]",
+            "x",
+        ),
+        "<< /Type /Annot /Subtype /Square /Rect [0 0 9 9] /AF [24 0 R] \
+         /AP << /N << /On 14 0 R >> >> /AS /On >>"
+            .to_owned(),
+        stream("", "/AF /MC0 BDC 0 0 9 9 re f EMC"),
+        stream(
+            "/Type /XObject /Subtype /Form /BBox [0 0 9 9] /AF [27 0 R]",
+            "",
+        ),
+    ];
+    while objects.len() < 19 {
+        objects.push("null".to_owned());
+    }
+    let names = [
+        "page", "run", "array", "element", "note", "shared", "image", "look",
+    ];
+    for (number, name) in (28..).zip(names) {
+        objects.push(format!(
+            "<< /Type /Filespec /F ({name}.xml) /UF ({name}.xml) /AFRelationship /Supplement \
+             /EF << /F {number} 0 R >> >>"
+        ));
+    }
+    for name in names {
+        objects.push(stream(
+            "/Type /EmbeddedFile /Subtype /application#2Fxml",
+            &format!("<{name}/>"),
+        ));
+    }
+    written(&objects)
+}
+
+/// 3223-T12: ISO 32000-2 §14.13 lets a page, an annotation, an `XObject`, a run of marked content
+/// and a structure element carry files, and each is listed with its page and saved by its name.
+/// §14.13.6: "the structure element dictionary shall contain an AF entry which represents the
+/// associated files for that structure element." A file two of them name is one file, under the
+/// first that carries it, and a form both pages draw is read for the first.
+#[test]
+fn a_file_carried_by_a_part_of_the_document_is_listed_and_saved() {
+    let bytes = files_carried_by_parts();
+    let plan = |action| Plan::Attachments(AttachmentsPlan { source: 0, action });
+    let ask = |action| {
+        apply(
+            &plan(action),
+            &[Source::new(bytes.clone())],
+            &MemorySinks::new(),
+            &Policy::default(),
+            &Budget::default(),
+        )
+    };
+    let report = ask(Action::List).expect("lists");
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    let listed: Vec<(String, Option<usize>, String)> = report
+        .listed
+        .iter()
+        .filter_map(|listed| match listed {
+            Listed::Attachment(entry) => {
+                Some((entry.name.clone(), entry.page, entry.relationship.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    let expected = [
+        ("page.xml", 1),
+        ("note.xml", 1),
+        ("look.xml", 1),
+        ("run.xml", 1),
+        ("image.xml", 1),
+        ("shared.xml", 1),
+        ("array.xml", 2),
+        ("element.xml", 2),
+    ]
+    .map(|(name, page)| (name.to_owned(), Some(page), "Supplement".to_owned()));
+    assert_eq!(listed, expected);
+
+    // The name tree files none of them, so none is taken out of it, and the refusal says where
+    // the file is.
+    let names = || "out.pdf".parse().expect("a plain name");
+    let refused = ask(Action::RemoveAt {
+        ordinal: 8,
+        names: names(),
+    })
+    .expect_err("no tree entry");
+    assert!(
+        refused
+            .to_string()
+            .contains("the associated files (/AF) of a structure element on page 2"),
+        "{refused}"
+    );
+
+    let dir = scratch();
+    std::fs::write(dir.join("in.pdf"), &bytes).expect("writable");
+    let (status, stdout, stderr) = run(&dir, &["attachments", "in.pdf", "--list"]);
+    assert_eq!(status, 0, "{stderr}");
+    assert_eq!(
+        String::from_utf8_lossy(&stdout).lines().count(),
+        expected.len()
+    );
+    let (status, _, stderr) = run(
+        &dir,
+        &["attachments", "in.pdf", "--save", "element.xml", "-o", "e"],
+    );
+    assert_eq!(status, 0, "{stderr}");
+    assert_eq!(
+        std::fs::read(dir.join("e")).expect("the element's file"),
+        b"<element/>"
+    );
+}

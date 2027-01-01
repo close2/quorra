@@ -3949,8 +3949,9 @@ verbs:
   protect      a copy that opens only with a password, or only for certain people, or one that
                needs neither   -o out.pdf
   archive      one document converted to ISO 19005 (PDF/A)   --to <target> -o out.pdf
-  attachments  embedded files (ISO 32000-2 §7.11.4), from the name tree, the catalog's
-               /AF and every page's file attachment annotations
+  attachments  embedded files (ISO 32000-2 §7.11.4), from the name tree, every page's file
+               attachment annotations, and the /AF (§14.13) of the document, its pages,
+               annotations, forms, images, marked content and structure elements
                --list | --save-all -o dir/ | --save <name> -o <file>
                --attach <file> -o out.pdf   the file added to the document's name tree by
                                             §7.5.6's incremental update: the input's bytes,
