@@ -17,3 +17,8 @@
 **Left.** The Windows window's own drawing of the page. A loss that is a part of the file and not of a page, smoothing for one, names no page; the converter could name
 those the picture is drawn on. *Make Smaller…* and black-out do not use the comparison yet.
 
+**Gates.** On `fef4fd19d`, over the eleven crates that changed: fmt, clippy with every warning an error, the workers, the Windows lint, 9978 tests passed and none failed,
+the `engine` feature, rustdoc, and the fuzz targets built. The conformance suite had two red there, the census of silent defaults over four lines of `reach.rs` and two
+stamps of the walks; the lines are marked, the stages stamped, and the whole suite is green after it. Nothing but comments changed in the code since the tests. The
+steps `archive_in_steps` and `archive_seen` of `tools/drive-windows.sh` work in GTK, Qt and quorra's own window; the confined windows do not have the dialogue. `archive_corpus` was not run
+and is owed after ADR 11696. The launch and turn walks are the merge's: nothing is read at a launch that was not read before.

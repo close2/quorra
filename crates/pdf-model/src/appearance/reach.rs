@@ -21,6 +21,7 @@ pub(super) fn of(content: &[u8]) -> Option<[f32; 4]> {
     let mut in_text = false;
     for token in tokens(content) {
         if let Some(number) = std::str::from_utf8(token)
+            // not a repair: what is no number is an operator.
             .ok()
             .and_then(|it| it.parse().ok())
         {
@@ -52,6 +53,7 @@ fn tokens(content: &[u8]) -> impl Iterator<Item = &[u8]> {
             let ends = rest
                 .iter()
                 .position(|byte| byte.is_ascii_whitespace() || *byte == b'(')
+                // not a repair: what ends with the content is its last token.
                 .unwrap_or(rest.len());
             let (token, after) = rest.split_at_checked(ends)?;
             rest = after;
@@ -179,6 +181,7 @@ fn miter(before: (f32, f32), at: (f32, f32), after: (f32, f32)) -> f32 {
     let (Some(one), Some(other)) = (to(before), to(after)) else {
         return 1.0;
     };
+    // not a repair: rounding can take the cosine of two directions past one.
     let cosine = one.0.mul_add(other.0, one.1 * other.1).clamp(-1.0, 1.0);
     let long = 1.0 / ((1.0 - cosine) / 2.0).sqrt();
     if long <= MITER_LIMIT { long } else { 1.0 }

@@ -12,7 +12,7 @@ how-a-document-becomes-pdfa.md	Stage 1	crates/pdf-archive-convert/src/site_answe
 how-a-document-becomes-pdfa.md	Stage 1	crates/pdf-archive-convert/src/toml.rs	3a81b559262f2077
 how-a-document-becomes-pdfa.md	Stage 1	crates/quorra-transform/src/bin/quorra-transform.rs	a16d3de6d3b986ed
 how-a-document-becomes-pdfa.md	Stage 1	crates/viewer-host/src/archiving.rs	b846aa2fd8d64356
-how-a-document-becomes-pdfa.md	Stage 1	crates/viewer-host/src/archiving/own.rs	1c3d3bfca7fb89ce
+how-a-document-becomes-pdfa.md	Stage 1	crates/viewer-host/src/archiving/own.rs	f3b68e61cdb2240e
 how-a-document-becomes-pdfa.md	Stage 1	doc/profiles	9d918d1d91527de1
 how-a-document-becomes-pdfa.md	Stage 1	doc/profiles/at-least-a-scan.toml	3419352d043c284c
 how-a-document-becomes-pdfa.md	Stage 2	crates/pdf-archive-convert/src/accessibility.rs	5ddbd5268e3f898e
@@ -79,7 +79,7 @@ how-a-document-becomes-pdfa.md	Stage 3	crates/pdf-archive-convert/src/transfer.r
 how-a-document-becomes-pdfa.md	Stage 3	crates/pdf-archive-convert/src/unshown_programs.rs	01f1f397d0c516d9
 how-a-document-becomes-pdfa.md	Stage 3	crates/pdf-archive-convert/src/xfdf.rs	3c35e3da373b7d5f
 how-a-document-becomes-pdfa.md	Stage 3	crates/pdf-model/src/appearance.rs	5ceb8f77d4c927e6
-how-a-document-becomes-pdfa.md	Stage 3	crates/pdf-model/src/appearance/reach.rs	58ef08d569205025
+how-a-document-becomes-pdfa.md	Stage 3	crates/pdf-model/src/appearance/reach.rs	e241e7691ae74096
 how-a-document-becomes-pdfa.md	Stage 4	crates/pdf-archive-convert/src/as_pictures.rs	ac25a2ae94adc553
 how-a-document-becomes-pdfa.md	Stage 4	crates/pdf-archive-convert/src/fonts/photographed/whole.rs	c5aa47e7b8cfccb6
 how-a-document-becomes-pdfa.md	Stage 4	crates/pdf-archive-convert/src/lib.rs	d5bd89c2bb6874b5
@@ -209,7 +209,7 @@ how-a-form-field-is-filled.md	Stage 6	crates/pdf-syntax/src/write.rs	41d70e3cfee
 how-a-form-field-is-filled.md	Stage 6	crates/pdf-syntax/src/xref.rs	d6c04982ef70cb85
 how-a-form-field-is-filled.md	Stage 6	crates/viewer-core/src/viewer/editing.rs	532d4b3a7a9a1687
 how-a-form-field-is-filled.md	Stage 6	crates/viewer-core/src/viewer/signed_revision.rs	8456cb7e2a24e1f0
-how-a-form-field-is-filled.md	Stage 6	crates/viewer-host/src/archiving/steps.rs	1e9e863365b01f61
+how-a-form-field-is-filled.md	Stage 6	crates/viewer-host/src/archiving/steps.rs	6068ab72c23dd53e
 how-a-form-field-is-filled.md	Stage 6	crates/viewer-host/src/blackout.rs	32eaa1991b37e4ed
 how-a-form-field-is-filled.md	Stage 6	crates/viewer-host/src/blackout/taking_out.rs	05475c6951821776
 how-a-form-field-is-filled.md	Stage 6	crates/viewer-host/src/message_line/about.rs	e3eb60a2aad56ae2
