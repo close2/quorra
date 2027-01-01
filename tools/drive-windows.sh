@@ -541,17 +541,19 @@ pdf.save(f"{out}/drive-audience.pdf")
 
 # drive-signed.pdf: §12.8.3.3.1's adbe.pkcs7.detached signature by a certificate a root this drive
 # issues certified; the root alone is in anchors/, which `--trust-anchors` names (§12.8.1's third
-# question), and signing/ holds the keys and is named by nothing.
+# question), and signing/ holds the keys and is named by nothing. The keys have 3 072 bits: the windows judge
+# by today's clock, and ETSI TS 119 312 Table 6 phases out a smaller RSA modulus than 3 000 bits with 2026
+# (ADR 4011). Its Tables 2 and 4 phase out this padding after 31 December 2034.
 keys = os.path.join(out, "signing")
 anchors = os.path.join(out, "anchors")
 os.makedirs(keys, exist_ok=True); os.makedirs(anchors, exist_ok=True)
 def run(*args):
     subprocess.run(args, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 k = lambda name: os.path.join(keys, name)
-run("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", k("root.key"),
+run("openssl", "req", "-x509", "-newkey", "rsa:3072", "-nodes", "-keyout", k("root.key"),
     "-out", os.path.join(anchors, "root.pem"), "-days", "3650", "-subj", "/CN=Drive root",
     "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign,cRLSign")
-run("openssl", "req", "-newkey", "rsa:2048", "-nodes", "-keyout", k("signer.key"), "-out", k("signer.csr"),
+run("openssl", "req", "-newkey", "rsa:3072", "-nodes", "-keyout", k("signer.key"), "-out", k("signer.csr"),
     "-subj", "/CN=Drive signer")
 with open(k("signer.ext"), "w") as ext:
     ext.write("basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature,nonRepudiation\n")
