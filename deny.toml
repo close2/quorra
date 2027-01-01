@@ -39,7 +39,7 @@ ignore = [
     # 0.21.0 `zvariant ^5.15`, and `atspi` 0.30.0 `zbus ^5.5`, read on crates.io on 2026-10-19.
     #
     # What the ignore costs: their maintainers call them finished, so a fault later found in them
-    # may be fixed in `zbus` 6 and not here (5.19.2 did get its mends, ADR 11328). They
+    # may be fixed in `zbus` 6 and not here (5.19.2 and 5.19.3 did get its mends, ADR 11328). They
     # parse what the session bus delivers — a peer under the same user, never a document's bytes — in the unconfined host,
     # on the adapter's own thread, which `Bridge::new` starts after the first frame (ADR 0214). A
     # *vulnerability* advisory against any of them carries its own identifier and still fails this
