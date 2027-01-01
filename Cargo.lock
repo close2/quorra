@@ -6595,6 +6595,7 @@ dependencies = [
  "render-cpu",
  "serde_json",
  "tempfile",
+ "viewer-accessibility",
  "viewer-confined",
  "viewer-core",
  "viewer-host",

@@ -4,7 +4,7 @@
 
 use super::layouts::PdfvFrame;
 use super::shared::{
-    caller_array, copy_bytes_into, copy_floats, copy_name_out, copy_out, hand_over, owned_text,
+    caller_array, copy_bytes_into, copy_items, copy_name_out, copy_out, hand_over, owned_text,
     script_answer, write_script_question,
 };
 use crate::answers::{Matches, Miniature, Popups};
@@ -2495,7 +2495,7 @@ pub unsafe extern "C" fn quorra_window_traced_path(
     let Some(window) = window.as_ref() else {
         return Status::NullArgument.code();
     };
-    copy_floats(&window.traced_path(), out, cap, needed)
+    copy_items(&window.traced_path(), out, cap, needed)
 }
 
 /// What the caller measured of the controls it placed over the page: `count` controls, four

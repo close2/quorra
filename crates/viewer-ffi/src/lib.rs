@@ -188,6 +188,7 @@ pub use status::Status;
 pub use tabs::{TABS, number as number_of_a_tab};
 pub use tools::{FieldTextKind, PlaceKind, ToolsKind, ToolsTextKind, WindowTools};
 pub use window::{
+    Accessible, AccessibleActKind, AccessibleElement, AccessibleTextKind, AccessibleUnitKind,
     AskedKind, AskedList, BarKind, BoxButtonKind, BoxTextKind, Comment, CommentAct, CommentActKind,
     CommentTextKind, Comments, CommentsTextKind, ErrandTextKind, FindBarTextKind, FindTextKind,
     Finds, FindsTextKind, FoundRow, HAND_GOES_ON, HAND_SENDS, HAND_SHOWS, ListTextKind, Listed,

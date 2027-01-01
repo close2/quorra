@@ -50,6 +50,7 @@
 // gives up is replaced by a test that reads the sources back.
 #![allow(unsafe_op_in_unsafe_fn)]
 
+mod accessible_calls;
 mod change_calls;
 mod collection_reads;
 mod command_list;
@@ -86,6 +87,7 @@ mod structure_reads;
 mod tool_calls;
 mod window_calls;
 
+pub use self::accessible_calls::*;
 pub use self::change_calls::*;
 pub use self::collection_reads::*;
 pub use self::command_list::*;

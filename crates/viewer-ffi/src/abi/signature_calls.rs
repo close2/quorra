@@ -2,7 +2,7 @@
 //!
 //! The pointer contract and the one `unsafe` position are stated in [`super`] (ADR 2272).
 
-use super::shared::{copy_floats, copy_out};
+use super::shared::{copy_items, copy_out};
 use crate::status::Status;
 use crate::window::{Signatures, SignaturesLine, SignaturesLineKind, SignaturesTextKind, Window};
 use core::ffi::{c_char, c_int};
@@ -100,7 +100,7 @@ pub unsafe extern "C" fn quorra_signature_strip_shade(
     if let Some(light) = light
         && !quad.is_null()
     {
-        return copy_floats(&light, quad, light.len(), core::ptr::null_mut());
+        return copy_items(&light, quad, light.len(), core::ptr::null_mut());
     }
     Status::Ok.code()
 }
@@ -197,7 +197,7 @@ pub unsafe extern "C" fn quorra_signature_strip_line_read(
             if points.is_null() {
                 return Status::Ok.code();
             }
-            copy_floats(&at, points, cap, core::ptr::null_mut())
+            copy_items(&at, points, cap, core::ptr::null_mut())
         }
         Err(status) => status.code(),
     }

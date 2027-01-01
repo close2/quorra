@@ -87,5 +87,6 @@ cp "$check_root/hosts/windows/Quorra.App/KeyboardLanguage.cs" "$check_work/Quorr
 cp "$check_root/hosts/windows/Quorra.App/FieldWords.cs" "$check_work/Quorra.App/FieldWords.cs"
 cp "$check_root/hosts/windows/Quorra.App/RestingPress.cs" "$check_work/Quorra.App/RestingPress.cs"
 cp "$check_root/hosts/windows/Quorra.App/TextLimits.cs" "$check_work/Quorra.App/TextLimits.cs"
+cp "$check_root/hosts/windows/Quorra.App/TextSpans.cs" "$check_work/Quorra.App/TextSpans.cs"
 cp "$check_root/hosts/windows/Quorra.App/WaitingFields.cs" "$check_work/Quorra.App/WaitingFields.cs"
 "$check_sdk" run --project "$check_work/Quorra.Chrome.Tests/Quorra.Chrome.Tests.csproj" --no-launch-profile

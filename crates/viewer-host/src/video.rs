@@ -258,8 +258,6 @@ pub enum Seen {
     Stopped(String),
     /// The clip's pictures cannot be shown here; the sentence says why. Its sound plays on.
     Refused(String),
-    /// The clip's coding is one the media worker does not decode, and is the machine's player's.
-    HandOn(String),
 }
 
 impl Seen {
@@ -271,8 +269,7 @@ impl Seen {
             | Self::Paused(said)
             | Self::Ended(said)
             | Self::Stopped(said)
-            | Self::Refused(said)
-            | Self::HandOn(said) => said,
+            | Self::Refused(said) => said,
         }
     }
 }
@@ -1426,10 +1423,6 @@ impl VideoPlayer {
                     self.seen.push(Seen::Ended(said));
                 }
             }
-            Err(MediaError::Interlaced(why)) => self.stop_saying(Seen::HandOn(format!(
-                "{label}: its pictures are field-coded ({why}), which no decoder this program \
-                 admits decodes, so the clip is this machine's own player's"
-            ))),
             Err(error) => self.stop_saying(Seen::Refused(format!(
                 "{label}: its pictures are not shown, because {error}"
             ))),

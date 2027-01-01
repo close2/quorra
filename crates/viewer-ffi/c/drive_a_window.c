@@ -425,6 +425,49 @@ static int copy_the_page(quorra_window *window)
     return check("quorra_window_presented", quorra_window_presented(window));
 }
 
+/* What a screen reader is told of the page shown (ADR 11634): how many elements, whether they stand, and
+ * the first with words of its own after the page, with the kind and the place a platform would ask for. */
+static int tell_the_page(quorra_window *window)
+{
+    quorra_accessible *read = NULL;
+    quorra_accessible_element page = {0};
+    quorra_accessible_element told = {0};
+    char called[128] = {0};
+    char name[128] = {0};
+    size_t count = 0;
+    size_t needed = 0;
+    size_t characters = 0;
+    size_t at = 1;
+    bool stands = false;
+    int fine = check("quorra_window_accessible_read", quorra_window_accessible_read(window, &read))
+               && check("quorra_accessible_count", quorra_accessible_count(read, &count, NULL))
+               && check("quorra_window_accessible_stands",
+                        quorra_window_accessible_stands(window, read, &stands))
+               && check("quorra_accessible_element_read", quorra_accessible_element_read(read, 0, &page))
+               && check("quorra_accessible_text",
+                        quorra_accessible_text(read, 0, QUORRA_ACCESSIBLE_NAME, called, sizeof called, &needed));
+    for (; fine && at < count && name[0] == '\0'; ++at) {
+        fine = check("quorra_accessible_element_read", quorra_accessible_element_read(read, at, &told));
+        /* A name longer than this program's room for it is passed over. */
+        if (quorra_accessible_text(read, at, QUORRA_ACCESSIBLE_NAME, name, sizeof name, &needed) != QUORRA_OK) {
+            name[0] = '\0';
+        }
+    }
+    if (fine && quorra_accessible_characters(read, 0, NULL, NULL, 0, &characters) != QUORRA_BUFFER_TOO_SMALL) {
+        fine = 0;
+    }
+    if (fine) {
+        printf("window told: \"%s\" is %s, its first words are of kind %u, \"%s\", placed %d, past the last is %d, "
+               "%s, %s\n",
+               called, page.kind == QUORRA_ACCESSIBLE_KIND_PAGE ? "a page" : "no page", told.kind, name,
+               (told.flags & QUORRA_ACCESSIBLE_IS_PLACED) != 0,
+               quorra_accessible_element_read(read, count, &told), characters > 0 ? "with text" : "without text",
+               stands ? "and stands" : "and is over");
+    }
+    quorra_accessible_free(read);
+    return fine;
+}
+
 /* The panels' rows, read on the PANELS record the open owed, through the handles the vocabulary
  * layer hands over: the outline, the information, the page list's count, label and thumbnail. */
 static int read_the_panels(quorra_window *window, struct seen *seen)
@@ -650,7 +693,7 @@ static int the_note(const char *path, const char *beside)
     if (!check("quorra_window_open", quorra_window_open(path, NULL, &window))
         || !check("quorra_window_resize", quorra_window_resize(window, 800, 1000, 1.0f))
         || !act_on_what_is_owed(window, &seen) || !run_the_timer(window, &seen)
-        || !copy_the_page(window) || !act_on_what_is_owed(window, &seen)
+        || !copy_the_page(window) || !tell_the_page(window) || !act_on_what_is_owed(window, &seen)
         || !run_the_timer(window, &seen)) {
         quorra_window_free(window);
         return 0;

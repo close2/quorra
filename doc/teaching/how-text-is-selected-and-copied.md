@@ -537,7 +537,9 @@ no nodes, and what a screen reader reads there is the text as the page drew it
 covers, and otherwise §14.8.2.5.1's page content order, with only the artifacts the producer
 declared left out. The threads are read once for the document (`Open::articles`, ADR 9402), not at
 every tree build. A host over the C ABI reads the same text with `quorra_structure_drawn` and
-`quorra_structure_drawn_line` (ADR 9401).
+`quorra_structure_drawn_line` (ADR 9401), and a host of a
+whole window has it among everything a screen reader is told, character by character, from
+`quorra_window_accessible_read` (ADR 11634).
 
 ```mermaid
 flowchart TD

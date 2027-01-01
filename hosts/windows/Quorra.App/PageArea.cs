@@ -9,6 +9,8 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -99,6 +101,8 @@ public sealed partial class PageArea : ContentControl
             if (index == images.Count)
             {
                 var made = new Image { Stretch = Stretch.Fill };
+                // What is on it is told by what is on the page, and the picture of it is nothing beside that.
+                AutomationProperties.SetAccessibilityView(made, AccessibilityView.Raw);
                 images.Add(made);
                 pictures.Children.Add(made);
             }
@@ -156,6 +160,12 @@ public sealed partial class PageArea : ContentControl
 
     /// <summary>The layer of the box of a note and the bar at the marked words, above everything else.</summary>
     internal Canvas OverLayer => over;
+
+    /// <summary>What a screen reader is told of the pages, which the window sets before anything can ask.</summary>
+    internal PageTelling? Telling { get; set; }
+
+    /// <inheritdoc/>
+    protected override AutomationPeer OnCreateAutomationPeer() => Telling?.Peer() ?? base.OnCreateAutomationPeer();
 
     /// <summary>Whether <paramref name="source"/>, an event's original source, is the page rather than a control over it.</summary>
     /// <remarks>

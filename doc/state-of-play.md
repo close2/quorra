@@ -200,7 +200,8 @@ its AAC decoded by `rusty_aac`'s scalar build in the worker with the track's edi
 `MH` volume, duration, repeat count and auto-play, a sound held at its start played by Space (ADRs
 3349 to 3351); an MP4 clip's progressive H.264 video track is decoded in the same worker by
 `rusty_h264-decoder`'s scalar build, its pictures written into a sealed ring a run at a time and
-checked by the host, an interlaced track handed off by name (ADRs 3526 to 3528), each picture
+checked by the host, an interlaced track left to this machine's player (ADRs 3526 to 3528), as is every clip whose file says it is
+coded in a way the worker does not decode, before it is played (ADR 11636), each picture
 carrying its sequence's VUI signal and converted to RGB by that signal's matrix, range and chroma
 siting on the device (`render-raster`) and on the processor as the oracle (`render-cpu`, ADR 3529)
 — drawn over the screen annotation in `quorra`, GTK, Qt and the C ABI's window and fitted by
@@ -1734,7 +1735,8 @@ article order where a thread has beads on the page — saying that the author di
 reading order (ADR 3993), and its fields, links and notes cross as nodes a client can press, a field named by
 Table 226's `/TU` and the others by their `/Contents` or what stands in for one, in §12.5.1's tab order (ADRs 1369, 10055); a tagged page's
 annotation its structure left out crosses the same way, after the structure's own nodes (ADR 1381). The tree is published again wherever the page
-moved, and its focus is the annotation the keyboard is on (ADR 10055). A client's click on a text field or a choice gives the keyboard to that field in all three windows (ADR 1566), and each window tells the bridge whether it has the keyboard, so a client following the active window reaches the page (ADR 1565). A tagged document's page its
+moved, and its focus is the annotation the keyboard is on (ADR 10055). The Windows application tells UI Automation the same of its pages, and nothing is read for it before a
+program asks (ADRs 11633 to 11635). A client's click on a text field or a choice gives the keyboard to that field in all three windows (ADR 1566), and each window tells the bridge whether it has the keyboard, so a client following the active window reaches the page (ADR 1565). A tagged document's page its
 structure reaches nothing on says that instead of the untagged sentence, and names the producer's
 omission where the catalog claims §14.8.1's tagged PDF (ADR 1393); a `Form` element with no text of
 its own is named by its `/T`, else its field's `/TU` or §12.7.4.2 name (ADR 1394), any element with

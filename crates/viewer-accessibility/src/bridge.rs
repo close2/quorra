@@ -688,7 +688,7 @@ fn middle(low: f64, high: f64) -> f32 {
     clippy::cast_possible_truncation,
     reason = "see `caret`: these corners were `f32` before AccessKit widened them"
 )]
-fn corners(bounds: Rect) -> [f32; 4] {
+pub(crate) fn corners(bounds: Rect) -> [f32; 4] {
     [
         bounds.x0 as f32,
         bounds.y0 as f32,

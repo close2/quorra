@@ -37,6 +37,9 @@
 mod about;
 #[cfg(test)]
 mod about_tests;
+mod accessible;
+#[cfg(test)]
+mod accessible_tests;
 #[cfg(test)]
 mod activated_tests;
 mod annotating;
@@ -162,6 +165,9 @@ use viewer_host::native_window::{
 };
 use viewer_host::trace::{Topic, Trace};
 
+pub use accessible::{
+    Accessible, AccessibleActKind, AccessibleElement, AccessibleTextKind, AccessibleUnitKind,
+};
 pub use chrome::WindowChrome;
 pub use commenting::{
     Comment, CommentAct, CommentActKind, CommentTextKind, Comments, CommentsTextKind, Run,
@@ -305,6 +311,8 @@ pub struct Window {
     typed_wrong: String,
     /// The line above the page (ADR 11272).
     line: message_line::Line,
+    /// How many commands that can change what an assistive technology is told were carried out.
+    told_changes: u64,
     /// While set, the window takes in nothing its threads have finished, so a turn's read stays out
     /// however soon it ends: a test holds the read open here, at something it owns, rather than
     /// racing it (ADR 2437).
@@ -395,6 +403,7 @@ impl Window {
             look: None,
             typed_wrong: String::new(),
             line: message_line::Line::default(),
+            told_changes: 0,
             context_menu: None,
             marking: noting::Marking::default(),
             commenting: commenting::Commenting::default(),
@@ -1584,6 +1593,10 @@ impl Window {
             command.bare(),
             Command::Supply { .. } | Command::SupplyFor { .. }
         );
+        // What an assistive technology was told may be so no longer, which one rule says for every window.
+        if viewer_accessibility::republishes(&command) {
+            self.told_changes = self.told_changes.wrapping_add(1);
+        }
         // A command that waits behind a turn's read is handed on when the read is in (ADR 2344).
         let Some(events) = self.through_the_viewer(command) else {
             return;

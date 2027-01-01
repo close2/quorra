@@ -387,6 +387,40 @@ pub fn click_places(view: &DocumentView) -> Vec<(NodeId, [f32; 4])> {
     places
 }
 
+/// The annotation each published element is, for a host that presses it by name rather than by place.
+pub(crate) fn annotations_shown(
+    view: &DocumentView,
+) -> std::collections::HashMap<NodeId, pdf_syntax::ObjectId> {
+    view.shown
+        .iter()
+        .enumerate()
+        .flat_map(|(slot, shown)| annotations(Band::of(slot), shown))
+        .filter_map(|(id, node)| Some((id, node.annotation?)))
+        .collect()
+}
+
+/// The table and the place in it of each published cell (§14.8.4.8.3), which the update does not carry
+/// because the bus it was made for has nowhere to put them (`doc/todo/31`).
+pub(crate) fn cells_shown(
+    view: &DocumentView,
+) -> std::collections::HashMap<NodeId, (NodeId, viewer_core::TableCell)> {
+    view.shown
+        .iter()
+        .enumerate()
+        .flat_map(|(slot, shown)| {
+            let band = Band::of(slot);
+            shown
+                .nodes
+                .iter()
+                .enumerate()
+                .filter_map(move |(index, node)| {
+                    let cell = node.cell?;
+                    Some((band.element(index), (band.element(cell.table), cell)))
+                })
+        })
+        .collect()
+}
+
 /// Each node of a page that is an annotation, with the identifier it is published under: the
 /// elements', then those no element reaches, whose band [`widget_nodes`] builds them in.
 fn annotations<'a>(
