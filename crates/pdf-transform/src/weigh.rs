@@ -321,7 +321,14 @@ pub(crate) fn run(plan: WeighPlan, document: &Document, budget: &Budget, report:
         report.listed.push(Listed::Weighing(weighing));
         return;
     }
-    let heavy = crate::smaller::draw(document, plan.dots, Streams::DEFAULT, budget, &Edits::new());
+    let heavy = crate::smaller::draw(
+        document,
+        plan.dots,
+        Streams::DEFAULT,
+        budget,
+        &Edits::new(),
+        BTreeSet::new(),
+    );
     let album = Album::of(document, Streams::DEFAULT);
     let pictures = if album.is_empty() {
         Vec::new()

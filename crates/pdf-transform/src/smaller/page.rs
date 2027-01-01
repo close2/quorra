@@ -79,6 +79,8 @@ pub(super) struct Desk<'a> {
     shared: BTreeMap<ObjectId, usize>,
     /// How many pages' resources name each `XObject`, counted when first asked.
     placed: Option<BTreeMap<ObjectId, usize>>,
+    /// The streams that were packed at `level` a moment ago, and so weigh what they take.
+    packed: BTreeSet<ObjectId>,
     /// The last object number given out.
     last: u32,
     /// Whether the document has a structure tree (§14.7.2).
@@ -160,9 +162,30 @@ impl<'a> Desk<'a> {
             forms: Forms::default(),
             shared,
             placed: None,
+            packed: BTreeSet::new(),
             last: highest.max(size),
             tagged,
         }
+    }
+
+    /// The same, where these streams were packed at this level by who hands them over.
+    pub(super) fn with_packed(mut self, packed: BTreeSet<ObjectId>) -> Self {
+        self.packed = packed;
+        self
+    }
+
+    /// What a page's `content` takes packed. A content of one stream that was packed a moment ago is not
+    /// packed again: of a page of a million lines that is four seconds (ADR 11601).
+    fn content_weight(&self, streams: &BTreeSet<ObjectId>, content: &[u8]) -> usize {
+        let only = streams.first().filter(|_| streams.len() == 1);
+        only.filter(|id| self.packed.contains(id))
+            .and_then(|id| {
+                let object = self.document.get(*id);
+                let stream = object.as_stream()?;
+                let own = self.document.decoded_stream_data(stream)?;
+                (own.as_ref() == content).then_some(stream.data.len())
+            })
+            .unwrap_or_else(|| self.packed(content))
     }
 
     /// Weighs one page and draws it where that is worth it; `None` for a page that is not heavy.
@@ -185,7 +208,9 @@ impl<'a> Desk<'a> {
             first: 0,
             end: painting.items.len(),
         };
-        let before = self.packed(&content).saturating_add(forms);
+        let before = self
+            .content_weight(&streams, &content)
+            .saturating_add(forms);
         let rest = self.packed(&remaining(
             &content,
             &painting.all_free(),

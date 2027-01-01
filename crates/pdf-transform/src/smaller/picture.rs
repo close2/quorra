@@ -246,12 +246,20 @@ pub(super) fn image(
     set(b"ColorSpace", space);
     set(b"BitsPerComponent", Object::Integer(i64::from(bits)));
     set(b"Filter", Object::Name(Name::new(&b"FlateDecode"[..])));
-    let plain = flate_encode(samples, level)?;
     let stride = samples
         .len()
         .checked_div(usize::try_from(part.height).ok()?)?;
-    let predicted = flate_encode(&predicted(samples, stride, channels), level)?;
-    let data = if bits == 8 && predicted.len() < plain.len() {
+    // The two ways wait for nothing of each other, and packing them is half of what the pictures
+    // of a document take (ADR 11601).
+    let (plain, predicted) = rayon::join(
+        || flate_encode(samples, level),
+        || (bits == 8).then(|| flate_encode(&predicted(samples, stride, channels), level)),
+    );
+    let plain = plain?;
+    let data = if let Some(predicted) = predicted
+        .flatten()
+        .filter(|packed| packed.len() < plain.len())
+    {
         let mut parameters = Dictionary::new();
         // §7.4.4.4's Table 10: 15, each row says which of PNG's functions it used.
         parameters.insert(Name::new(&b"Predictor"[..]), Object::Integer(15));

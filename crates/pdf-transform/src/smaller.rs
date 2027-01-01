@@ -40,7 +40,7 @@ pub mod shorten;
 mod uses;
 
 use std::cell::OnceCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use pdf_model::Pages;
@@ -321,16 +321,17 @@ impl<'a> Losses<'a> {
             .filter(|shorter| !shorter.edits.is_empty());
         let Some(shorter) = shorter else {
             return plain
-                .get_or_init(|| draw(document, dots, streams, self.budget, edits))
+                .get_or_init(|| draw(document, dots, streams, self.budget, edits, BTreeSet::new()))
                 .clone();
         };
         over_shorter
             .get_or_init(|| {
+                let packed = shorter.edits.keys().copied().collect();
                 let shorter = document.supplemented(Some(Arc::new(Supplement::over(
                     document.supplement().map(Arc::as_ref),
                     shorter.edits.clone(),
                 ))));
-                draw(&shorter, dots, streams, self.budget, edits)
+                draw(&shorter, dots, streams, self.budget, edits, packed)
             })
             .clone()
     }
@@ -366,12 +367,14 @@ pub(crate) struct Heavy {
 /// Draws the heavy pages of a document at `dots` an inch.
 ///
 /// `edits` are what the rewrite already changes; a page both change is written with both.
+/// `packed` are the streams that were packed at the level of `streams` a moment ago.
 pub(crate) fn draw(
     document: &Document,
     dots: u16,
     streams: Streams,
     budget: &Budget,
     edits: &Edits,
+    packed: BTreeSet<ObjectId>,
 ) -> Heavy {
     let pages = Pages::new(document);
     let every = pages.every();
@@ -382,7 +385,7 @@ pub(crate) fn draw(
             *uses = uses.saturating_add(1);
         }
     }
-    let mut desk = page::Desk::new(document, dots, streams, budget, shared);
+    let mut desk = page::Desk::new(document, dots, streams, budget, shared).with_packed(packed);
     let mut heavy = Heavy::default();
     for (index, page) in every.iter().enumerate() {
         let Some(page) = page else {
