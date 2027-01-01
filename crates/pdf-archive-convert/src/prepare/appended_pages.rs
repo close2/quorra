@@ -727,7 +727,7 @@ pub(super) fn the_preserved_pages(
         keeps.push(statement_keep(site, text));
     }
     // Whether the page that was composed is a statement's, the one written again below or the first.
-    let mut states = statement_text.is_some();
+    let mut is_composed = statement_text.is_some();
     let laid_out = attachments.texts.len();
     // The text keeps a fallback composition leaves out, so that the rows after them are found.
     let mut texts_dropped = 0;
@@ -808,7 +808,7 @@ pub(super) fn the_preserved_pages(
             if let (Some(site), Some(text)) = (statement_site, restated.as_ref()) {
                 others.push(statement_keep(site, text));
             }
-            states = restated.is_some();
+            is_composed = restated.is_some();
             if others.is_empty() {
                 let mut composed = Composed {
                     written: Vec::new(),
@@ -843,7 +843,7 @@ pub(super) fn the_preserved_pages(
         Err(because) => return Err(because),
     };
     let mut stated_information = None;
-    if statement_site.is_some() && states {
+    if statement_site.is_some() && is_composed {
         let files_stated = stated.is_some() && !attachments.removed.is_empty();
         let mut sites: Vec<&'static str> = stated
             .filter(|_| files_stated)

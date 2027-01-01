@@ -95,7 +95,8 @@ later-construct = "discard"
 # ---------------------------------------------------------------------------------------------
 
 # An attachment the target does not admit (R15, doc/adr/2490): what a reader can read of an attachment is kept where the window shows it.
-# Each file is its own answer (doc/adr/2536): one this reader can set as text is laid out on
+# Each file is its own answer (doc/adr/2536): a PDF is
+# converted and stays a file, one this reader can set as text or draw is laid out on
 # appended pages (attachment-as-pages), and one it cannot is removed and named (embedded-file).
 [site."embedded-files/embedded-file-is-itself-pdfa"]
 remedy = "preserve"

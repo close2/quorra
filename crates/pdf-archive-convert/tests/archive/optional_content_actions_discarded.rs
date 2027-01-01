@@ -9,7 +9,7 @@
 //! shows them, which is what both parts have a reader render.
 
 use super::*;
-use crate::shared::annotation_subtypes;
+use crate::shown::annotation_subtypes;
 
 /// The row the action fails at part 2.
 const PART_TWO: &str = "actions/no-optional-content-or-view-action";

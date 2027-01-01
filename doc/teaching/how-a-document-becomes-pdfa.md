@@ -742,6 +742,10 @@ The remedies come in five shapes, and they differ by what happens to the documen
    A bookmark's title, a comment or a label is written without the bytes its encoding gives no character:
    zero bytes at its end at no loss, any other under `damaged-data-as-decoded`
    (`crates/pdf-archive-convert/src/base_standard/text_strings.rs`, ADR 11584).
+   An `ICCBased` space that names no stream is written as the device family its operands name, which is what the window
+   draws, where every use of it in the document agrees (`crates/pdf-archive-convert/src/icc.rs`, ADR 11649). And an attached
+   PDF the target does not admit is converted by this same converter, one level deep, and stays an attached file where the row
+   says `attached-pdf = "convert"` (`crates/pdf-archive-convert/src/attached_pdfs.rs`, ADR 11651).
    A PDF 2.0 source written at part 2 goes the other way: what PDF 1.7 can say is restated, a destination
    naming a structure element as its page's among it (`crates/pdf-archive-convert/src/structure_destinations.rs`,
    ADR 11583), an annotation's blend mode inside its appearance where that shows the same marks
@@ -783,7 +787,8 @@ The remedies come in five shapes, and they differ by what happens to the documen
    too, an entry a font (ADR 9903). Where the signature row's `preserve` names
    the page, each signature the conversion removes is an entry of its own after the others, naming
    no requirement since the loss is asked at every target: what holds it, its kind, the signer its
-   certificate names and the time its value states (ADR 11111), the reason the source gives, and what verifying it over the source found (ADR 9134),
+   certificate names and the time its value states (ADR 11111), who issued that certificate and what an
+   embedded timestamp states, each as not verified here (`crates/pdf-archive-convert/src/signatures/stated.rs`, ADR 11653), the reason the source gives, and what verifying it over the source found (ADR 9134),
    and, where the row's `attach-source` asks, the file that still carries it. That file is the
    source itself, filed whole by the attachment machinery `original = "attach"` uses
    (`crates/pdf-archive-convert/src/attach.rs`, ADR 1270): the bytes every signature was made over,
@@ -888,7 +893,8 @@ flowchart TD
 `crates/pdf-model/src/appearance.rs`, `crates/pdf-archive-convert/src/inline_filters.rs`,
 `crates/pdf-archive-convert/src/prepare/history_entries.rs`, `crates/pdf-archive-convert/src/xfdf.rs`, ADR 0927, ADR 1014, ADR
 1123, ADR 1285, ADR 2130, ADR 2306, ADR 2394, ADR 2516, ADR 2518, ADR 2562, ADR 2600, ADR 2747, ADR 3358, ADR 4065, ADR 6629,
-ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, ADR 7197, ADR 7229, ADR 7382, ADR 8453, ADR 8501, ADR 8621, ADR 8677, ADR 8701, ADR 8733, ADR 8773, ADR 8878, ADR 9102, ADR 9134, ADR 9166, ADR 9167, ADR 9278, ADR 9407, ADR 9431, ADR 9447, ADR 9601, ADR 9471, ADR 2820, ADR 9487, ADR 9551, ADR 9552, ADR 9592, ADR 9593, ADR 9594, ADR 9597, ADR 9773, ADR 9775, ADR 9777, ADR 9815, ADR 9816, ADR 9818, ADR 9855, ADR 9857, ADR 9858, ADR 9870, ADR 9871, ADR 9872, ADR 9901, ADR 9903 and ADR 11579, `crates/pdf-archive-convert/src/attach.rs`,
+ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, ADR 7197, ADR 7229, ADR 7382, ADR 8453, ADR 8501, ADR 8621, ADR 8677, ADR 8701, ADR 8733, ADR 8773, ADR 8878, ADR 9102, ADR 9134, ADR 9166, ADR 9167, ADR 9278, ADR 9407, ADR 9431, ADR 9447, ADR 9601, ADR 9471, ADR 2820, ADR 9487, ADR 9551, ADR 9552, ADR 9592, ADR 9593, ADR 9594, ADR 9597, ADR 9773, ADR 9775, ADR 9777, ADR 9815, ADR 9816, ADR 9818, ADR 9855, ADR 9857, ADR 9858, ADR 9870, ADR 9871, ADR 9872, ADR 9901, ADR 9903, ADR 11579, ADR 11649, ADR 11651 and ADR 11653, `crates/pdf-archive-convert/src/attach.rs`,
+`crates/pdf-archive-convert/src/attached_pdfs.rs`, `crates/pdf-archive-convert/src/icc.rs`, `crates/pdf-archive-convert/src/signatures/stated.rs`,
 `crates/pdf-archive-convert/src/content_edits.rs`, `crates/pdf-archive-convert/src/prepare/text_bytes.rs`,
 `crates/pdf-archive-convert/src/decision.rs`,
 `crates/pdf-archive-convert/src/halftones.rs`, `crates/pdf-archive-convert/src/unshown_programs.rs`,
@@ -1065,6 +1071,8 @@ caller through `crates/pdf-archive-convert/src/lib.rs::Converted`'s `conversion`
   The transfer functions carried in colours stand there whole (`carried_transfers`, ADR 11618), with where an XFA form's
   data went (`form_data`, ADR 11619) and, of a document that is a folder of files, what became of each (`collection`,
   ADR 11617).
+  Each signature removed is named with what its value stated of the certificate's issuer and the time,
+  under words saying nobody verified it here (`stated_and_not_verified` in the JSON, ADR 11653).
   A document written as pictures says so before its pages, with how many there are, what they carry, how many
   bookmarks and links lead on and how many were left out, which attached files were, and what stopped every other answer
   (`document_as_pictures`, ADRs 11577, 11590 and 11614); each text string written without a byte is named
@@ -1148,7 +1156,7 @@ flowchart TD
 `crates/pdf-model/src/xmp.rs`,
 `crates/quorra-transform/src/bin/quorra-transform.rs`, `crates/pdf-transform/src/executor.rs`,
 `crates/quorra-transform/src/bin/quorra-transform-worker.rs`, `crates/pdf-transform/src/lib.rs`
-(`Exit`, `Report::exit`, `Report::failure_to_json`, `Unopened`, `shortfall_json`), `crates/pdf-transform/src/mend.rs`, ADR 11065, `crates/pdf-archive-convert/src/profiles.rs`, ADR 0927, ADR 2140, ADR 6269, ADR 6653, ADR 7789, ADR 7853, ADR 9134, ADR 9167, ADR 9367, ADR 9391, ADR 9407, ADR 9431, ADR 9447, ADR 9471, ADR 9594, ADR 9595, ADR 9776, ADR 9813, ADR 9818, ADR 9870, ADR 10005, ADR 10224, ADR 10238, ADR 11577 and ADR 11579,
+(`Exit`, `Report::exit`, `Report::failure_to_json`, `Unopened`, `shortfall_json`), `crates/pdf-transform/src/mend.rs`, ADR 11065, `crates/pdf-archive-convert/src/profiles.rs`, ADR 0927, ADR 2140, ADR 6269, ADR 6653, ADR 7789, ADR 7853, ADR 9134, ADR 9167, ADR 9367, ADR 9391, ADR 9407, ADR 9431, ADR 9447, ADR 9471, ADR 9594, ADR 9595, ADR 9776, ADR 9813, ADR 9818, ADR 9870, ADR 10005, ADR 10224, ADR 10238, ADR 11577, ADR 11579 and ADR 11653,
 `crates/pdf-archive-convert/src/report/records.rs`. Redraw it
 when an exit status joins or leaves, when a
 field joins the report without joining both its forms, when the statement page

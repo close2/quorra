@@ -8,7 +8,7 @@
 //! Keeping it is refused by name, and `discard` or `append-statement` is the answer for that case.
 
 use super::*;
-use crate::shared::shown;
+use crate::shown::shown_at;
 use pdf_archive_convert::profiles::named;
 use pdf_archive_convert::{Configuration, RemedyKind};
 
@@ -114,16 +114,13 @@ fn assert_kept_and_named(source: &[u8], plan: &ArchivePlan, target: Target, labe
         "{label}: no page appended"
     );
     // The square object 6's appearance fills, 40 by 40 units at (20, 30), is black on the page still.
-    let samples = shown(&output);
-    let width = 4 * pdf_model::Pages::new(&held)
-        .get(0)
-        .expect("a page")
-        .media_box[2] as usize;
-    let height = samples.len() / width;
-    let at = |x: usize, y: usize| &samples[(height - 1 - y) * width + 4 * x..][..3];
-    assert_eq!(at(40, 50), [0, 0, 0], "{label}: the marks are drawn");
     assert_eq!(
-        at(10, 50),
+        shown_at(&output, 40, 50),
+        [0, 0, 0],
+        "{label}: the marks are drawn"
+    );
+    assert_eq!(
+        shown_at(&output, 10, 50),
         [255, 255, 255],
         "{label}: and nothing beside them"
     );

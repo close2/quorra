@@ -9,7 +9,7 @@
 use super::attachments_as_pages::{a_document_holding, a_document_painting, pages_of};
 use super::*;
 use crate::annotation_flags::shipped;
-use crate::shared::{shown, shown_page};
+use crate::shown::{shown, shown_page};
 use pdf_archive_convert::AttachmentAnswer;
 
 /// The row the tests answer the site with, at the part's own identifier.
@@ -127,6 +127,41 @@ fn a_png() -> Vec<u8> {
 /// A one-component baseline JPEG from the decoder's own test files.
 const GREY_JPEG: &[u8] = include_bytes!("../../../pdf-model/tests/cut/grey.jpg");
 
+/// Checks that `samples` are [`a_png`]'s picture on a page of its own size.
+fn assert_shows_a_png(samples: &[u8], target: Target) {
+    // The twelve pixels, every other one clear, so the page's white shows there.
+    assert_eq!(samples.len(), 48, "a page of four pixels by three");
+    for (index, pixel) in (0_u8..).zip(samples.chunks(4)) {
+        let wanted = if index & 1 == 0 {
+            [index.saturating_mul(20), 100, 200]
+        } else {
+            [255, 255, 255]
+        };
+        assert!(
+            pixel
+                .iter()
+                .zip(wanted)
+                .all(|(is, wanted)| is.abs_diff(wanted) <= 2),
+            "{target}: pixel {index} of the PNG: {pixel:?}, not {wanted:?}"
+        );
+    }
+}
+
+/// Checks the fourth page of `output` and the bytes of [`GREY_JPEG`].
+fn assert_holds_the_jpeg(output: &[u8], target: Target) {
+    // This process decodes no JPEG, so the third is held by its bytes and its page's size.
+    let document = Document::open(output.to_vec()).expect("the output opens");
+    let photo = pdf_model::Pages::new(&document).get(3).expect("its page");
+    assert_eq!(photo.media_box, [0.0, 0.0, 48.0, 200.0], "{target}");
+    assert!(
+        document.xref().object_numbers().any(|number| document
+            .get(document.defined_id(number))
+            .as_stream()
+            .is_some_and(|stream| stream.data[..] == *GREY_JPEG)),
+        "{target}: the JPEG is in the file, byte for byte"
+    );
+}
+
 #[test]
 fn a_pdf_and_two_images_are_drawn_on_pages_and_a_broken_one_is_named() {
     let pdf = a_plain_pdf();
@@ -183,34 +218,8 @@ fn a_pdf_and_two_images_are_drawn_on_pages_and_a_broken_one_is_named() {
             shown_page(&output, 1) == shown(&pdf),
             "{target}: the PDF's page shows what the PDF shows"
         );
-        // `a_png`'s twelve pixels, every other one clear, so the page's white shows there.
-        let samples = shown_page(&output, 2);
-        assert_eq!(samples.len(), 48, "a page of four pixels by three");
-        for (index, pixel) in (0_u8..).zip(samples.chunks(4)) {
-            let wanted = if index & 1 == 0 {
-                [index * 20, 100, 200]
-            } else {
-                [255, 255, 255]
-            };
-            assert!(
-                pixel
-                    .iter()
-                    .zip(wanted)
-                    .all(|(is, wanted)| is.abs_diff(wanted) <= 2),
-                "{target}: pixel {index} of the PNG: {pixel:?}, not {wanted:?}"
-            );
-        }
-        // This process decodes no JPEG, so the third is held by its bytes and its page's size.
-        let document = Document::open(output.clone()).expect("the output opens");
-        let photo = pdf_model::Pages::new(&document).get(3).expect("its page");
-        assert_eq!(photo.media_box, [0.0, 0.0, 48.0, 200.0], "{target}");
-        assert!(
-            document.xref().object_numbers().any(|number| document
-                .get(document.defined_id(number))
-                .as_stream()
-                .is_some_and(|stream| stream.data[..] == *GREY_JPEG)),
-            "{target}: the JPEG is in the file, byte for byte"
-        );
+        assert_shows_a_png(&shown_page(&output, 2), target);
+        assert_holds_the_jpeg(&output, target);
         let cut = outcomes
             .iter()
             .find(|outcome| outcome.object.number == 12)

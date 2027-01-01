@@ -1,13 +1,13 @@
 //! An `ICCBased` space that leads to no profile, written as the device space its colours are drawn
 //! in (ADR 11649).
 //!
-//! ISO 32000-2 §8.6.5.5: "An ICCBased colour space shall be an array: \[/ICCBased stream ]". Where
+//! ISO 32000-2 §8.6.5.5 has an `ICCBased` space be an array of that name and a stream. Where
 //! the stream is missing, the array states no profile, no number of components and no alternate. What
 //! is left is what each operator gives, and this reader reads that many numbers as the device space
 //! that has them, so that space states the page as it was shown.
 
 use super::*;
-use crate::shared::shown;
+use crate::shown::shown;
 
 const ROW: &str = "graphics/icc-profiles-carry-the-tags-a-permitted-edition-requires";
 const ROW_FOUR: &str = "graphics/icc-profiles-carry-the-tags-their-version-requires";

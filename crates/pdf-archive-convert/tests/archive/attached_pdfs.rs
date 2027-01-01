@@ -8,7 +8,7 @@
 use super::*;
 use crate::attachments_as_pages::{BLOB, NOTE, a_document_holding, pages_of};
 use crate::drawn_attachments::a_plain_pdf;
-use crate::shared::shown;
+use crate::shown::shown;
 use pdf_archive_convert::{AttachmentAnswer, AttachmentOutcome};
 
 /// The row, with the key and the step for a file no page carries.
@@ -80,6 +80,10 @@ fn an_attached_pdf_stays_a_file_and_the_others_take_their_steps() {
         let conversion = conversion(&report);
         let output = output.unwrap_or_else(|| panic!("{target}: {:?}", conversion.decided));
         assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+        for_verapdf(
+            &format!("attached-pdf-{}.pdf", target.to_string().replace('/', "")),
+            &output,
+        );
         holds_the_plain_pdf(&output, target);
         let outcomes = &conversion.attachments;
         assert_eq!(outcomes.len(), 3, "{outcomes:?}");
@@ -131,7 +135,7 @@ fn a_pdf_that_does_not_convert_takes_the_rows_next_step() {
         matches!(&outcomes[..], [one] if matches!(&one.answer, AttachmentAnswer::Removed(_))),
         "{outcomes:?}"
     );
-    assert!(attached(&output.expect("the rest converts")).is_empty());
+    assert_eq!(attached(&output.expect("the rest converts")).len(), 0);
 }
 
 #[test]
@@ -194,6 +198,10 @@ fn a_pdf_an_annotation_names_stays_on_its_annotation() {
         let conversion = conversion(&report);
         let output = output.unwrap_or_else(|| panic!("{in_place}: {:?}", conversion.decided));
         assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+        for_verapdf(
+            &format!("attached-pdf-annotation-{in_place}-2b.pdf"),
+            &output,
+        );
         holds_the_plain_pdf(&output, target);
         assert!(
             matches!(

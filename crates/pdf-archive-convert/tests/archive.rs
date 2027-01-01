@@ -21874,6 +21874,8 @@ mod lgc_pack;
 mod media_clips;
 #[path = "archive/parent_tree.rs"]
 mod parent_tree;
+#[path = "archive/shown.rs"]
+mod shown;
 #[path = "archive/state_fonts.rs"]
 mod state_fonts;
 #[path = "archive/unreferenced_resources.rs"]

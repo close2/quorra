@@ -10,7 +10,7 @@ use super::reset_of_no_form::a_link_performing;
 use super::states_drawn_as_normal::{RING, a_circle_drawn};
 use super::triggers_that_never_fire::a_document;
 use super::*;
-use crate::shared::{annotation_subtypes, shown};
+use crate::shown::{annotation_subtypes, shown};
 use pdf_archive_convert::Configuration;
 use pdf_archive_convert::profiles::named;
 
