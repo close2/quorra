@@ -26,7 +26,8 @@ use pdf_syntax::object::{Dictionary, Name, Object, ObjectId, Stream};
 
 use super::super::prepare::stated_rect;
 use super::super::preserve::{normalise_rect, overlaps};
-use super::{page_with_annotations, reached_from};
+use super::held::everything_from;
+use super::page_with_annotations;
 
 /// How many pairs of annotations one document's are compared in (`CLAUDE.md` principle 3). Past it
 /// the page's rows keep their refusal, as they did before any annotation was taken.
@@ -37,14 +38,12 @@ const MOST_OVERLAP_TESTS: usize = 1 << 24;
 const MOST_FOLLOWED: usize = 1 << 14;
 
 /// Each page's (zero-based) annotations that stay and are to be drawn into its picture, for the
-/// faults `input` found of `rows`. `removed` are the annotations the output does not keep.
+/// `faults` ([`faulty_objects`]). `removed` are the annotations the output does not keep.
 pub(in super::super) fn with_a_fault(
     document: &Document,
-    input: &Report,
-    rows: &[&'static str],
+    faults: &BTreeSet<ObjectId>,
     removed: &BTreeSet<ObjectId>,
 ) -> BTreeMap<usize, BTreeSet<ObjectId>> {
-    let faults = faulty_objects(input, rows);
     let mut taken = BTreeMap::new();
     if faults.is_empty() {
         return taken;
@@ -77,7 +76,7 @@ pub(in super::super) fn with_a_fault(
             .copied()
             .filter(|id| {
                 follows = follows.saturating_sub(1);
-                follows > 0 && holds_one(document, *id, &faults)
+                follows > 0 && holds_one(document, *id, faults)
             })
             .collect();
         if with_one.is_empty() {
@@ -90,9 +89,18 @@ pub(in super::super) fn with_a_fault(
     taken
 }
 
-/// Every object the failures of `rows` name.
-fn faulty_objects(input: &Report, rows: &[&'static str]) -> BTreeSet<ObjectId> {
+/// Every object the failures of `rows` name, with the streams section 5.1 refuses
+/// (`super::KeptAsPictures`' `refused`) where that row is one of them: the reader's log names no
+/// object for damaged stream data, so the row's places do not either.
+pub(in super::super) fn faulty_objects(
+    input: &Report,
+    rows: &[&'static str],
+    refused: &BTreeSet<ObjectId>,
+) -> BTreeSet<ObjectId> {
     let mut objects = BTreeSet::new();
+    if rows.contains(&super::BASE_STANDARD) {
+        objects.extend(refused);
+    }
     for judgement in input.failures().filter(|one| rows.contains(&one.id)) {
         if let Outcome::Failed { places, .. } = &judgement.outcome {
             objects.extend(places.iter().filter_map(|finding| finding.place.object));
@@ -112,6 +120,26 @@ pub(in super::super) struct Unshown {
 }
 
 impl Unshown {
+    /// The appearance streams of the annotation `id` that are kept for a state it does not show.
+    pub(super) fn streams_kept(&self, document: &Document, id: ObjectId) -> Vec<Object> {
+        let annotation = document.get(id);
+        let appearance = annotation
+            .as_dict()
+            .map(|annotation| document.get_key(annotation, "AP"));
+        let normal = appearance
+            .as_ref()
+            .and_then(Object::as_dict)
+            .map(|appearance| document.get_key(appearance, "N"));
+        let Some(Object::Dictionary(states)) = normal else {
+            return Vec::new();
+        };
+        states
+            .iter()
+            .filter(|(state, _)| self.kept.contains(*state))
+            .map(|(_, stream)| stream.clone())
+            .collect()
+    }
+
     /// Of the annotation `id`, whose states are judged by whether they reach one of `faults`; past
     /// `follows` states each is taken to.
     fn of(
@@ -140,7 +168,7 @@ impl Unshown {
                 continue;
             }
             *follows = follows.saturating_sub(1);
-            if *follows > 0 && reached_from(document, vec![stream.clone()]).is_disjoint(faults) {
+            if *follows > 0 && everything_from(document, vec![stream.clone()]).is_disjoint(faults) {
                 unshown.kept.insert(state.clone());
             } else {
                 unshown.lost.push(format!(
@@ -155,17 +183,15 @@ impl Unshown {
     }
 }
 
-/// [`Unshown`] of each annotation of `taken`, for the faults `input` found of `rows`.
+/// [`Unshown`] of each annotation of `taken`, for `faults`.
 pub(in super::super) fn unshown(
     document: &Document,
-    input: &Report,
-    rows: &[&'static str],
+    faults: &BTreeSet<ObjectId>,
     taken: impl Iterator<Item = ObjectId>,
 ) -> BTreeMap<ObjectId, Unshown> {
-    let faults = faulty_objects(input, rows);
     let mut follows = MOST_FOLLOWED;
     taken
-        .map(|id| (id, Unshown::of(document, id, &faults, &mut follows)))
+        .map(|id| (id, Unshown::of(document, id, faults, &mut follows)))
         .collect()
 }
 
@@ -178,7 +204,7 @@ fn holds_one(document: &Document, id: ObjectId, faults: &BTreeSet<ObjectId>) -> 
     );
     let alone = page_with_annotations(document, &alone, |_| true);
     let streams = super::super::rewrite::appearance_streams(document, &alone);
-    !reached_from(document, streams).is_disjoint(faults)
+    !everything_from(document, streams).is_disjoint(faults)
 }
 
 /// `taken`, with each of `staying` that was painted before one of them and overlaps it, and what

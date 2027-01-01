@@ -354,6 +354,12 @@ pub(super) const REMEDIES: &[Remedy] = &[
 
 /// This family's rows of [`super::CONDITIONAL`].
 pub(super) const CONDITIONAL: &[(&str, Conditional)] = &[
+    // A type nobody stated is written as the unknown one at no loss, and a name that is no media
+    // type is written over at the loss of that name (ADR 11589).
+    (
+        "embedded-files/associated-file-media-type",
+        Conditional::PerDocument(Losses::one(Loss::DamagedDataAsDecoded)),
+    ),
     (
         "forms/need-appearances-absent-or-false",
         Conditional::PerConfiguration(Losses::one(Loss::FieldAppearances)),
@@ -361,14 +367,23 @@ pub(super) const CONDITIONAL: &[(&str, Conditional)] = &[
     // A construction is a statement where the clauses state the appearance, the loss
     // `stand-in-face` where its text is set in ADR 0112's stand-in for a `/DA` font `/DR` does not
     // define (`doc/adr/2858`), and the loss `field-appearances` where a toggle the window draws
-    // nothing for is written drawing nothing (ADR 3340): each a fact about the file.
+    // nothing for is written drawing nothing (ADR 3340), or `undrawn-annotation` where nothing says a
+    // mark for an annotation (ADR 11579): each a fact about the file.
     (
         "annotations/appearance-dictionary-present",
-        Conditional::PerDocument(Losses::one(Loss::StandInFace).with(Loss::FieldAppearances)),
+        Conditional::PerDocument(
+            Losses::one(Loss::StandInFace)
+                .with(Loss::FieldAppearances)
+                .with(Loss::UndrawnAnnotation),
+        ),
     ),
     (
         "annotations/appearance-dictionary-present-from-base-standard",
-        Conditional::PerDocument(Losses::one(Loss::StandInFace).with(Loss::FieldAppearances)),
+        Conditional::PerDocument(
+            Losses::one(Loss::StandInFace)
+                .with(Loss::FieldAppearances)
+                .with(Loss::UndrawnAnnotation),
+        ),
     ),
     // The collapse is a statement where a state's stream is selected, the loss
     // `field-appearances` where a button's states name no stream and are written drawing nothing

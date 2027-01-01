@@ -965,7 +965,7 @@ fn the_conversions_that_look_for_a_font_and_the_pictures_inside_them_share_one_c
     let resources = "/ExtGState << /G1 16 0 R >> /Properties << /P1 17 0 R >> \
                      /ColorSpace << /CS1 18 0 R >>";
     let contents = format!(
-        "{}/G1 gs /Note /P1 BDC EMC /CS1 cs 0 0 1 rg 10 10 50 50 re f 1 2 zz [99999999999] 0 d {}",
+        "{}/G1 gs /Note /P1 BDC EMC /CS1 cs 0 0 1 rg 10 10 50 50 re f 1 2 zz 99999999999 J {}",
         "q ".repeat(40),
         "Q ".repeat(40)
     );

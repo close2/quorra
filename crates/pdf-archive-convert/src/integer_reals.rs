@@ -25,7 +25,15 @@
 //! the path, matrix, text-position, colour and line-width operators of §8.2's Table 50. An
 //! operator that expects an *integer* — `J`, `j`, `Tr` — would be handed a real where §7.3.3 says
 //! "\[a] real number shall not be present when an integer is expected", and an integer inside an
-//! array or a dictionary is a value whose type this walk does not know.
+//! array or a dictionary is a value whose type this walk does not know. Two arrays are known: `d`'s
+//! dash lengths (§8.4.3.6) and `TJ`'s adjustments (§9.4.3) are numbers, and one past the bound there
+//! is written the same way ([`ARRAYS_OF_NUMBERS`]).
+//!
+//! # A part that states no bound
+//!
+//! ISO 19005-4 has no implementation-limits subclause, and an integer too wide for 64 bits still needs a
+//! repair there, which section 5.1 does not admit. The same write answers it, asked of those
+//! integers alone ([`Bound::TheReaders`], ADR 11612).
 //!
 //! # The other values of the row
 //!
@@ -85,10 +93,24 @@ const NUMERIC_OPERATORS: &[&[u8]] = &[
     b"SC", b"scn", b"SCN",
 ];
 
+/// The operators whose array holds numbers that need not be integers: the lengths of a dash pattern
+/// (§8.4.3.6) and the adjustments between the strings of a `TJ` (§9.4.3's Table 107).
+const ARRAYS_OF_NUMBERS: &[&[u8]] = &[b"d", b"TJ"];
+
 /// Why a stream whose bytes cannot be written back is not restated.
 const STREAM_WILL_NOT_RE_ENCODE: &str = "a content stream stating an integer past ISO 19005-2 \
      section 6.1.13's bound cannot be written back: it will not re-encode, or its /DecodeParms \
      names another object that discarding the parameters would orphan";
+
+/// Which values a walk is asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Bound {
+    /// Every value past one of section 6.1.13's bounds, for the row that states them.
+    TheParts,
+    /// The integers too wide for 64 bits alone, for ISO 19005 section 5.1, at a part that states no
+    /// bound of its own: each needs the repair the reader's log names (ADR 11612).
+    TheReaders,
+}
 
 /// What the walk of every content stream found, before the photographs are known.
 #[derive(Debug, Default)]
@@ -263,7 +285,7 @@ pub(super) fn walk(
     document: &Document,
     survey: Option<&Survey>,
     edits: &ContentEdits,
-    limits: Option<&Limits>,
+    (bound, limits): (Bound, Option<&Limits>),
     refused: Because,
 ) -> Result<Walked, Because> {
     let survey = survey.ok_or(refused)?;
@@ -289,7 +311,8 @@ pub(super) fn walk(
         let Some(data) = document.decoded_stream_data(stream) else {
             continue;
         };
-        match values_past_a_bound(document, &data, &resources, continued.contains(&id), limits) {
+        let continued = continued.contains(&id);
+        match values_past_a_bound(document, &data, &resources, continued, (bound, limits)) {
             Found::Unanswered => {
                 out.unanswered.insert(id);
             }
@@ -311,7 +334,7 @@ pub(super) fn walk(
                 && !out.answered.contains_key(&id)
                 && !out.unanswered.contains(&id)
                 && let Found::Answered(answers) =
-                    values_past_a_bound(document, &data, &resources, false, Some(limits))
+                    values_past_a_bound(document, &data, &resources, false, (bound, Some(limits)))
                 && !answers.edits.is_empty()
             {
                 out.answered.insert(id, answers);
@@ -514,12 +537,16 @@ struct Reading<'a> {
     document: &'a Document,
     /// The stream's resources.
     resources: &'a Dictionary,
+    /// Which values are asked for.
+    bound: Bound,
     /// The new spellings and whether a number may be clamped.
     limits: Option<&'a Limits>,
     /// What is written so far.
     answers: Answers,
     /// The offsets just past each integer that waits for the operator it is an operand of.
     pending: Vec<usize>,
+    /// The offsets just past each integer that waits for the operator its array is an operand of.
+    in_an_array: Vec<usize>,
     /// The long strings that wait for their operator, with where each stands.
     strings: Vec<(usize, usize, Vec<u8>)>,
     /// The last name read, which `Tf` takes for a font.
@@ -538,11 +565,15 @@ impl Reading<'_> {
     /// The operator at `start..end`, outside every array and dictionary; `None` where an operand that
     /// waits for it has no answer under it.
     fn operator(&mut self, operator: &[u8], start: usize, end: usize) -> Option<()> {
-        if !self.pending.is_empty() {
-            if !NUMERIC_OPERATORS.contains(&operator) {
+        if !self.pending.is_empty() || !self.in_an_array.is_empty() {
+            if (!self.pending.is_empty() && !NUMERIC_OPERATORS.contains(&operator))
+                || (!self.in_an_array.is_empty() && !ARRAYS_OF_NUMBERS.contains(&operator))
+            {
                 return None;
             }
-            for at in std::mem::take(&mut self.pending) {
+            let mut waiting = std::mem::take(&mut self.pending);
+            waiting.append(&mut self.in_an_array);
+            for at in waiting {
                 self.write(
                     at,
                     at,
@@ -651,20 +682,26 @@ fn values_past_a_bound(
     data: &[u8],
     resources: &Dictionary,
     continued: bool,
-    limits: Option<&Limits>,
+    (bound, limits): (Bound, Option<&Limits>),
 ) -> Found {
     let mut reading = Reading {
         document,
         resources,
+        bound,
         limits,
         answers: Answers::default(),
         pending: Vec::new(),
+        in_an_array: Vec::new(),
         strings: Vec::new(),
         named: Vec::new(),
         showing: (Showing::Unknown, Vec::new()),
     };
     match read(&mut reading, data, continued) {
-        Some(()) if reading.pending.is_empty() && reading.strings.is_empty() => {
+        Some(())
+            if reading.pending.is_empty()
+                && reading.in_an_array.is_empty()
+                && reading.strings.is_empty() =>
+        {
             // An integer waits for its operator while a name after it is written at once.
             reading.answers.edits.sort_by_key(|edit| edit.start);
             Found::Answered(reading.answers)
@@ -677,6 +714,8 @@ fn values_past_a_bound(
 fn read(reading: &mut Reading<'_>, data: &[u8], continued: bool) -> Option<()> {
     let mut lexer = Lexer::new(data);
     let mut depth = 0_usize;
+    // Whether the outermost of the `depth` things open is an array.
+    let mut array = false;
     // Whether the tokens are those of an inline image's dictionary, and where it began.
     let mut image: Option<usize> = None;
     loop {
@@ -711,15 +750,34 @@ fn read(reading: &mut Reading<'_>, data: &[u8], continued: bool) -> Option<()> {
                 if image.is_some() => {}
             Token::Keyword(operator) if depth == 0 => reading.operator(operator, start, end)?,
             Token::Keyword(_) => {}
-            Token::ArrayOpen | Token::DictOpen => depth = depth.saturating_add(1),
+            Token::ArrayOpen | Token::DictOpen => {
+                if depth == 0 {
+                    array = matches!(token, Token::ArrayOpen);
+                }
+                depth = depth.saturating_add(1);
+            }
             Token::ArrayClose | Token::DictClose => depth = depth.saturating_sub(1),
             Token::Integer(_) | Token::Real(_) => {
                 let spelling = data.get(start..end).unwrap_or_default();
+                if reading.bound == Bound::TheReaders {
+                    if !is_past_64_bits(spelling) {
+                        continue;
+                    }
+                    match depth {
+                        0 => reading.pending.push(end),
+                        1 if array => reading.in_an_array.push(end),
+                        _ => return None,
+                    }
+                    continue;
+                }
                 match (spelled(spelling), token) {
                     (Some(Spelled::PastEither), Token::Real(value)) if depth == 0 => {
                         reading.clamp(value, start, end)?;
                     }
                     (Some(Spelled::PastEither), _) => return None,
+                    (Some(Spelled::Restatable), _) if depth == 1 && array => {
+                        reading.in_an_array.push(end);
+                    }
                     (Some(Spelled::Restatable), _) if depth > 0 => return None,
                     (Some(Spelled::Restatable), _) => reading.pending.push(end),
                     // A real is past its bound as the lexer read it, `±f64::MAX` included
@@ -733,6 +791,7 @@ fn read(reading: &mut Reading<'_>, data: &[u8], continued: bool) -> Option<()> {
                     (Some(Spelled::Within) | None, _) => {}
                 }
             }
+            Token::String(_) | Token::Name(_) if reading.bound == Bound::TheReaders => {}
             Token::String(bytes) => {
                 // A string the stream ends inside runs to the stream's last byte, and where the
                 // page's `/Contents` goes on, §7.7.3.3's concatenation may continue it into the
@@ -759,6 +818,18 @@ enum Spelled {
     Restatable,
     /// §7.3.3's integer form past the real bound as well, which no period answers.
     PastEither,
+}
+
+/// Whether `spelling` is §7.3.3's integer form of a value no 64-bit integer holds, which the lexer
+/// reads as the real nearest it and logs (ADR 3393).
+fn is_past_64_bits(spelling: &[u8]) -> bool {
+    let digits = spelling
+        .strip_prefix(b"+")
+        .or_else(|| spelling.strip_prefix(b"-"))
+        .unwrap_or(spelling);
+    !digits.is_empty()
+        && digits.iter().all(u8::is_ascii_digit)
+        && std::str::from_utf8(spelling).is_ok_and(|text| text.parse::<i64>().is_err())
 }
 
 /// What `spelling` states, where it is §7.3.3's integer form: a sign and digits. `None` for any
@@ -818,7 +889,13 @@ mod tests {
     }
 
     fn found(data: &[u8]) -> Found {
-        values_past_a_bound(&document(), data, &Dictionary::new(), true, None)
+        values_past_a_bound(
+            &document(),
+            data,
+            &Dictionary::new(),
+            true,
+            (Bound::TheParts, None),
+        )
     }
 
     /// `475121`'s own shape: thirty-four digits as `m` and `l` operands, which §7.3.3 makes the
@@ -861,7 +938,8 @@ mod tests {
     #[test]
     fn an_integer_operand_an_array_element_and_a_dictionary_value_are_not_written() {
         assert_eq!(found(b"3000000000 Tr"), Found::Unanswered);
-        assert_eq!(found(b"[3000000000 1] 0 d"), Found::Unanswered);
+        assert_eq!(found(b"[3000000000] /X sh"), Found::Unanswered);
+        assert_eq!(found(b"<< /A [3000000000] >> 0 d"), Found::Unanswered);
         assert_eq!(
             found(b"/Span << /MCID 3000000000 >> BDC EMC"),
             Found::Unanswered
@@ -926,6 +1004,42 @@ mod tests {
             found(b"BT (abc) Tj ET"),
             Found::Answered(Answers::default())
         );
+        // `d`'s array and `TJ`'s hold numbers (§8.4.3.6, §9.4.3).
+        for (data, at) in [
+            (&b"[3000000000 1] 0 d"[..], 11),
+            (b"[(a) -3000000000 (b)] TJ", 16),
+        ] {
+            let Found::Answered(answers) = found(data) else {
+                panic!("{data:?}: an array of numbers takes a real");
+            };
+            assert_eq!(
+                answers.edits,
+                [Edit {
+                    start: at,
+                    end: at,
+                    with: b".".to_vec()
+                }]
+            );
+        }
+        // At a part with no bound of its own only what 64 bits do not hold is written.
+        let read_only = |data: &[u8]| {
+            values_past_a_bound(
+                &document(),
+                data,
+                &Dictionary::new(),
+                true,
+                (Bound::TheReaders, None),
+            )
+        };
+        assert_eq!(
+            read_only(b"3000000000 Tr (unclosed"),
+            Found::Answered(Answers::default())
+        );
+        assert_eq!(read_only(b"30000000000000000000 Tr"), Found::Unanswered);
+        assert!(matches!(
+            read_only(b"0 30000000000000000000 m"),
+            Found::Answered(answers) if answers.counted.periods == 1
+        ));
         // The last stream of its page has nothing to continue a cut string into.
         assert_eq!(
             values_past_a_bound(
@@ -933,7 +1047,7 @@ mod tests {
                 b"BT (unclosed",
                 &Dictionary::new(),
                 false,
-                None
+                (Bound::TheParts, None)
             ),
             Found::Answered(Answers::default())
         );

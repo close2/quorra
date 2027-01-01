@@ -24,14 +24,14 @@ const HELVETICA: &str =
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>";
 
 /// The text the first page of `bytes` reads back.
-fn read_back(bytes: &[u8]) -> String {
+pub(super) fn read_back(bytes: &[u8]) -> String {
     let document = Document::open_with_limits(bytes.to_vec(), Limits::DEFAULT).expect("it opens");
     let page = pdf_model::Pages::new(&document).get(0).expect("a page");
     pdf_model::content::interpret(&document, &page).text
 }
 
 /// The first page of `bytes` drawn at `dpi`.
-fn drawn_at(bytes: &[u8], dpi: f32) -> pdf_render::Raster {
+pub(super) fn drawn_at(bytes: &[u8], dpi: f32) -> pdf_render::Raster {
     let document = Document::open_with_limits(bytes.to_vec(), Limits::DEFAULT).expect("it opens");
     let page = pdf_model::Pages::new(&document).get(0).expect("a page");
     pdf_transform::render::render_page(

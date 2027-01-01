@@ -1,6 +1,7 @@
 # 2692 — A source stating a version later than the standard is written as PDF/A-4, its header kept
 
 Session 1938, a single archive round.
+Decision 2 superseded by ADR 11581.
 Status: accepted and built in `pdf-transform` (`archive/header.rs`: `later_than_the_standard`,
 `history`; `archive/mod.rs`: `version_for`, `LOWERED_TO_PART_TWO`; `archive/prepare.rs`:
 `NO_PLACE_TO_RECORD_HEADER`).

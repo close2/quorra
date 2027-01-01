@@ -1304,6 +1304,10 @@ pub struct Achieved {
     /// verdict is over a reading that was not whole ([`pdf_archive::Report::cuts`]). Not a
     /// failure, and it does not move `conforms`.
     pub cuts: Vec<pdf_syntax::Cut>,
+    /// Where the output was refused, the source's streams it still held whose data no filter
+    /// decodes (ISO 32000-2 §7.4), in the source's numbering: what a conversion that keeps pages as
+    /// pictures then chooses the pages by (ADR 11609). Empty for an output that stands.
+    pub undecodable: BTreeSet<ObjectId>,
 }
 
 /// One unchecked row's objects that this conversion wrote.
@@ -1551,6 +1555,9 @@ pub struct Conversion {
     /// the damage, what it reported and its length. Empty for every conversion whose streams
     /// decoded whole (ADR 3522).
     pub damaged_data_restated: Vec<super::DamagedDataRestated>,
+    /// Each text string written without the bytes its encoding defines no character for, as one
+    /// sentence (ADR 11584).
+    pub text_strings_restated: Vec<String>,
     /// The names, strings and numbers written within ISO 19005-2 section 6.1.13's bounds, a line for each
     /// name and for each kind of the others, with the places (ADR 10628).
     pub within_the_limits: Vec<String>,
@@ -1722,6 +1729,10 @@ pub struct Conversion {
     /// sentence that declined the source. `None` for a source whose structure was written as it
     /// stood, which is nearly every document (`doc/adr/2502`).
     pub recovered_structure: Option<crate::RecoveredStructure>,
+    /// The document written as a new file of one picture a page, because nothing that keeps more made a
+    /// file: the loss [`Loss::DocumentAsImages`](super::Loss::DocumentAsImages) in the report's own
+    /// terms, with each page in [`Self::photographed`] (ADR 11577). `None` for nearly every document.
+    pub document_as_pictures: Option<crate::DocumentAsPictures>,
     /// The fonts the archive holds with programs built from the outlines this viewer drew, the
     /// loss [`Loss::ProgramRedrawn`](super::Loss::ProgramRedrawn) in the report's own terms, and
     /// those that needed it and could not be. Empty for nearly every document (ADR 9901).
@@ -1796,6 +1807,7 @@ impl Conversion {
             undecodable_streams: Vec::new(),
             ascii_data_restated: Vec::new(),
             damaged_data_restated: Vec::new(),
+            text_strings_restated: Vec::new(),
             within_the_limits: Vec::new(),
             inks_renamed: Vec::new(),
             unshown_programs_removed: Vec::new(),
@@ -1826,6 +1838,7 @@ impl Conversion {
             drawings: 0,
             protection: None,
             recovered_structure: None,
+            document_as_pictures: None,
             redrawn: crate::Redrawing::default(),
             press_assumed: None,
             rejected_destination: None,
@@ -1885,6 +1898,12 @@ impl Conversion {
         if let Some(recovered) = &self.recovered_structure {
             losses = losses.with(Loss::RecoveredStructure);
             if recovered.not_held.is_some() {
+                losses = losses.with(Loss::PageNotHeld);
+            }
+        }
+        if let Some(pictured) = &self.document_as_pictures {
+            losses = losses.with(Loss::DocumentAsImages);
+            if pictured.not_held.is_some() {
                 losses = losses.with(Loss::PageNotHeld);
             }
         }
@@ -2107,6 +2126,15 @@ impl Conversion {
                 "inks_renamed".to_owned(),
                 Value::Array(
                     self.inks_renamed
+                        .iter()
+                        .map(|line| Value::text(line.clone()))
+                        .collect(),
+                ),
+            ),
+            (
+                "text_strings_restated".to_owned(),
+                Value::Array(
+                    self.text_strings_restated
                         .iter()
                         .map(|line| Value::text(line.clone()))
                         .collect(),
@@ -2386,6 +2414,12 @@ impl Conversion {
                 recovered_structure_json(self.recovered_structure.as_ref()),
             ),
             (
+                "document_as_pictures".to_owned(),
+                self.document_as_pictures
+                    .as_ref()
+                    .map_or(Value::Null, |pictured| Value::text(pictured.sentence())),
+            ),
+            (
                 "pictures_not_weighed".to_owned(),
                 Value::Array(
                     self.pictures_not_weighed
@@ -2524,6 +2558,9 @@ impl Conversion {
         }
         if let Some(recovered) = &self.recovered_structure {
             let _ = writeln!(out, "  {}", recovered.sentence());
+        }
+        if let Some(pictured) = &self.document_as_pictures {
+            let _ = writeln!(out, "  {}", pictured.sentence());
         }
         if !self.redrawn.fonts.is_empty() {
             let _ = writeln!(out, "  {}", crate::redrawn::sentence(&self.redrawn.fonts));
@@ -3147,6 +3184,14 @@ impl Conversion {
                         super::Loss::StandInFace.word()
                     ))
                 );
+                if let Some(why) = &appearance.undrawn {
+                    let _ = writeln!(
+                        out,
+                        "        this viewer draws nothing for it, and so does the appearance written \
+                         ({why}; loss {})",
+                        super::Loss::UndrawnAnnotation.word()
+                    );
+                }
                 // A toggle written with no mark of its state names its states and the loss (ADR 3340).
                 if !appearance.blank_states.is_empty() {
                     let _ = writeln!(
@@ -3163,8 +3208,8 @@ impl Conversion {
         if !self.removed_unreferenced_resources.is_empty() {
             let _ = writeln!(
                 out,
-                "  {} named resource(s) no content stream names, exempt under ISO 19005 section \
-                 6.2.2, are no longer in the document:",
+                "  {} named resource(s) that no content stream this file keeps draws with are no longer \
+                 in the document:",
                 self.removed_unreferenced_resources.len()
             );
             for entry in &self.removed_unreferenced_resources {
@@ -3414,6 +3459,15 @@ impl Conversion {
                 let _ = writeln!(out, "      {}", stream.sentence());
             }
         }
+        if !self.text_strings_restated.is_empty() {
+            let _ = writeln!(
+                out,
+                "  text strings holding bytes their encoding defines no character for:"
+            );
+            for line in &self.text_strings_restated {
+                let _ = writeln!(out, "      {line}");
+            }
+        }
         if !self.unshown_programs_removed.is_empty() {
             let _ = writeln!(
                 out,
@@ -3443,6 +3497,9 @@ impl Conversion {
             for page in &self.photographed {
                 let mut why = page.fonts.clone();
                 why.extend(page.requirements.iter().cloned());
+                if self.document_as_pictures.is_some() {
+                    why.push("the document as a whole".to_owned());
+                }
                 let _ = writeln!(
                     out,
                     "      page {} at {}, {} by {} pixels{}, for {}; it loses {}{}",

@@ -17,23 +17,24 @@
 //! dictionary one stream states and a page inherits besides is associated with the stream alone,
 //! and an entry the page uses is not one to take away.
 //!
-//! **They are removed where something in the file fails on their account**, and that is one of two
+//! **They are removed where something in the file fails on their account**, and that is one of three
 //! things. Either the exemption withdrew a finding at what they reach, or ISO 19005-2 section 6.1.8
 //! (ISO 19005-4 section 6.1.7) failed at an object only they reach: the exemption does not cover
 //! that subclause, because `TechNote` 0010's A010 reads section 6.2.2's sentence as exempting such
 //! a resource "from all requirements of this part of ISO 19005 except for clauses 6.1.2 to 6.1.13",
-//! so a font no content stream names still has its name held to UTF-8 (ADR 8437). The entry draws
+//! so a font no content stream names still has its name held to UTF-8 (ADR 8437). Or section 5.1
+//! refuses a stream only they reach, whose data no filter decodes (ADR 11609). The entry draws
 //! nothing either way, so its removal is the same construction, and the objects only it reached
 //! leave the output with it. Where neither holds nothing is removed, and the producer's dictionary
 //! stays as written.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use pdf_archive::{Entry, Examination, Target};
 use pdf_syntax::{Dictionary, Document, Name, Object, ObjectId};
 
 /// The entries to remove, by the object each is written in, in the source's numbering.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(super) struct Removal {
     /// Each object's entries: the run of entries within it that leads to the category
     /// dictionary, and the resource name keyed there.
@@ -41,9 +42,26 @@ pub(super) struct Removal {
     /// Whether every place section 6.1.8's bound names row failed at is an object the output no
     /// longer reaches once the entries are removed: the row is then answered by the removal alone.
     pub(super) answers_bound_names: bool,
+    /// The rows the removal alone answers, because every page that holds what fails them only names
+    /// it (`super::fenced::Fenced::entries_left_out`, ADR 11609).
+    pub(super) answers: BTreeSet<&'static str>,
 }
 
 impl Removal {
+    /// Adds `more`'s entries to these, each once, and the rows they answer. Whether the bound names
+    /// row is answered stays this one's.
+    pub(super) fn take_in(&mut self, more: Self) {
+        self.answers.extend(more.answers);
+        for (object, entries) in more.at {
+            let here = self.at.entry(object).or_default();
+            for entry in entries {
+                if !here.contains(&entry) {
+                    here.push(entry);
+                }
+            }
+        }
+    }
+
     /// The entries, worded for the report: the resource name, and the object it was written in.
     pub(super) fn described(&self) -> Vec<String> {
         self.at
@@ -76,18 +94,20 @@ impl Removal {
 }
 
 /// The entries to remove, or `None` where nothing in `input` fails on their account (the module
-/// comment's two conditions) or there is no entry it is safe to remove.
+/// comment's three conditions) or there is no entry it is safe to remove. `refused` are the
+/// streams section 5.1 refuses.
 pub(super) fn removal(
     document: &Document,
     input: &pdf_archive::Report,
     target: Target,
+    refused: &BTreeSet<ObjectId>,
 ) -> Option<Removal> {
     let withdrew = input
         .judgements
         .iter()
         .any(|judgement| judgement.withdrawn > 0);
     let names = super::fonts::bound_name_objects(input);
-    if !withdrew && names.is_none() {
+    if !withdrew && names.is_none() && refused.is_empty() {
         return None;
     }
     let examination = Examination::new(document, target);
@@ -102,12 +122,16 @@ pub(super) fn removal(
     if removal.at.is_empty() {
         return None;
     }
-    if let Some(objects) = &names {
+    if names.is_some() || !refused.is_empty() {
         let before = super::fonts::reached_by_the_output(document, None);
         let after = super::fonts::reached_by_the_output(document, Some(&removal));
-        removal.answers_bound_names = objects.iter().all(|id| !after.contains(id));
-        let taken_away = objects
+        removal.answers_bound_names = names
+            .as_ref()
+            .is_some_and(|objects| objects.iter().all(|id| !after.contains(id)));
+        let taken_away = names
             .iter()
+            .flatten()
+            .chain(refused)
             .any(|id| before.contains(id) && !after.contains(id));
         if !withdrew && !taken_away {
             return None;

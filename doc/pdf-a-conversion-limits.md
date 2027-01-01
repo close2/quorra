@@ -1269,8 +1269,9 @@ named (`doc/questions/Q2069`). Where a namespace's own `/RoleMapNS` maps a type 
 other element's reading (ADR 4814). A page's `/OutputIntents` is written on the catalog, and taken
 off the pages, where every page states the same array and the catalog none, since §14.11.5 reads a
 page under its own; where the pages differ or the catalog states one it stays refused, the reason
-named (ADR 6869). An annotation's `/BM /Normal`, Table 166's default, is taken off, and any other
-blend mode refused (ADR 6870). A go-to action's `/SD` is taken off where the `/D` beside it names
+named (ADR 6869). An annotation's `/BM /Normal`, Table 166's default, is taken off (ADR 6870), and any other
+blend mode is written into the annotation's appearance, where a PDF 1.7 reader composites it alike (ADR
+11613); a link's border, which no stream holds, keeps its key, named. A go-to action's `/SD` is taken off where the `/D` beside it names
 the same page and view, since §12.3.2.3 has a structure destination behave as a destination on its
 element's page; one beside another place, or standing alone as a destination, is refused, named
 (ADR 6893). A graphics state's `/UseBlackPtComp /Default`, the parameter's initial value, is taken
@@ -1291,7 +1292,10 @@ are kept byte for byte at the loss `associated-file-relationship`: a PDF 1.7 rea
 the same and does not read which attached file is the document's source or data, nor the
 attachment's thumbnail; the report and `xmpMM:History` name the loss, `as-shown` and
 `at-least-a-scan` take it, and no appended page states it, so `append-statement` is a configuration
-error (`doc/questions/A2332`, ADR 7029). An element a PDF 1.7 reader reads as
+error (`doc/questions/A2332`, ADR 7029). Any other key PDF 2.0 added that nothing here restates is kept at the
+loss `later-construct`, which `as-shown` and `at-least-a-scan` take (ADR 11581), and a destination naming a
+structure element is written as its page's, losing nothing (ADR 11583). A header stating a version past 2.0 is
+answered as 2.0 is. An element a PDF 1.7 reader reads as
 another standard type, and anything else the survey finds, is refused by name and listed in the
 report's `past_iso_32000_1`. The survey reads what a PDF/A-2 file may hold, not the whole source:
 the encryption dictionary (section 6.1.3), the catalog's requirements array (section 6.11) and an

@@ -84,6 +84,9 @@ pub(super) struct PageColours {
     sets: Vec<Dictionary>,
     /// Which set colours each form that no resource is referenced from, by the form.
     own: BTreeMap<ObjectId, usize>,
+    /// The sets of the pages each tiling pattern and glyph procedure read against its page's resources
+    /// is drawn on. Neither is copied for a set.
+    read_on: BTreeMap<ObjectId, BTreeSet<usize>>,
     /// The forms drawn in several sets for which not every page could be given its copy.
     refused: BTreeSet<ObjectId>,
     /// Whether the pages state several sets and which draws what is not known.
@@ -119,6 +122,14 @@ impl PageColours {
         let pages = pdf_model::Pages::new(document).every();
         let mut found = Self::default();
         let set_of = found.read_sets(document, &pages);
+        for opened in survey.opened_streams() {
+            if !opened.own_resources
+                && (opened.what == GLYPH || opened.what == TILING_PATTERN)
+                && let (Some(stream), Some(set)) = (opened.object, set_of.get(opened.page))
+            {
+                found.read_on.entry(stream).or_default().insert(*set);
+            }
+        }
         // A walk that stopped has not met every page that draws a form.
         found.unknown = found.sets.len() > 1 && survey.stopped_short();
         let mut torn: BTreeMap<usize, BTreeSet<ObjectId>> = BTreeMap::new();
@@ -156,6 +167,26 @@ impl PageColours {
             (None, _) => return Some(Dictionary::new()),
         };
         Some(self.of_set(set))
+    }
+
+    /// The default colour spaces `streams` are drawn through, the cell of a tiling pattern or every
+    /// glyph procedure of one Type 3 font, or `None` where the pages that draw them state several sets,
+    /// which one dictionary cannot (ADR 11610).
+    pub(super) fn colours_of_all(&self, streams: &[ObjectId]) -> Option<Dictionary> {
+        if self.unknown {
+            return None;
+        }
+        let mut sets = streams
+            .iter()
+            .filter_map(|stream| self.read_on.get(stream))
+            .flatten();
+        let Some(first) = sets.next() else {
+            return match self.sets.as_slice() {
+                [_] => Some(self.of_set(0)),
+                _ => Some(Dictionary::new()),
+            };
+        };
+        sets.all(|set| set == first).then(|| self.of_set(*first))
     }
 
     /// The default colour spaces of `set`.

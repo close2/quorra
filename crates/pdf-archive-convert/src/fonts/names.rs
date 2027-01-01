@@ -50,6 +50,7 @@ use std::collections::BTreeSet;
 use pdf_syntax::Document;
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
 
+use super::super::fenced::staying::emptied as emptied_appearance;
 use super::super::unreferenced::{Removal, with_removed};
 use super::Substitutes;
 
@@ -116,7 +117,7 @@ pub(crate) fn reached_by_the_output(
 /// descriptor a route replaced with one of its own, a font only a photographed page's resources
 /// named, a font only an entry no content stream names reached — is in no object of the output,
 /// and holds no name to be valid.
-fn reached(
+pub(crate) fn reached(
     document: &Document,
     substitutes: &Substitutes,
     removal: Option<&Removal>,
@@ -133,7 +134,19 @@ fn reached(
                 if !seen.insert(id) {
                     continue;
                 }
+                let emptied = substitutes.emptied.as_ref();
+                let stays = emptied.and_then(|(emptied, _)| emptied.get(&id));
+                // An annotation whose marks went into a picture and that is not kept for them.
+                if substitutes.along.contains(&id) && stays.is_none() {
+                    continue;
+                }
                 let mut written = effective(document, id, substitutes);
+                if let (Some(unshown), Some((_, nothing))) = (stays, emptied)
+                    && let Some(appearance) = document.get_key(&written, "AP").as_dict()
+                {
+                    let left = emptied_appearance(document, appearance, *nothing, unshown);
+                    written.insert(Name::new(&b"AP"[..]), Object::Dictionary(left));
+                }
                 for key in substitutes.keys_away(id) {
                     written.remove(key);
                 }

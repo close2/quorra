@@ -47,12 +47,13 @@ use super::config::{
     Derivation, Placement, Resolution, Supplied, Supply, Winner, WriteModeSource,
     specification_name,
 };
+use super::configuration_names::{self, ConfigurationNames, configuration_names};
 use super::decisions::Decisions;
 use super::external::{ExternalData, external_stream_data};
 use super::inks;
 use super::report::{ConvertedTo, Derived, DerivedOutcome, Resolved, SuppliedFact};
 use super::rewrite::Rewrite;
-use super::sites::{ConfigurationNames, SeparationUse, configuration_names, separation_uses};
+use super::sites::{SeparationUse, separation_uses};
 
 /// The sentence `doc/questions/A55` requires a derived document's report to carry.
 ///
@@ -609,8 +610,8 @@ impl Remedies {
                 self.agree_on_one_write_mode(document, judgement, *source);
                 return;
             }
-            Supplied::ConfigurationNames { template } => {
-                self.name_configurations(document, judgement.id, template);
+            Supplied::ConfigurationNames { template, repeated } => {
+                self.name_configurations(document, judgement.id, (template, repeated.as_deref()));
                 return;
             }
             Supplied::ProfileText {
@@ -931,36 +932,47 @@ impl Remedies {
     ///
     /// ISO 19005-2 section 6.9 and ISO 19005-4 section 6.10. Every configuration stating no
     /// `/Name` is given one, and the report names each beside the configuration it labels, so the
-    /// archive says which labels are the operator's rather than the producer's. A file that
-    /// states one name twice is not answered here — renaming either would be rewriting text the
-    /// producer did write — and keeps its refusal (`doc/adr/1952`).
-    fn name_configurations(&mut self, document: &Document, site: &'static str, template: &str) {
-        let Some(names) = configuration_names(document, template) else {
+    /// archive says which labels are the operator's rather than the producer's. One that repeats
+    /// an earlier one's name keeps it with a number, where the operator states the wording for
+    /// that (`doc/adr/1952`, ADR 11580).
+    fn name_configurations(
+        &mut self,
+        document: &Document,
+        site: &'static str,
+        (template, repeated): (&str, Option<&str>),
+    ) {
+        let Some(names) = configuration_names(document, template, repeated) else {
             return;
         };
-        let default = names.direct.get(&None).or_else(|| {
-            document
-                .catalog()
-                .ok()
-                .and_then(|catalog| {
-                    document
-                        .get_key(&catalog, "OCProperties")
-                        .as_dict()
-                        .cloned()
-                })
-                .and_then(|properties| properties.get("D").and_then(Object::as_reference))
-                .and_then(|at| names.at.get(&at))
-        });
-        for name in names.written() {
-            let subject = if default == Some(name) {
-                "the default optional content configuration, which states no Name".to_owned()
+        for given in &names.given {
+            let which = if given.default {
+                "the default optional content configuration"
             } else {
-                "an optional content configuration in Configs, which states no Name".to_owned()
+                "an optional content configuration in Configs"
+            };
+            let (states, key) = match &given.because {
+                configuration_names::Because::None => {
+                    ("states no Name".to_owned(), "name-template")
+                }
+                configuration_names::Because::Repeated(name) => (
+                    format!("states the Name \"{name}\" of an earlier one"),
+                    "repeated-name-template",
+                ),
             };
             self.supplied_report.push(SuppliedFact {
                 site,
-                subject,
-                value: format!("the name \"{name}\", from the operator's name-template"),
+                subject: format!("{which}, which {states}"),
+                value: format!("the name \"{}\", from the operator's {key}", given.name),
+            });
+        }
+        if !names.again.is_empty() {
+            self.supplied_report.push(SuppliedFact {
+                site,
+                subject: format!(
+                    "{} entries of Configs naming a configuration listed before",
+                    names.again.len()
+                ),
+                value: "listed once: the configuration itself stands as it is".to_owned(),
             });
         }
         self.configuration_names = names;

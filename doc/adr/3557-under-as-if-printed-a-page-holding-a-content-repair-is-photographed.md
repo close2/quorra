@@ -1,5 +1,7 @@
 # 3557 — Under `as-if-printed` a page holding a content repair section 5.1 refuses is photographed
 
+> **Amended by ADR 11609** (which pages hold an object is asked in one place, for every kind of object).
+
 Session 2214. Status: **accepted and built**; extends ADR 2516 and ADR 3543. Context: owner answer
 A694 (items 1 and 3), A707, the owner's PDF/A stance of 2026-10-27 ("a company must archive every
 PDF it can see — the elegant remedy first, else a stated-loss appended page; no refusal is

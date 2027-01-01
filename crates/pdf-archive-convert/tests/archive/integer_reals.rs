@@ -112,3 +112,74 @@ fn a_page_holding_only_integers_a_period_answers_is_not_photographed_where_the_p
     );
     assert!(output.is_some());
 }
+
+const BASE_STANDARD: &str = "conformance/adheres-to-the-base-standard";
+
+/// ISO 19005-4 bounds no value, and an integer no 64-bit integer holds still needs a repair to be
+/// read, which section 5.1 does not admit. The same period answers it there, and an integer the
+/// part 2 row would count and 64 bits hold is left as it is (ADR 11612).
+#[test]
+fn part_four_writes_the_integers_it_needed_a_repair_to_read_and_no_other() {
+    let target = Target::Four(Flavour::Plain);
+    let source = Conforming {
+        contents: Some((
+            String::new(),
+            b"q 0 0 m 2366454844678207931159090160467968 0 l 3000000000 5 l S Q".to_vec(),
+        )),
+        ..Conforming::default()
+    }
+    .build();
+    for profile in ["as-shown", "at-least-a-scan"] {
+        let plan = annotation_flags::shipped(profile, target);
+        let (report, output) = convert_with_plan(&source, &plan);
+        let output = written(&report, output);
+        assert_eq!(
+            decision(&report, BASE_STANDARD),
+            Decision::Mechanical(Rewrite::IntegerWrittenAsReal),
+            "{profile}"
+        );
+        assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+        assert_eq!(
+            String::from_utf8_lossy(&decoded_contents(&output)),
+            "q 0 0 m 2366454844678207931159090160467968. 0 l 3000000000 5 l S Q",
+            "{profile}"
+        );
+        assert!(conversion(&report).photographed.is_empty(), "{profile}");
+        for_verapdf(&format!("wide-integer-{profile}.pdf"), &output);
+    }
+}
+
+/// Where §7.3.3 lets no real stand — the operand of `Tr` — the page that states the integer is the
+/// picture, and not the document.
+#[test]
+fn part_four_pictures_the_page_whose_integer_no_period_answers() {
+    let target = Target::Four(Flavour::Plain);
+    let source = Conforming {
+        contents: Some((
+            String::new(),
+            b"0 0 1 rg 20 20 60 60 re f BT 30000000000000000000 Tr ET".to_vec(),
+        )),
+        more_pages: vec![6],
+        objects: vec![
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << >> >>".to_owned(),
+        ],
+        ..Conforming::default()
+    }
+    .build();
+    let plan = annotation_flags::shipped("at-least-a-scan", target);
+    let (report, output) = convert_with_plan(&source, &plan);
+    let output = written(&report, output);
+    let text = conversion(&report).render();
+    assert!(conversion(&report).document_as_pictures.is_none(), "{text}");
+    let pages: Vec<usize> = conversion(&report)
+        .photographed
+        .iter()
+        .map(|page| page.page)
+        .collect();
+    assert_eq!(pages, [1], "{text}");
+    assert_eq!(
+        holds(&output, target).verdict(),
+        Verdict::Conforms,
+        "{text}"
+    );
+}

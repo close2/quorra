@@ -139,7 +139,7 @@ impl Rewriter<'_> {
             return true;
         }
         if states.properties == Some(id) {
-            return Self::strip_automatic_states(out, applied);
+            return Self::strip_automatic_states(out, states.configs.as_ref(), applied);
         }
         false
     }
@@ -155,18 +155,17 @@ impl Rewriter<'_> {
         catalog: &mut Dictionary,
         applied: &mut BTreeMap<Rewrite, usize>,
     ) -> bool {
-        if !self.wants(Rewrite::AutomaticStatesRemoved)
-            || !self
-                .automatic_states
-                .is_some_and(|states| states.in_catalog)
-        {
+        let Some(states) = self
+            .automatic_states
+            .filter(|states| states.in_catalog && self.wants(Rewrite::AutomaticStatesRemoved))
+        else {
             return false;
-        }
+        };
         let Some(Object::Dictionary(properties)) = catalog.get("OCProperties") else {
             return false;
         };
         let mut properties = properties.clone();
-        if !Self::strip_automatic_states(&mut properties, applied) {
+        if !Self::strip_automatic_states(&mut properties, states.configs.as_ref(), applied) {
             return false;
         }
         catalog.insert(
@@ -183,9 +182,11 @@ impl Rewriter<'_> {
     /// its own object instead — so what this touches is the ones written in place.
     fn strip_automatic_states(
         properties: &mut Dictionary,
+        configs: Option<&Object>,
         applied: &mut BTreeMap<Rewrite, usize>,
     ) -> bool {
         let mut changed = false;
+        super::configurations::state_configs_in_place(properties, configs);
         if let Some(Object::Dictionary(default)) = properties.get("D") {
             let mut default = default.clone();
             if default.remove("AS").is_some() {

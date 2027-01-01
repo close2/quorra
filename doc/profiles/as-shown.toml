@@ -69,6 +69,10 @@ program-redrawn = "discard"
 # missing from it is what the window did not show either. It is no site's key, because one page is
 # drawn once whichever row failed.
 picture-incomplete = "discard"
+# A document no answer of this file brings to its target may be written as a new file of one picture a page,
+# the loss `document-as-images` (doc/adr/11577), which costs its tags, layers, form fields
+# and scripts; bookmarks, page labels and links are written for the new pages (doc/adr/11590). This profile refuses the document instead: a
+# field filled and a layer switched are things its reader had on the screen. at-least-a-scan takes it.
 # A PDF 2.0 source's associated files - /AF in the catalog or a structure element, /AFRelationship
 # and /Thumb in a file specification - are kept byte for byte when the file is written at PDF/A-2,
 # the loss `associated-file-relationship` (doc/questions/A2332, ADR 7029): what goes is a PDF 1.7
@@ -76,6 +80,13 @@ picture-incomplete = "discard"
 # which no window shows of a page. This profile discards what the window
 # would not have shown, so it takes the loss, named in the report and xmpMM:History.
 associated-file-relationship = "discard"
+# Any other key PDF 2.0 added that nothing here restates in PDF 1.7's terms - the blend
+# mode of a link's border, a page's own output intent beside the catalog's, black point compensation switched on or off,
+# a language on an annotation - is kept as it is when the file is written at PDF/A-2, the loss
+# `later-construct` (ADR 11581). This viewer and every PDF 2.0 reader show the file as before; a reader
+# of PDF 1.7 passes over the key, so it may paint such an annotation or such a colour otherwise. The
+# alternative is a picture of every page, or no file. Named in the report and xmpMM:History.
+later-construct = "discard"
 
 # ---------------------------------------------------------------------------------------------
 # Attachments. The first step keeps the file wherever the target admits it or a page can carry it; it
@@ -101,7 +112,8 @@ placement = "attach"        # 4f holds the original unchanged; nothing is lost
 
 [site."embedded-files/associated-file-media-type"]
 remedy = "discard"         # a type nobody stated is written application/octet-stream, as
-                           # ISO 32000-2 14.13.2 says, losing nothing (ADR 3357)
+                           # ISO 32000-2 14.13.2 says, losing nothing (ADR 3357); so is a name
+                           # that is no media type, at damaged-data-as-decoded (ADR 11589)
 
 # ---------------------------------------------------------------------------------------------
 # Annotations. Table 167 is the anchor, read for the screen: Hidden and NoView are what the window
@@ -203,15 +215,21 @@ remedy = "preserve"
 # and embedding a face for it is `machine-face`, at which the fonts row below stops. Taking the appearance would leave an output that fails the fonts rows; the
 # appearance row asks for the loss instead.
 
+# An annotation that states no appearance and whose kind the standard describes no artwork for (a
+# redaction not applied, a stamp, a caret), or whose own entries do not say what to draw, is drawn as
+# nothing by this viewer. What can be done, by what each costs: refuse; or keep it with an appearance that
+# draws nothing, the loss `undrawn-annotation` (doc/adr/11579), so that its text and its entries stay and
+# only another reader's own mark for it goes. Taking the annotation off its page would lose its text too,
+# and is not built. This profile takes the second: the page looks as it did.
 [site."annotations/appearance-dictionary-present"]
-try = ["discard:field-appearances"]
+try = ["discard:field-appearances", "discard:undrawn-annotation"]
 # What this site does take: a check box or a radio button whose file states no mark for the state it
 # is in, which the window drew as nothing, is written with an appearance that draws nothing. What goes
 # is that its producer never wrote one (ADR 3340). An appearance the standard says how to construct
 # asks nothing, and `stand-in-face` is named by no step here, so it stops.
 
 [site."annotations/appearance-dictionary-present-from-base-standard"]
-try = ["discard:field-appearances"]
+try = ["discard:field-appearances", "discard:undrawn-annotation"]
 # The same answer at the part 4 row.
 
 [site."annotations/appearance-dictionary-holds-only-normal"]
@@ -429,7 +447,8 @@ remedy = "discard"
 # bytes, re-encoded as FlateDecode; the loss `damaged-data-as-decoded`, each stream named by the
 # stage that reported the damage and its length in the report (ADR 3522). An operator this
 # reader repaired is written out with its operands where the page draws the same without it, the
-# loss `content-as-drawn` (ADR 3558); any other repair inside a content stream, and data no filter
+# loss `content-as-drawn` (ADR 3558), and an integer too wide for 64 bits as the real of its value,
+# losing nothing (ADR 11612); any other repair inside a content stream, and data no filter
 # decodes, stay refused by name (ADR 3521, ADR 3560). A page box this reader could not read is
 # written as the box it drew the page with (ADR 3559).
 [site."conformance/adheres-to-the-base-standard"]
@@ -507,9 +526,12 @@ copyright = "This profile stated no copyright information; this text was supplie
 # requires one, nothing in the file is it, and the wording is this profile's, said in the report
 # and in xmpMM:History as the operator's rather than the producer's (ADR 1952). No page changes:
 # the name labels a variant in a user interface and decides nothing about what is drawn.
+# One that repeats an earlier one's Name keeps it with a number, "Print (2)", in the same way
+# (ADR 11580); without the second wording such a file has no answer here.
 [site."optional-content/configuration-names"]
 remedy = "supply"
 name-template = "Configuration {n}"
+repeated-name-template = "{name} ({n})"
 
 [site."file-structure/permissions-dictionary-keys"]
 remedy = "discard"
@@ -543,6 +565,12 @@ fresh-packet = true
 on-failure = "discard"
 
 [site."metadata/xmp-packets-meet-the-xmp-data-model"]
+remedy = "preserve"
+original = "page"
+fresh-packet = true
+on-failure = "discard"
+
+[site."metadata/xmp-packets-use-only-the-rdf-xmp-presents"]
 remedy = "preserve"
 original = "page"
 fresh-packet = true
@@ -805,6 +833,8 @@ remedy = "discard"
 # intersection with the media box; one under 3 units becomes the least box the limit admits around
 # it, so up to 3 units of the page are seen beside it. A bleed, trim or art box decides nothing the
 # window shows: the entry goes and the box is the one ISO 32000-2 14.11.2.1 gives a page without it.
+# A media box past the range is counted in other units, which loses nothing (ADR 2888); where no unit
+# brings it inside, it is written as the crop box, all the window shows of the page (ADR 11611).
 # Both are the loss `page-boundary` (ADR 1210), each entry named in the report. The other mitigation
 # is `stop`, which refuses the document over a box.
 [site."implementation-limits/page-boundary-sizes"]

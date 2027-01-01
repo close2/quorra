@@ -1,5 +1,7 @@
 # 10509 — A form without resources keeps the default colour spaces of its page
 
+> **Extended by ADR 11610** (to a font and a pattern without resources).
+
 Status: accepted. Sessions 3392, 3422 and 3438. Findings 3168-R16, 3421-C02 to C04, 3436-C01, C03, C04, C08 and C11. Extends ADR 2523. Clauses: ISO 32000-2 §7.8.3, §8.6.5.6, §14.7.5.3; ISO 19005-2 and
 ISO 19005-4 section 6.2.4.3.
 

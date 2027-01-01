@@ -1,5 +1,6 @@
 # 6869 — A page output intent every page states, written on a catalog that states none
 
+Superseded in part by ADR 11581 (what is not restated is kept at a loss).
 Session 2833. Status: **accepted**. Context: ADRs 4718, 4774, 4814 (the pattern: a producer's
 statement restated where a PDF 1.7 reader reads it), 6853 (which read the eight sources and left
 this). Clauses: ISO 32000-2 §14.11.5 and Table 31's `/OutputIntents` "(PDF 2.0)"; ISO 19005-2

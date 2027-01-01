@@ -52,13 +52,13 @@ mod history_entries;
 mod metadata;
 mod named_rewrites;
 mod same_value;
-mod text_bytes;
+pub(super) mod text_bytes;
 mod value_saves;
 
 pub use annotations_and_attachments::WrittenAppearance;
 pub(super) use annotations_and_attachments::{
-    Appearances, ExtraAppearanceStates, FieldAppearances, FlaglessAnnotations, HiddenAnnotations,
-    nothing_drawn,
+    Appearances, BlankGranted, ExtraAppearanceStates, FieldAppearances, FlaglessAnnotations,
+    HiddenAnnotations, nothing_drawn,
 };
 use annotations_and_attachments::{
     appends_derived_pages, attachment_outcomes, constructed_ahead, flagless_annotations,
@@ -532,6 +532,12 @@ pub(super) struct Prepared {
     /// written as the bytes this reader decoded, none where the rewrite alone answers, or the
     /// refusal by name of a repair nothing undoes (ADR 3521, ADR 3522).
     pub(super) base_standard: Result<super::base_standard::Answered, Because>,
+    /// The appearances that paint an annotation in the blend mode it states, for a PDF 1.7 reader
+    /// (ADR 11613), or why they cannot be written.
+    pub(super) blended: Result<super::annotation_blends::Blended, &'static str>,
+    /// The streams section 5.1 refuses and nothing here writes: the ones known before any file is
+    /// written, and those a file written before this one still held (ADR 11609).
+    pub(super) refused_streams: BTreeSet<ObjectId>,
     /// The named resource entries section 6.2.2's exemption withdrew findings at, to be removed,
     /// or `None` where it withdrew none (ADR 3410).
     pub(super) unreferenced: Option<super::unreferenced::Removal>,
@@ -689,10 +695,14 @@ pub(super) struct Prepared {
 }
 
 /// Whether an appearance row admits a toggle written with no mark of its state
-/// (`Loss::FieldAppearances`), so that one is prepared: the decision asks the row that failed.
-fn blank_toggles_admitted(plan: &ArchivePlan) -> bool {
-    plan.authorised_at_any(&super::decision::APPEARANCE_ROWS)
-        .grants(Loss::FieldAppearances)
+/// (`Loss::FieldAppearances`), and an annotation written with none (`Loss::UndrawnAnnotation`), so
+/// that one is prepared: the decision asks the row that failed.
+fn blank_appearances_admitted(plan: &ArchivePlan) -> BlankGranted {
+    let granted = plan.authorised_at_any(&super::decision::APPEARANCE_ROWS);
+    BlankGranted {
+        toggles: granted.grants(Loss::FieldAppearances),
+        undrawn: granted.grants(Loss::UndrawnAnnotation),
+    }
 }
 
 /// What this conversion has to write into the document's own provenance.
@@ -735,6 +745,9 @@ pub(super) struct Provenance<'a> {
     /// The failed rows whose site keeps its pages as pictures and that nothing before that step
     /// answered: none in a first preparation, which is what says so (ADR 9870).
     pub(super) pictured: &'a [&'static str],
+    /// The streams of the source no filter decodes that a file written before this one still held
+    /// (`super::base_standard::undecodable_still_held`), so that nothing but a picture answers them.
+    pub(super) still_undecodable: Option<&'a BTreeSet<ObjectId>>,
     /// The annotations those pictures may be drawn with, where neither step before the picture
     /// keeps their marks (ADR 9871).
     pub(super) along: Option<&'a super::fenced::TakenAlong>,
@@ -1158,6 +1171,7 @@ impl Surveyed {
             || odd_digits
             || runs_drawn
             || operators_drawn
+            || super::base_standard::integers_repaired(document, input)
             || intents_drawn
             || rgb_by_default
             || grey_by_default
@@ -1995,6 +2009,8 @@ impl SettledRepairs {
     /// repair left them (`edits`), then the answer settled.
     fn of(
         reads: &Reads<'_>,
+        base_standard: Result<super::base_standard::Answered, Because>,
+        held: &dyn Fn(ObjectId) -> bool,
         (photographed, taken_off): (&BTreeSet<ObjectId>, &BTreeSet<ObjectId>),
         (as_drawn, limits): (
             Option<&super::as_drawn::Drawn>,
@@ -2004,19 +2020,13 @@ impl SettledRepairs {
         resources_defined: bool,
     ) -> Self {
         let &Reads {
-            plan,
             document,
             input,
             failed,
             survey,
+            ..
         } = reads;
         let wanted = |rewrite: Rewrite| wanted_by(failed, rewrite);
-        // The streams section 5.1's answer writes as the bytes decoded from their damaged data,
-        // each named in the same history before it is written, as the ASCII restatement's are (ADR
-        // 3522).
-        let base_standard = asked(wanted(Rewrite::DamagedDataAsDecoded), || {
-            super::base_standard::answer(document, input, plan.target)
-        });
         // Its repairs inside content are answered where a photograph or the run rewrite writes
         // the content again, and refused by name elsewhere; a damaged stream only photographed
         // pages named is not written (ADR 3521).
@@ -2031,10 +2041,19 @@ impl SettledRepairs {
             Because::NotThisTarget(super::decision::LIMITS_IN_A_CONTENT_STREAM);
         let asked_for = wanted(Rewrite::IntegerWrittenAsReal);
         let renamed = limits.is_some_and(super::limits::Limits::renames);
-        let integer_reals = asked(asked_for || renamed, || {
+        // At a part that bounds no value, section 5.1 asks for the integers it needed a repair to
+        // read (ADR 11612).
+        let read_past_64_bits =
+            !(asked_for || renamed) && super::base_standard::integers_repaired(document, input);
+        let bound = if read_past_64_bits {
+            super::integer_reals::Bound::TheReaders
+        } else {
+            super::integer_reals::Bound::TheParts
+        };
+        let integer_reals = asked(asked_for || renamed || read_past_64_bits, || {
             let refused = integer_reals_refused.clone();
-            super::integer_reals::walk(document, survey, &edits, limits, refused)?
-                .asked_for(asked_for)
+            super::integer_reals::walk(document, survey, &edits, (bound, limits), refused)?
+                .asked_for(asked_for || read_past_64_bits)
                 .settle(
                     document,
                     (taken_off, photographed),
@@ -2057,6 +2076,7 @@ impl SettledRepairs {
                 blend_modes_restated,
             ),
             (photographed, taken_off),
+            held,
         );
         let damaged_data_history = base_standard
             .as_ref()
@@ -2397,6 +2417,12 @@ impl Prepared {
             &self.hidden_annotations,
             Err(Because::NotBuiltYet(why)) if *why == NO_PLACE_TO_RECORD_HIDDEN_ON_SCREEN
         )
+    }
+
+    /// Whether an associated file states a `/Subtype` that is no media type, which the rewrite
+    /// writes over (ADR 11589).
+    pub(super) fn media_type_replaced(&self) -> bool {
+        self.owed.media_types.as_ref().is_ok_and(|sites| sites.bare)
     }
 
     /// Whether a `/BM` the blend-mode rows restate is a bare name the standard does not define,
@@ -2765,7 +2791,7 @@ impl Prepared {
                 wanted(Rewrite::AppearanceDictionary).then(|| {
                     (
                         forbidden_annotations.as_ref().ok(),
-                        blank_toggles_admitted(plan),
+                        blank_appearances_admitted(plan),
                     )
                 }),
                 wanted(Rewrite::NeedAppearancesCleared) && plan.forms.construct_appearances,
@@ -2780,12 +2806,28 @@ impl Prepared {
             .map(|_| Survey::with_appearances(document, &constructed));
         // Before the fonts, whose names a font only these entries reached no longer has to hold
         // (ADR 8437).
-        let unreferenced = super::unreferenced::removal(document, input, plan.target);
+        // The streams section 5.1's answer writes as the bytes decoded from their damaged data,
+        // each named in the same history before it is written, as the ASCII restatement's are (ADR
+        // 3522). Before the pictures, whose pages are chosen by the streams it refuses.
+        let base_standard = asked(wanted(Rewrite::DamagedDataAsDecoded), || {
+            let mut answered = super::base_standard::answer(document, input, plan.target)?;
+            if let Some(held) = provenance.still_undecodable {
+                answered.refuse_undecodable(held);
+            }
+            Ok(answered)
+        });
+        let mut refused_streams = provenance.still_undecodable.cloned().unwrap_or_default();
+        if let Ok(answered) = &base_standard {
+            refused_streams.extend(answered.refused_streams());
+        }
+        let mut unreferenced =
+            super::unreferenced::removal(document, input, plan.target, &refused_streams);
         // Before the preserved pages, because the statement page lists the pages the fonts'
         // preparation photographed and the faces it embedded with a loss (`doc/adr/2600`).
         let PreparedFonts {
             substitutes,
             metrics,
+            left_out,
             recorded: font_history,
         } = prepare_fonts(
             (
@@ -2794,6 +2836,7 @@ impl Prepared {
                 KeptAsPictures {
                     rows: provenance.pictured,
                     along: provenance.along,
+                    refused: &refused_streams,
                     drawn: provenance.pictures,
                 },
             ),
@@ -2813,6 +2856,9 @@ impl Prepared {
             ),
             &standard_fonts,
         );
+        if !left_out.at.is_empty() {
+            unreferenced.get_or_insert_default().take_in(left_out);
+        }
         // A page photographed no longer names the content stream it did, so no repair writes into a
         // stream only such pages reached: what is left there is whatever else the file names it as.
         let photographed: BTreeSet<ObjectId> = substitutes
@@ -3155,12 +3201,23 @@ impl Prepared {
         if let Ok(restated) = &ascii_data {
             edits.take_the_unwritten(&restated.at);
         }
+        // What the output holds of the source once the pictures and what goes with them are written.
+        let none_written = Substitutes::default();
+        let held_beside_the_pictures = std::cell::LazyCell::new(|| {
+            fonts::reached(
+                document,
+                substitutes.as_ref().unwrap_or(&none_written),
+                unreferenced.as_ref(),
+            )
+        });
         let SettledRepairs {
             integer_reals,
             mut base_standard,
             damaged_data_history,
         } = SettledRepairs::of(
             &reads,
+            base_standard,
+            &|id| held_beside_the_pictures.contains(&id),
             (&photographed, &taken_off),
             (as_drawn.as_ref().ok(), limits.as_ref().ok()),
             edits,
@@ -3700,7 +3757,7 @@ impl Prepared {
                 document,
                 plan.target,
                 forbidden_annotations.as_ref().ok(),
-                blank_toggles_admitted(plan),
+                blank_appearances_admitted(plan),
                 (&mut spare, &mut subset_names),
             )
         });
@@ -3752,7 +3809,40 @@ impl Prepared {
             &failed,
             already,
         );
+        // After every appearance this conversion constructs, which an annotation's blend mode goes
+        // around as it goes around the producer's (ADR 11613).
+        let constructed_for = |at: &BTreeMap<ObjectId, ObjectId>,
+                               written: &'_ [(ObjectId, Object)]|
+         -> Vec<(ObjectId, ObjectId, Object)> {
+            at.iter()
+                .filter_map(|(annotation, stream)| {
+                    let (_, object) = written.iter().find(|(id, _)| id == stream)?;
+                    Some((*annotation, *stream, object.clone()))
+                })
+                .collect()
+        };
+        let blended = if matches!(plan.target.part(), pdf_archive::Part::Two)
+            && document.version().is_some_and(super::lowering::answers)
+            && !super::lowering::of(document).carried_blends().is_empty()
+        {
+            let mut streams = Vec::new();
+            if let Ok(built) = &appearances {
+                streams.extend(constructed_for(&built.at, &built.written));
+            }
+            if let Ok(built) = &field_appearances {
+                streams.extend(constructed_for(&built.at, &built.written));
+            }
+            super::annotation_blends::written(
+                document,
+                super::lowering::of(document).carried_blends(),
+                &streams,
+                &mut spare,
+            )
+        } else {
+            Ok(super::annotation_blends::Blended::default())
+        };
         Self {
+            blended,
             constructed,
             raised,
             replaced_destination,
@@ -3798,6 +3888,7 @@ impl Prepared {
             actual_texts,
             ascii_data,
             base_standard,
+            refused_streams,
             unreferenced,
             type3_widths,
             inline_smoothing,
@@ -4279,6 +4370,9 @@ impl Prepared {
             for (id, object) in &limits.added {
                 out.insert(*id, object.clone());
             }
+        }
+        if let Ok(blended) = &self.blended {
+            out.extend(blended.written.iter().cloned());
         }
     }
 
@@ -5159,16 +5253,17 @@ pub(super) const SCHEMAS_REQUIREMENT: &str = "metadata/extension-schemas-embedde
 /// [`prepare_field_descriptions`] answers.
 pub(super) const FIELDS_SITE: &str = "metadata/extension-schema-structure-fields-are-described";
 
-/// The three requirements a fresh packet answers.
+/// The four requirements a fresh packet answers.
 ///
 /// ISO 19005-2 section 6.6.2.1 and ISO 19005-4 section 6.7.2.1. The data-model row is part 2's
 /// alone; its identifier from [`pdf_archive::PacketFault::requirement`] is absent from a part 4
 /// target's failed requirements because the rule does not bind there, and
 /// [`prepare_fresh_packets`] tests that set before replacing a packet for this fault.
-pub(super) const PACKET_REQUIREMENTS: [&str; 3] = [
+pub(super) const PACKET_REQUIREMENTS: [&str; 4] = [
     "metadata/xmp-packets-well-formed",
     "metadata/xmp-packets-state-one-rdf-element",
     "metadata/xmp-packets-meet-the-xmp-data-model",
+    "metadata/xmp-packets-use-only-the-rdf-xmp-presents",
 ];
 
 /// The packets this conversion replaces outright, because it cannot edit them.

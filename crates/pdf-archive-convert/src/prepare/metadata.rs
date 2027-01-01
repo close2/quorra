@@ -2102,6 +2102,10 @@ fn why_a_packet_was_replaced(fault: pdf_archive::PacketFault) -> &'static str {
              name carrying no namespace or one of the two the model keeps for itself, or an \
              array whose items are not all of one form"
         }
+        pdf_archive::PacketFault::OutsideThePresentedRdf => {
+            "the packet uses RDF syntax the XMP standard does not present, which a reader of XMP \
+             need not understand"
+        }
     }
 }
 
@@ -2216,7 +2220,7 @@ pub(super) fn prepare_fresh_packets(
             omitted: Vec::new(),
         });
     }
-    // Unreachable where the reason is read (ADR 8678): `pdf_archive`'s three rows judge exactly the
+    // Unreachable where the reason is read (ADR 8678): `pdf_archive`'s four rows judge exactly the
     // streams `metadata_streams` names, by the judgement `packet_faults` asks of one packet, so a
     // failed row leaves at least one stream in `failing`, and every stream there is respelled or
     // replaced.
@@ -3391,15 +3395,75 @@ fn undefined_bytes_stated(
     })
 }
 
-/// Why the information dictionary is not moved where the trailer's `/Info` is not one (ADR 8678).
+/// Why a trailer's `/Info` of another type leaves the document, on the appended page.
 ///
-/// ISO 19005-4 section 6.1.3's row fails on any value the trailer states under `/Info`, so this is
-/// a failed requirement asking, never [`NOT_ASKED_FOR`]'s case. ISO 32000-2 Table 15 makes the
-/// entry a reference to a dictionary, and a value of another type states no entry the packet could
-/// take; whether dropping it loses anything is not something the file says.
-const INFORMATION_NOT_A_DICTIONARY: &str = "the trailer's Info entry is neither a dictionary nor a \
-     reference to nothing, where ISO 32000-2 Table 15 makes it a dictionary, so it states no entry \
-     that could be moved into the XMP packet, and what its producer meant by it is not in the file";
+/// ISO 19005-4 section 6.1.3's row fails on any value the trailer states under `/Info`, and
+/// ISO 32000-2 Table 15 makes that value a dictionary. One of another type states no title and no
+/// author, so it is answered as one entry whose value the packet has no form for (ADR 11582).
+const INFORMATION_NOT_A_DICTIONARY: &str = "the trailer's Info entry is of another type than the \
+     dictionary ISO 32000-2 Table 15 makes it, so it states no entry the XMP packet could hold";
+
+/// The same, where the configuration answers `unreadable = "discard"` and the report alone says it.
+const INFORMATION_NOT_A_DICTIONARY_DROPPED: &str = "the trailer's Info entry is of another type \
+     than the dictionary ISO 32000-2 Table 15 makes it, so it states no entry the XMP packet could \
+     hold, and the configuration answers `unreadable = \"discard\"`, so it leaves the document";
+
+/// Why it stays refused where the configuration keeps the refusal of a value nothing can hold.
+const INFORMATION_NOT_A_DICTIONARY_DECLINED: &str = "the trailer's Info entry is of another type \
+     than the dictionary ISO 32000-2 Table 15 makes it, so it states no entry the XMP packet could \
+     hold; `unreadable = \"discard\"` at this row drops it, and the row's second step states it on \
+     an appended page (ADR 11582)";
+
+/// A stream dictionary's own entries (ISO 32000-2 Table 5, and its type), which say how the stream
+/// is read and nothing about a document.
+const STREAM_KEYS: [&str; 8] = [
+    "Length",
+    "Filter",
+    "DecodeParms",
+    "F",
+    "FFilter",
+    "FDecodeParms",
+    "DL",
+    "Type",
+];
+
+/// The entries of the trailer's `/Info`, and what is said of the value itself where it is not the
+/// dictionary ISO 32000-2 Table 15 makes it: a stream's dictionary states entries all the same,
+/// and a value of another type none (ADR 11582).
+fn information_stated(
+    document: &Document,
+    (discard_unreadable, not_carried): (bool, NotCarried),
+) -> Result<(Dictionary, Option<MovedEntry>), Because> {
+    let value = document.get_key(document.trailer(), "Info");
+    let entries = match &value {
+        Object::Dictionary(info) => return Ok((info.clone(), None)),
+        Object::Null => return Ok((Dictionary::new(), None)),
+        Object::Stream(stream) => {
+            let mut info = stream.dict.clone();
+            for key in STREAM_KEYS {
+                info.remove(key);
+            }
+            info
+        }
+        _ => Dictionary::new(),
+    };
+    let key = "Info".to_owned();
+    let itself = match not_carried {
+        NotCarried::Stated(site) => entry_stated(
+            (key, b"Info", &value),
+            site,
+            INFORMATION_NOT_A_DICTIONARY,
+            STATED_REMOVED,
+        ),
+        NotCarried::Refused if !discard_unreadable => {
+            return Err(Because::Declined(INFORMATION_NOT_A_DICTIONARY_DECLINED));
+        }
+        NotCarried::Dropped | NotCarried::Refused => {
+            entry_dropped(key, INFORMATION_NOT_A_DICTIONARY_DROPPED)
+        }
+    };
+    Ok((entries, Some(itself)))
+}
 
 /// Moves §14.3.3's document information dictionary into the XMP packet.
 ///
@@ -3422,11 +3486,7 @@ pub(super) fn prepare_information(
     // that is: "[a]n indirect object reference (see 7.3.10, "Indirect objects") to a nonexistent
     // object shall be treated the same as a null object". So it moves what an empty dictionary
     // moves, which is nothing, and the key goes with it (`doc/adr/2358`).
-    let info = match document.get_key(document.trailer(), "Info") {
-        Object::Dictionary(info) => info,
-        Object::Null => Dictionary::new(),
-        _ => return Err(Because::NotBuiltYet(INFORMATION_NOT_A_DICTIONARY)),
-    };
+    let (info, itself) = information_stated(document, (discard_unreadable, not_carried))?;
     if unmapped == Unmapped::ExtensionSchema {
         return Err(Because::NotBuiltYet(UNMAPPED_NEEDS_A_NAMESPACE));
     }
@@ -3435,7 +3495,7 @@ pub(super) fn prepare_information(
     let keeps = document.get_key(catalog, "PieceInfo").as_dict().is_some();
     let stated = packet.and_then(|bytes| xmp::Xmp::parse(bytes).ok());
     let mut supplements = Vec::new();
-    let mut entries = Vec::new();
+    let mut entries: Vec<MovedEntry> = itself.into_iter().collect();
     let mut kept_modification_date = None;
     let mut restated_modification = None;
     for (name, stated_value) in info.iter() {

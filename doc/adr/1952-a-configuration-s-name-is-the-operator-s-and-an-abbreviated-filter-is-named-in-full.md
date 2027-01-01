@@ -1,6 +1,7 @@
 # 1952 — A configuration's name is the operator's, and an abbreviated filter is named in full
 
 Session 1558, the archive slot of batch eighty-nine, on `doc/todo/72` section 2's ranking.
+Extended by ADR 11580 (a name written twice).
 Status: **accepted**; sections 1 and 2 **built**, section 3 **built for the identity** and
 decided for the rest. Context:
 ADRs 0816, 1188, 1234, 1286, 1942; `doc/questions/A48`; `doc/pdf-a-mitigations.md` section 12.

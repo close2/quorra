@@ -100,6 +100,12 @@ pub(super) const REMEDIES: &[Remedy] = &[
         requirement: "metadata/xmp-packets-meet-the-xmp-data-model",
         answer: Answer::Loses(Loss::MetadataPacket, Rewrite::FreshMetadataPacket),
     },
+    // A packet in RDF the XMP standard does not present is read by no reader of XMP for certain, so
+    // it is replaced on the same terms (ADR 11589).
+    Remedy {
+        requirement: "metadata/xmp-packets-use-only-the-rdf-xmp-presents",
+        answer: Answer::Loses(Loss::MetadataPacket, Rewrite::FreshMetadataPacket),
+    },
     // ISO 19005-2 section 6.6.4, whose amendment and corrigendum identifiers are optional and
     // whose form is the number and the year separated by a colon. Removal is the one remedy the
     // subclause leaves — neither half of a malformed value is recoverable — and it is a loss

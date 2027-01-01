@@ -139,7 +139,9 @@
 mod accessibility;
 mod actions;
 mod actual_text;
+mod annotation_blends;
 mod as_drawn;
+mod as_pictures;
 mod ascii_data;
 mod attach;
 mod base;
@@ -154,6 +156,7 @@ mod compact_layout;
 mod compact_reals;
 mod component_counts;
 mod config;
+mod configuration_names;
 mod content_edits;
 mod decision;
 mod decisions;
@@ -222,6 +225,7 @@ mod sites;
 mod smoothing;
 mod spot_separation;
 mod statement;
+mod structure_destinations;
 mod supplied_cmyk;
 mod tagged;
 mod to_unicode;
@@ -256,6 +260,7 @@ use pdf_transform::{
 pub use actions::RemovedAction;
 pub use actual_text::RemovedActualText;
 pub use as_drawn::WrittenRun;
+pub use as_pictures::{Carried, DocumentAsPictures, Files, Ways};
 pub use ascii_data::AsciiDataRestated;
 pub use base::ReadFrom;
 pub use base_standard::DamagedDataRestated;
@@ -689,8 +694,11 @@ fn convert_the_document(
         decisions: Decisions::over(&spent),
         pictures: &pictures,
         redrawn: None,
+        pictured: None,
     };
-    let mut conversion = run_every_step(run, sinks, &mut report, Pass::Source)?;
+    let before = report.clone();
+    let first = run_every_step(run, sinks, &mut report, Pass::Source);
+    let mut conversion = as_pictures::instead(run, first, &before, sinks, &mut report)?;
     conversion.decisions = spent.decisions();
     conversion.drawings = pictures.drawings();
     warn_of_the_losses_taken(plan, &conversion, &mut report);
@@ -748,6 +756,9 @@ struct Run<'a> {
     /// The source with fonts written from the outlines the window drew, converted in its place
     /// ([`redrawn::instead`], ADR 9901).
     redrawn: Option<&'a redrawn::Redrawn>,
+    /// The source written as a new file of pictures, converted in its place
+    /// ([`as_pictures::instead`], ADR 11577).
+    pictured: Option<&'a as_pictures::Pictured>,
 }
 
 /// Which conversion of [`run_pass`]'s this is, which says what becomes of an output that does not
@@ -776,7 +787,7 @@ fn run_every_step(
     pass: Pass,
 ) -> Result<Conversion, Refusal> {
     let mut first = report.clone();
-    let conversion = run_pass(run, sinks, &mut first, (pass, &[]))?;
+    let conversion = run_pass(run, sinks, &mut first, (pass, LeftFailing::NOTHING))?;
     // A file written although it fails a row is one a departure asked for, and it stands.
     let left = if first.outputs.len() == report.outputs.len() {
         left_for_a_picture(run.plan, &conversion)
@@ -785,7 +796,17 @@ fn run_every_step(
     };
     if !left.is_empty() {
         let mut second = report.clone();
-        let pictured = run_pass(run, sinks, &mut second, (pass, &left));
+        let undecodable = conversion
+            .achieved
+            .as_ref()
+            .map_or(LeftFailing::NOTHING.undecodable, |achieved| {
+                &achieved.undecodable
+            });
+        let failing = LeftFailing {
+            rows: &left,
+            undecodable,
+        };
+        let pictured = run_pass(run, sinks, &mut second, (pass, failing));
         if let Ok(mut pictured) = pictured
             && second.outputs.len() > report.outputs.len()
         {
@@ -802,12 +823,37 @@ fn run_every_step(
     Ok(conversion)
 }
 
+/// What a file written without a picture still failed.
+#[derive(Debug, Clone, Copy)]
+struct LeftFailing<'a> {
+    /// The rows, each to be answered by a picture.
+    rows: &'a [&'static str],
+    /// The source's streams that file held and no filter decodes ([`Achieved::undecodable`]).
+    undecodable: &'a BTreeSet<ObjectId>,
+}
+
+impl LeftFailing<'_> {
+    /// No file was written before this one.
+    const NOTHING: Self = Self {
+        rows: &[],
+        undecodable: &BTreeSet::new(),
+    };
+}
+
 /// What the report says was tried before a picture the output's own check asked for.
 const STILL_FAILED_WITHOUT_A_PICTURE: &str = "the file written by the step before it still failed \
      this requirement";
 
 /// The rows a refused output still fails whose site keeps the page as a picture no step has taken.
+///
+/// Section 5.1's row is asked again though pages were kept as pictures for it, where the file still
+/// holds streams no filter decodes: which of them the other rewrites leave is not known before
+/// a file is written, so the first pictures were chosen without them (ADR 11609).
 fn left_for_a_picture(plan: &ArchivePlan, conversion: &Conversion) -> Vec<&'static str> {
+    let achieved_undecodable = conversion
+        .achieved
+        .as_ref()
+        .is_some_and(|achieved| !achieved.undecodable.is_empty());
     conversion
         .achieved
         .iter()
@@ -818,10 +864,11 @@ fn left_for_a_picture(plan: &ArchivePlan, conversion: &Conversion) -> Vec<&'stat
                 && *id != fonts::EMBEDDED_PROGRAMS
                 && !fenced::BLENDED.contains(id)
                 && plan.pictures_at(id)
-                && !conversion
-                    .photographed
-                    .iter()
-                    .any(|page| page.requirements.iter().any(|row| row == id))
+                && (achieved_undecodable && *id == pdf_archive::repairs::BASE_STANDARD
+                    || !conversion
+                        .photographed
+                        .iter()
+                        .any(|page| page.requirements.iter().any(|row| row == id)))
         })
         .collect()
 }
@@ -838,8 +885,7 @@ fn run_pass(
     run: Run<'_>,
     sinks: &dyn Sinks,
     report: &mut Report,
-    // The pass, and the rows a file written without a picture still failed.
-    (pass, left_failing): (Pass, &[&'static str]),
+    (pass, left_failing): (Pass, LeftFailing<'_>),
 ) -> Result<Conversion, Refusal> {
     let Run {
         plan,
@@ -849,6 +895,7 @@ fn run_pass(
         decisions,
         pictures,
         redrawn,
+        pictured,
     } = run;
     let document = documents.get(at).ok_or(Refusal::NoSuchSource {
         at: plan.source,
@@ -858,7 +905,12 @@ fn run_pass(
     // loss, and the conversion goes on over the rebuilt file (`doc/adr/2502`).
     let source = document;
     refuse_a_document_holding_none_of_its_pages(document)?;
-    let recovered = match rebuild_a_declined_structure(plan, document)? {
+    let rebuilt = if pictured.is_some() {
+        None
+    } else {
+        rebuild_a_declined_structure(plan, document)?
+    };
+    let recovered = match rebuilt {
         Some(recovered::Rebuilt::Recovered(recovered)) => Some(*recovered),
         None => None,
         // The rebuild reached a stream the source's decryption refused: the source is refused by
@@ -879,17 +931,19 @@ fn run_pass(
             ));
         }
     };
-    if recovered.is_none() {
+    if recovered.is_none() && pictured.is_none() {
         refuse_a_document_of_no_page(document)?;
     }
     let recovered_note = recovered.as_ref().map(|recovered| recovered.note.clone());
     // What the converted document is beside the source, each a sentence of the same history entry:
-    // the structure rebuilt and the fonts redrawn.
+    // the structure rebuilt, the fonts redrawn, and the document written as pictures.
     let mut written_first: Vec<String> = recovered_note
         .iter()
         .map(RecoveredStructure::sentence)
         .chain(redrawn.map(redrawn::Redrawn::sentence))
+        .chain(pictured.map(|pictured| pictured.said.history()))
         .collect();
+    let document = pictured.map_or(document, |pictured| &pictured.document);
     let document = redrawn.map_or_else(
         || {
             recovered
@@ -936,6 +990,7 @@ fn run_pass(
     let stands = input.verdict() == Verdict::Conforms
         && recovered_note.is_none()
         && redrawn.is_none()
+        && pictured.is_none()
         && unnested.is_none()
         && copied_whole(document)
         && accessibility::unshown(document, &BTreeSet::new(), false, plan.target).is_empty();
@@ -1000,7 +1055,8 @@ fn run_pass(
     let provenance = Provenance {
         // A first preparation keeps no page as a picture (`with_the_pictures_last`), but where a file
         // written without one was refused (`run_every_step`).
-        pictured: left_failing,
+        pictured: left_failing.rows,
+        still_undecodable: Some(left_failing.undecodable),
         along: None,
         pictures: Some(&pictures),
         departure: departure_history.as_deref(),
@@ -1022,6 +1078,9 @@ fn run_pass(
             unmapped: unmapped
                 .as_deref()
                 .map_or(&[], lowering::Lowering::unmapped),
+            pictured: pictured
+                .filter(|_| plan.authorised.document_as_images_stated)
+                .map(|pictured| &pictured.said),
             redrawn: redrawn
                 .filter(|_| plan.authorised.program_redrawn_stated || fonts_are_stated(plan))
                 .map_or(&[], |redrawn| &redrawn.fonts),
@@ -1059,6 +1118,7 @@ fn run_pass(
             checked: input.checked(),
             // The source's own bytes are copied, so the conversion wrote nothing to judge.
             unjudged_writings: Vec::new(),
+            undecodable: BTreeSet::new(),
             cuts: input.cuts.clone(),
         });
         let output = copy_the_source(plan, document, sinks)?;
@@ -1100,7 +1160,7 @@ fn run_pass(
     // Fonts the decisions refuse, or would photograph a page for, are written from the outlines
     // the window drew, and the document is converted with them. Not again over a file already
     // written so, nor where the picture is being taken because nothing before it made a file.
-    let may_redraw = pass == Pass::Source && redrawn.is_none() && left_failing.is_empty();
+    let may_redraw = pass == Pass::Source && redrawn.is_none() && left_failing.rows.is_empty();
     if may_redraw
         && let Some(asked) = redrawn::Asked::by_the_decisions(
             plan,
@@ -1150,6 +1210,7 @@ fn run_pass(
         let losses: Vec<&str> = [
             provenance.stated.structure.map(|_| "recovered-structure"),
             provenance.stated.not_held.map(|_| "page-not-held"),
+            provenance.stated.pictured.map(|_| "document-as-images"),
             (!provenance.stated.unmapped.is_empty()).then_some("unmapped-structure-type"),
             (!provenance.stated.redrawn.is_empty()).then_some("program-redrawn"),
             signatures_stated.then_some("signature-assertion"),
@@ -1184,6 +1245,7 @@ fn run_pass(
         )));
     }
     conversion.recovered_structure = recovered_note;
+    conversion.document_as_pictures = pictured.map(|pictured| pictured.said.note.clone());
     conversion
         .within_the_limits
         .extend(unnested.as_ref().map(nesting::Unnested::sentence));
@@ -1803,9 +1865,10 @@ fn marks_to_take_along(
         });
     // A row whose fault an appearance that stays holds is answered with that one's marks.
     let removed = removals.map_or_else(BTreeSet::new, |removals| removals.at.clone());
-    let with_a_fault = fenced::staying::with_a_fault(document, input, &left, &removed);
+    let faults = fenced::staying::faulty_objects(input, &left, &prepared.refused_streams);
+    let with_a_fault = fenced::staying::with_a_fault(document, &faults, &removed);
     let held = with_a_fault.values().flatten().copied();
-    let staying = fenced::staying::unshown(document, input, &left, held);
+    let staying = fenced::staying::unshown(document, &faults, held);
     for (page, held) in with_a_fault {
         shown.entry(page).or_default().extend(held);
     }
@@ -3352,6 +3415,15 @@ fn apply_the_decisions(
             })
             .is_empty(),
     );
+    // Section 5.1's row is named by what it loses, and an integer written as the real of its value
+    // loses nothing, so the write is asked for beside whatever names the row (ADR 11612).
+    if prepared
+        .base_standard
+        .as_ref()
+        .is_ok_and(|answered| answered.integers_written_out)
+    {
+        wanted.insert(Rewrite::IntegerWrittenAsReal);
+    }
     // The target's header over one that named no version ISO 32000-2 defines is written only with
     // its record, so the packet is written whenever the record is, and a packet that will not take
     // it writes no file (`doc/adr/2558`, `doc/adr/2692`). Asked here and not only of the `FileHeader` decision, because a structure
@@ -3397,6 +3469,21 @@ fn apply_the_decisions(
         && lowering::of(document).normal_blends().is_some()
     {
         wanted.insert(Rewrite::NormalBlendModeRemoved);
+    }
+    // And any other blend mode an annotation states goes into its appearance (ADR 11613).
+    let blended = prepared
+        .blended
+        .as_ref()
+        .map_err(|because| Refusal::Assembly((*because).to_owned()))?;
+    if version.major == 1 && !blended.at.is_empty() {
+        wanted.insert(Rewrite::BlendModeIntoAppearance);
+    }
+    // And a destination naming a structure element names that element's page (ADR 11583).
+    if version.major == 1
+        && document.version().is_some_and(lowering::answers)
+        && lowering::of(document).destinations().is_some()
+    {
+        wanted.insert(Rewrite::StructureDestinationAsPage);
     }
     // And each key the lowering takes off the objects stating it, where a reader does without it
     // what it did with it (`doc/adr/6893`, `doc/adr/6894`, `doc/adr/6896`).
@@ -3729,6 +3816,10 @@ fn apply_the_decisions(
             .damaged_data_restated
             .clone_from(&answered.streams);
     }
+    // ADR 11584: the same for a text string, also where only zero bytes at its end go.
+    if let Ok(answered) = &prepared.base_standard {
+        conversion.text_strings_restated = answered.strings.sentences();
+    }
     // ADR 10628: every value past a bound, with what it is written as.
     if wanted.contains(&Rewrite::WithinTheLimits)
         && let Ok(limits) = &prepared.limits
@@ -4049,6 +4140,9 @@ fn apply_the_decisions(
     // without any departure: stage three's net is narrowed by a departure, never switched off.
     let stands = stands_as_departed(&achieved, departed_ids, omit_identification);
     let mut declined = declined_output(plan, &achieved, &output);
+    if !stands {
+        achieved.undecodable = base_standard::undecodable_still_held(document, &output);
+    }
     if let Some(because) = past_the_rounds {
         declined.detail.push_str(". ");
         declined.detail.push_str(&because);
@@ -4102,6 +4196,12 @@ fn apply_the_decisions(
         },
         Box::new(settlement),
     ))
+}
+
+/// Whether what was converted is a file this program built from the source and not the source as it
+/// stands: its structure rebuilt (`doc/adr/2502`), or its pages drawn (ADR 11577).
+const fn restated_whole(conversion: &Conversion) -> bool {
+    conversion.recovered_structure.is_some() || conversion.document_as_pictures.is_some()
 }
 
 /// Every rewrite the decisions call for: one per proceeding requirement, and the signature
@@ -4201,13 +4301,14 @@ fn rewrites_wanted(
         || !conversion.preserved.is_empty()
         || conversion.statement.is_some();
     // And what the source itself was is recorded the same way, each entry the prepared packet's
-    // own: the structure this program rebuilt (`doc/adr/2502`), what the removed encryption asserted
+    // own: the structure this program rebuilt (`doc/adr/2502`), the document written as pictures (ADR
+    // 11577), what the removed encryption asserted
     // (`doc/adr/1187`), the data an operator's tool fetched (`doc/adr/1209`), the file kept as an
     // attachment (`doc/adr/1270`), the embedded files the site's own row answered and the
     // signatures a profile's `record` asked named there (ADR 9134). None of them
     // is a rewrite that writes the packet, so a source already claiming its target would otherwise
     // cross with its packet unchanged and the report's entry nowhere in the file (ADR 8701).
-    let told = conversion.recovered_structure.is_some()
+    let told = restated_whole(conversion)
         || !conversion.redrawn.fonts.is_empty()
         || conversion.protection.is_some()
         || conversion
@@ -4605,6 +4706,7 @@ fn hold_the_output_to_the_target(
         regressions,
         checked: held.checked(),
         unjudged_writings: unjudged::writings(source, input, &output, &held),
+        undecodable: BTreeSet::new(),
         cuts: held.cuts,
     };
     Ok((output, achieved, findings))
@@ -4622,7 +4724,7 @@ fn hold_the_output_to_the_target(
 ///   defines, ISO 32000-2 still defines; what changes is that some are deprecated, and ISO
 ///   19005-4 section 5.1's prohibition on deprecated features is a requirement the validator
 ///   reports as not checked either way, so the raise asserts nothing the report conceals.
-/// - **Lowering** (a PDF 2.x source to a part-2 target): 1.7 where [`lowering::of`] finds nothing
+/// - **Lowering** (a source stating PDF 2.0 or later to a part-2 target): 1.7 where [`lowering::of`] finds nothing
 ///   in the file past ISO 32000-1 but the structure namespaces, and those read alike by a PDF 1.7
 ///   reader; refused otherwise, naming each construct. Section 6 of
 ///   `doc/pdf-a-conversion-limits.md` states the cost — every PDF 2.0-only construct is
@@ -4641,8 +4743,9 @@ fn hold_the_output_to_the_target(
 ///   (`doc/adr/3748`). At part 4 it is raised to 2.0, as every 1.n is.
 /// - A source stating a version later than any §7.5.2 defines (`%PDF-3.1`): 2.0 at part 4, its
 ///   header kept the same way, because the output holds only what this reader of ISO 32000-2 read
-///   and ISO 19005-4 section 6.1.2 admits no other header; refused at part 2 as a 2.0 source is,
-///   since it states at least what 2.0 added (`doc/adr/2692`).
+///   and ISO 19005-4 section 6.1.2 admits no other header (`doc/adr/2692`). At part 2 it is
+///   answered as a 2.0 source is, by what the file holds: the number itself decides nothing, and a
+///   key no standard this tree reads defines is one every reader of today passes over (ADR 11581).
 fn version_for(document: &Document, target: Target) -> Result<Version, Because> {
     // ISO 19005-2 section 6.1.2 admits 1.0 to 1.7; ISO 19005-4 section 6.1.2 admits 2.0 to 2.9.
     let (major, top) = match target.part() {
@@ -4662,30 +4765,15 @@ fn version_for(document: &Document, target: Target) -> Result<Version, Because> 
         return Ok(Version { major, minor: 0 });
     }
     match target.part() {
-        pdf_archive::Part::Four if header::later_than_the_standard(stated) => {
-            Ok(header::target_version(target))
-        }
-        pdf_archive::Part::Two if lowering::answers(stated) => {
+        pdf_archive::Part::Four => Ok(header::target_version(target)),
+        pdf_archive::Part::Two => {
             match lowering::of(document).refusal(target.level().unwrap_or(pdf_archive::Level::A)) {
                 None => Ok(header::target_version(target)),
                 Some(because) => Err(Because::NotThisTarget(because)),
             }
         }
-        _ => Err(Because::NotThisTarget(LOWERED_TO_PART_TWO)),
     }
 }
-
-/// Why a source stating a version later than PDF 2.0 is not written as PDF/A-2.
-///
-/// Reached only at part 2: at part 4 such a source is written as 2.0 with its own header recorded,
-/// and a 2.n source at part 2 is [`lowering`]'s question. A later version states at least what PDF
-/// 2.0 added and whatever a standard this tree was not written against adds besides, which no
-/// survey over ISO 32000-2's model can rule out (`doc/adr/2692`).
-const LOWERED_TO_PART_TWO: &str = "this document states a version later than PDF 2.0 and PDF/A-2 \
-     requires a %PDF-1.n header (ISO 19005-2 section 6.1.2), so every construct PDF 2.0 and later \
-     added would have to be translated or refused one at a time — doc/pdf-a-conversion-limits.md \
-     section 6 — and nothing here reads a standard later than ISO 32000-2; PDF/A-4 admits its \
-     header";
 
 /// Each key the header's lowering to `%PDF-1.7` takes off at a loss a row states, with that row:
 /// the one [`config::row_stating`] finds, which is the row the loss is granted by (ADR 6949).
