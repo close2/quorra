@@ -2598,7 +2598,7 @@ function Show-Asking([string]$look) {
   Copy-Item (Join-Path $answered 'root.der') $trust
   $place = [Text.Encoding]::ASCII.GetBytes('http://crl.example.test/root.crl')
   $sum = -join ([Security.Cryptography.SHA256]::Create().ComputeHash($place) | ForEach-Object { $_.ToString('x2') })
-  Copy-Item (Join-Path $answered 'crl.der') (Join-Path $issuers "2109759545-$sum.answer")
+  Copy-Item (Join-Path $answered 'crl.der') (Join-Path $issuers "2109806578-$sum.answer")
   $about = Start-Window '--trust-anchors', "`"$trust`"", "`"$((Resolve-Path (Join-Path $answered 'signed.pdf')).Path)`"" -At $at
   $id = $about.Id
   try {
@@ -2611,7 +2611,7 @@ function Show-Asking([string]$look) {
       $null = Get-Text $id '*Signer*' 60
       Push-Paper $id
       Run-Command $id 'remember files'
-      $line = Get-Text $id "*The issuer's answer is of 31 December 2026." 60
+      $line = Get-Text $id "*The issuer's answer is of 1 January 2027." 60
       $ask = Read-Elements $id | Where-Object { $_.Kind -eq 'Button' -and $_.Name -eq 'Ask Now' } | Select-Object -First 1
       Verdict ($null -ne $line -and -not $ask) 'an answer that is in force is used again, and the line says from when it is' "'$($line.Name)', '$($ask.Name)'"
       Shoot "$look-issuer-kept"

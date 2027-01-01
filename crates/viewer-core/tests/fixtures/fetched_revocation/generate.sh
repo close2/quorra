@@ -24,6 +24,9 @@ ocsp_url=${OCSP_URL:-http://ocsp.example.test/responder}
 # How long the CRL and the OCSP response are in force; a window judges by its own clock, so what is tested
 # there is made for years (`../kept_revocation/`).
 days=${DAYS:-60}
+# The keys' size: ETSI TS 119 312 Table 6 phases out an RSA modulus below 3 000 bits with the year 2026, which a
+# test that judges by its own clock sees.
+bits=${BITS:-2048}
 workdir=$(mktemp -d "${TMPDIR:-/tmp}/signature-fetched-revocation.XXXXXX")
 
 cleanup() {
@@ -74,13 +77,13 @@ crlDistributionPoints = URI:$crl_url
 authorityInfoAccess = OCSP;URI:$ocsp_url
 EOF
 
-openssl req -x509 -newkey rsa:2048 -nodes -sha256 \
+openssl req -x509 -newkey rsa:"$bits" -nodes -sha256 \
   -keyout root.key -out root.pem -days 3650 -set_serial 1 \
   -subj '/CN=offline fetched-revocation test root' \
   -addext 'basicConstraints=critical,CA:TRUE,pathlen:0' \
   -addext 'keyUsage=critical,keyCertSign,cRLSign' \
   -addext 'subjectKeyIdentifier=hash'
-openssl req -newkey rsa:2048 -nodes -sha256 \
+openssl req -newkey rsa:"$bits" -nodes -sha256 \
   -keyout leaf.key -out leaf.csr -subj '/CN=offline fetched-revocation PAdES signer'
 openssl ca -batch -config ca.cnf -in leaf.csr -out leaf.pem -notext \
   -extensions signer_cert -days 3650

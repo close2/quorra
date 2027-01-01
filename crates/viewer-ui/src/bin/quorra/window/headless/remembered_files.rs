@@ -142,7 +142,7 @@ fn an_issuer_that_has_answered_is_not_asked_again() {
         app.take_the_preparation();
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
-    assert!(says(&app, "The issuer's answer is of 31 December 2026."));
+    assert!(says(&app, "The issuer's answer is of 1 January 2027."));
 
     app.remember_files(false);
     assert_eq!(files().answer_from(place, Remember::On, now), None);
