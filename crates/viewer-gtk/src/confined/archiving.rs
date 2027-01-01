@@ -63,7 +63,7 @@ impl ConfinedWindow {
 
     /// The person chose: the window keeps the choice for its life, says so, and asks the worker's
     /// viewer for the conversion of the file the chooser was put up over, and of none where another
-    /// stands here by now (`NativeWindow::archive_chosen`'s steps, ADR 10348).
+    /// stands here by now (ADR 10348).
     fn archive_chosen(&mut self, asked: Archiving, over: u64) {
         self.say(&viewer_host::archiving::remembered(&asked));
         *self.strip.archive.borrow_mut() = Some(asked.clone());

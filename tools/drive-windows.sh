@@ -77,7 +77,8 @@
 #
 # And in all four windows, ISO 19005's conversion: `--archive 2b:at-least-a-scan` and Shift+A, the
 # report's lines and the file beside the document read back, and the confined window saying it
-# converts nothing (ADR 1954).
+# converts nothing (ADR 1954); and in the three others its three steps by the keyboard, where nothing was
+# chosen at launch (ADR 11667).
 #
 # And a question a window asks before it acts is answered, and that it was asked is judged: a media
 # file or a sound before it is played or handed on (ADR 3201), an address on this machine before it is
@@ -184,7 +185,7 @@ WINDOW_STEPS+=(files_after_page_one)
 # The find bar's number and *Whole words*, and the list of every find beside the page (ADRs 11479, 11481).
 WINDOW_STEPS+=(finds_counted)
 # A copy that takes less room: its sizes, the copy, the work stopped and closed over (ADRs 11587, 11588).
-WINDOW_STEPS+=(made_smaller)
+WINDOW_STEPS+=(made_smaller archive_in_steps)
 in_list() { # name item…
     local name=$1 item
     shift
@@ -5461,11 +5462,11 @@ bare_session_start() {
 # three that convert say the profile once, the report's lines per site, and the file written beside
 # the document — read back here for its header and its `pdfaid:part`; the confined window says it
 # converts nothing, because a conversion reads the whole document again outside its worker.
-archive_fixture() { # path: one page, one filled rectangle, nothing PDF/A-2b refuses
-    python3 - "$1" <<'PY'
+archive_fixture() { # path [entries]: one page, one filled rectangle, nothing PDF/A-2b refuses; entries for the catalog
+    python3 - "$1" "${2:-}" <<'PY'
 import sys
 content = b"0 0 1 rg 10 10 50 50 re f"
-objects = [b"<< /Type /Catalog /Pages 2 0 R >>",
+objects = [b"<< /Type /Catalog /Pages 2 0 R %s >>" % sys.argv[2].encode(),
            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R >>",
            b"<< /Length %d >>\nstream\n%s\nendstream" % (len(content), content)]
@@ -5482,101 +5483,83 @@ out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(o
 open(sys.argv[1], "wb").write(out)
 PY
 }
-# Keys for the chooser Shift+A puts up with nothing chosen (ADR 1966): `quorra`'s card is drawn in
-# the main window, and the two toolkit dialogues are windows of their own, which `key` would leave.
-to_the_chooser() {
-    if [ "$WINDOW" = quorra ]; then key "$@"; return; fi
-    local dialog
-    sleep 1
-    dialog=$(xdotool search --onlyvisible --pid "$APP" 2>/dev/null | tail -1)
-    xdotool windowraise "$dialog" 2>/dev/null
-    xdotool windowfocus --sync "$dialog" 2>/dev/null; xdotool key --delay 300 "$@"; sleep 1.2
-}
-# The conversion chosen in the window rather than at launch (ADR 1966): Shift+A with nothing chosen
-# puts up the targets and the profiles, Down moves from `refuse-any-loss` to `at-least-a-scan` at
-# PDF/A-2b, Enter converts and says the choice is kept — and a second Shift+A converts with no
-# chooser, because the window kept it.
-archive_chosen() {
-    local copy written mark said
-    copy="$OUT/$WINDOW-chosen-drive-archive.pdf"
-    written="${copy%.pdf}.pdfa-2b.pdf"
-    cp "$FIXTURES/drive-archive.pdf" "$copy"
-    rm -f "$written"
-    launch "$copy"
-    mark=$(lines)
+# archive_in_steps: the archive's three steps by the keys of each window (ADR 11667), with nothing chosen at
+# launch. Return goes through them, an arrow chooses in the second, what is lost is said before anything is
+# written, and the file goes where it is offered; the next Shift+A is at the same choice and Escape leaves
+# nothing. Then a document whose script no profile without a loss lets go: the third step asks, and the
+# answer lets it go on.
+archive_in_steps() {
+    local step=archive-steps copy="$FIXTURES/drive-archive.pdfa-2b.pdf" from="$FIXTURES/drive-archive.pdf"
+    local scripted="$FIXTURES/drive-archive-script.pdf" written
+    if [ -z "$BUS" ]; then verdict "$step" manual "no accessibility bus"; return; fi
+    press() { in_front; xdotool key --delay 300 "$@"; sleep 0.5; }
+    # An arrow chooses in the two toolkits, and goes to what the space bar chooses in quorra's card.
+    next_way() { if [ "$WINDOW" = quorra ]; then press Down space; else press Down; fi; }
+    [ -f "$from" ] || archive_fixture "$from"
+    archive_fixture "$scripted" "/OpenAction << /S /JavaScript /JS (a) >>"
+    rm -f "$copy"
+    launch "$from"
     coordinates
     click $PAGE
     key shift+a
-    wait_for 10 said_since "$mark" "Convert to ISO 19005 (PDF/A): A profile is"
-    shot 88-archive-choosing
-    to_the_chooser Down Return
-    wait_for 120 said_since "$mark" "under the profile \"at-least-a-scan\": wrote\|no PDF/A-2b file was written"
-    said=$(tail -n "+$((mark + 1))" "$LOG" | grep -o "converted to PDF/A-2b under the profile \"at-least-a-scan\": wrote [0-9]* bytes" | head -1)
-    if said_since "$mark" "chose PDF/A-2b under the profile \"at-least-a-scan\"" && [ -f "$written" ] &&
-        grep -aq 'pdfaid:part' "$written" && [ -n "$said" ]; then
-        verdict 88-archive-chosen works "chosen on the chooser, $said"
-    else
-        verdict 88-archive-chosen wrong "${said:-no verdict line}: $LOG"
+    if ! wait_for 20 named "It looks the same in fifty years"; then
+        shot "$step-what"; verdict "$step-what" wrong "the steps do not come up: $LOG"; return
     fi
-    mark=$(lines)
-    rm -f "$written"
+    shot "$step-what"
+    press Return
+    if wait_for 10 named "No loss at all"; then
+        verdict "$step-what" works "Return went on to what may be lost"
+    else
+        verdict "$step-what" wrong "Return did not go on"; return
+    fi
+    next_way
+    shot "$step-may"
+    press Return
+    if wait_for 120 named "The archive is ready" && [ ! -e "$copy" ]; then
+        verdict "$step-ready" works "converted, and nothing written yet"
+    else
+        shot "$step-ready"; verdict "$step-ready" wrong "no archive is ready, or a file is there already"; return
+    fi
+    shot "$step-ready"
+    written=$(lines)
+    press Return; sleep 1; shot "$step-place"; press Return
+    if wait_for 30 said_since "$written" "archive" && wait_for 10 test -s "$copy" && grep -aq 'pdfaid:part' "$copy"; then
+        verdict "$step-saved" works "$(stat -c %s "$copy") bytes where it was offered"
+    else
+        shot "$step-saved"; verdict "$step-saved" wrong "no archive at $copy: $LOG"
+    fi
+    rm -f "$copy"
     key shift+a
-    wait_for 120 said_since "$mark" "under the profile \"at-least-a-scan\": wrote\|no PDF/A-2b file was written"
-    if ! said_since "$mark" "Convert to ISO 19005 (PDF/A):" && [ -f "$written" ]; then
-        verdict 88-archive-kept works "the second Shift+A converted with no chooser"
+    wait_for 20 named "It looks the same in fifty years"
+    press Return Return
+    if wait_for 120 named "The archive is ready" && named "2. What may be lost?" "As shown"; then
+        press Escape
+        if [ ! -e "$copy" ] && ! named "3. What will be lost"; then
+            verdict "$step-again" works "the steps began on the last choice, and Escape wrote nothing"
+        else
+            verdict "$step-again" wrong "still up, or a file was written"
+        fi
     else
-        verdict 88-archive-kept wrong "the choice was not kept: $LOG"
+        shot "$step-again"; verdict "$step-again" wrong "the last choice does not stand there"
     fi
-    # Ctrl+Shift+A puts the chooser up again in the window that has chosen (ADR 1985), on the
-    # choice it holds (ADR 2001): Down once from `at-least-a-scan` is `as-shown` — from the first
-    # profile it would be `at-least-a-scan` again — and Enter keeps it and converts to it.
-    mark=$(lines)
-    rm -f "$written"
-    key ctrl+shift+a
-    wait_for 10 said_since "$mark" "Convert to ISO 19005 (PDF/A): A profile is"
-    shot 88-archive-again
-    to_the_chooser Down Return
-    wait_for 120 said_since "$mark" "under the profile \"as-shown\": wrote\|no PDF/A-2b file was written"
-    if said_since "$mark" "chose PDF/A-2b under the profile \"as-shown\"" &&
-        said_since "$mark" "converting to PDF/A-2b under the profile \"as-shown\""; then
-        verdict 88-archive-again works "chosen again on the chooser Ctrl+Shift+A put up"
-    else
-        verdict 88-archive-again wrong "the chooser was not put up again, or not answered: $LOG"
-    fi
-    # And Enter alone on the chooser put up again keeps what the window holds (ADR 2001): the
-    # conversion is under `as-shown`, where a chooser that started on the first profile would
-    # convert under `refuse-any-loss`.
-    mark=$(lines)
-    rm -f "$written"
-    key ctrl+shift+a
-    wait_for 10 said_since "$mark" "Convert to ISO 19005 (PDF/A): A profile is"
-    to_the_chooser Return
-    wait_for 120 said_since "$mark" "under the profile \"[a-z-]*\": wrote\|no PDF/A-2b file was written\|nothing was converted"
-    if said_since "$mark" "chose PDF/A-2b under the profile \"as-shown\"" &&
-        said_since "$mark" "converting to PDF/A-2b under the profile \"as-shown\""; then
-        verdict 88-archive-again-held works "the chooser started on the held choice, and Enter kept it"
-    else
-        verdict 88-archive-again-held wrong "the chooser did not start on the held choice: $LOG"
-    fi
-    # And closed without a choice, the window keeps the one it held: the next Shift+A converts
-    # under `as-shown` with no chooser.
-    to_the_chooser_closed() {
-        key ctrl+shift+a
-        wait_for 10 said_since "$mark" "Convert to ISO 19005 (PDF/A): A profile is"
-        to_the_chooser Escape
-    }
-    mark=$(lines)
-    to_the_chooser_closed
-    rm -f "$written"
+
+    launch "$scripted"
+    coordinates
+    click $PAGE
     key shift+a
-    wait_for 120 said_since "$mark" "under the profile \"as-shown\": wrote\|no PDF/A-2b file was written"
-    if said_since "$mark" "nothing was converted" &&
-        said_since "$mark" "converting to PDF/A-2b under the profile \"as-shown\""; then
-        verdict 88-archive-again-closed works "closed without a choice, Shift+A kept as-shown"
-    else
-        verdict 88-archive-again-closed wrong "the held choice did not survive the closed chooser: $LOG"
+    wait_for 20 named "It looks the same in fifty years"
+    press Return Return
+    if ! wait_for 120 named "Something stands in the way"; then
+        shot "$step-asks"; verdict "$step-asks" wrong "the third step does not ask"; return
     fi
-    kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; APP=""
+    shot "$step-asks"
+    if [ "$WINDOW" = quorra ]; then press Down Down space; else press Tab Tab space; fi
+    if wait_for 120 named "The archive is ready"; then
+        verdict "$step-asks" works "asked what to do, and the answer let it go on"
+    else
+        verdict "$step-asks" wrong "the answer did not let it go on"
+    fi
+    shot "$step-answered"
 }
 # A document behind §7.6.4.1's password converts under the password its prompt was given (ADR
 # 1967): the conversion gets past the open — the drive's fixture is then refused by name for its
@@ -5646,7 +5629,6 @@ archive_converted() {
         kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; APP=""
     done
     [ "$WINDOW" = quorra-confined ] && return
-    archive_chosen
     archive_with_a_password
 }
 

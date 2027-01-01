@@ -2499,6 +2499,60 @@ fn a_window_is_told_facts() {
     }
 }
 
+/// `archive --report=facts` says on standard output what the archive lost, or what stands in its way and what
+/// each place admits (ADR 11666).
+#[test]
+fn a_window_is_told_what_an_archive_loses() {
+    use pdf_archive_convert::facts::{Answer, Fact};
+    let dir = scratch();
+    std::fs::write(
+        dir.join("in.pdf"),
+        written(&[
+            "<</Type/Catalog/Pages 2 0 R/OpenAction<</S/JavaScript/JS(a)>>>>".to_owned(),
+            "<</Type/Pages/Count 1/Kids[3 0 R]>>".to_owned(),
+            "<</Type/Page/Parent 2 0 R/MediaBox[0 0 144 144]/Resources<<>>>>".to_owned(),
+        ]),
+    )
+    .expect("written");
+    let facts = |profile: &str| {
+        let arguments = [
+            "archive",
+            "in.pdf",
+            "--to=2b",
+            profile,
+            "--report=facts",
+            "-o",
+            "out.pdf",
+        ];
+        let (code, out, said) = run(&dir, &arguments);
+        let lines = String::from_utf8(out).expect("text");
+        let read = lines.lines().map(|line| Fact::read(line).expect("a fact"));
+        (code, read.collect::<Vec<_>>(), said)
+    };
+    let (_, lost, said) = facts("--profile=as-shown");
+    assert!(dir.join("out.pdf").exists(), "{said}");
+    assert!(matches!(lost[..], [Fact::Lost { .. }, ..]), "{lost:?}");
+    assert!(lost.iter().all(|fact| matches!(fact, Fact::Lost { .. })));
+    std::fs::remove_file(dir.join("out.pdf")).expect("made");
+    let (code, stands, _) = facts("--profile=refuse-any-loss");
+    assert_ne!(code, 0);
+    assert!(!dir.join("out.pdf").exists());
+    assert!(
+        matches!(stands.first(), Some(Fact::Stands { .. })),
+        "{stands:?}"
+    );
+    assert!(
+        stands.iter().any(|fact| matches!(
+            fact,
+            Fact::Admits {
+                answer: Answer::Lose(_) | Answer::PicturesOfAllPages,
+                ..
+            }
+        )),
+        "{stands:?}"
+    );
+}
+
 /// `optimize --paths shorten` says how many numbers lost digits and what that saved, `--what` says
 /// what it would give, and without the flag no number changes (ADR 11561, ADR 11562).
 #[test]

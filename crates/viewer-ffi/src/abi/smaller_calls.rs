@@ -1,4 +1,4 @@
-//! *Make Smaller…*, called from C (ADR 11588).
+//! *Make Smaller…* and the three steps of an archive copy, called from C (ADRs 11588, 11667).
 //!
 //! The pointer contract and the one `unsafe` position are stated in [`super`] (ADR 2272).
 
@@ -22,6 +22,34 @@ pub unsafe extern "C" fn quorra_window_smaller_open(window: *mut Window) -> c_in
         return Status::NullArgument.code();
     };
     window.smaller_open();
+    Status::Ok.code()
+}
+
+/// The three steps of an archive copy put up over the document in front, in the same dialogue.
+///
+/// # Safety
+///
+/// See the module documentation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_window_archive_steps_open(window: *mut Window) -> c_int {
+    let Some(window) = window.as_mut() else {
+        return Status::NullArgument.code();
+    };
+    window.archive_steps_open();
+    Status::Ok.code()
+}
+
+/// Whether the button that goes on asks for the place, and not for the next step.
+///
+/// # Safety
+///
+/// See the module documentation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_smaller_asks_where(read: *const Smaller, asks: *mut bool) -> c_int {
+    let (Some(read), Some(asks)) = (read.as_ref(), asks.as_mut()) else {
+        return Status::NullArgument.code();
+    };
+    *asks = read.asks_where();
     Status::Ok.code()
 }
 

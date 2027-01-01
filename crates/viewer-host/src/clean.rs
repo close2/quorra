@@ -54,9 +54,18 @@ pub enum Copying {
     /// One that takes less room ([`crate::smaller`]). The save that comes first has no place yet: its bytes
     /// open the dialogue, in which the file is made, and the place is asked for that file.
     Smaller,
+    /// The archive made in three steps ([`crate::archiving::steps`]), for which as for [`Self::Smaller`] the
+    /// file is made before the place is asked for.
+    Archive(pdf_archive::Target),
 }
 
 impl Copying {
+    /// Whether the file is there when its place is asked for, made in the dialogue that is open.
+    #[must_use]
+    pub const fn is_made_first(&self) -> bool {
+        matches!(self, Self::Smaller | Self::Archive(_))
+    }
+
     /// What the dialogue for the place is called.
     #[must_use]
     pub const fn place_title(&self) -> &'static str {
@@ -68,6 +77,7 @@ impl Copying {
             Self::Unsigned => "Save this document without its signatures",
             Self::BlackedOut => "Save a new file without what is marked",
             Self::Smaller => crate::smaller::PLACE_TITLE,
+            Self::Archive(_) => crate::archiving::steps::PLACE_TITLE,
         }
     }
 
@@ -75,6 +85,7 @@ impl Copying {
     /// `path`, and never the document's own.
     #[must_use]
     pub fn begins(&self, path: &Path) -> (Option<PathBuf>, String) {
+        let of_the_target;
         let ending = match self {
             Self::Clean(_) => ".clean.pdf",
             Self::Locked(_) => ".with-password.pdf",
@@ -83,6 +94,10 @@ impl Copying {
             Self::Unsigned => "-unsigned.pdf",
             Self::BlackedOut => ".blacked-out.pdf",
             Self::Smaller => ".smaller.pdf",
+            Self::Archive(target) => {
+                of_the_target = crate::archiving::ending(*target);
+                &of_the_target
+            }
         };
         crate::saving::folder_and_name(path, ending)
     }
@@ -100,10 +115,11 @@ pub struct CopyTo {
 }
 
 impl CopyTo {
-    /// Whether the place is chosen, as it is for every copy but [`Copying::Smaller`].
+    /// Whether the place is chosen, as it is for every copy but those made before it is asked for
+    /// ([`Copying::is_made_first`]).
     #[must_use]
     pub fn has_a_place(&self) -> bool {
-        self.copying != Some(Copying::Smaller)
+        !self.copying.as_ref().is_some_and(Copying::is_made_first)
     }
 }
 

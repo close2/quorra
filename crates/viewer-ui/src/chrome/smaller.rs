@@ -1,4 +1,4 @@
-//! The card of *Make Smaller…* (ADR 11587): `viewer_host::smaller`'s rows, drawn by this window, with one
+//! The card of *Make Smaller…* and of the archive's three steps (ADRs 11587, 11667): `viewer_host::smaller`'s rows, drawn by this window, with one
 //! row the keys are on and three buttons.
 //!
 //! What each row is, says and does is the caller's. The rows change while the card is up, as sizes come;
@@ -9,7 +9,7 @@ use std::ops::Range;
 use pdf_font::shaping::Label;
 use pdf_render::DisplayList;
 use viewer_accessibility::{Asked, Part};
-use viewer_host::smaller::{CLOSE, Choice, Did, GO, Id, Kind, Row, STOP, Shown};
+use viewer_host::smaller::{CLOSE, Did, Id, Kind, Row, STOP, Shown};
 use winit::keyboard::{Key, NamedKey};
 
 use super::list::{draw_tick, framed, last_of};
@@ -42,7 +42,7 @@ pub enum SmallerPress {
     Moved,
     /// A person did this, which the caller takes in and shows what it became.
     Did(Did),
-    /// The file that is chosen is to be saved.
+    /// The button that goes on was pressed.
     Goes,
     /// The card is to go.
     Closed,
@@ -80,12 +80,12 @@ impl SmallerCard {
         self.up.is_some()
     }
 
-    /// Shows this from now on: a card that is not up is put up, with the keys on the first of the ways.
+    /// Shows this from now on: a card that is not up is put up. The keys stay on their row, and where that is
+    /// not there they are on the one that is first.
     pub fn show(&mut self, shown: Shown) {
-        let at = self
-            .up
-            .as_ref()
-            .map_or(Id::Choice(Choice::Nothing), |up| up.at);
+        let stays = |at: &Id| shown.rows.iter().any(|row| row.id == *at);
+        let at = self.up.as_ref().map(|up| up.at).filter(stays);
+        let at = at.unwrap_or(shown.first); // where a card begins.
         self.up = Some(Up { shown, at });
     }
 
@@ -232,7 +232,7 @@ impl SmallerCard {
         }
         let ink = |there: bool| if there { CARD_INK } else { DIMMED };
         let inks = [ink(up.shown.good), ink(up.shown.works), CARD_INK];
-        for ((place, says), ink) in layout.buttons.into_iter().zip(BUTTONS).zip(inks) {
+        for ((place, says), ink) in layout.buttons.into_iter().zip(up.buttons()).zip(inks) {
             framed(&mut list, place, size / 12.0);
             let at = (place.0 + size, place.1 + size * 1.35);
             chrome.text(&mut list, says, at, size, plain, ink);
@@ -259,10 +259,12 @@ impl Up {
             _ => SmallerPress::Nothing,
         }
     }
-}
 
-/// The buttons, in the order they stand in.
-const BUTTONS: [&str; 3] = [GO, STOP, CLOSE];
+    /// What the buttons say, in the order they stand in.
+    const fn buttons(&self) -> [&'static str; 3] {
+        [self.shown.go, STOP, CLOSE]
+    }
+}
 
 /// What a press on `row` does: nothing for one that only says something.
 fn pressed(row: Option<&Row>) -> SmallerPress {
@@ -292,7 +294,12 @@ fn draw_row(
     let from = left + words.indent;
     let style = style_of(&row.kind);
     for label in &words.title {
-        chrome.label(list, label, (from, baseline), size, style, CARD_INK);
+        let ink = if row.kind == Kind::Barred {
+            DIMMED
+        } else {
+            CARD_INK
+        };
+        chrome.label(list, label, (from, baseline), size, style, ink);
         baseline += line;
     }
     if let Some((value, wide)) = &words.value {
@@ -381,7 +388,7 @@ fn draw_mark(chrome: &Chrome, list: &mut DisplayList, at: (f32, f32), size: f32,
                 diamond(list, middle, size * 0.3, CARD_INK);
             }
         }
-        Kind::Bar(_) | Kind::One | Kind::Line(_) | Kind::Words => {}
+        Kind::Bar(_) | Kind::One | Kind::Line(_) | Kind::Words | Kind::Barred => {}
     }
 }
 
@@ -430,7 +437,7 @@ struct Layout {
     top: f32,
     says: Vec<Label>,
     keys: Vec<Label>,
-    /// [`BUTTONS`]' places.
+    /// The places of [`Up::buttons`].
     buttons: [(f32, f32, f32, f32); 3],
 }
 
@@ -457,7 +464,7 @@ impl Layout {
         let says = wrap(chrome, &up.shown.says, size, inner);
         let mut keys = wrap(chrome, KEYS, size, inner);
         let (gap, button) = (line * 0.5, size * 2.0);
-        let mut places = buttons(chrome, size, inner);
+        let mut places = buttons(chrome, up.buttons(), size, inner);
         let lowest = places.iter().map(|place| place.1).fold(0.0, f32::max);
         let foot = |keys: &[Label]| {
             let words = line * says.len().saturating_add(keys.len()) as f32;
@@ -571,10 +578,10 @@ impl Layout {
     }
 }
 
-/// The places of [`BUTTONS`] from the first one's own, on as many lines as `inner` makes of them.
-fn buttons(chrome: &Chrome, size: f32, inner: f32) -> [(f32, f32, f32, f32); 3] {
+/// The places of the buttons that say `says` from the first one's own, on as many lines as `inner` makes of them.
+fn buttons(chrome: &Chrome, says: [&str; 3], size: f32, inner: f32) -> [(f32, f32, f32, f32); 3] {
     let (mut left, mut top) = (0.0, 0.0);
-    BUTTONS.map(|says| {
+    says.map(|says| {
         let wide = chrome.width(says, size, Style::default()) + size * 2.0;
         if left > 0.0 && left + wide > inner {
             left = 0.0;
@@ -589,7 +596,7 @@ fn buttons(chrome: &Chrome, size: f32, inner: f32) -> [(f32, f32, f32, f32); 3] 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use viewer_host::smaller::Slice;
+    use viewer_host::smaller::{Choice, GO, Slice};
 
     fn row(id: Id, kind: Kind) -> Row {
         Row {
@@ -616,6 +623,8 @@ mod tests {
             about: vec!["A smaller copy is saved where you say.".to_owned()],
             rows,
             says: "12 MB becomes 3 MB.".to_owned(),
+            go: GO,
+            first: Id::Choice(Choice::Nothing),
             good,
             works: !good,
         }
@@ -704,5 +713,36 @@ mod tests {
             part,
             Part::Row { words, chosen: true } if words.contains(". 1. ")
         )));
+    }
+
+    /// Where the row of the keys goes they are on the one that is first, and a row that cannot be chosen is
+    /// reached by them and does nothing.
+    #[test]
+    fn the_keys_follow_what_is_shown() {
+        let mut card = SmallerCard::default();
+        card.show(shown(true));
+        let _ = card.key(&Key::Named(NamedKey::End));
+        let barred = Id::Archive(11);
+        let mut next = shown(true);
+        next.rows = vec![
+            row(Id::Archive(0), Kind::More(true)),
+            row(barred, Kind::Barred),
+        ];
+        next.first = Id::Archive(0);
+        next.go = "Next";
+        card.show(next);
+        assert_eq!(
+            card.key(&Key::Named(NamedKey::Space)),
+            SmallerPress::Did(Did::Pressed(Id::Archive(0)))
+        );
+        assert_eq!(
+            card.key(&Key::Named(NamedKey::ArrowDown)),
+            SmallerPress::Moved
+        );
+        assert_eq!(
+            card.key(&Key::Named(NamedKey::Space)),
+            SmallerPress::Nothing
+        );
+        assert_eq!(card.up.expect("up").buttons()[0], "Next");
     }
 }

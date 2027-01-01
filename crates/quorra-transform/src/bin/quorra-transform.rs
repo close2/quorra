@@ -68,6 +68,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use pdf_archive_convert::facts as archived;
 use pdf_archive_convert::profiles::Contribution;
 use pdf_archive_convert::{
     ArchivePlan, Authorisations, CjkPack, Collection, Configuration, Conversion, Converted,
@@ -892,10 +893,10 @@ fn told_as(arguments: &Arguments, to_stdout: bool) -> Result<Told, Failure> {
     };
     let told = match stated {
         "json" => Told::Json,
-        "facts" if arguments.verb == "optimize" => Told::Facts,
+        "facts" if matches!(arguments.verb.as_str(), "optimize" | "archive") => Told::Facts,
         other => {
             return Err(Failure::Usage(format!(
-                "--report takes json, and for optimize facts, not {other:?}"
+                "--report takes json, and for optimize and archive facts, not {other:?}"
             )));
         }
     };
@@ -1003,6 +1004,17 @@ fn run(io: &mut dyn World, given: Vec<String>) -> Result<Exit, Failure> {
         Told::Facts => {
             for fact in Fact::of(report) {
                 outln!(io, "{}", fact.line());
+            }
+            if let Some(conversion) = &done.conversion {
+                // The conversion has read the document; where it is not to be opened again the facts
+                // are told without their pages.
+                let source = sources
+                    .first()
+                    .and_then(|source| source.document(budget.limits).ok());
+                let wrote = !report.outputs.is_empty();
+                for fact in archived::Fact::of(conversion, wrote, source.as_ref()) {
+                    outln!(io, "{}", fact.line());
+                }
             }
         }
         Told::InWords if to_stdout => say_the_repair(io, report),
@@ -4447,7 +4459,7 @@ attachments --attach:
 
 options for every verb:
   --report=json         the report on stdout (not with -o -)
-  --report=facts        optimize only: what the window of this program draws, one thing a line
+  --report=facts        optimize and archive: what the window of this program draws, one thing a line
                         with tabs between its words (not with -o -)
   --strict              exit 2 rather than 3 on a warning
   --quiet-warnings      exit 0 rather than 3 on a warning

@@ -957,11 +957,6 @@ pub mod ffi {
         /// one. What it holds is `print_job`'s answers, and the job is driven from C++ through
         /// `print_paper`, `print_page_start` and `print_finish` (ADR 1203).
         print_dialogue: bool,
-        /// ISO 19005's conversion is to be chosen: the archive key was pressed with nothing
-        /// chosen yet. A flag for `print_dialogue`'s reason; what it holds is `archive_targets`,
-        /// `archive_profiles` and `archive_sentences`, and what comes back is `archive_answer`
-        /// (ADR 1966).
-        archive_dialogue: bool,
         /// The third-party notices should be put on the screen.
         ///
         /// `?`, and the same shape again. The *text* is `viewer_host::NOTICE`, shared with the
@@ -1147,8 +1142,10 @@ pub mod ffi {
         good: bool,
         /// Whether something is being worked out.
         works: bool,
-        /// The button that goes on to the place.
+        /// The button that goes on: to the next step, or to the place.
         go: String,
+        /// The row that has the keyboard first, and where the one that had it is gone.
+        first: u32,
         /// The one that ends the work.
         stop: String,
         /// The one that puts the dialogue away.
@@ -1762,7 +1759,7 @@ pub mod ffi {
         /// It was closed.
         fn smaller_closed(self: &mut Host);
         /// The file that is chosen is to be saved: the place is asked for next.
-        fn smaller_goes(self: &mut Host);
+        fn smaller_goes_on(self: &mut Host);
         /// The dialogue of settings as it stands now: the document's in front, or every document's
         /// (ADR 11346).
         fn settings_dialogue(self: &mut Host, document: bool) -> QtSettings;
@@ -1994,24 +1991,6 @@ pub mod ffi {
         /// The reader's cancel on the press's route: nothing is sent, or, where the printer is
         /// taking the job already, it is cancelled there (ADR 9681).
         fn print_press_stop(self: &mut Host);
-
-        /// The archive dialogue's title (ADR 1966).
-        fn archive_title(self: &Host) -> String;
-        /// What it says under the title: what a profile is.
-        fn archive_about(self: &Host) -> String;
-        /// The six targets, in the order offered.
-        fn archive_targets(self: &Host) -> Vec<String>;
-        /// The shipped profiles' names, in the order offered.
-        fn archive_profiles(self: &Host) -> Vec<String>;
-        /// Each profile's one sentence about itself, beside its name.
-        fn archive_sentences(self: &Host) -> Vec<String>;
-        /// The target the dialogue starts on: the window's held choice where it holds one, else
-        /// the first (ADR 2001).
-        fn archive_target_start(self: &Host) -> i32;
-        /// The profile it starts on, likewise.
-        fn archive_profile_start(self: &Host) -> i32;
-        /// The indices the person chose, or a negative one for a dialogue closed without a choice.
-        fn archive_answer(self: &mut Host, target: i32, profile: i32);
 
         /// What has changed since this was last called, which also clears it.
         fn take_update(self: &mut Host) -> QtUpdate;

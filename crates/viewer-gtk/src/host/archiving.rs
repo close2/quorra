@@ -1,39 +1,18 @@
-//! ISO 19005's conversion chosen after launch: the six targets and the shipped profiles, in a
-//! dialogue (ADR 1966).
+//! The chooser of ISO 19005's targets and the shipped profiles, which the confined window puts up (ADRs
+//! 1966, 5413). The other window has the three steps (ADR 11667).
 //!
-//! What it offers is [`viewer_host::archiving::Choosing`] unchanged — the list `quorra`'s card and
-//! the Qt dialogue offer — and what comes back is the trait's
-//! [`NativeWindow::archive_chosen`], so the window keeps the choice for its life and converts.
+//! What it offers is [`viewer_host::archiving::Choosing`] unchanged.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gtk4::glib;
 use gtk4::prelude::*;
-use viewer_host::archiving::{CHOOSING, CHOOSING_TITLE, Choosing, NOT_CHOSEN};
-use viewer_host::native_window::NativeWindow;
+use viewer_host::archiving::{CHOOSING, CHOOSING_TITLE, Choosing};
 
-use super::{Host, with};
-
-impl Host {
-    /// Puts the choice up: a drop-down of the targets over a list of the profiles, each with its
-    /// sentence. The list has the keyboard, so the arrows move through the profiles and Enter
-    /// converts, as on `quorra`'s card; closing it chooses nothing and says so.
-    pub(super) fn offer_the_archive_choice(&mut self, choosing: Choosing) {
-        let (me, me_too) = (self.me.clone(), self.me.clone());
-        archive_choice(
-            self.ui.window.upcast_ref(),
-            choosing,
-            move |asked| with(&me, |host| host.archive_chosen(asked)),
-            move || with(&me_too, |host| host.say(NOT_CHOSEN)),
-        );
-        self.say(&format!("{CHOOSING_TITLE}: {CHOOSING}"));
-    }
-}
-
-/// The choice itself, over `parent`, for both GTK windows: `convert` is called with the target and
+/// The choice itself, over `parent`: `convert` is called with the target and
 /// the profile once the dialogue has closed on "Convert" or Enter, and `not_chosen` where it closed
-/// on anything else. The confined window puts the same dialogue (ADR 5413).
+/// on anything else.
 pub(crate) fn archive_choice(
     parent: &gtk4::Window,
     choosing: Choosing,

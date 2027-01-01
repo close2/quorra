@@ -1,4 +1,4 @@
-// The dialogue of *Make Smaller…* in Qt's own controls (ADR 11587). Which rows there are and what each
+// The dialogue of *Make Smaller…* and of the archive's three steps in Qt's own controls (ADRs 11587, 11667). Which rows there are and what each
 // says is `viewer_host::smaller`'s; the sizes arrive while it is up, and a row that stays is changed where
 // it stands.
 
@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <vector>
 
 #include <QDialog>
@@ -35,7 +36,7 @@ struct SmallerAsks {
     std::function<void()> stopped;
     /// The dialogue was closed.
     std::function<void()> closed;
-    /// The file that is chosen is to be saved.
+    /// The button that goes on was pressed.
     std::function<void()> on;
 };
 
@@ -68,6 +69,7 @@ private:
     };
 
     void showTheRows(const QtSmaller& now);
+    void keyboardTo(std::uint32_t id);
     void takeOut(const Shown& shown);
     Shown rowOf(const QtSmallerRow& row);
     void change(const Shown& shown, const QtSmallerRow& row);
@@ -81,7 +83,7 @@ private:
     QWidget* held_;
     QVBoxLayout* column_;
     /// The choices of each several, by its number.
-    std::vector<QButtonGroup*> several_;
+    std::map<unsigned char, QButtonGroup*> several_;
     QLabel* says_;
     QPushButton* close_;
     QPushButton* go_;

@@ -601,13 +601,21 @@ impl App {
     /// Puts a granted conversion in `quorra-transform-worker`, and says so; a second while one
     /// runs is refused and said, and a missing worker is the card's question (ADRs 1954, 4441,
     /// 4443).
-    fn start_archiving(
+    pub(crate) fn start_archiving(
         &mut self,
         document: viewer_core::DocumentId,
         bytes: pdf_syntax::FileBytes,
         asked: viewer_core::Archiving,
     ) {
         use viewer_host::archiving::NotStarted;
+        if self
+            .archive_steps_for
+            .take_if(|of| *of == document)
+            .is_some()
+        {
+            self.begin_the_steps(document, bytes);
+            return;
+        }
         let wake = self.conversion_waker();
         // The copy goes beside the document it is of, which may not be the one in front by the time
         // its question is answered (ADR 9789).
@@ -2719,55 +2727,6 @@ impl App {
         self.asked = Some(about);
         self.cards.put_up();
         self.redraw();
-    }
-
-    /// ISO 19005's card: a press on a target or a profile chooses it (ADR 1966), answered on the
-    /// press for the menu's reason, and the release taken and dropped because the card is modal.
-    pub(crate) fn pressed_the_archive_card(
-        &mut self,
-        at: (f32, f32),
-        element: winit::event::ElementState,
-    ) {
-        let (Some(window), Some(chrome)) = (self.window(), self.chrome.as_ref()) else {
-            return;
-        };
-        if element != winit::event::ElementState::Pressed {
-            return;
-        }
-        if self.archive_card.press(chrome, at, window) == viewer_ui::chrome::ArchivePress::Chose {
-            self.redraw();
-        }
-    }
-
-    /// ISO 19005's card: the arrows move through the targets and the profiles, Enter converts to
-    /// what is chosen and keeps it for the window's life, Escape closes it having chosen nothing.
-    pub(crate) fn archive_key(&mut self, key: &winit::keyboard::Key<&str>) {
-        use winit::keyboard::{Key, NamedKey};
-        let moved = match key {
-            Key::Named(NamedKey::Escape) => {
-                self.archive_card.take();
-                viewer_host::tell!("note: {}", viewer_host::archiving::NOT_CHOSEN);
-                true
-            }
-            Key::Named(NamedKey::ArrowLeft) => self.archive_card.move_target(-1),
-            Key::Named(NamedKey::ArrowRight) => self.archive_card.move_target(1),
-            Key::Named(NamedKey::ArrowUp) => self.archive_card.move_profile(-1),
-            Key::Named(NamedKey::ArrowDown) => self.archive_card.move_profile(1),
-            Key::Named(NamedKey::Enter) => {
-                if let Some(choosing) = self.archive_card.take() {
-                    let asked = choosing.chosen();
-                    viewer_host::tell!("note: {}", viewer_host::archiving::remembered(&asked));
-                    self.archive = Some(asked.clone());
-                    self.dispatch(Command::Archive(asked));
-                }
-                true
-            }
-            // A key with no meaning here. Taken anyway, because the card is modal.
-            _ => false,
-        };
-        if moved {
-            self.redraw();
-        }
     }
 
     /// The card was answered: open again with what was typed, or say why nothing opened.

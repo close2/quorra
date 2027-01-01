@@ -1,9 +1,9 @@
-//! The dialogue of *Make Smaller…* as the C++ side draws it (ADR 11587): `viewer_host::smaller`'s rows,
+//! The dialogue of *Make Smaller…* and of the archive's three steps as the C++ side draws it (ADRs 11587,
+//! 11667): `viewer_host::smaller`'s rows,
 //! and what a person did in them.
 
-use viewer_host::clean::Copying;
 use viewer_host::native_window::NativeWindow;
-use viewer_host::smaller::{CLOSE, Did, GO, Id, Making, Row, STOP};
+use viewer_host::smaller::{CLOSE, Did, Id, InRows, Row, STOP};
 
 use super::Host;
 use crate::bridge::ffi::{QtSmaller, QtSmallerRow};
@@ -11,9 +11,9 @@ use crate::bridge::ffi::{QtSmaller, QtSmallerRow};
 impl Host {
     /// The dialogue as it is now.
     pub(crate) fn smaller(&self) -> QtSmaller {
-        let shown = self.state.smaller.as_ref().map(Making::shown);
+        let shown = self.state.smaller.as_ref().map(InRows::shown);
         let up = shown.is_some();
-        let (title, about, rows, says, good, works) = shown.map_or_default(|shown| {
+        let (title, about, rows, says, good, works, go, first) = shown.map_or_default(|shown| {
             (
                 shown.title.to_owned(),
                 shown.about,
@@ -21,6 +21,8 @@ impl Host {
                 shown.says,
                 shown.good,
                 shown.works,
+                shown.go,
+                shown.first.number(),
             )
         });
         QtSmaller {
@@ -31,7 +33,8 @@ impl Host {
             says,
             good,
             works,
-            go: GO.to_owned(),
+            go: go.to_owned(),
+            first,
             stop: STOP.to_owned(),
             close: CLOSE.to_owned(),
         }
@@ -61,9 +64,9 @@ impl Host {
         self.close_smaller();
     }
 
-    /// The file that is chosen is to be saved: the place is asked for next.
-    pub(crate) fn smaller_goes(&mut self) {
-        self.ask_for_a_copy(Some(Copying::Smaller));
+    /// The button that goes on was pressed: the next step, or the place for the file.
+    pub(crate) fn smaller_goes_on(&mut self) {
+        self.smaller_goes();
     }
 }
 

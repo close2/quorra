@@ -175,6 +175,7 @@ mod envelope;
 mod every_page;
 mod extension_container;
 mod external;
+pub mod facts;
 mod fallback;
 mod fenced;
 mod font_files;
@@ -1528,6 +1529,19 @@ fn conversion_before_deciding(
     }
 }
 
+/// In how many places a requirement fails, and those of them the check names.
+fn where_it_fails(judgement: &pdf_archive::Judgement) -> (usize, Vec<pdf_archive::Where>) {
+    match &judgement.outcome {
+        Outcome::Failed { total, places } => (
+            *total,
+            places.iter().map(|found| found.place.clone()).collect(),
+        ),
+        // `Report::failures` yields only `Outcome::Failed`, so this arm is unreachable; it
+        // reports no places rather than panicking.
+        _ => (0, Vec::new()),
+    }
+}
+
 /// Stage 2: what to do about every requirement the input failed, and the header's version.
 ///
 /// A pure function of the validator's report, the document's own version and the caller's
@@ -1569,12 +1583,7 @@ fn decide_every_failure(
         if departed_ids.contains(judgement.id) {
             continue;
         }
-        let places = match &judgement.outcome {
-            Outcome::Failed { total, .. } => *total,
-            // `Report::failures` yields only `Outcome::Failed`, so this arm is unreachable; it
-            // reports no places rather than panicking.
-            _ => 0,
-        };
+        let (places, at) = where_it_fails(judgement);
         // **The operator's own answer comes first**, because it is an answer to a requirement the
         // table refuses: a configured remedy that reached this document is what the conversion
         // does about the requirement, and `decide` would only restate the refusal it replaces.
@@ -1630,6 +1639,7 @@ fn decide_every_failure(
             changed: 0,
             objects: Vec::new(),
             again: None,
+            at,
             noted: judgement.noted.clone(),
             in_this_file: printing_costs_nothing(&decision, &prepared),
             tolerated: Tolerated::of(judgement),

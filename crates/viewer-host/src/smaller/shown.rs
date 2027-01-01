@@ -6,7 +6,7 @@ use pdf_transform::smaller::size;
 use pdf_transform::weigh::Share;
 
 use super::runner::{Asked, LONGEST, NoAnswer};
-use super::{Came, Choice, DRAWN_AT, HeavyPage, Loss, Making, Shares, TITLE, Way};
+use super::{Came, Choice, DRAWN_AT, GO, HeavyPage, Loss, Making, Shares, TITLE, Way};
 use crate::untrusted;
 
 /// The most bytes of a name a document gives a font or a file.
@@ -54,7 +54,12 @@ pub enum Id {
     Dots(u16),
     /// Pictures in grey.
     Grey,
+    /// A row of the archive's three steps, which [`crate::archiving::steps`] numbers.
+    Archive(u16),
 }
+
+/// The number of the archive's first row: past every other.
+const ARCHIVE: u32 = 10_000;
 
 impl Id {
     /// The row as a number, for a window that is not written in Rust.
@@ -82,6 +87,7 @@ impl Id {
             Self::Dots(dots) => {
                 place(DRAWN_AT.iter().position(|one| *one == dots)).saturating_add(30)
             }
+            Self::Archive(row) => ARCHIVE.saturating_add(u32::from(row)),
             Self::One(one, at) => share(one)
                 .saturating_add(1)
                 .saturating_mul(100)
@@ -105,6 +111,7 @@ impl Id {
             24 => Self::More,
             25 => Self::Grey,
             30..=39 => Self::Dots(*DRAWN_AT.get(at(30)?)?),
+            ARCHIVE.. => Self::Archive(u16::try_from(number.checked_sub(ARCHIVE)?).ok()?),
             _ => Self::One(
                 *Share::ALL.get(at(100)?.checked_div(100)?)?,
                 u8::try_from(number.checked_rem(100)?).ok()?,
@@ -157,12 +164,14 @@ pub enum Kind {
     More(bool),
     /// Words alone.
     Words,
+    /// One of several that cannot be chosen; its sentence says why.
+    Barred,
 }
 
 impl Kind {
     /// Which it is as a number, for a window that is not written in Rust: 0 the bar, 1 a share, 2 one with
     /// nothing more to show, 3 one of the largest, 4 one of several, 5 a line, 6 a tick, 7 what brings
-    /// others into sight, 8 words.
+    /// others into sight, 8 words, 9 one of several that cannot be chosen.
     #[must_use]
     pub const fn number(&self) -> u8 {
         match self {
@@ -175,6 +184,7 @@ impl Kind {
             Self::Tick(_) => 6,
             Self::More(_) => 7,
             Self::Words => 8,
+            Self::Barred => 9,
         }
     }
 
@@ -186,7 +196,12 @@ impl Kind {
             | Self::Choice { on, .. }
             | Self::Tick(on)
             | Self::More(on) => *on,
-            Self::Bar(_) | Self::Rest { .. } | Self::One | Self::Line(_) | Self::Words => false,
+            Self::Bar(_)
+            | Self::Rest { .. }
+            | Self::One
+            | Self::Line(_)
+            | Self::Words
+            | Self::Barred => false,
         }
     }
 
@@ -249,6 +264,7 @@ impl Row {
             Kind::Tick(false) => ", not ticked",
             Kind::Part { open: true, .. } | Kind::More(true) => ", open",
             Kind::Part { open: false, .. } | Kind::More(false) => ", closed",
+            Kind::Barred => ", cannot be chosen",
             Kind::Line(typed) if typed.is_empty() => ", empty",
             Kind::Bar(_) | Kind::Rest { .. } | Kind::One | Kind::Line(_) | Kind::Words => "",
         };
@@ -276,7 +292,11 @@ pub struct Shown {
     pub rows: Vec<Row>,
     /// What is said under them.
     pub says: String,
-    /// Whether [`super::GO`] has a file to save.
+    /// What the button says that goes on.
+    pub go: &'static str,
+    /// The row the keyboard is on first, and where the one it was on is gone.
+    pub first: Id,
+    /// Whether that button can be pressed: there is a file to save, or a next step.
     pub good: bool,
     /// Whether something is being worked out, which [`super::STOP`] ends.
     pub works: bool,
@@ -342,6 +362,8 @@ impl Making {
             about,
             rows,
             says: self.says(),
+            go: GO,
+            first: Id::Choice(self.choice),
             good: self.is_ready(),
             works: self.running.is_some(),
         }
@@ -811,4 +833,12 @@ fn thousandths(part: usize, whole: usize) -> u16 {
 /// `words` with a capital.
 fn capital(words: &str) -> String {
     crate::settings_dialogue::capital(words)
+}
+
+impl Shown {
+    /// Whether the button that goes on asks for the place of the file, and not for the next step.
+    #[must_use]
+    pub fn asks_where(&self) -> bool {
+        self.go != crate::archiving::steps::NEXT
+    }
 }

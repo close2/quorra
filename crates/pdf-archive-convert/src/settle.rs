@@ -509,6 +509,7 @@ fn fold_decided(
         };
         decided.push(super::Decided {
             objects: Vec::new(),
+            at: Vec::new(),
             again: Some(again),
             ..row
         });
@@ -565,6 +566,7 @@ mod tests {
             decision: super::super::Decision::Refused(super::super::Because::NotBuiltYet("")),
             changed,
             objects: Vec::new(),
+            at: Vec::new(),
             again: None,
             noted: Vec::new(),
             in_this_file: None,

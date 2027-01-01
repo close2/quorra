@@ -682,6 +682,7 @@ internal static partial class Native
     internal const uint QUORRA_SMALLER_KIND_TICK = 6;
     internal const uint QUORRA_SMALLER_KIND_MORE = 7;
     internal const uint QUORRA_SMALLER_KIND_WORDS = 8;
+    internal const uint QUORRA_SMALLER_KIND_BARRED = 9;
 
     internal const uint QUORRA_BOX_NAME = 0;
     internal const uint QUORRA_BOX_WHO = 1;

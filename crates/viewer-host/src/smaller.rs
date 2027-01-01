@@ -11,6 +11,7 @@
 //! what is saved is that file and no second one. The document's bytes are those a save would write, as for
 //! every other copy ([`crate::clean`]), so what a person changed and has not saved is in it.
 
+mod either;
 mod runner;
 mod shown;
 
@@ -27,6 +28,7 @@ use crate::locked::Told;
 use crate::message_line::{Saying, about};
 use runner::{Answer, Asked, NoAnswer, Running};
 
+pub use either::InRows;
 pub use shown::{Id, Kind, Row, SHADES, Shown, Slice};
 
 /// The command as the one table names it.
@@ -305,6 +307,7 @@ impl Making {
                 | Id::Size
                 | Id::Heavy
                 | Id::Losses
+                | Id::Archive(_)
                 | Id::Dots(_) => return,
             },
             Did::Typed(Id::Size, typed) => self.typed = (typed, Some(Instant::now())),

@@ -214,8 +214,8 @@ pub const CHOOSING: &str =
 /// confirms (ADR 1966).
 ///
 /// **The state is the window's and the lists are this module's**, the shape
-/// [`crate::Restrictions`] has: `quorra`'s card, the GTK dialogue and the Qt dialogue each draw
-/// these two lists and send back two indices, so three windows offer one list in one order. A
+/// [`crate::Restrictions`] has: GTK's confined window and a window of the C interface draw these
+/// two lists and send back two indices; the others have [`steps`] (ADR 11667). A
 /// first choice starts on the first of each — PDF/A-2b and `refuse-any-loss`, the profile that
 /// loses nothing — and a choice made again starts on the one the window holds (ADR 2001); nothing
 /// converts until the person confirms.
@@ -390,7 +390,7 @@ pub fn beside(path: &Path, target: Target) -> PathBuf {
 }
 
 /// What a conversion to `target` puts in the place of its document's extension.
-fn ending(target: Target) -> String {
+pub(crate) fn ending(target: Target) -> String {
     let word = target
         .to_string()
         .to_ascii_lowercase()
@@ -527,7 +527,16 @@ struct Planned {
 /// The plan `asked` names, with the profile's own name, after the lines that say what the profile
 /// contributes; `None` where it cannot be made, and the last line says why.
 fn planned(asked: &Archiving, lines: &mut Vec<String>) -> Option<Planned> {
-    let (name, text, file) = the_profile(asked, lines)?;
+    let profile = the_profile(asked, lines)?;
+    planned_by(asked, profile, lines)
+}
+
+/// [`planned`], for a profile whose name, text and file are in hand.
+fn planned_by(
+    asked: &Archiving,
+    (name, text, file): (String, String, Option<PathBuf>),
+    lines: &mut Vec<String>,
+) -> Option<Planned> {
     let contribution = match Contribution::read(&text, asked.target) {
         Ok(contribution) => contribution,
         Err(error) => {
@@ -784,6 +793,7 @@ pub fn write_beside(path: &Path, converted: &Converted) -> String {
 }
 
 pub(crate) mod runner;
+pub mod steps;
 
 pub use runner::{Arrived, Converter, NotStarted, STOP_KEY, Wake};
 
@@ -1166,9 +1176,14 @@ mod tests {
     /// One page with one filled rectangle, its cross-reference table at the offsets it states:
     /// nothing in it a conversion to PDF/A-2b has to refuse.
     pub(super) fn test_document() -> Vec<u8> {
+        test_document_with("")
+    }
+
+    /// The same with `catalog` in its catalog.
+    pub(super) fn test_document_with(catalog: &str) -> Vec<u8> {
         let content = b"0 0 1 rg 10 10 50 50 re f";
         let objects = [
-            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+            format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>"),
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R >>".to_owned(),
             format!(

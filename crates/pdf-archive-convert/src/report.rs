@@ -1028,6 +1028,10 @@ pub struct Decided {
     /// where the rewrite is the file's own shape or was written only in objects this conversion
     /// adds.
     pub objects: Vec<ObjectId>,
+    /// The places the validator kept of the input's failure, by the source's numbers: what a window
+    /// finds the pages by, of a requirement that stopped the conversion too. Empty for one only the
+    /// second conversion met, whose numbers are another file's.
+    pub at: Vec<pdf_archive::Where>,
     /// What the second conversion decided about this requirement, where one ran and did.
     ///
     /// Kept beside [`Self::decision`] rather than in its place: the two answer different places,

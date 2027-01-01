@@ -784,11 +784,6 @@ private:
     /// What the job on `pages` is held at once the viewer has answered for each of them, behind a
     /// progress dialogue while it has not (ADR 10459); nothing where a person pressed its Cancel.
     std::optional<QtPrintHold> holdOnceCounted(const rust::Vec<std::size_t>& pages);
-    /// ISO 19005's conversion chosen after launch: the six targets in a combo box over the shipped
-    /// profiles in a list, each with its sentence, all of them the Rust side's words. The list has
-    /// the keyboard, so the arrows move through the profiles and Enter converts, as on `quorra`'s
-    /// card; closing it answers with a negative index, which chooses nothing (ADR 1966).
-    void chooseAnArchive();
     /// Puts one sentence in the status bar, with the tooltip a clipped `QLabel` needs.
     ///
     /// The window's own sentences — "the print job was sent" — rather than the viewer's, which

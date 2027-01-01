@@ -424,7 +424,7 @@ pub(crate) struct App {
     /// The card with a list on it, and what its answer is for.
     pub(crate) list_card: viewer_ui::chrome::ListCard,
     /// *Make Smaller…* while it is up, and its card, which makes room for the line the place is typed in.
-    pub(crate) smaller: Option<viewer_host::smaller::Making>,
+    pub(crate) smaller: Option<viewer_host::smaller::InRows>,
     /// Its card.
     pub(crate) smaller_card: viewer_ui::chrome::SmallerCard,
     /// What [`Self::list_card`] asks, of which document.
@@ -776,14 +776,16 @@ pub(crate) struct App {
     /// Which file stands in each tab, by which a question is known to be about one that has gone
     /// (ADR 9837).
     pub(crate) files: viewer_host::asker::Files,
-    /// The conversion `--archive` chose, or the person chose on [`Self::archive_card`], which
-    /// the archive key asks for (ADRs 1954, 1966).
+    /// The conversion `--archive` chose, or the person chose in the three steps, which
+    /// the archive key asks for (ADRs 1954, 11667).
     pub(crate) archive: Option<viewer_core::Archiving>,
     /// Which card each key was pressed at, so that none answers a card it was pressed before (ADR
     /// 10370).
     pub(crate) cards: viewer_host::card_keys::CardKeys,
-    /// The card the archive key puts up where nothing was chosen yet (ADR 1966).
-    pub(crate) archive_card: viewer_ui::chrome::ArchiveCard,
+    /// The document whose bytes are asked for to begin the three steps with.
+    pub(crate) archive_steps_for: Option<viewer_core::DocumentId>,
+    /// What the person chose in them, and answered for this document.
+    pub(crate) archive_kept: Option<(viewer_core::DocumentId, viewer_host::archiving::steps::Kept)>,
     /// The password each open document was opened with, which a conversion opens the file again
     /// with (ADR 1967).
     pub(crate) kept: viewer_host::password::Kept,
@@ -1364,7 +1366,8 @@ impl App {
             files: viewer_host::asker::Files::default(),
             archive,
             cards: viewer_host::card_keys::CardKeys::default(),
-            archive_card: viewer_ui::chrome::ArchiveCard::default(),
+            archive_steps_for: None,
+            archive_kept: None,
             kept: viewer_host::password::Kept::new(),
             converter: viewer_host::archiving::Converter::new(),
             trusting,
@@ -1758,8 +1761,12 @@ impl App {
         if self.commands.search.shown {
             self.commands.search.toggle();
         }
-        if self.archive_card.take().is_some() {
-            viewer_host::tell!("note: {}", viewer_host::archiving::NOT_CHOSEN);
+        self.archive_steps_for = None;
+        // The same tab is another file's now, to which the answers do not belong.
+        self.archive_kept = (self.archive_kept.take())
+            .map(|(document, kept)| (document, kept.without_the_answers()));
+        if self.smaller.is_some() {
+            self.put_the_smaller_away();
         }
     }
 

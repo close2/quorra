@@ -375,7 +375,7 @@ pub struct WindowState {
     pub close_asked: bool,
     /// What the running drains hold of the commands that waited ([`Self::still_waits`]).
     pub order: crate::in_order::Order,
-    /// The file the archive chooser that is up was put up over ([`NativeWindow::archive_chosen`]).
+    /// The file the archive chooser that is up was put up over, in the window of the C interface.
     pub archive_over: Option<OpenedOver<()>>,
     /// The file whose levels the rows of what this document may do were last built from
     /// ([`NativeWindow::level_chosen`]).
@@ -390,8 +390,12 @@ pub struct WindowState {
     pub copy_to: Option<crate::clean::CopyTo>,
     /// The clean copy being made (ADR 11330).
     pub cleaner: crate::clean::Cleaner,
-    /// The dialogue of *Make Smaller…*, while it is open.
-    pub smaller: Option<crate::smaller::Making>,
+    /// The dialogue of *Make Smaller…*, or the three steps of an archive copy, while it is open.
+    pub smaller: Option<crate::smaller::InRows>,
+    /// The document the three steps were asked for, until the grant brings its bytes.
+    pub archive_steps_for: Option<DocumentId>,
+    /// What the person chose in the three steps, and answered for the file they were opened over.
+    pub archive_kept: Option<OpenedOver<crate::archiving::steps::Kept>>,
     /// Where lists of unsaved changes are kept; `None` in a window that keeps none (ADR 11291).
     pub shelf: Option<crate::left_unsaved::Shelf>,
     /// The files a person opened, where they are remembered (ADR 11402).
@@ -817,6 +821,8 @@ impl WindowState {
             copy_to: None,
             cleaner: crate::clean::Cleaner::default(),
             smaller: None,
+            archive_steps_for: None,
+            archive_kept: None,
             shelf: None,
             files: crate::remembered::Files::default(),
             save_held_for: None,
@@ -1171,7 +1177,7 @@ impl WindowState {
             .or(self
                 .smaller
                 .as_ref()
-                .and_then(crate::smaller::Making::interval))
+                .and_then(crate::smaller::InRows::interval))
             .or(self.refresher.interval())
             .or(self.portal_calls.interval())
             .or(self.sounds.interval());
@@ -3534,7 +3540,10 @@ pub trait NativeWindow {
             ));
             return;
         }
-        if copying == Some(crate::clean::Copying::Smaller) {
+        if copying
+            .as_ref()
+            .is_some_and(crate::clean::Copying::is_made_first)
+        {
             smaller::save(self, &place);
             return;
         }
@@ -4643,32 +4652,28 @@ pub trait NativeWindow {
         crate::blackout::in_a_window::look(self.state_mut());
     }
 
-    /// The archive key: the conversion chosen already, or the choice put in front of the person
-    /// (ADR 1966).
+    /// The archive key: to what was chosen at launch, or the three steps where nothing was (ADR 11667).
     fn ask_to_archive(&mut self) {
         match crate::archiving::pressed(self.state().archive.as_ref()) {
-            crate::archiving::Pressed::Convert(command) => self.dispatch(command),
-            crate::archiving::Pressed::Choose(choosing) => self.offer_the_archive(choosing),
+            crate::archiving::Pressed::Convert(command) => {
+                // Steps that were asked for and not granted are not what this key asks for.
+                self.state_mut().archive_steps_for = None;
+                self.dispatch(command);
+            }
+            crate::archiving::Pressed::Choose(_) => self.choose_the_archive_again(),
         }
     }
 
-    /// The chooser again, in a window that has chosen: it starts on the choice the window holds
-    /// (ADR 2001), the next conversion is to what is chosen on it, and closing it leaves the choice
-    /// the window held (ADR 1985).
+    /// The button of the dialogue in rows was pressed that goes on.
+    fn smaller_goes(&mut self) {
+        smaller::goes(self);
+    }
+
+    /// The three steps of an archive copy of the document in front, whether or not the window holds a choice:
+    /// they begin on it, and closing them before the third leaves it as it was (ADR 11667).
     fn choose_the_archive_again(&mut self) {
-        let choosing = crate::archiving::Choosing::starting_on(self.state().archive.as_ref());
-        self.offer_the_archive(choosing);
+        smaller::ask_for_an_archive(self);
     }
-
-    /// [`Self::offer_to_archive`], over the file shown now.
-    fn offer_the_archive(&mut self, choosing: crate::archiving::Choosing) {
-        self.state_mut().archive_over = Some(OpenedOver::now(self, |_| ()));
-        self.offer_to_archive(choosing);
-    }
-
-    /// Puts the six targets and the shipped profiles in front of the person, in this toolkit's
-    /// dialogue; the answer is [`Self::archive_chosen`], or nothing where it was closed.
-    fn offer_to_archive(&mut self, choosing: crate::archiving::Choosing);
 
     /// Puts the dialogue of settings up in this toolkit's own controls: [`Self::settings_offered`], then
     /// [`Self::settings_pages`], each change handed to [`Self::setting_given`] as it is made. The window
@@ -4903,22 +4908,6 @@ pub trait NativeWindow {
         }
     }
 
-    /// The person chose a target and a profile: the window keeps the choice for its life, says
-    /// so, and asks for the conversion (ADR 1966) — of the file the chooser was put up over, and of
-    /// none where another is shown by now (ADR 10348).
-    fn archive_chosen(&mut self, asked: viewer_core::Archiving) {
-        self.say(&crate::archiving::remembered(&asked));
-        self.state_mut().archive = Some(asked.clone());
-        let over = self.state_mut().archive_over.take();
-        if over.is_some_and(|over| {
-            over.take(self, crate::archiving::CHOSEN_FOR_ANOTHER)
-                .is_none()
-        }) {
-            return;
-        }
-        self.dispatch(Command::Archive(asked));
-    }
-
     /// The rows of what this document may do are built from the levels that stand for the file shown
     /// now.
     fn levels_offered(&mut self) {
@@ -5029,6 +5018,10 @@ pub trait NativeWindow {
         else {
             return;
         };
+        if self.state_mut().archive_steps_for.take() == Some(document) {
+            smaller::begin_the_steps(self, document, bytes);
+            return;
+        }
         // The copy goes beside the document it is of, which may not be the one in front by the time
         // its question is answered (ADR 9789).
         let Some(path) = self.path_of(document) else {

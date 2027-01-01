@@ -2063,7 +2063,7 @@ pub const ENTRIES: &[Entry] = &[
         within: None,
         line: false,
         label: "Choose the Archive Kind…",
-        tip: "Lets you choose again which kind of archive copy is made.",
+        tip: "Shows the steps of an archive copy, also where its kind is set already.",
         does: CHORD,
         chords: everywhere(Key::A, Modifiers::CTRL_SHIFT),
         task: Task::Document,

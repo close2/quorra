@@ -1,4 +1,4 @@
-// The dialogue of *Make Smaller…* (smaller.h).
+// The dialogue of *Make Smaller…* and of the archive's three steps (smaller.h).
 
 #include "smaller.h"
 
@@ -18,6 +18,8 @@
 #include <QRadioButton>
 #include <QScrollArea>
 #include <QSignalBlocker>
+#include <QStyle>
+#include <QStyleOptionFocusRect>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -37,12 +39,10 @@ constexpr unsigned char kLine = 5;
 constexpr unsigned char kTick = 6;
 constexpr unsigned char kMore = 7;
 constexpr unsigned char kWords = 8;
+constexpr unsigned char kBarred = 9;
 
 /// How far one of the largest and the line for a size stand in from the left.
 constexpr int kIn = 26;
-
-/// `viewer_host::smaller::Id::number` of the first way, which has the keyboard when the dialogue opens.
-constexpr std::uint32_t kFirstWay = 10;
 
 QLabel* words(QWidget* parent)
 {
@@ -66,7 +66,22 @@ public:
 
     QAbstractButton* button = nullptr;
 
+    /// Tab reaches it though it has nothing to press, so that a keyboard scrolls to it and a screen reader
+    /// says it.
+    void isRead() { setFocusPolicy(Qt::StrongFocus); }
+
 protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        if (!hasFocus()) {
+            return;
+        }
+        QPainter painter(this);
+        QStyleOptionFocusRect ring;
+        ring.initFrom(this);
+        ring.backgroundColor = palette().color(QPalette::Window);
+        style()->drawPrimitive(QStyle::PE_FrameFocusRect, &ring, &painter, this);
+    }
     void mousePressEvent(QMouseEvent* event) override
     {
         if (event->button() == Qt::LeftButton && button != nullptr) {
@@ -173,11 +188,7 @@ SmallerDialog::SmallerDialog(QWidget* parent, SmallerAsks asks, const QtSmaller&
     show(now);
     // Not wider than the window it stands over, down to what its buttons need.
     resize(std::clamp(parent->width(), 280, 560), std::clamp(parent->height() * 4 / 5, 360, 640));
-    for (const Shown& shown : rows_) {
-        if (shown.id == kFirstWay && shown.button != nullptr) {
-            shown.button->setFocus(Qt::OtherFocusReason);
-        }
-    }
+    keyboardTo(now.first);
 }
 
 void SmallerDialog::show(const QtSmaller& now)
@@ -203,18 +214,23 @@ void SmallerDialog::show(const QtSmaller& now)
         }
     }
     const bool went = inARow && (focusWidget() == nullptr || !focusWidget()->isVisibleTo(this));
-    if (went || (!now.works && stop_->hasFocus())) {
+    if (went || (!now.works && stop_->hasFocus()) || (!now.good && go_->hasFocus())) {
         // The keyboard on a row that went, or on a button that is not to be pressed, would be nowhere.
-        for (const Shown& shown : rows_) {
-            if (shown.kind == kChoice && shown.button->isChecked()) {
-                shown.button->setFocus(Qt::OtherFocusReason);
-                break;
-            }
-        }
+        keyboardTo(now.first);
     }
+    go_->setText(text(now.go));
     stop_->setEnabled(now.works);
     go_->setEnabled(now.good);
     showing_ = false;
+}
+
+void SmallerDialog::keyboardTo(std::uint32_t id)
+{
+    for (const Shown& shown : rows_) {
+        if (shown.id == id && shown.button != nullptr) {
+            shown.button->setFocus(Qt::OtherFocusReason);
+        }
+    }
 }
 
 void SmallerDialog::showTheRows(const QtSmaller& now)
@@ -259,6 +275,8 @@ void SmallerDialog::showTheRows(const QtSmaller& now)
             then(shown.button);
         } else if (shown.line != nullptr) {
             then(shown.line);
+        } else if (shown.whole->focusPolicy() != Qt::NoFocus) {
+            then(shown.whole);
         }
     }
     for (QPushButton* button : {close_, stop_, go_}) {
@@ -279,7 +297,7 @@ SmallerDialog::Shown SmallerDialog::rowOf(const QtSmallerRow& row)
     auto* whole = new RowOfAButton(held_);
     auto* across = new QHBoxLayout(whole);
     // A share with nothing to show stands under those that have an arrow.
-    const bool in = row.kind == kOne || row.kind == kLine || row.kind == kRest;
+    const bool in = row.kind == kOne || row.kind == kLine || row.kind == kRest || row.kind == kBarred;
     across->setContentsMargins(in ? kIn : 0, 0, 0, 0);
     Shown shown{row.id, row.kind, whole, words(whole), words(whole), words(whole)};
     const std::uint32_t id = row.id;
@@ -292,10 +310,11 @@ SmallerDialog::Shown SmallerDialog::rowOf(const QtSmallerRow& row)
         shown.button = arrow;
     } else if (row.kind == kChoice) {
         auto* choice = new QRadioButton(whole);
-        while (several_.size() <= row.of) {
-            several_.push_back(new QButtonGroup(held_));
+        QButtonGroup*& several = several_[row.of];
+        if (several == nullptr) {
+            several = new QButtonGroup(held_);
         }
-        several_[row.of]->addButton(choice);
+        several->addButton(choice);
         connect(choice, &QRadioButton::toggled, this, [this, id](bool on) {
             if (on && !showing_) {
                 asks_.pressed(id);
@@ -310,12 +329,17 @@ SmallerDialog::Shown SmallerDialog::rowOf(const QtSmallerRow& row)
             }
         });
         shown.button = tick;
+    } else if (row.kind == kOne || row.kind == kBarred) {
+        whole->isRead();
     }
     if (shown.button != nullptr) {
         whole->button = shown.button;
         across->addWidget(shown.button, 0, row.kind == kPart ? Qt::AlignVCenter : Qt::AlignTop);
     }
     shown.sentence->setForegroundRole(QPalette::PlaceholderText);
+    if (row.kind == kBarred) {
+        shown.title->setForegroundRole(QPalette::PlaceholderText);
+    }
     if (row.kind == kWords) {
         across->addWidget(shown.sentence);
         return shown;
@@ -374,6 +398,9 @@ void SmallerDialog::change(const Shown& shown, const QtSmallerRow& row)
         }
     }
     QWidget* control = shown.line != nullptr ? static_cast<QWidget*>(shown.line) : shown.button;
+    if (control == nullptr && shown.whole->focusPolicy() != Qt::NoFocus) {
+        control = shown.whole;
+    }
     if (control != nullptr) {
         control->setAccessibleName(value.isEmpty() ? title : QStringLiteral("%1, %2").arg(title, value));
         control->setAccessibleDescription(sentence);

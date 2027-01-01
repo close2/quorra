@@ -885,10 +885,6 @@ impl NativeWindow for Host {
         u32::try_from(monitor.refresh_rate()).ok()
     }
 
-    fn offer_to_archive(&mut self, choosing: viewer_host::archiving::Choosing) {
-        self.offer_the_archive_choice(choosing);
-    }
-
     fn offer_preferences(&mut self) {
         self.put_up_the_settings(viewer_host::settings_dialogue::Which::Settings, 0);
     }

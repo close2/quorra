@@ -3627,11 +3627,20 @@ int32_t quorra_window_copy_name(const quorra_window *window, char *out, size_t c
 #define QUORRA_SMALLER_KIND_TICK   6u /* a tick, set where `on` */
 #define QUORRA_SMALLER_KIND_MORE   7u /* what brings the rows after it into sight, and whether they are: `on` */
 #define QUORRA_SMALLER_KIND_WORDS  8u /* the sentence alone */
+#define QUORRA_SMALLER_KIND_BARRED 9u /* one of several that cannot be chosen here, greyed, its sentence the reason */
 
 /* The dialogue put up over the document in front. Where that is not to be made smaller a sentence is owed. */
 int32_t quorra_window_smaller_open(quorra_window *window);
+/* The three steps of an archive copy put up in the same dialogue (ADR 11667): for what, what may be lost, and
+ * what will be lost, where the conversion runs. Each step is a QUORRA_SMALLER_KIND_MORE row, `on` while it is
+ * open, and a press opens it. The document's level is asked first, so a question or a sentence can be owed
+ * instead. A caller that does not call this has the chooser of quorra_window_archive as before. */
+int32_t quorra_window_archive_steps_open(quorra_window *window);
 int32_t quorra_window_smaller_read(const quorra_window *window, quorra_smaller **read);
 void quorra_smaller_free(quorra_smaller *read);
+/* Whether the button that goes on asks for the place of the file; otherwise quorra_window_smaller_goes opens
+ * the next step and no place is to be asked for. */
+int32_t quorra_smaller_asks_where(const quorra_smaller *read, bool *asks);
 int32_t quorra_smaller_stands(const quorra_smaller *read, size_t *rows, bool *good, bool *works);
 /* `id` is the same for a row as long as it is there, so that a caller changes the controls it has and leaves
  * the keyboard where it is. */
@@ -3647,7 +3656,8 @@ int32_t quorra_window_smaller_press(quorra_window *window, uint32_t id);
 int32_t quorra_window_smaller_type(quorra_window *window, uint32_t id, const char *typed);
 int32_t quorra_window_smaller_stop(quorra_window *window);
 int32_t quorra_window_smaller_close(quorra_window *window);
-/* The file that is chosen is to be saved: quorra_window_copy_name and quorra_window_save_copy are then about
+/* The button that goes on was pressed. Where quorra_smaller_asks_where says so the file that is chosen is to
+ * be saved: quorra_window_copy_name and quorra_window_save_copy are then about
  * it. The dialogue goes once it is written. QUORRA_NO_ANSWER while there is none to save. */
 int32_t quorra_window_smaller_goes(quorra_window *window);
 /* The notices this program is distributed under, for QUORRA_ACT_NOTICES. */

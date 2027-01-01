@@ -679,6 +679,7 @@ const fn called(copying: &Copying) -> &'static str {
         Copying::Unsigned => "copy without signatures",
         Copying::BlackedOut => "file without what is marked",
         Copying::Smaller => "smaller copy",
+        Copying::Archive(_) => "archive copy",
     }
 }
 
@@ -775,6 +776,7 @@ pub fn copy_made(
             ),
         ),
         Copying::Smaller => smaller(name, made.before, made.bytes.len(), ""),
+        Copying::Archive(_) => archived(name, made.bytes.len(), ""),
         Copying::Unsigned => {
             let mut saying = done(
                 "The copy without signatures is written. You can change it as you like.",
@@ -884,6 +886,31 @@ pub fn smaller(name: &str, before: usize, after: usize, lost: &str) -> Saying {
         ),
         [None, None],
     )
+}
+
+/// The archive made in three steps is on the disk as `name`: how large it is, and what it has `lost`, in the
+/// words the last step had for it (ADR 11667).
+#[must_use]
+pub fn archived(name: &str, bytes: usize, lost: &str) -> Saying {
+    saying(
+        Subject::CleanCopy,
+        Kind::Done,
+        format!(
+            "The archive copy is written: {}.",
+            pdf_transform::smaller::size(bytes)
+        ),
+        format!(
+            "It is called {}. {lost} This document is as it was.",
+            said(name, NAME_BYTES)
+        ),
+        [None, None],
+    )
+}
+
+/// No archive copy was written, and `why` (ADR 11667).
+#[must_use]
+pub fn not_archived(target: pdf_archive::Target, why: &str) -> Saying {
+    no_copy(&Copying::Archive(target), why)
 }
 
 /// No smaller copy was made or written, and `why` (ADR 11586).

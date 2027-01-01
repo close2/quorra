@@ -3936,10 +3936,6 @@ void MainWindow::applyUpdates()
         // received the key unwind first.
         QTimer::singleShot(0, this, [this] { runThePrintDialogue(); });
     }
-    if (update.archive_dialogue) {
-        // Queued for `update.password`'s reason below: the dialogue runs a nested event loop.
-        QTimer::singleShot(0, this, [this] { chooseAnArchive(); });
-    }
     if (update.question) {
         // Queued for `update.password`'s reason one line down: a modal dialogue runs a nested
         // event loop and starting one while the host is held is exactly the nesting `busy_`
@@ -4364,7 +4360,7 @@ void MainWindow::showTheSmaller()
     });
     done.stopped = asks([](Host& host) { host.smaller_stopped(); });
     done.closed = asks([](Host& host) { host.smaller_closed(); });
-    done.on = asks([](Host& host) { host.smaller_goes(); });
+    done.on = asks([](Host& host) { host.smaller_goes_on(); });
     auto* dialog = new SmallerDialog(this, std::move(done), now);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setWindowModality(Qt::WindowModal);
@@ -6086,74 +6082,6 @@ void MainWindow::askAQuestion()
     } else {
         host_->answer_question(answered == QDialog::Accepted);
     }
-    applyUpdates();
-}
-
-void MainWindow::chooseAnArchive()
-{
-    if (busy_) {
-        return;
-    }
-    QDialog dialog(this);
-    dialog.setWindowTitle(text(host_->archive_title()));
-    dialog.setModal(true);
-    auto* column = new QVBoxLayout(&dialog);
-    auto* about = plainLabel(text(host_->archive_about()), &dialog);
-    about->setWordWrap(true);
-    column->addWidget(about);
-    auto* form = new QFormLayout;
-    auto* target = new QComboBox(&dialog);
-    for (const rust::String& named : host_->archive_targets()) {
-        target->addItem(text(named));
-    }
-    // On the window's held choice where it holds one, so Enter keeps it (ADR 2001).
-    target->setCurrentIndex(host_->archive_target_start());
-    form->addRow(QStringLiteral("Target"), target);
-    column->addLayout(form);
-    auto* profiles = new QListWidget(&dialog);
-    const rust::Vec<rust::String> names = host_->archive_profiles();
-    const rust::Vec<rust::String> sentences = host_->archive_sentences();
-    for (std::size_t index = 0; index < names.size(); ++index) {
-        const QString sentence = index < sentences.size() ? text(sentences[index]) : QString();
-        profiles->addItem(text(names[index]) + QStringLiteral("\n") + sentence);
-    }
-    profiles->setCurrentRow(host_->archive_profile_start());
-    // Every profile in view at once, its sentence wrapped rather than scrolled sideways: the
-    // sentences are what a person chooses by, and a list that hid five of six would offer one.
-    profiles->setWordWrap(true);
-    profiles->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    column->addWidget(profiles);
-    auto* buttons = new QDialogButtonBox(&dialog);
-    QPushButton* convert = buttons->addButton(QStringLiteral("Convert"), QDialogButtonBox::AcceptRole);
-    buttons->addButton(QDialogButtonBox::Cancel);
-    convert->setDefault(true);
-    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    // Enter on a profile is the convert button, whichever widget had the keyboard.
-    connect(profiles, &QListWidget::itemActivated, &dialog, &QDialog::accept);
-    column->addWidget(buttons);
-    // The list is as tall as its rows laid out at the width the dialogue is shown at (ADR 1985). A
-    // wrapped sentence is as tall as the width it wraps in, and a row's own size hint, asked before
-    // the list has a width, is the sentence on one line: the last profile's sentence then sat at the
-    // list's lower edge. So the dialogue takes its width first and the rows are laid out in it,
-    // with no vertical bar to narrow them while they are measured.
-    constexpr int kWide = 560;
-    dialog.resize(kWide, dialog.sizeHint().height());
-    profiles->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    column->activate();
-    profiles->doItemsLayout();
-    const int rows = profiles->count();
-    if (rows > 0) {
-        const QRect last = profiles->visualItemRect(profiles->item(rows - 1));
-        profiles->setMinimumHeight(last.bottom() + 1 + profiles->spacing() + 2 * profiles->frameWidth());
-    }
-    profiles->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-    dialog.resize(kWide, dialog.sizeHint().height());
-    profiles->setFocus();
-    const PressedAt only(dialog);
-    const bool chosen = dialog.exec() == QDialog::Accepted;
-    Busy guard(busy_);
-    host_->archive_answer(chosen ? target->currentIndex() : -1, chosen ? profiles->currentRow() : -1);
     applyUpdates();
 }
 

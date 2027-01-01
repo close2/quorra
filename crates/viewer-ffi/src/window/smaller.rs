@@ -1,10 +1,9 @@
-//! *Make Smaller…* for a caller that draws it (ADR 11588): `viewer_host::smaller`'s dialogue as it stands
+//! *Make Smaller…* and the three steps of an archive copy for a caller that draws them (ADRs 11588, 11667): `viewer_host::smaller`'s dialogue as it stands
 //! at one moment, and what a person did in it. The caller is owed `QUORRA_OWED_SMALLER` whenever it is
 //! another.
 
-use viewer_host::clean::Copying;
 use viewer_host::native_window::NativeWindow;
-use viewer_host::smaller::{CLOSE, Did, GO, Id, Kind, Row, STOP, Shown};
+use viewer_host::smaller::{CLOSE, Did, Id, Kind, Row, STOP, Shown};
 
 use super::Window;
 use crate::status::Status;
@@ -20,7 +19,7 @@ pub enum SmallerTextKind {
     About = 1,
     /// What is said under them.
     Says = 2,
-    /// The button that goes on to the place.
+    /// The button that goes on: to the next step, or to the place.
     Go = 3,
     /// The button that ends the work.
     Stop = 4,
@@ -97,6 +96,12 @@ impl Smaller {
         (self.0.good, self.0.works)
     }
 
+    /// Whether the button that goes on asks for the place, and not for the next step.
+    #[must_use]
+    pub fn asks_where(&self) -> bool {
+        self.0.asks_where()
+    }
+
     fn at(&self, row: usize) -> Result<&Row, Status> {
         self.0.rows.get(row).ok_or(Status::OutOfRange)
     }
@@ -141,7 +146,7 @@ impl Smaller {
             SmallerTextKind::Title => self.0.title.to_owned(),
             SmallerTextKind::About => self.0.about.join("\n"),
             SmallerTextKind::Says => self.0.says.clone(),
-            SmallerTextKind::Go => GO.to_owned(),
+            SmallerTextKind::Go => self.0.go.to_owned(),
             SmallerTextKind::Stop => STOP.to_owned(),
             SmallerTextKind::Close => CLOSE.to_owned(),
             SmallerTextKind::Row => self.at(row)?.title.clone(),
@@ -157,6 +162,13 @@ impl Window {
     /// *Make Smaller…*: the dialogue is up, or a sentence is owed that says why it is not.
     pub fn smaller_open(&mut self) {
         self.make_smaller();
+        self.settle();
+    }
+
+    /// The three steps of an archive copy of the document that is shown, once the level its reader set
+    /// grants it: the dialogue is then up, or a sentence or a question is owed.
+    pub fn archive_steps_open(&mut self) {
+        self.choose_the_archive_again();
         self.settle();
     }
 
@@ -213,22 +225,20 @@ impl Window {
         self.settle();
     }
 
-    /// The file that is chosen is to be saved: [`Self::copy_name`] is then that copy's, and
-    /// [`Self::save_copy`] writes it. The dialogue stays until it is written.
+    /// The button that goes on was pressed. Where [`Smaller::asks_where`] says so the file that is chosen is
+    /// to be saved: [`Self::copy_name`] is then that copy's, and [`Self::save_copy`] writes it. The dialogue
+    /// stays until it is written. Otherwise it is at its next step.
     ///
     /// # Errors
     ///
-    /// [`Status::NoAnswer`] where no dialogue is up, or it has no file to save.
+    /// [`Status::NoAnswer`] where no dialogue is up, or its button is not to be pressed.
     pub fn smaller_goes(&mut self) -> Result<(), Status> {
-        let ready = self
-            .state
-            .smaller
-            .as_ref()
-            .is_some_and(viewer_host::smaller::Making::is_ready);
-        if !ready {
+        let up = self.state.smaller.as_ref();
+        if !up.is_some_and(|up| up.shown().good) {
             return Err(Status::NoAnswer);
         }
-        self.copying = Some(Copying::Smaller);
+        NativeWindow::smaller_goes(self);
+        self.settle();
         Ok(())
     }
 }
