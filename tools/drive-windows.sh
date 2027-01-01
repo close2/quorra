@@ -6326,6 +6326,10 @@ errands() {
     in_front() { asked_in=$(xdotool search --onlyvisible --pid "$APP" 2>/dev/null | tail -1)
                  xdotool windowfocus --sync "$asked_in" 2>/dev/null; sleep 0.5; }
     by_enter() { in_front; one_step; xdotool key --delay 300 Return; sleep 1.5; }
+    # A dialogue's button is asked where it is: one more line in the dialogue moves it, and the place
+    # measured beside it is for a window that publishes none.
+    by_the_button() { in_front; asked "$1" button "$2"; one_step
+                      xdotool mousemove --window "$asked_in" ${!1} click 1; sleep 1.5; }
     gone='their words are nowhere else in the new file'
     begin_at drive-errands.pdf
     rm -f "$FIXTURES/drive-errands.blacked-out.pdf"
@@ -6334,7 +6338,7 @@ errands() {
     sleep 4 # the line with the number has no counterpart in the log
     by_click $mark_them; sleep 1; shot errand-black-out-marked
     by_click $take_out; sleep 1; in_front; shot errand-black-out-asked
-    one_step; xdotool mousemove --window "$asked_in" $where click 1; sleep 1.5
+    by_the_button where 'Choose Where…'
     by_enter
     done_in black-out-mouse 8 "$gone"
     begin_at drive-errands.pdf
@@ -6360,13 +6364,12 @@ errands() {
     rm -f "$FIXTURES/drive-errands.clean.pdf"
     begin
     case "$WINDOW" in
-        quorra)     by_click 1360 18; by_typing clean; by_click 487 552 ;;
-        quorra-gtk) by_click 1182 27; by_click 1056 178; by_click 1115 329; go="434 308" ;;
-        quorra-qt)  by_click 18 9; by_click 95 185; go="358 228" ;;
+        quorra)     by_click 1360 18; by_typing clean; go="488 610" ;;
+        quorra-gtk) by_click 1182 27; by_click 1056 178; by_click 1115 329; go="435 437" ;;
+        quorra-qt)  by_click 18 9; by_click 95 185; go="359 349" ;;
     esac
-    if [ "$WINDOW" != quorra ]; then
-        in_front; one_step; xdotool mousemove --window "$asked_in" $go click 1; sleep 1.5
-    fi
+    sleep 1; shot errand-without-its-past-asked
+    by_the_button go 'Choose Where…'
     by_enter
     done_in without-its-past-mouse "$([ "$WINDOW" = quorra-gtk ] && echo 5 || echo 4)" "$clean"
     begin_at drive-errands.pdf
@@ -6429,7 +6432,7 @@ errands() {
     mkdir -p "$XDG_CONFIG_HOME/quorra"
     echo 'remember-files = on' > "$XDG_CONFIG_HOME/quorra/settings-more.txt"
     launch "$FIXTURES/drive-errands.pdf"; sleep 2
-    local again opened='first frame on the screen at'
+    local again open="125 436" opened='first frame on the screen at'
     case "$WINDOW" in
         quorra)     again="200 292"; opened='launch path, process start to first present' ;;
         quorra-gtk) again="300 195" ;;
@@ -6439,7 +6442,7 @@ errands() {
     {
     LAUNCHED=a_window launch -; sleep 1.5
     shot errand-yesterday-before
-    begin; by_click $again; [ "$WINDOW" = quorra ] && by_click 125 418
+    begin; by_click $again; [ "$WINDOW" = quorra ] && by_the_button open 'Open'
     done_in yesterday-mouse 2 "$opened"
     }
     LAUNCHED=a_window launch -; sleep 1.5

@@ -31,6 +31,11 @@ enum Trusts {
 }
 
 fn opened(bytes: &[u8], trusts: Trusts) -> Viewer {
+    opened_at(bytes, trusts, NOON)
+}
+
+/// The same with the reader's clock at `now`.
+fn opened_at(bytes: &[u8], trusts: Trusts, now: i64) -> Viewer {
     use pdf_signature::verdict::Acceptance;
     let mut viewer = Viewer::new(400, 400, 1.0);
     viewer
@@ -55,9 +60,13 @@ fn opened(bytes: &[u8], trusts: Trusts) -> Viewer {
                             "other-task-root.cer".to_owned(),
                             file!("other-task-root.cer").to_vec(),
                         ),
+                        (
+                            "until-2028-root.cer".to_owned(),
+                            file!("until-2028-root.cer").to_vec(),
+                        ),
                     ],
                     "the made files".to_owned(),
-                    pdf_signature::x509::Instant::from_unix_seconds(NOON),
+                    pdf_signature::x509::Instant::from_unix_seconds(now),
                 ),
                 acceptance,
                 lists: pdf_signature::trusted_list::Lists::none(),
@@ -71,7 +80,12 @@ fn opened(bytes: &[u8], trusts: Trusts) -> Viewer {
 
 /// The line on the signatures, and the signatures it speaks of.
 fn line(bytes: &[u8], trusts: Trusts) -> (Option<Saying>, Vec<SignedBy>) {
-    let viewer = opened(bytes, trusts);
+    line_at(bytes, trusts, NOON)
+}
+
+/// The same with the reader's clock at `now`.
+fn line_at(bytes: &[u8], trusts: Trusts, now: i64) -> (Option<Saying>, Vec<SignedBy>) {
+    let viewer = opened_at(bytes, trusts, now);
     let facts = viewer.facts(DOCUMENT).expect("it is open");
     let line = about::document(&facts)
         .into_iter()
@@ -247,6 +261,60 @@ fn nobody_is_confirmed_where_nobody_is_trusted() {
         "Unchanged since it was signed. It was not asked whether the certificate of Signer One was \
          withdrawn."
     );
+}
+
+/// What an RSA key of 2048 bits is worth as the years pass (ADR 11615). ETSI TS 119 312 Table 6 lets
+/// it count through 2026, and clause 8.4's paragraph under it through 2028 where the signer's certificate
+/// was issued by the end of 2026 and ends by the end of 2028. A time stamp of 2026 keeps what it covers
+/// (ETSI EN 319 102-1 clause 5.5.4), and SHA-1, which no table lists, never counted.
+#[test]
+fn a_method_that_ran_out_is_told_from_one_nobody_should_use() {
+    const YEAR_2027: i64 = 1_814_400_000; // 2027-07-01 00:00 UTC
+    const YEAR_2029: i64 = 1_877_558_400; // 2029-07-01 00:00 UTC
+    const RAN_OUT: &str = "Unchanged since it was signed. Nothing proves that it was signed before its \
+                           method ran out.";
+    const NOT_SAFE: &str = "Unchanged since it was signed. The signature is made with a method that is \
+                            not held to be safe any more.";
+    let (two, one) = (
+        "Signed by Signer Two. You see what was signed.",
+        "Signed by Signer One. You see what was signed.",
+    );
+    let short = "Signed by Signer Shortlived. You see what was signed.";
+    for (bytes, expected) in [
+        // Its certificate ends with 2034.
+        (
+            file!("11-name-entry-says-another-person.pdf"),
+            [two, RAN_OUT, RAN_OUT],
+        ),
+        // The same certificates, and a time stamp of 28 December 2026.
+        (file!("13-time-stamped.pdf"), [one, one, one]),
+        // Its certificate ends with 2028.
+        (
+            file!("certificate-until-2028.pdf"),
+            [
+                short,
+                short,
+                "Unchanged since it was signed. The certificate of Signer Shortlived ran out on 31 \
+                 December 2028.",
+            ],
+        ),
+        (file!("12-sha1.pdf"), [NOT_SAFE, NOT_SAFE, NOT_SAFE]),
+    ] {
+        for (now, expected) in [NOON, YEAR_2027, YEAR_2029].into_iter().zip(expected) {
+            let said = line_at(bytes, Trusts::TheRoot, now)
+                .0
+                .expect("it is signed");
+            assert_eq!(said.sentence, expected, "at {now}");
+            let has_ended = said.longer.contains(
+                "A method to sign with counts only until a set day, and the day of this one is past. \
+                 That is no sign that somebody broke it. A time stamp from before that day could have \
+                 proved it.",
+            );
+            assert_eq!(has_ended, expected == RAN_OUT, "{}", said.longer);
+            let could_be_forged = said.longer.contains("forge such a signature");
+            assert_eq!(could_be_forged, expected == NOT_SAFE, "{}", said.longer);
+        }
+    }
 }
 
 /// The cases ADR 10915 keeps apart and none of the eighteen is: each in its own words.

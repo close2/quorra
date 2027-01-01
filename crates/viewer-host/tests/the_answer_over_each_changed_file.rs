@@ -244,6 +244,13 @@ const FILES: &[File] = &[
         drawn: &[],
     },
     File {
+        name: "certificate-until",
+        why: "nothing changed; the certificate holds until the end of 2028",
+        line: "Signed by Signer Shortlived. You see what was signed.",
+        flags: &[],
+        drawn: &[],
+    },
+    File {
         name: "range-stops",
         why: "the range ends inside its own save",
         line: "Do not rely on this: the signature of Signer Selfmade stops before the end of what was saved with it.",
@@ -711,7 +718,7 @@ fn files() -> Vec<(String, Vec<u8>)> {
 /// `bytes` open where the made signers are trusted, and its signatures checked.
 fn opened(bytes: &[u8]) -> Viewer {
     use pdf_signature::verdict::{Acceptance, SuiteConstraint};
-    let of_a_file = ["root.cer", "other-task-root.cer"].map(|name| {
+    let of_a_file = ["root.cer", "other-task-root.cer", "until-2028-root.cer"].map(|name| {
         let certificate = std::fs::read(signed_files().join(name)).expect("a root");
         (name.to_owned(), certificate)
     });

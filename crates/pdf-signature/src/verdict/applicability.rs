@@ -560,10 +560,12 @@ impl Report {
         }
         .map(|mut assessment| {
             assessment.imprints(&imprints);
-            assessment.signer_key(match &parsed {
-                Some(Ok(certificate)) => certificate.validity.map(|validity| validity.not_after),
+            let validity = match &parsed {
+                Some(Ok(certificate)) => certificate.validity,
                 _ => None,
-            });
+            };
+            assessment.signer_certificate(validity, asked.when.at());
+            assessment.signer_key(validity.map(|validity| validity.not_after));
             let signing = parsed.as_ref().and_then(|read| read.as_ref().ok());
             let through_issuer = anchor_and_issuer(asked, signing);
             let path = through_issuer

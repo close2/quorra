@@ -1,7 +1,8 @@
-"""Makes the four files beside the eighteen: a signer who made the certificate themselves, one whose
-certificate is for other work, a range that leaves words out, and one that stops before its own save
-ends (ISO 32000-2 section 12.8.1). Run in this directory; needs only the `openssl` program. Every
-name and key is made here and stands for nobody."""
+"""Makes the files beside the eighteen: a signer who made the certificate themselves, one whose
+certificate is for other work, a range that leaves words out, one that stops before its own save ends
+(ISO 32000-2 section 12.8.1), and one under a certificate that ends with the year 2028. Run in this
+directory; needs only the `openssl` program, 3.4 or later. A file that is there stays as it is; take it
+away to have it made anew. Every name and key is made here and stands for nobody."""
 
 import subprocess
 import tempfile
@@ -15,9 +16,9 @@ def openssl(*words, given=None):
     return subprocess.run(["openssl", *map(str, words)], input=given, check=True, capture_output=True).stdout
 
 
-def signer(directory, name, usage):
+def signer(directory, name, usage, valid=("-days", 3650)):
     key, certificate = directory / f"{name}.key", directory / f"{name}.pem"
-    openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", certificate, "-days", 3650,
+    openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", certificate, *valid,
             "-subj", f"/C=XX/O=Example Test Company/CN={name}", "-addext", "basicConstraints=critical,CA:FALSE",
             "-addext", f"keyUsage=critical,{usage}")
     return key, certificate
@@ -62,7 +63,9 @@ def main():
         directory = Path(directory)
         own = signer(directory, "Signer Selfmade", "digitalSignature,nonRepudiation")
         other = signer(directory, "Signer Othertask", "keyEncipherment")
-        openssl("x509", "-in", other[1], "-outform", "DER", "-out", HERE / "other-task-root.cer")
+        # What ETSI TS 119 312 V2.1.1 clause 8.4 lets an RSA key of 2048 bits have after the year 2026.
+        short = signer(directory, "Signer Shortlived", "digitalSignature,nonRepudiation",
+                       ("-not_before", "20260601000000Z", "-not_after", "20281231235959Z"))
         plain = written(b"")
         begins = plain.index(b"/Contents <0") + len(b"/Contents ")
         ends = begins + ROOM + 2
@@ -71,11 +74,18 @@ def main():
         files = {
             "self-made": (plain, whole, own),
             "certificate-for-another-task": (plain, whole, other),
+            "certificate-until-2028": (plain, whole, short),
             "amount-left-out-of-the-range": (plain, [(0, amount), (amount + 3, begins - amount - 3), whole[1]], own),
             "range-stops-inside-its-save": (plain, [(0, begins), (ends, plain.index(b"xref\n") - ends)], own),
         }
+        # The certificates a reader is told to trust, each beside the file that was signed with it.
+        roots = {"certificate-for-another-task": "other-task-root", "certificate-until-2028": "until-2028-root"}
         for name, (file, pairs, who) in files.items():
+            if (HERE / f"{name}.pdf").exists():
+                continue
             (HERE / f"{name}.pdf").write_bytes(signed(file, pairs, who))
+            if name in roots:
+                openssl("x509", "-in", who[1], "-outform", "DER", "-out", HERE / f"{roots[name]}.cer")
 
 
 main()

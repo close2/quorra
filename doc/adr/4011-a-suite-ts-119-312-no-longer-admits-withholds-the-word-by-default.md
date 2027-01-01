@@ -1,6 +1,7 @@
 # 4011 — A suite ETSI TS 119 312 no longer admits withholds the word by default
 
-Session 2361, a clause round. Status: implemented. Rows: §12.8.3.4.5. Context: ADRs 1085, 2896,
+Session 2361, a clause round. Status: implemented, amended by ADR 11615 (clause 8.4's paragraph under Table 6, and the
+words for a method that only ran out). Rows: §12.8.3.4.5. Context: ADRs 1085, 2896,
 2834, 4003; `doc/questions/Q1172`, `doc/questions/A1172`; review 2319 finding G09; ETSI EN 319 102-1
 clause 5.1.4.3; ETSI TS 119 312 V2.1.1 clause 3.4, Tables 1 to 7 and Annex A's introduction.
 
