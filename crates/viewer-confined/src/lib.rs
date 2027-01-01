@@ -1053,7 +1053,7 @@ pub struct Confined {
     /// What the saves this worker hands over are called here.
     saves: saves_named::SavesNamed,
     /// The questions that go down behind the next command, encoded ([`Self::ask_behind`]).
-    behind: Vec<Vec<u8>>,
+    behind: Vec<(u8, Vec<u8>)>,
     /// What goes down behind those and is answered by a method ([`Self::ask_methods_behind`]).
     methods_behind: Vec<Method>,
     /// The answers that came before they were asked for. Dropped by whatever may make them another's:
@@ -1515,7 +1515,7 @@ impl Confined {
             if bytes > MOST_BEHIND {
                 break;
             }
-            self.behind.push(payload);
+            self.behind.push((protocol::FRAME_QUERY, payload));
         }
         Ok(())
     }
@@ -1535,18 +1535,10 @@ impl Confined {
 
     /// Writes the questions that go behind what was just written, and gives them back.
     fn send_the_questions(&mut self) -> Result<Vec<(u8, Vec<u8>)>, ConfinedError> {
-        let asked = std::mem::take(&mut self.behind);
-        self.host.send_together(protocol::FRAME_QUERY, &asked)?;
-        let mut asked: Vec<(u8, Vec<u8>)> = asked
-            .into_iter()
-            .map(|asked| (protocol::FRAME_QUERY, asked))
-            .collect();
-        for method in std::mem::take(&mut self.methods_behind) {
-            let (frame, payload) = (method.frame(), method.payload());
-            self.host
-                .send_together(frame, std::slice::from_ref(&payload))?;
-            asked.push((frame, payload));
-        }
+        let mut asked = std::mem::take(&mut self.behind);
+        let methods = self.methods_behind.drain(..);
+        asked.extend(methods.map(|method| (method.frame(), method.payload())));
+        self.host.send_together(&asked)?;
         Ok(asked)
     }
 
