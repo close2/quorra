@@ -118,10 +118,11 @@ fn the_first_tab_is_for_reading() {
             ),
         ]
     );
-    // *Pages* has no command yet, and an empty tab would be a riddle.
     assert_eq!(
         tabs().map(Task::title).collect::<Vec<_>>(),
-        ["Read", "Comment", "Edit", "Form", "Sign", "Document"]
+        [
+            "Read", "Comment", "Edit", "Pages", "Form", "Sign", "Document"
+        ]
     );
 }
 
@@ -277,7 +278,7 @@ fn each_thing_in_a_tab_has_a_letter_of_its_own() {
         .map(Task::letter)
         .chain(['F', 'V', 'G', 'H'])
         .collect();
-    assert_eq!(tabs.len(), 6 + 4, "two tabs of one letter");
+    assert_eq!(tabs.len(), 7 + 4, "two tabs of one letter");
     for heading in crate::menu::Heading::ALL {
         let of_the_tab = Task::ALL
             .into_iter()

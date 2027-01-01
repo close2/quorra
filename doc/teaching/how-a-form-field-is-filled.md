@@ -767,7 +767,9 @@ would leave out something the person did is refused whole and nothing is written
    changed field's data value holding its new `/V` and every other byte the producer's
    (`ViewState::write_xfa_data`, ADR 2396); `Written::xfa_unkept` names a field it could not
    follow. A title, an author, a subject or keywords a person gave are written in both places a file
-   says them (`crates/pdf-model/src/view/information.rs`, ADR 11314). An attached file taken out of the document leaves its
+   says them (`crates/pdf-model/src/view/information.rs`, ADR 11314). Pages a person deleted, moved, turned or duplicated are
+   written last of these: the tree, and the labels and the outline where they change (`crates/pdf-model/src/view/writing/page_order.rs`); what was done
+   on a page taken out goes with it, but a field whose every widget was there stays in the form with its value (ADR 11675). An attached file taken out of the document leaves its
    objects in use where anything else names them, and the person is told what does (ADR 10396).
    A save with nothing to write appends nothing (`Written::unchanged`, ADR 4021).
 4. **The bytes are §7.5.6's.** `crates/pdf-syntax/src/write.rs::update_section` returns what is
@@ -858,7 +860,7 @@ flowchart TD
 `crates/viewer-host/src/native_window/saves.rs`, `crates/viewer-core/src/viewer/signed_revision.rs`,
 `crates/pdf-model/src/view/script_model.rs`, `crates/pdf-model/src/restriction.rs`,
 `crates/pdf-model/src/view/writing/template_widgets.rs`, ADR 0100, ADR 1159, ADR 2396, ADR 2763, ADR 3953,
-ADR 3954, ADR 3992, ADR 4021, ADR 4031, ADR 6110, ADR 6157, ADR 6205, ADR 8245, ADR 8325, ADR 8415, ADR 9527, ADR 9568, ADR 10082, ADR 10158, ADR 10226, ADR 4219, ADR 10241, ADR 10374, ADR 11172, ADR 11213, ADR 11288, ADR 11289, ADR 11290, ADR 11314, ADR 11320, ADR 11332, ADR 11411, ADR 11451, ADR 11506, ADR 11519, ADR 11524, ADR 11543, ADR 11547, ADR 11586, `crates/viewer-host/src/native_window/smaller.rs`, `crates/viewer-host/src/blackout.rs`, `crates/viewer-host/src/blackout/taking_out.rs`, `crates/pdf-model/src/view/information.rs`, `crates/viewer-host/src/message_line/about.rs` and `crates/pdf-model/src/view.rs`. Redraw it when a save stops being an incremental update, when the appearance stops being
+ADR 3954, ADR 3992, ADR 4021, ADR 4031, ADR 6110, ADR 6157, ADR 6205, ADR 8245, ADR 8325, ADR 8415, ADR 9527, ADR 9568, ADR 10082, ADR 10158, ADR 10226, ADR 4219, ADR 10241, ADR 10374, ADR 11172, ADR 11213, ADR 11288, ADR 11289, ADR 11290, ADR 11314, ADR 11320, ADR 11332, ADR 11411, ADR 11451, ADR 11506, ADR 11519, ADR 11524, ADR 11543, ADR 11547, ADR 11586, ADR 11675, `crates/pdf-model/src/view/writing/page_order.rs`, `crates/viewer-host/src/native_window/smaller.rs`, `crates/viewer-host/src/blackout.rs`, `crates/viewer-host/src/blackout/taking_out.rs`, `crates/pdf-model/src/view/information.rs`, `crates/viewer-host/src/message_line/about.rs` and `crates/pdf-model/src/view.rs`. Redraw it when a save stops being an incremental update, when the appearance stops being
 written as a new object beside the value, when the document scripts around a save move, or when a host's writing of
 `Event::Appended` changes.
 

@@ -162,10 +162,12 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | entry | opens | key | ours today | key today | described in |
 |---|---|---|---|---|---|
 | Insert ▸ | from a File…; Empty Page; from the Clipboard | Ctrl+Shift+I | missing in every window; beneath it is there (from a file: beneath) |  | ADR 10823 |
-| Duplicate |  |  | missing in every window; beneath it is there |  | ADR 10822 |
+| Duplicate Page |  |  | there |  | ADR 10822, 11675 |
 | Move… |  |  | missing in every window; beneath it is there |  | ADR 10822 |
-| Delete Pages |  | Ctrl+Shift+D | missing in every window; beneath it is there |  | ADR 10822 |
-| Rotate Pages ▸ | Left; Right; Half Way Round |  | missing in every window; beneath it is there |  | ADR 10822 |
+| Delete Pages |  | Ctrl+Shift+D | there | Ctrl+Shift+D | ADR 10822, 11675 |
+| Rotate Pages ▸ | Quarter Left; Quarter Right; Half Way Round |  | there |  | ADR 10822, 11675 |
+| Move Page Up |  |  | there |  | ADR 10822, 11675 |
+| Move Page Down |  |  | there |  | ADR 10822, 11675 |
 | Save These Pages as… |  |  | missing in every window; beneath it is there |  | ADR 10823, 11059 |
 | Replace This Page… |  |  | missing beneath |  | ADR 10826 |
 | Lay a Page Over… |  |  | missing beneath |  | ADR 10826 |

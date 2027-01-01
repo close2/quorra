@@ -409,6 +409,14 @@ impl Scripting {
     pub(super) fn forget_pages(&mut self) {
         self.pages = None;
     }
+
+    /// [`Self::forget_pages`], and with it what was read page by page or led to a page, for a document
+    /// whose pages stand in another order.
+    pub(super) fn forget_order(&mut self) {
+        self.forget_pages();
+        self.words = None;
+        self.bookmarks = super::script_bookmarks::Bookmarks::default();
+    }
 }
 
 /// Most console requests a view state holds for a host: a script that clears the console in a

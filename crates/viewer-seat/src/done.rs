@@ -158,7 +158,7 @@ impl Seat {
         }
     }
 
-    /// How many pages were put into `document` since it opened ([`Viewer::pages_put_in`]).
+    /// A number that changes as the pages of `document` do ([`Viewer::pages_put_in`]).
     #[must_use]
     pub fn pages_put_in(&self, document: DocumentId) -> usize {
         match self {

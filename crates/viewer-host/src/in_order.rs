@@ -379,6 +379,8 @@ impl Given {
             | Edit::ChooseFile { .. }
             | Edit::Markup { .. }
             | Edit::Redact { .. }
+            // The page in front as its turn comes: a page turned and then deleted is that page.
+            | Edit::Pages { .. }
             | Edit::DiscardRedactions
             | Edit::SetFreeText { .. }
             | Edit::SetNoteText { .. }

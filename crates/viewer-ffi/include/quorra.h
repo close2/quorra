@@ -60,7 +60,7 @@ extern "C" {
  * This is what stands in for the Rust rule that a new message fails to compile in every consumer.
  * It cannot fail a build, so it fails a startup instead, once, naming the number that moved.
  */
-#define QUORRA_EVENT_KIND_COUNT 39u
+#define QUORRA_EVENT_KIND_COUNT 40u
 
 /* What an entry point returns. `QUORRA_OK` is zero; everything else is a refusal.
  *
@@ -212,6 +212,11 @@ extern "C" {
  * edit of the person's was crossed. A caller that keeps the person's edits to make them again in
  * another viewer leaves that undo out (ADR 10167). */
 #define QUORRA_EVENT_PASSED_NO_EDIT 38u
+
+/* The pages are in another order, or are others: one was deleted, moved, turned or duplicated, or that
+ * was undone. What was read of a page by its number is of another page now, so the outline and the
+ * list of pages are read again. The page in front follows in a PAGE_CHANGED (ADR 11675). */
+#define QUORRA_EVENT_PAGES_REARRANGED 39u
 
 /* §12.5.5's three situations, of which a press is two. What `quorra_pointer` takes. */
 #define QUORRA_POINTER_MOVED     0u

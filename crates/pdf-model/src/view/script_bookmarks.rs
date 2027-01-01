@@ -47,7 +47,7 @@ impl ViewState {
         if self.scripting.bookmarks.told.is_some() || !(at_item || spells_bookmarks(script)) {
             return;
         }
-        let (states, whole) = bookmark_states(document);
+        let (states, whole) = bookmark_states(self, document);
         if !whole {
             self.report(format!(
                 "the document's scripts read its outline, which holds more than {MAX_BOOKMARKS} \
@@ -123,8 +123,16 @@ fn spells_bookmarks(script: &str) -> bool {
 ///
 /// Read through [`crate::outline::Outline::read`], so that a script walks the tree a person sees,
 /// with that reading's bounds on depth and on cycles.
-fn bookmark_states(document: &Document) -> (Vec<BookmarkState>, bool) {
-    let outline = crate::outline::Outline::read(document, &crate::page::Pages::new(document));
+fn bookmark_states(view: &ViewState, document: &Document) -> (Vec<BookmarkState>, bool) {
+    let file = crate::page::Pages::new(document);
+    let of_the_file = crate::outline::Outline::read(document, &file);
+    let outline = if view.has_page_order() {
+        view.outline_in_order(document, &of_the_file, &file.indices())
+    } else {
+        None
+    };
+    // not a repair: with no page taken out, the outline is the file's.
+    let outline = outline.unwrap_or(of_the_file);
     let mut states = Vec::new();
     let mut waiting: Vec<(Option<u32>, &crate::outline::Item)> = outline
         .items

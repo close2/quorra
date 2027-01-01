@@ -6659,7 +6659,7 @@ rust::Vec<rust::String> window_checks(rust::Box<Host> host, rust::Str chosen)
     {
         const QStringList headings = {
             QStringLiteral("&File"), QStringLiteral("&Edit"),    QStringLiteral("&View"),
-            QStringLiteral("&Go"),   QStringLiteral("&Comment"), QStringLiteral("&Sign"),
+            QStringLiteral("&Go"),   QStringLiteral("&Comment"), QStringLiteral("&Pages"), QStringLiteral("&Sign"),
             QStringLiteral("&Document"), QStringLiteral("&Help")};
         const QList<QAction*> bar = window.menus_->actions();
         for (qsizetype at = 0; at < headings.size(); ++at) {
@@ -6702,6 +6702,7 @@ rust::Vec<rust::String> window_checks(rust::Box<Host> host, rust::Str chosen)
                                          QStringLiteral("Tools"),
                                          QStringLiteral("Print Preview Aids"),
                                          QStringLiteral("Mark As"),
+                                         QStringLiteral("Rotate Pages"),
                                          QStringLiteral("Ask the Issuers")};
         if (inner != menusInside) {
             fail(QStringLiteral("the menus inside menus are %1").arg(inner.join(QStringLiteral(", "))));

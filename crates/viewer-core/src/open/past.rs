@@ -8,12 +8,13 @@
 
 use std::ops::Range;
 
+use pdf_model::page_order::{PageDeed, PageSource};
 use pdf_model::view::QualifiedName;
 use pdf_syntax::{Dictionary, Object, ObjectId};
 
 use super::{Done, Open};
 use crate::past::{
-    Deed, HeldBy, MOST_CHARACTERS, ManyDone, Moment, PageName, PastEntry, Step, Thing,
+    Deed, HeldBy, MOST_CHARACTERS, ManyDone, Moment, PageName, PagesDone, PastEntry, Step, Thing,
 };
 
 /// What stands beside one entry of the log for the list of what was done.
@@ -21,6 +22,8 @@ use crate::past::{
 pub(super) struct Noted {
     /// What, and where.
     step: Step,
+    /// The pages its step names, by what stays with them where their places change.
+    on: Vec<Option<PageSource>>,
     /// The object numbers it gave out, from the first to before the last.
     numbers: Range<u32>,
     /// How many numbers had been given out once it was done.
@@ -33,6 +36,8 @@ pub(super) struct Before {
     number: u32,
     /// The step it goes on with or changes: a typing's own, or the thing about to go.
     step: Option<Step>,
+    /// The pages that step names.
+    on: Option<Vec<Option<PageSource>>>,
     /// The page of each mark for removal, where it takes them all back.
     marks: Vec<ObjectId>,
 }
@@ -61,6 +66,8 @@ enum Target<'a> {
     File(&'a str),
     /// An entry that says something of the document, by its key.
     Information(&'a str),
+    /// Pages themselves.
+    Pages,
     /// Nothing that was there before.
     Nothing,
     /// It may be any field and any page.
@@ -175,6 +182,7 @@ impl Done {
             Self::Attach { filing } => Target::File(&filing.name),
             Self::Detach { name } => Target::File(name),
             Self::SetInformation { key, .. } => Target::Information(key),
+            Self::Pages { .. } => Target::Pages,
             Self::Markup { .. }
             | Self::Redact { .. }
             | Self::DiscardRedactions
@@ -206,11 +214,14 @@ impl Open {
                 deed: Deed::Deleted(Thing::Other),
                 pages: self.pages_with(annotations),
             }),
+            Target::Pages => Some(self.pages_as_they_stand(done)),
             Target::File(_) | Target::Information(_) | Target::Nothing | Target::Anything => None,
         };
+        let on = step.as_ref().map(|step| self.sources_of(&step.pages));
         Before {
             number: self.view.number_to_come(&self.document),
             step,
+            on,
             marks: match done {
                 Done::DiscardRedactions => self.view.redactions().map(|(_, page)| page).collect(),
                 _ => Vec::new(),
@@ -323,9 +334,39 @@ impl Open {
         }
     }
 
+    /// The pages `done` is done to, as they stand before it: the first and the last of them.
+    fn pages_as_they_stand(&self, done: &Done) -> Step {
+        let pages = self.pages();
+        let places = match done {
+            Done::Pages { pages: of, .. } => of
+                .iter()
+                .filter_map(|source| pages.place_of(*source))
+                .collect(),
+            _ => Vec::new(),
+        };
+        Step {
+            // What was done is said once it is ([`Self::noted`]).
+            deed: Deed::ByTheDocument,
+            pages: self.first_and_last(places),
+        }
+    }
+
+    /// What stays with each of these pages where their places change.
+    fn sources_of(&self, named: &[PageName]) -> Vec<Option<PageSource>> {
+        if named.is_empty() {
+            return Vec::new();
+        }
+        let pages = self.pages();
+        named.iter().map(|page| pages.source(page.index)).collect()
+    }
+
     /// The names of the pages with these objects: the first and the last of them.
     fn names_of(&self, pages: &[ObjectId]) -> Vec<PageName> {
-        let mut indices: Vec<usize> = pages.iter().filter_map(|id| self.index_of(*id)).collect();
+        self.first_and_last(pages.iter().filter_map(|id| self.index_of(*id)).collect())
+    }
+
+    /// The names of the first and the last of these places.
+    fn first_and_last(&self, mut indices: Vec<usize>) -> Vec<PageName> {
         indices.sort_unstable();
         indices.dedup();
         let last = indices.last().copied().filter(|_| indices.len() > 1);
@@ -365,6 +406,7 @@ impl Open {
         let Before {
             number,
             step,
+            on,
             marks: before_marks,
         } = before;
         let (was, pages) = step.map_or((None, Vec::new()), |step| (Some(step.deed), step.pages));
@@ -453,6 +495,16 @@ impl Open {
                 let count = annotations.len();
                 (Deed::Comments { count, done }, pages)
             }
+            Done::Pages { pages: of, deed } => {
+                let done = match deed {
+                    PageDeed::Delete => PagesDone::Deleted,
+                    PageDeed::Turn(_) => PagesDone::Turned,
+                    PageDeed::Duplicate => PagesDone::Duplicated,
+                    PageDeed::Before(_) => PagesDone::Moved,
+                };
+                let count = of.len();
+                (Deed::Pages { count, done }, pages)
+            }
             Done::Move { .. } => (Deed::Moved(what), pages),
             Done::Resize { .. } => (Deed::Resized(what), pages),
             Done::Attach { filing } => {
@@ -497,8 +549,13 @@ impl Open {
                     (Deed::TakenOut { deed, at: *at }, step.pages)
                 }),
         };
+        let on = match on {
+            Some(on) if on.len() == pages.len() => on,
+            _ => self.sources_of(&pages),
+        };
         Noted {
             step: Step { deed, pages },
+            on,
             numbers: number..self.view.number_to_come(&self.document),
             given: self.view.numbers_given(),
         }
@@ -664,10 +721,9 @@ impl Open {
         }))
     }
 
-    /// What these entries came to, as one deed: the last of a person's among them, and for a thing
-    /// made and then typed into, the thing with its text.
-    fn told(&self, entries: &Range<usize>) -> Option<Step> {
-        let last = entries
+    /// The entry that says what these came to: the last of a person's among them.
+    fn tells(&self, entries: &Range<usize>) -> Option<usize> {
+        entries
             .clone()
             .rev()
             .find(|at| {
@@ -675,7 +731,13 @@ impl Open {
                     .get(*at)
                     .is_some_and(|entry| !matches!(entry, Done::Acted | Done::Import { .. }))
             })
-            .or_else(|| entries.end.checked_sub(1))?;
+            .or_else(|| entries.end.checked_sub(1))
+    }
+
+    /// What these entries came to, as one deed, and for a thing made and then typed into, the thing
+    /// with its text.
+    fn told(&self, entries: &Range<usize>) -> Option<Step> {
+        let last = self.tells(entries)?;
         let first = self.beside.noted.get(entries.start)?;
         let mut step = self.beside.noted.get(last)?.step.clone();
         step.deed = match (&first.step.deed, step.deed) {
@@ -684,6 +746,37 @@ impl Open {
             (_, deed) => deed,
         };
         Some(step)
+    }
+
+    /// [`Self::told`], its pages called what they are called where they stand now. What was done to pages
+    /// themselves says what they were called then, and so does what is on a page that is gone.
+    fn told_now(&self, entries: &Range<usize>, rearranged: bool) -> Option<Step> {
+        let mut step = self.told(entries)?;
+        if rearranged && !matches!(step.deed, Deed::Pages { .. }) {
+            let on = &self.beside.noted.get(self.tells(entries)?)?.on;
+            let pages = self.pages();
+            for (page, source) in step.pages.iter_mut().zip(on) {
+                if let Some(place) = source.and_then(|source| pages.place_of(source))
+                    && place != page.index
+                {
+                    *page = self.named(place);
+                }
+            }
+        }
+        Some(step)
+    }
+
+    /// Whether an entry of the log changes the order of the pages.
+    pub(super) fn rearranges_pages(&self) -> bool {
+        self.log
+            .iter()
+            .any(|entry| matches!(entry, Done::Pages { .. }))
+    }
+
+    /// Where the first page of a line stands now, or `None` where it is on none or its page is gone.
+    fn stands_at(&self, line: &Range<usize>) -> Option<usize> {
+        let source = self.beside.noted.get(self.tells(line)?)?.on.first()?;
+        self.pages().place_of((*source)?)
     }
 
     /// Why the entries of `line` cannot be taken out by themselves.
@@ -715,7 +808,25 @@ impl Open {
                 _ => false,
             })
         };
+        let duplicates = |entry: &Done| {
+            matches!(
+                entry,
+                Done::Pages {
+                    deed: PageDeed::Duplicate,
+                    ..
+                }
+            )
+        };
         let rests = |later: &Done| match later.target() {
+            // A duplicate holds a copy of what was on its page, each under a number of its own, which
+            // later entries may name.
+            Target::Pages if duplicates(later) => !targets.iter().all(|target| {
+                matches!(
+                    target,
+                    Target::Field(_) | Target::File(_) | Target::Information(_)
+                )
+            }),
+            _ if entries.iter().any(duplicates) => true,
             Target::Nothing | Target::Anything => false,
             Target::Annotation(id) => made(id) || changed(id),
             Target::Annotations(ids) => ids.iter().any(|id| made(*id) || changed(*id)),
@@ -734,7 +845,7 @@ impl Open {
         }
         let fills = targets
             .iter()
-            .any(|target| matches!(target, Target::Field(_)));
+            .any(|target| matches!(target, Target::Field(_) | Target::Pages));
         let moved = self
             .beside
             .moved
@@ -764,9 +875,10 @@ impl Open {
     pub(crate) fn steps(&self) -> (Option<Step>, Option<Step>) {
         let back = (0..self.cursor).rev().find(|at| self.steps_at(*at));
         let on = (self.cursor.saturating_add(1)..=self.log.len()).find(|at| self.steps_at(*at));
+        let rearranged = self.rearranges_pages();
         (
-            back.and_then(|from| self.told(&(from..self.cursor))),
-            on.and_then(|to| self.told(&(self.cursor..to))),
+            back.and_then(|from| self.told_now(&(from..self.cursor), rearranged)),
+            on.and_then(|to| self.told_now(&(self.cursor..to), rearranged)),
         )
     }
 
@@ -792,18 +904,15 @@ impl Open {
                 })
         };
         let mut past: Vec<PastEntry> = saved(0).into_iter().collect();
+        let rearranged = self.rearranges_pages();
         for line in &lines.ranges {
-            let Some(step) = self.told(line) else {
+            let Some(step) = self.told_now(line, rearranged) else {
                 continue;
             };
             past.push(PastEntry {
                 at: lines.after(line.end),
                 made: self.made_by(line.end),
-                // Pages come behind the others and go from there.
-                page_gone: step
-                    .pages
-                    .first()
-                    .is_some_and(|page| page.index >= self.page_count),
+                page_gone: !step.pages.is_empty() && self.stands_at(line).is_none(),
                 step,
                 taken_back: line.start >= self.cursor,
                 taken_out: lines.is_out(line),
@@ -852,7 +961,7 @@ impl Open {
             .ranges
             .iter()
             .find(|line| lines.after(line.end) == at)?;
-        let index = self.told(line)?.pages.first()?.index;
+        let index = self.stands_at(line)?;
         let page = self.page(index)?;
         let shown =
             pdf_model::structure::shown_annotation_rectangles(&self.document, &self.view, &page);
@@ -892,6 +1001,7 @@ impl Open {
                     Target::Annotations(annotations) => annotations.iter().find_map(rect_of)?,
                     Target::File(_)
                     | Target::Information(_)
+                    | Target::Pages
                     | Target::Nothing
                     | Target::Anything => return None,
                 },

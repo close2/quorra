@@ -381,7 +381,7 @@ fn a_page_s_structure_crosses(said: &str) {
 /// for "black point" lands, and the page after it draws.
 fn what_it_printed(said: &str) {
     for expected in [
-        "abi 3 (header 3), 39 event kind(s) (header 39)",
+        "abi 3 (header 3), 40 event kind(s) (header 40)",
         // ISO 19005's conversion asked for at the reader's default level, granted once, and its
         // report's first line naming the profile the library listed second (ADR 1954), and that
         // profile's own sentence as the windows offer it (ADR 1966).

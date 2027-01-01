@@ -631,6 +631,13 @@ pub enum Event {
         /// Which document.
         document: DocumentId,
     },
+    /// The pages are in another order than they were, or are others: a number a host keeps for a page,
+    /// a picture it drew of one and the outline it shows are of what was open before. Ask again. The
+    /// page in front follows in [`Self::PageChanged`] (ADR 11675).
+    PagesRearranged {
+        /// Which document.
+        document: DocumentId,
+    },
     /// The list [`crate::Query::Layers`] answers, or the state of a group in it, is not what it
     /// last was. Ask again.
     ///

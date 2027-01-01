@@ -8,7 +8,7 @@ internal static partial class Native
 {
     internal const uint QUORRA_ABI_VERSION = 3;
 
-    internal const uint QUORRA_EVENT_KIND_COUNT = 39;
+    internal const uint QUORRA_EVENT_KIND_COUNT = 40;
 
     internal const int QUORRA_OK = 0;
     internal const int QUORRA_NULL_ARGUMENT = 1;
@@ -73,6 +73,7 @@ internal static partial class Native
     internal const uint QUORRA_EVENT_LAYERS_CHANGED = 36;
     internal const uint QUORRA_EVENT_APPENDED = 37;
     internal const uint QUORRA_EVENT_PASSED_NO_EDIT = 38;
+    internal const uint QUORRA_EVENT_PAGES_REARRANGED = 39;
 
     internal const uint QUORRA_POINTER_MOVED = 0;
     internal const uint QUORRA_POINTER_PRESSED = 1;

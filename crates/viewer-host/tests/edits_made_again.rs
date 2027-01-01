@@ -25,8 +25,8 @@ use pdf_model::viewer_preferences::PageLayout;
 use pdf_syntax::ObjectId;
 use viewer_core::{
     Answer, AttachHome, Command, Committing, DocumentId, Edit, Event, FocusMove, PageTarget,
-    PointerAction, Query, RestrictionLevel, RestrictionOverride, RestrictionPolicy,
-    RestrictionScope, ScriptRunners, Scripting, Selection, Viewer,
+    PageWork, PointerAction, Query, RestrictionLevel, RestrictionOverride, RestrictionPolicy,
+    RestrictionScope, ScriptRunners, Scripting, Selection, ViewTurn, Viewer, WhichPages,
 };
 use viewer_host::kept_edits::{
     ANOTHER_OPENED, Goes, KeptEdits, RESTORED, Shown, not_done, together,
@@ -517,6 +517,11 @@ fn marked(kind: Markup) -> Command {
     })
 }
 
+fn pages(work: PageWork) -> Command {
+    let which = WhichPages::InFront;
+    Command::Edit(Edit::Pages { which, work })
+}
+
 fn attached(home: AttachHome) -> Command {
     Command::Edit(Edit::Attach {
         bytes: b"attached".to_vec().into(),
@@ -673,6 +678,21 @@ const KINDS: &[Kind] = &[
         vec![Command::Edit(Edit::Detach {
             name: "old.txt".to_owned(),
         })]
+    }),
+    ("the page in front deleted, which was page two", || {
+        vec![
+            Command::GoTo(PageTarget::Next),
+            pages(PageWork::Delete),
+            filled("Grace"),
+        ]
+    }),
+    ("a page turned, moved and copied", || {
+        vec![
+            pages(PageWork::Turn(ViewTurn::Quarter)),
+            pages(PageWork::Down),
+            Command::GoTo(PageTarget::First),
+            pages(PageWork::Duplicate),
+        ]
     }),
 ];
 

@@ -88,12 +88,11 @@ pub const MORE: &str = "more";
 
 /// The tasks a person can choose now, in either form: those that have a tab in the ribbon, so that a
 /// task is found in both forms or in neither (ADRs 11127, 11296).
-///
-/// *Pages* comes with its first command; an empty bar would teach a person that bars may be empty.
-pub const TASKS: [Task; 6] = [
+pub const TASKS: [Task; 7] = [
     Task::Read,
     Task::Comment,
     Task::Edit,
+    Task::Pages,
     Task::Form,
     Task::Sign,
     Task::Document,

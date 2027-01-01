@@ -160,6 +160,10 @@ pub enum EventKind {
     /// document did to its own fields, or nothing: no edit of the person's was crossed. A caller
     /// that keeps the person's edits to make them again elsewhere leaves that undo out (ADR 10167).
     PassedNoEdit = 38,
+    /// [`viewer_core::Event::PagesRearranged`] — the pages are in another order, or are others: what was
+    /// read of a page by its number is of another, so the outline and the list of pages are read again
+    /// (ADR 11675).
+    PagesRearranged = 39,
 }
 
 impl EventKind {
@@ -168,7 +172,7 @@ impl EventKind {
     /// **The number a C caller checks its header against**, which is the whole of what this ABI
     /// can offer in place of a build failure. It is written out rather than counted by a macro so
     /// that adding a variant is a line a person writes beside the variant, in the same commit.
-    pub const COUNT: u32 = 39;
+    pub const COUNT: u32 = 40;
 
     /// Which kind an event is.
     ///
@@ -202,6 +206,7 @@ impl EventKind {
             Event::AttachmentsChanged { .. } => Self::AttachmentsChanged,
             Event::LayersChanged { .. } => Self::LayersChanged,
             Event::PassedNoEdit { .. } => Self::PassedNoEdit,
+            Event::PagesRearranged { .. } => Self::PagesRearranged,
             Event::Submit { .. } => Self::Submit,
             Event::Copied { .. } => Self::Copied,
             Event::Printing { .. } => Self::Printing,
@@ -269,6 +274,7 @@ impl EventKind {
             Self::FreshCopy => "FreshCopy\0",
             Self::LayersChanged => "LayersChanged\0",
             Self::PassedNoEdit => "PassedNoEdit\0",
+            Self::PagesRearranged => "PagesRearranged\0",
         }
     }
 
@@ -319,6 +325,7 @@ impl EventKind {
             36 => Self::LayersChanged,
             37 => Self::Appended,
             38 => Self::PassedNoEdit,
+            39 => Self::PagesRearranged,
             _ => return None,
         })
     }

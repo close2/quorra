@@ -160,11 +160,12 @@ const fn needs(edit: &Edit) -> (usize, Needs) {
         } => (18, Needs::Page),
         Edit::Redact { .. } => (19, Needs::Document),
         Edit::DiscardRedactions => (20, Needs::Document),
+        Edit::Pages { .. } => (21, Needs::Document),
     }
 }
 
 /// The kinds [`needs`] tells apart.
-const KINDS: usize = 21;
+const KINDS: usize = 22;
 
 /// One edit of every kind, and one for every kind of field.
 #[expect(clippy::too_many_lines, reason = "one entry for each kind of edit")]
@@ -223,6 +224,10 @@ fn every_edit() -> Vec<Edit> {
             fill: pdf_model::view::MarkFill::Black,
         },
         Edit::DiscardRedactions,
+        Edit::Pages {
+            which: viewer_core::WhichPages::InFront,
+            work: viewer_core::PageWork::Turn(viewer_core::ViewTurn::Half),
+        },
         Edit::FreeText { from, to, colour },
         Edit::SetFreeText {
             annotation,

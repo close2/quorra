@@ -466,6 +466,14 @@ arrives as `Command::Clock` the way every other fact about the reader's machine 
 that the flows are being reviewed as mockups first; the C ABI has `quorra_attach` and `quorra_detach`,
 because an ABI has no gestures.
 
+**The pages of an open document can be deleted, moved, turned and duplicated** (ADR 11675), in the menu, the ribbon's *Pages* and the search
+of commands, for the page in front: *Delete Pages* (Ctrl+Shift+D), *Rotate Pages*, *Duplicate Page*, *Move Page Up*, *Move Page Down*. Each is
+one step to undo. The page in front and the selection follow their page; what led to a deleted page is counted and told once, its bookmarks
+go with it and links stay. A page keeps its label, and labels that only count count on. A save writes the order as an update that moves
+the fewest pages, and the deleted page's bytes stay in the file until a clean copy is made. A page with form fields is not duplicated, and a
+document divided into §14.12's parts is only turned, each with a sentence. Choosing several pages in the panel and dragging them is not there
+yet; `Edit::Pages` takes a set.
+
 ### The tools beside the page
 
 **A row of buttons, and a bar for a task.** `quorra-qt` has the row under its menu bar; `quorra-gtk` divides it between its header bar and the foot of

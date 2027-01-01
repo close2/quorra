@@ -1654,6 +1654,13 @@ answers in two places"
                     self.redraw();
                 }
             }
+            // Each list names pages by where they stood.
+            Event::PagesRearranged { document } => {
+                if document == self.documents.focused() {
+                    self.take_the_lists();
+                    self.redraw();
+                }
+            }
             // The layers are asked for as the panel is drawn, so a drawing is all it takes.
             Event::LayersChanged { document } => {
                 if document == self.documents.focused() {

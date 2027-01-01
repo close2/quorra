@@ -368,6 +368,7 @@ fn the_event_kinds(expected: &mut BTreeMap<String, i64>) {
         ("QUORRA_EVENT_LAYERS_CHANGED", EventKind::LayersChanged),
         ("QUORRA_EVENT_APPENDED", EventKind::Appended),
         ("QUORRA_EVENT_PASSED_NO_EDIT", EventKind::PassedNoEdit),
+        ("QUORRA_EVENT_PAGES_REARRANGED", EventKind::PagesRearranged),
     ] {
         expected.insert(name.to_owned(), i64::from(kind.code()));
     }

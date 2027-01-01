@@ -55,12 +55,34 @@ impl Open {
     /// The first use pays for it, on whichever thread asks; [`crate::Preparation`] is how a host
     /// makes that a thread other than the one that draws (ADR 1543).
     pub(crate) fn outline(&self) -> &Outline {
+        if let Some(order) = &self.in_order {
+            return order.outline.get_or_init(|| {
+                let (file, indices) = (self.outline_of_the_file(), self.page_indices_of_the_file());
+                self.view
+                    .outline_in_order(&self.document, file, indices)
+                    // not a repair: with no page taken out, the outline is the file's.
+                    .unwrap_or_else(|| file.clone())
+            });
+        }
+        self.outline_of_the_file()
+    }
+
+    /// [`Self::outline`] as the file has it, whatever a person did to its pages.
+    fn outline_of_the_file(&self) -> &Outline {
         self.outline
             .get_or_init(|| Outline::read(&self.document, &Pages::new(&self.document)))
     }
 
     /// §7.7.3's page tree placed — which page each object is — built now if nothing has built it.
     pub(crate) fn page_indices(&self) -> &BTreeMap<ObjectId, usize> {
+        if let Some(order) = &self.in_order {
+            return order.indices.get_or_init(|| self.pages().indices());
+        }
+        self.page_indices_of_the_file()
+    }
+
+    /// [`Self::page_indices`] as the file has them.
+    fn page_indices_of_the_file(&self) -> &BTreeMap<ObjectId, usize> {
         self.page_indices
             .get_or_init(|| Pages::new(&self.document).indices())
     }
@@ -85,8 +107,12 @@ impl Open {
 
     /// The outline's items by page, resolved once (ADR 4460).
     pub(crate) fn sections(&self) -> &Sections {
-        self.sections
-            .get_or_init(|| self.outline().sections(&self.document, self.page_indices()))
+        // not a repair: with the pages as the file has them, the sections are its own.
+        let sections = self
+            .in_order
+            .as_ref()
+            .map_or(&self.sections, |order| &order.sections);
+        sections.get_or_init(|| self.outline().sections(&self.document, self.page_indices()))
     }
 
     /// What this document says about itself, worded once and kept.
@@ -136,6 +162,9 @@ impl Open {
     /// The opening page's is the one read at the open, by a descent; any other page's reads the
     /// labelling ranges whole, once (ADR 9351). Both reads answer every file alike.
     pub(crate) fn label(&self, index: usize) -> Option<String> {
+        if self.in_order.is_some() {
+            return self.labels().label(index);
+        }
         match self.labels.get() {
             Some(labels) => labels.label(index),
             None if index == self.opening_label.0 => self.opening_label.1.clone(),
@@ -145,7 +174,16 @@ impl Open {
 
     /// §12.4.2's labelling ranges, read whole now if nothing has read them.
     pub(crate) fn labels(&self) -> &PageLabels {
-        self.labels.get_or_init(|| PageLabels::read(&self.document))
+        let of_the_file = || self.labels.get_or_init(|| PageLabels::read(&self.document));
+        let Some(order) = &self.in_order else {
+            return of_the_file();
+        };
+        order.labels.get_or_init(|| {
+            self.view
+                .labels_in_order(of_the_file())
+                // not a repair: labels that only count go on counting.
+                .unwrap_or_else(|| of_the_file().clone())
+        })
     }
 
     /// The work [`Preparation`] carries, where it is still to do.

@@ -6,7 +6,9 @@
 //! all three: a longer text, a third page or a taking out inside another is a message refused, so that
 //! what a window draws in a line of its list is no larger than its own viewer would have made it.
 
-use viewer_core::{Deed, DocumentId, MOST_CHARACTERS, ManyDone, Moment, PageName, Step, Thing};
+use viewer_core::{
+    Deed, DocumentId, MOST_CHARACTERS, ManyDone, Moment, PageName, PagesDone, Step, Thing,
+};
 
 use crate::Steps;
 
@@ -46,6 +48,7 @@ mod deed_kind {
     pub(super) const COMMENTS: u8 = 24;
     pub(super) const MARKED_OUT: u8 = 25;
     pub(super) const MARKS_DISCARDED: u8 = 26;
+    pub(super) const PAGES: u8 = 27;
 }
 
 /// Writes which document is asked about.
@@ -176,6 +179,14 @@ fn encode_deed(writer: &mut Writer, deed: &Deed) {
         Deed::MarksDiscarded { count } => {
             writer.u8(k::MARKS_DISCARDED).usize(*count);
         }
+        Deed::Pages { count, done } => {
+            writer.u8(k::PAGES).usize(*count).u8(match done {
+                PagesDone::Deleted => 0,
+                PagesDone::Turned => 1,
+                PagesDone::Duplicated => 2,
+                PagesDone::Moved => 3,
+            });
+        }
         Deed::Comments { count, done } => {
             writer.u8(k::COMMENTS).usize(*count);
             match done {
@@ -270,6 +281,10 @@ fn decode_deed(reader: &mut Reader<'_>, outermost: bool) -> Result<Deed, Protoco
         },
         k::STATE => Deed::State(state_of(reader)?),
         k::DELETED => Deed::Deleted(decode_thing(reader)?),
+        k::PAGES => Deed::Pages {
+            count: reader.usize("how many pages something was done to")?,
+            done: decode_pages_done(reader)?,
+        },
         k::COMMENTS => Deed::Comments {
             count: reader.usize("how many comments something was done to")?,
             done: decode_many(reader)?,
@@ -310,6 +325,23 @@ fn decode_deed(reader: &mut Reader<'_>, outermost: bool) -> Result<Deed, Protoco
             }
         }
         k::SAVED => Deed::Saved,
+        value => {
+            return Err(ProtocolError::Unrecognised {
+                what,
+                value: u32::from(value),
+            });
+        }
+    })
+}
+
+/// What was done to pages.
+fn decode_pages_done(reader: &mut Reader<'_>) -> Result<PagesDone, ProtocolError> {
+    let what = "what was done to pages";
+    Ok(match reader.u8(what)? {
+        0 => PagesDone::Deleted,
+        1 => PagesDone::Turned,
+        2 => PagesDone::Duplicated,
+        3 => PagesDone::Moved,
         value => {
             return Err(ProtocolError::Unrecognised {
                 what,
@@ -431,6 +463,10 @@ mod tests {
                 count: 23,
             },
             Deed::MarksDiscarded { count: 3 },
+            Deed::Pages {
+                count: 4,
+                done: viewer_core::PagesDone::Moved,
+            },
             Deed::Comments {
                 count: 2,
                 done: viewer_core::ManyDone::State(CommentState::Completed),
@@ -460,7 +496,7 @@ mod tests {
     #[test]
     fn every_thing_done_crosses_as_it_was() {
         let every = every_deed();
-        assert_eq!(every.len(), usize::from(deed_kind::MARKS_DISCARDED) + 1);
+        assert_eq!(every.len(), usize::from(deed_kind::PAGES) + 1);
         for deed in every {
             let step = Step {
                 deed,

@@ -253,6 +253,46 @@ impl Outline {
         best.map(|(_, title)| title)
     }
 
+    /// These items without the ones that lead to a page of `gone`, each page by its index in `indices`.
+    ///
+    /// One with others under it that stay is kept and leads nowhere: what it is called is still the
+    /// heading of what follows it.
+    pub(crate) fn without(
+        &self,
+        document: &Document,
+        indices: &BTreeMap<ObjectId, usize>,
+        gone: &std::collections::BTreeSet<usize>,
+    ) -> Self {
+        fn kept(
+            items: &[Item],
+            document: &Document,
+            indices: &BTreeMap<ObjectId, usize>,
+            gone: &std::collections::BTreeSet<usize>,
+        ) -> Vec<Item> {
+            let mut kept_items = Vec::with_capacity(items.len());
+            for item in items {
+                let children = kept(&item.children, document, indices, gone);
+                let leads_there = item
+                    .destination
+                    .and_then(|destination| destination.page_index_with(document, indices))
+                    .is_some_and(|index| gone.contains(&index));
+                if leads_there && children.is_empty() {
+                    continue;
+                }
+                kept_items.push(Item {
+                    destination: item.destination.filter(|_| !leads_there),
+                    children,
+                    ..item.clone()
+                });
+            }
+            kept_items
+        }
+        Self {
+            items: kept(&self.items, document, indices, gone),
+            ..self.clone()
+        }
+    }
+
     /// Every item's page resolved once, for [`Sections::at`] to answer each page turn by a
     /// lookup.
     ///
@@ -432,7 +472,7 @@ fn read_item(
 /// `/A` is of any other type names no page here. The go-to is read through
 /// [`Destination::of_go_to`], the one reader every route to a go-to action shares, so Table
 /// 202's `/SD` takes precedence over `/D` here as it does on a link and an `/OpenAction`.
-fn destination(document: &Document, dict: &Dictionary) -> Option<Destination> {
+pub(crate) fn destination(document: &Document, dict: &Dictionary) -> Option<Destination> {
     if let Some(dest) = dict.get("Dest")
         && let Some(destination) = Destination::read(document, dest)
     {

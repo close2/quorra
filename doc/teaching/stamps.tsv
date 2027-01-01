@@ -119,19 +119,19 @@ how-a-form-field-is-filled.md	Stage 1	crates/viewer-core/src/query.rs	703682ef30
 how-a-form-field-is-filled.md	Stage 1	crates/viewer-core/src/viewer/answers.rs	d7e58ace19b21fee
 how-a-form-field-is-filled.md	Stage 1	crates/viewer-core/src/viewer/geometry.rs	ab3dd8ef5954eb46
 how-a-form-field-is-filled.md	Stage 2	crates/pdf-model/src/tab_order.rs	c9999cd9c42cfdb3
-how-a-form-field-is-filled.md	Stage 2	crates/viewer-core/src/command.rs	2d58d6b7f5ffc4e1
-how-a-form-field-is-filled.md	Stage 2	crates/viewer-core/src/viewer/editing.rs	532d4b3a7a9a1687
+how-a-form-field-is-filled.md	Stage 2	crates/viewer-core/src/command.rs	f914105037efaaef
+how-a-form-field-is-filled.md	Stage 2	crates/viewer-core/src/viewer/editing.rs	e68c124c93975b23
 how-a-form-field-is-filled.md	Stage 2	crates/viewer-gtk/src/controls.rs	9624b7f7e4489dfb
 how-a-form-field-is-filled.md	Stage 2	crates/viewer-host/src/before_the_document.rs	eb2edb6743b5352a
 how-a-form-field-is-filled.md	Stage 2	crates/viewer-host/src/card_keys.rs	f861d2af5a045298
 how-a-form-field-is-filled.md	Stage 2	crates/viewer-host/src/form.rs	b119527213dafc0d
-how-a-form-field-is-filled.md	Stage 2	crates/viewer-host/src/in_order.rs	2afb025215e3c87d
-how-a-form-field-is-filled.md	Stage 2	crates/viewer-host/src/keys.rs	efe66c8b312b4e9d
-how-a-form-field-is-filled.md	Stage 2	crates/viewer-host/src/native_window.rs	46ae23140befeb4c
-how-a-form-field-is-filled.md	Stage 2	crates/viewer-host/src/ribbon.rs	537bf66c6e50166a
-how-a-form-field-is-filled.md	Stage 2	crates/viewer-qt/cpp/window.cpp	021f76d62a4053b4
+how-a-form-field-is-filled.md	Stage 2	crates/viewer-host/src/in_order.rs	e9e275ffd60439dc
+how-a-form-field-is-filled.md	Stage 2	crates/viewer-host/src/keys.rs	7ac66cb47f5bb0e3
+how-a-form-field-is-filled.md	Stage 2	crates/viewer-host/src/native_window.rs	ac50031fcf94be48
+how-a-form-field-is-filled.md	Stage 2	crates/viewer-host/src/ribbon.rs	4deb581455749f90
+how-a-form-field-is-filled.md	Stage 2	crates/viewer-qt/cpp/window.cpp	33ff3ecbceb161ad
 how-a-form-field-is-filled.md	Stage 2	crates/viewer-qt/src/host/forms.rs	d1fa28681118f06a
-how-a-form-field-is-filled.md	Stage 2	crates/viewer-seat/src/kept_edits.rs	5442993f60958389
+how-a-form-field-is-filled.md	Stage 2	crates/viewer-seat/src/kept_edits.rs	5986a2ee1734ac40
 how-a-form-field-is-filled.md	Stage 2	crates/viewer-ui/src/bin/quorra-confined/typing.rs	c0592e1b98716595
 how-a-form-field-is-filled.md	Stage 2	crates/viewer-ui/src/bin/quorra/app.rs	feb07b1832d3b666
 how-a-form-field-is-filled.md	Stage 2	crates/viewer-ui/src/bin/quorra/blackout.rs	766dfe01dc832b47
@@ -149,26 +149,26 @@ how-a-form-field-is-filled.md	Stage 2	crates/viewer-ui/src/bin/quorra/window.rs	
 how-a-form-field-is-filled.md	Stage 2	crates/viewer-ui/src/winit_input.rs	99bdf805e0c350b2
 how-a-form-field-is-filled.md	Stage 2	doc/rfc/0010-a-windows-native-host-in-dotnet-on-the-c-abi.md	103df9ac3d1b994b
 how-a-form-field-is-filled.md	Stage 3	crates/pdf-model/src/restriction.rs	704c6657b723341c
-how-a-form-field-is-filled.md	Stage 3	crates/pdf-model/src/view.rs	1401311a41a4b2e7
+how-a-form-field-is-filled.md	Stage 3	crates/pdf-model/src/view.rs	b498f1af30374de0
 how-a-form-field-is-filled.md	Stage 3	crates/pdf-model/src/view/annotations.rs	2b8a2599a61f5ad0
 how-a-form-field-is-filled.md	Stage 3	crates/pdf-model/src/view/fields.rs	15204877eecbe31c
 how-a-form-field-is-filled.md	Stage 3	crates/pdf-model/src/view/looks.rs	2112765d380719f4
-how-a-form-field-is-filled.md	Stage 3	crates/pdf-model/src/view/scripts.rs	c471daf19efb9c14
+how-a-form-field-is-filled.md	Stage 3	crates/pdf-model/src/view/scripts.rs	670d4559be64e5cd
 how-a-form-field-is-filled.md	Stage 3	crates/pdf-model/src/view/scripts/calculation.rs	0b576f5b7e788ee7
 how-a-form-field-is-filled.md	Stage 3	crates/pdf-model/src/view/scripts/commit.rs	e5ba62ddd9f9e786
-how-a-form-field-is-filled.md	Stage 3	crates/viewer-core/src/command.rs	2d58d6b7f5ffc4e1
-how-a-form-field-is-filled.md	Stage 3	crates/viewer-core/src/open.rs	f259ff2448837460
-how-a-form-field-is-filled.md	Stage 3	crates/viewer-core/src/open/edits.rs	4c84c00c2ace4046
-how-a-form-field-is-filled.md	Stage 3	crates/viewer-core/src/open/past.rs	900c9e2530d52a3e
-how-a-form-field-is-filled.md	Stage 3	crates/viewer-core/src/viewer.rs	86c390b923cdaf53
-how-a-form-field-is-filled.md	Stage 3	crates/viewer-core/src/viewer/editing.rs	532d4b3a7a9a1687
+how-a-form-field-is-filled.md	Stage 3	crates/viewer-core/src/command.rs	f914105037efaaef
+how-a-form-field-is-filled.md	Stage 3	crates/viewer-core/src/open.rs	7d1f91e50249a7ad
+how-a-form-field-is-filled.md	Stage 3	crates/viewer-core/src/open/edits.rs	0fe311f104781169
+how-a-form-field-is-filled.md	Stage 3	crates/viewer-core/src/open/past.rs	b6e0a6869ec19aa1
+how-a-form-field-is-filled.md	Stage 3	crates/viewer-core/src/viewer.rs	ee5ff3336411bfe4
+how-a-form-field-is-filled.md	Stage 3	crates/viewer-core/src/viewer/editing.rs	e68c124c93975b23
 how-a-form-field-is-filled.md	Stage 3	crates/viewer-core/src/viewer/looking.rs	85ab22d049ed7f36
 how-a-form-field-is-filled.md	Stage 3	crates/viewer-core/src/viewer/pointer.rs	eec19df98c780ef6
 how-a-form-field-is-filled.md	Stage 3	crates/viewer-core/src/viewer/signed_revision.rs	8456cb7e2a24e1f0
 how-a-form-field-is-filled.md	Stage 4	crates/pdf-model/src/aform/mod.rs	7ee949d1eaadc39a
 how-a-form-field-is-filled.md	Stage 4	crates/pdf-model/src/aform/site.rs	8734f082bd159f02
 how-a-form-field-is-filled.md	Stage 4	crates/pdf-model/src/view/fields.rs	15204877eecbe31c
-how-a-form-field-is-filled.md	Stage 4	crates/pdf-model/src/view/scripts.rs	c471daf19efb9c14
+how-a-form-field-is-filled.md	Stage 4	crates/pdf-model/src/view/scripts.rs	670d4559be64e5cd
 how-a-form-field-is-filled.md	Stage 4	crates/pdf-model/src/view/scripts/calculation.rs	0b576f5b7e788ee7
 how-a-form-field-is-filled.md	Stage 4	crates/pdf-model/src/view/scripts/commit.rs	e5ba62ddd9f9e786
 how-a-form-field-is-filled.md	Stage 4	crates/pdf-model/src/view/scripts/keystroke.rs	ee40a4e366030fe2
@@ -187,25 +187,26 @@ how-a-form-field-is-filled.md	Stage 5	crates/pdf-model/src/content.rs	31220d9be2
 how-a-form-field-is-filled.md	Stage 5	crates/pdf-model/src/content/annotations.rs	8d3f10f3e7a7d2be
 how-a-form-field-is-filled.md	Stage 5	crates/pdf-model/src/content/font.rs	e8482d4899951f43
 how-a-form-field-is-filled.md	Stage 5	crates/pdf-model/src/variable_text.rs	22792f65ea3d2cf7
-how-a-form-field-is-filled.md	Stage 5	crates/pdf-model/src/view.rs	1401311a41a4b2e7
+how-a-form-field-is-filled.md	Stage 5	crates/pdf-model/src/view.rs	b498f1af30374de0
 how-a-form-field-is-filled.md	Stage 5	crates/pdf-model/src/view/annotations.rs	2b8a2599a61f5ad0
 how-a-form-field-is-filled.md	Stage 5	crates/pdf-model/src/view/drawn.rs	ef44da2902dfd0db
-how-a-form-field-is-filled.md	Stage 5	crates/viewer-core/src/open/interpretation.rs	85aff1a85bc35bf1
+how-a-form-field-is-filled.md	Stage 5	crates/viewer-core/src/open/interpretation.rs	ac1273e2df0c6f9c
 how-a-form-field-is-filled.md	Stage 6	crates/pdf-model/src/appearance.rs	4bccfed9f020af8c
 how-a-form-field-is-filled.md	Stage 6	crates/pdf-model/src/restriction.rs	704c6657b723341c
-how-a-form-field-is-filled.md	Stage 6	crates/pdf-model/src/view.rs	1401311a41a4b2e7
+how-a-form-field-is-filled.md	Stage 6	crates/pdf-model/src/view.rs	b498f1af30374de0
 how-a-form-field-is-filled.md	Stage 6	crates/pdf-model/src/view/information.rs	66689822ca455545
-how-a-form-field-is-filled.md	Stage 6	crates/pdf-model/src/view/script_model.rs	5069d6f5aa3fa82a
-how-a-form-field-is-filled.md	Stage 6	crates/pdf-model/src/view/writing.rs	16cddc9fa80a7c5a
+how-a-form-field-is-filled.md	Stage 6	crates/pdf-model/src/view/script_model.rs	cf76b48040be953b
+how-a-form-field-is-filled.md	Stage 6	crates/pdf-model/src/view/writing.rs	31e454b3114089e0
+how-a-form-field-is-filled.md	Stage 6	crates/pdf-model/src/view/writing/page_order.rs	bcc240ccebb7a1b8
 how-a-form-field-is-filled.md	Stage 6	crates/pdf-model/src/view/writing/template_widgets.rs	762e625128d09925
 how-a-form-field-is-filled.md	Stage 6	crates/pdf-syntax/src/write.rs	41d70e3cfeeb1def
 how-a-form-field-is-filled.md	Stage 6	crates/pdf-syntax/src/xref.rs	d6c04982ef70cb85
-how-a-form-field-is-filled.md	Stage 6	crates/viewer-core/src/viewer/editing.rs	532d4b3a7a9a1687
+how-a-form-field-is-filled.md	Stage 6	crates/viewer-core/src/viewer/editing.rs	e68c124c93975b23
 how-a-form-field-is-filled.md	Stage 6	crates/viewer-core/src/viewer/signed_revision.rs	8456cb7e2a24e1f0
 how-a-form-field-is-filled.md	Stage 6	crates/viewer-host/src/blackout.rs	32eaa1991b37e4ed
 how-a-form-field-is-filled.md	Stage 6	crates/viewer-host/src/blackout/taking_out.rs	05475c6951821776
 how-a-form-field-is-filled.md	Stage 6	crates/viewer-host/src/message_line/about.rs	49427c7eb33c499f
-how-a-form-field-is-filled.md	Stage 6	crates/viewer-host/src/native_window.rs	46ae23140befeb4c
+how-a-form-field-is-filled.md	Stage 6	crates/viewer-host/src/native_window.rs	ac50031fcf94be48
 how-a-form-field-is-filled.md	Stage 6	crates/viewer-host/src/native_window/saves.rs	24e34c50e0e94396
 how-a-form-field-is-filled.md	Stage 6	crates/viewer-host/src/native_window/smaller.rs	cd4baa3fc6eaf6b5
 how-a-form-field-is-filled.md	Stage 6	crates/viewer-host/src/saving.rs	3a7b044062b559ca
@@ -216,11 +217,11 @@ how-a-form-field-is-filled.md	The whole walk	crates/pdf-model/src/form.rs	1680da
 how-a-form-field-is-filled.md	The whole walk	crates/pdf-model/src/variable_text.rs	22792f65ea3d2cf7
 how-a-form-field-is-filled.md	The whole walk	crates/pdf-model/src/view/field_tree.rs	63dde749a6aa5338
 how-a-form-field-is-filled.md	The whole walk	crates/pdf-model/src/view/fields.rs	15204877eecbe31c
-how-a-form-field-is-filled.md	The whole walk	crates/pdf-model/src/view/scripts.rs	c471daf19efb9c14
-how-a-form-field-is-filled.md	The whole walk	crates/pdf-model/src/view/writing.rs	16cddc9fa80a7c5a
+how-a-form-field-is-filled.md	The whole walk	crates/pdf-model/src/view/scripts.rs	670d4559be64e5cd
+how-a-form-field-is-filled.md	The whole walk	crates/pdf-model/src/view/writing.rs	31e454b3114089e0
 how-a-form-field-is-filled.md	The whole walk	crates/pdf-syntax/src/write.rs	41d70e3cfeeb1def
-how-a-form-field-is-filled.md	The whole walk	crates/viewer-core/src/command.rs	2d58d6b7f5ffc4e1
-how-a-form-field-is-filled.md	The whole walk	crates/viewer-core/src/open.rs	f259ff2448837460
+how-a-form-field-is-filled.md	The whole walk	crates/viewer-core/src/command.rs	f914105037efaaef
+how-a-form-field-is-filled.md	The whole walk	crates/viewer-core/src/open.rs	7d1f91e50249a7ad
 how-a-form-field-is-filled.md	The whole walk	doc/crate-map.md	4c4d2ff9aad30e19
 how-a-glyph-reaches-the-screen.md	Stage 1	crates/pdf-font/src/cmap.rs	8bbcfef70cc6717d
 how-a-glyph-reaches-the-screen.md	Stage 1	crates/pdf-font/src/composite.rs	815bdc57349ad53a
@@ -317,8 +318,9 @@ how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-syntax/src/parser.rs	c4fc49
 how-a-page-lands-on-the-screen.md	Stage 1	crates/pdf-syntax/src/xref.rs	d6c04982ef70cb85
 how-a-page-lands-on-the-screen.md	Stage 2	crates/pdf-model/src/content.rs	31220d9be26434fa
 how-a-page-lands-on-the-screen.md	Stage 2	crates/pdf-model/src/content/reader.rs	790ae61173aaa982
-how-a-page-lands-on-the-screen.md	Stage 2	crates/pdf-model/src/page.rs	ee51ee684ff9519f
+how-a-page-lands-on-the-screen.md	Stage 2	crates/pdf-model/src/page.rs	046d8063e7e175aa
 how-a-page-lands-on-the-screen.md	Stage 2	crates/pdf-model/src/page/passed.rs	a86e9cc2f5dff1de
+how-a-page-lands-on-the-screen.md	Stage 2	crates/pdf-model/src/page_order.rs	51876b16ec5474d2
 how-a-page-lands-on-the-screen.md	Stage 2	crates/pdf-render/src/backend.rs	6e36500410e2096d
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-colour/src/colour	bce258aca3c0310c
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-colour/src/colour.rs	f3ef4db1cf7740be
@@ -377,15 +379,15 @@ how-a-page-lands-on-the-screen.md	Stage 6	raster/crates/raster-gpu/src/shaders/c
 how-a-page-lands-on-the-screen.md	Stage 6	raster/crates/raster-gpu/src/shaders/reduce.wgsl	6b2f8026b8a5a389
 how-a-page-lands-on-the-screen.md	Stage 7	crates/render-raster/src/present.rs	9a4adeb366187cd3
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-confined/src/lib.rs	23745c4ed0d6cc9d
-how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-confined/src/protocol	b92cc945714aee4a
-how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-confined/src/protocol.rs	588933aa919fe0c9
-how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-core/src/command.rs	2d58d6b7f5ffc4e1
-how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-core/src/event.rs	e02114919ac70e12
+how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-confined/src/protocol	307fe7ac8d31f39d
+how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-confined/src/protocol.rs	674a82ac07bdd6bc
+how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-core/src/command.rs	f914105037efaaef
+how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-core/src/event.rs	a2349bf3abdf937b
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-core/src/layout.rs	6b67c2cd356638a6
-how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-core/src/open.rs	f259ff2448837460
+how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-core/src/open.rs	7d1f91e50249a7ad
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-core/src/open/pages.rs	49a214213d861fd5
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-core/src/step_place.rs	fff93cae34b48377
-how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-core/src/viewer.rs	86c390b923cdaf53
+how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-core/src/viewer.rs	ee5ff3336411bfe4
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-core/src/viewer/anticipation.rs	cb581a3cc4565885
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-core/src/viewer/authorizing.rs	6468bed6883adc66
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-core/src/viewer/layout.rs	c7b76ca46d307241
@@ -400,20 +402,20 @@ how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-host/src/oversize.rs	cd0
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-qt/src/host/drawing.rs	8d9d44a80566df48
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-seat/src/confined.rs	b7dfa13c21af0650
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-seat/src/confined/courier.rs	aa940df3c3a4e478
-how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-seat/src/confined/keeper.rs	9c0a2bd1bbf882d6
+how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-seat/src/confined/keeper.rs	fe223632b66d9ff2
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-seat/src/lib.rs	4e59c4db761e0bb1
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-ui/src/bin/quorra.rs	ce7709cd825968b4
-how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-ui/src/bin/quorra/dispatch.rs	7697c6b251dcf2a0
-how-a-page-lands-on-the-screen.md	Stage 7	doc/ui-boundary.md	ad2b113229491cae
+how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-ui/src/bin/quorra/dispatch.rs	a84eaeb5b3e0cadb
+how-a-page-lands-on-the-screen.md	Stage 7	doc/ui-boundary.md	e7d1913897d8baf7
 how-a-page-lands-on-the-screen.md	The whole walk	crates/pdf-model/src/content.rs	31220d9be26434fa
-how-a-page-lands-on-the-screen.md	The whole walk	crates/pdf-model/src/page.rs	ee51ee684ff9519f
+how-a-page-lands-on-the-screen.md	The whole walk	crates/pdf-model/src/page.rs	046d8063e7e175aa
 how-a-page-lands-on-the-screen.md	The whole walk	crates/pdf-render/src/backend.rs	6e36500410e2096d
 how-a-page-lands-on-the-screen.md	The whole walk	crates/pdf-render/src/lib.rs	65862614291a7c54
 how-a-page-lands-on-the-screen.md	The whole walk	crates/pdf-syntax/src/lib.rs	56c100ca45536d76
 how-a-page-lands-on-the-screen.md	The whole walk	crates/render-cpu/src/lib.rs	f9ed6cb39dd39760
 how-a-page-lands-on-the-screen.md	The whole walk	crates/render-gpu/src/lib.rs	b0a79f1ec4b244bd
 how-a-page-lands-on-the-screen.md	The whole walk	crates/render-raster/src/lib.rs	7be000d40f923b21
-how-a-page-lands-on-the-screen.md	The whole walk	crates/viewer-core/src/lib.rs	b5500723135a14ea
+how-a-page-lands-on-the-screen.md	The whole walk	crates/viewer-core/src/lib.rs	cdd3593d47a6ba37
 how-a-page-lands-on-the-screen.md	The whole walk	doc/crate-map.md	4c4d2ff9aad30e19
 how-a-signature-is-verified.md	Stage 1	crates/pdf-signature/src/cms.rs	181606e6a7423475
 how-a-signature-is-verified.md	Stage 1	crates/pdf-signature/src/eddsa.rs	54a5a13a8486743a
@@ -445,9 +447,9 @@ how-a-signature-is-verified.md	Stage 3	crates/pdf-signature/src/trust/names.rs	a
 how-a-signature-is-verified.md	Stage 3	crates/pdf-signature/src/trust/policies.rs	88dbbf2699c00326
 how-a-signature-is-verified.md	Stage 3	crates/pdf-signature/src/trusted_list.rs	766d3ab125fa2c74
 how-a-signature-is-verified.md	Stage 3	crates/pdf-signature/src/verdict.rs	982176cc47a02317
-how-a-signature-is-verified.md	Stage 3	crates/viewer-core/src/command.rs	2d58d6b7f5ffc4e1
+how-a-signature-is-verified.md	Stage 3	crates/viewer-core/src/command.rs	f914105037efaaef
 how-a-signature-is-verified.md	Stage 3	crates/viewer-core/src/notes.rs	7bb4bb4562e83c7e
-how-a-signature-is-verified.md	Stage 3	crates/viewer-core/src/viewer/navigation.rs	4dda68db73103b5e
+how-a-signature-is-verified.md	Stage 3	crates/viewer-core/src/viewer/navigation.rs	a649370b991b6c84
 how-a-signature-is-verified.md	Stage 3	crates/viewer-host/src/policy.rs	75c98750c4ce88a4
 how-a-signature-is-verified.md	Stage 3	crates/viewer-host/src/revocation_fetch.rs	f4a83be9263944ed
 how-a-signature-is-verified.md	Stage 4	crates/pdf-pki/src/der.rs	944bc59746057686
@@ -461,9 +463,9 @@ how-a-signature-is-verified.md	Stage 4	crates/pdf-signature/src/policy_rules/ts_
 how-a-signature-is-verified.md	Stage 4	crates/pdf-signature/src/policy_rules/ts_119_172_3.rs	2c56c8a6ede208fa
 how-a-signature-is-verified.md	Stage 4	crates/pdf-signature/src/signature.rs	fb27eb2e0f6489b6
 how-a-signature-is-verified.md	Stage 4	crates/pdf-signature/src/trust.rs	82870a7dd5ec260c
-how-a-signature-is-verified.md	Stage 4	crates/viewer-core/src/command.rs	2d58d6b7f5ffc4e1
+how-a-signature-is-verified.md	Stage 4	crates/viewer-core/src/command.rs	f914105037efaaef
 how-a-signature-is-verified.md	Stage 4	crates/viewer-core/src/notes.rs	7bb4bb4562e83c7e
-how-a-signature-is-verified.md	Stage 4	crates/viewer-core/src/viewer/navigation.rs	4dda68db73103b5e
+how-a-signature-is-verified.md	Stage 4	crates/viewer-core/src/viewer/navigation.rs	a649370b991b6c84
 how-a-signature-is-verified.md	Stage 5	crates/pdf-model/src/shown_value.rs	5d4270809a765539
 how-a-signature-is-verified.md	Stage 5	crates/pdf-signature/src/revision.rs	9ee8fd009cada154
 how-a-signature-is-verified.md	Stage 5	crates/pdf-signature/src/revision/reach.rs	0967ef403278e897
@@ -473,23 +475,23 @@ how-a-signature-is-verified.md	Stage 5	crates/pdf-signature/src/signature/signer
 how-a-signature-is-verified.md	Stage 5	crates/pdf-signature/src/verdict.rs	982176cc47a02317
 how-a-signature-is-verified.md	Stage 5	crates/pdf-signature/src/verdict/applicability/ts_119_312.rs	f48b2188e8bb51f0
 how-a-signature-is-verified.md	Stage 5	crates/pdf-signature/src/verdict/binding.rs	2d09befe0fd69a33
-how-a-signature-is-verified.md	Stage 5	crates/viewer-core/src/command.rs	2d58d6b7f5ffc4e1
+how-a-signature-is-verified.md	Stage 5	crates/viewer-core/src/command.rs	f914105037efaaef
 how-a-signature-is-verified.md	Stage 5	crates/viewer-core/src/facts.rs	73af815524249000
 how-a-signature-is-verified.md	Stage 5	crates/viewer-core/src/notes.rs	7bb4bb4562e83c7e
-how-a-signature-is-verified.md	Stage 5	crates/viewer-core/src/open/deferred.rs	535669e070642e69
+how-a-signature-is-verified.md	Stage 5	crates/viewer-core/src/open/deferred.rs	6cdcea2c7cfb9fee
 how-a-signature-is-verified.md	Stage 5	crates/viewer-core/src/signature_marks.rs	48cc322a94d420f5
 how-a-signature-is-verified.md	Stage 5	crates/viewer-core/src/signed.rs	cf3edde9c02a7801
 how-a-signature-is-verified.md	Stage 5	crates/viewer-core/src/told.rs	c04968da3dd00777
-how-a-signature-is-verified.md	Stage 5	crates/viewer-core/src/viewer.rs	86c390b923cdaf53
+how-a-signature-is-verified.md	Stage 5	crates/viewer-core/src/viewer.rs	ee5ff3336411bfe4
 how-a-signature-is-verified.md	Stage 5	crates/viewer-core/src/viewer/looking.rs	85ab22d049ed7f36
-how-a-signature-is-verified.md	Stage 5	crates/viewer-core/src/viewer/navigation.rs	4dda68db73103b5e
+how-a-signature-is-verified.md	Stage 5	crates/viewer-core/src/viewer/navigation.rs	a649370b991b6c84
 how-a-signature-is-verified.md	Stage 5	crates/viewer-ffi/src/window/signatures.rs	99b9e842d31aae3d
 how-a-signature-is-verified.md	Stage 5	crates/viewer-host/src/issuers.rs	33a1a67d12ec36eb
 how-a-signature-is-verified.md	Stage 5	crates/viewer-host/src/message_line/about.rs	49427c7eb33c499f
 how-a-signature-is-verified.md	Stage 5	crates/viewer-host/src/message_line/on_paper.rs	fa22e78dc359e4ab
 how-a-signature-is-verified.md	Stage 5	crates/viewer-host/src/message_line/signed.rs	88f4a22bce56011e
 how-a-signature-is-verified.md	Stage 5	crates/viewer-host/src/message_line/told.rs	e3507c9cc7558321
-how-a-signature-is-verified.md	Stage 5	crates/viewer-host/src/native_window.rs	46ae23140befeb4c
+how-a-signature-is-verified.md	Stage 5	crates/viewer-host/src/native_window.rs	ac50031fcf94be48
 how-a-signature-is-verified.md	Stage 5	crates/viewer-host/src/native_window/changes_since.rs	2bcac3ccfb9d1fc1
 how-a-signature-is-verified.md	Stage 5	crates/viewer-host/src/plain.rs	11bddee463018deb
 how-a-signature-is-verified.md	Stage 5	crates/viewer-host/src/remembered/answers.rs	233615b0073398e6
@@ -498,14 +500,14 @@ how-a-signature-is-verified.md	Stage 5	crates/viewer-host/src/signature_strip.rs
 how-a-signature-is-verified.md	Stage 5	crates/viewer-host/src/signature_strip/card.rs	30e75e88b6735599
 how-a-signature-is-verified.md	Stage 5	crates/viewer-host/src/signature_strip/flags.rs	e5f18bf55a80f240
 how-a-signature-is-verified.md	Stage 5	crates/viewer-host/src/signed_changes.rs	7cf97fc25c4739e1
-how-a-signature-is-verified.md	Stage 5	crates/viewer-ui/src/bin/quorra/dispatch.rs	7697c6b251dcf2a0
+how-a-signature-is-verified.md	Stage 5	crates/viewer-ui/src/bin/quorra/dispatch.rs	a84eaeb5b3e0cadb
 how-a-signature-is-verified.md	Stage 5	crates/viewer-ui/src/bin/quorra/surface.rs	bd0e94f1a5ba0aeb
 how-a-signature-is-verified.md	The whole walk	crates/pdf-signature/src/signature.rs	fb27eb2e0f6489b6
 how-a-signature-is-verified.md	The whole walk	crates/pdf-signature/src/verdict.rs	982176cc47a02317
 how-a-signature-is-verified.md	The whole walk	crates/viewer-core/src/notes.rs	7bb4bb4562e83c7e
-how-a-signature-is-verified.md	The whole walk	crates/viewer-core/src/open.rs	f259ff2448837460
-how-a-signature-is-verified.md	The whole walk	crates/viewer-core/src/open/deferred.rs	535669e070642e69
-how-a-signature-is-verified.md	The whole walk	crates/viewer-core/src/viewer/navigation.rs	4dda68db73103b5e
+how-a-signature-is-verified.md	The whole walk	crates/viewer-core/src/open.rs	7d1f91e50249a7ad
+how-a-signature-is-verified.md	The whole walk	crates/viewer-core/src/open/deferred.rs	6cdcea2c7cfb9fee
+how-a-signature-is-verified.md	The whole walk	crates/viewer-core/src/viewer/navigation.rs	a649370b991b6c84
 how-a-signature-is-verified.md	The whole walk	crates/viewer-host/src/report.rs	3ed490111034c940
 how-a-signature-is-verified.md	The whole walk	crates/viewer-ui/src/bin/quorra/surface.rs	bd0e94f1a5ba0aeb
 how-text-is-selected-and-copied.md	Stage 1	crates/pdf-font/src/loading/codes.rs	2e949709d7a84e44
@@ -527,24 +529,24 @@ how-text-is-selected-and-copied.md	Stage 2	crates/pdf-model/src/content/run	90ce
 how-text-is-selected-and-copied.md	Stage 2	crates/pdf-model/src/content/run.rs	a4b8abad0441c019
 how-text-is-selected-and-copied.md	Stage 2	crates/pdf-model/src/content/text/readback.rs	104bf6cc418e39ab
 how-text-is-selected-and-copied.md	Stage 2	crates/pdf-model/src/structure.rs	b11b8e6e2bccab81
-how-text-is-selected-and-copied.md	Stage 2	crates/viewer-core/src/open.rs	f259ff2448837460
+how-text-is-selected-and-copied.md	Stage 2	crates/viewer-core/src/open.rs	7d1f91e50249a7ad
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/accessibility.rs	5087b1edb74db54b
-how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/open.rs	f259ff2448837460
-how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/open/interpretation.rs	85aff1a85bc35bf1
+how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/open.rs	7d1f91e50249a7ad
+how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/open/interpretation.rs	ac1273e2df0c6f9c
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/redaction/places.rs	af4022525847829d
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/select.rs	2e5d5cf7a476f7ee
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/viewer/accessibility.rs	5f5a2321d0a923ae
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/viewer/geometry.rs	ab3dd8ef5954eb46
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-core/src/viewer/pointer.rs	eec19df98c780ef6
-how-text-is-selected-and-copied.md	Stage 3	crates/viewer-ffi/include/quorra.h	1ab94509dcebf905
-how-text-is-selected-and-copied.md	Stage 3	crates/viewer-gtk/src/confined.rs	c6e11c34aa6af2e6
+how-text-is-selected-and-copied.md	Stage 3	crates/viewer-ffi/include/quorra.h	87e6d9ede5ca9e0a
+how-text-is-selected-and-copied.md	Stage 3	crates/viewer-gtk/src/confined.rs	8a75e7d1b6f3c294
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-gtk/src/host/input.rs	b179761d1211853e
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-gtk/src/host/window.rs	bebc6150b197d754
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-host/src/annotating/blacking.rs	aabc3ea40836388e
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-host/src/marked_bar.rs	3f6c5628c3b71901
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-host/src/noting.rs	150ba577d668ba19
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-host/src/signature_strip/in_a_window.rs	f9920bcf76d6b3c0
-how-text-is-selected-and-copied.md	Stage 3	crates/viewer-qt/cpp/window.cpp	021f76d62a4053b4
+how-text-is-selected-and-copied.md	Stage 3	crates/viewer-qt/cpp/window.cpp	33ff3ecbceb161ad
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-qt/src/host/input.rs	3ec27cd99676a7a5
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-ui/src/bin/quorra-confined/input.rs	e976b52ff941643b
 how-text-is-selected-and-copied.md	Stage 3	crates/viewer-ui/src/bin/quorra/overlays.rs	651fa087555c8470
@@ -553,28 +555,28 @@ how-text-is-selected-and-copied.md	Stage 3	crates/viewer-ui/src/bin/quorra/windo
 how-text-is-selected-and-copied.md	Stage 4	crates/pdf-model/src/content/report.rs	c24ce2ff05e19f2f
 how-text-is-selected-and-copied.md	Stage 4	crates/pdf-model/src/structure.rs	b11b8e6e2bccab81
 how-text-is-selected-and-copied.md	Stage 4	crates/pdf-model/src/structure/logical.rs	f003f0eea363c1dc
-how-text-is-selected-and-copied.md	Stage 4	crates/viewer-core/src/open/interpretation.rs	85aff1a85bc35bf1
+how-text-is-selected-and-copied.md	Stage 4	crates/viewer-core/src/open/interpretation.rs	ac1273e2df0c6f9c
 how-text-is-selected-and-copied.md	Stage 4	crates/viewer-core/src/select.rs	2e5d5cf7a476f7ee
 how-text-is-selected-and-copied.md	Stage 4	crates/viewer-core/src/viewer/answers.rs	d7e58ace19b21fee
-how-text-is-selected-and-copied.md	Stage 4	crates/viewer-core/src/viewer/editing.rs	532d4b3a7a9a1687
-how-text-is-selected-and-copied.md	Stage 5	crates/viewer-core/src/command.rs	2d58d6b7f5ffc4e1
-how-text-is-selected-and-copied.md	Stage 5	crates/viewer-core/src/event.rs	e02114919ac70e12
-how-text-is-selected-and-copied.md	Stage 5	crates/viewer-core/src/open.rs	f259ff2448837460
+how-text-is-selected-and-copied.md	Stage 4	crates/viewer-core/src/viewer/editing.rs	e68c124c93975b23
+how-text-is-selected-and-copied.md	Stage 5	crates/viewer-core/src/command.rs	f914105037efaaef
+how-text-is-selected-and-copied.md	Stage 5	crates/viewer-core/src/event.rs	a2349bf3abdf937b
+how-text-is-selected-and-copied.md	Stage 5	crates/viewer-core/src/open.rs	7d1f91e50249a7ad
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-core/src/select.rs	2e5d5cf7a476f7ee
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-core/src/viewer/answers.rs	d7e58ace19b21fee
-how-text-is-selected-and-copied.md	Stage 5	crates/viewer-core/src/viewer/editing.rs	532d4b3a7a9a1687
-how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ffi/include/quorra.h	1ab94509dcebf905
-how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ffi/src/abi/shared.rs	ed4a130505eb722e
-how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ffi/src/events.rs	b413f37fd389884f
+how-text-is-selected-and-copied.md	Stage 5	crates/viewer-core/src/viewer/editing.rs	e68c124c93975b23
+how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ffi/include/quorra.h	87e6d9ede5ca9e0a
+how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ffi/src/abi/shared.rs	48d0b634401497f1
+how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ffi/src/events.rs	5ec8000a1631cc1d
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ffi/src/session/editing.rs	85d63d9484be3d1c
-how-text-is-selected-and-copied.md	Stage 5	crates/viewer-gtk/src/confined.rs	c6e11c34aa6af2e6
+how-text-is-selected-and-copied.md	Stage 5	crates/viewer-gtk/src/confined.rs	8a75e7d1b6f3c294
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-gtk/src/host.rs	7ca5106950e4ac23
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-host/src/copying.rs	29e5662da1c80fd7
-how-text-is-selected-and-copied.md	Stage 5	crates/viewer-host/src/keys.rs	efe66c8b312b4e9d
-how-text-is-selected-and-copied.md	Stage 5	crates/viewer-host/src/native_window.rs	46ae23140befeb4c
-how-text-is-selected-and-copied.md	Stage 5	crates/viewer-qt/cpp/window.cpp	021f76d62a4053b4
+how-text-is-selected-and-copied.md	Stage 5	crates/viewer-host/src/keys.rs	7ac66cb47f5bb0e3
+how-text-is-selected-and-copied.md	Stage 5	crates/viewer-host/src/native_window.rs	ac50031fcf94be48
+how-text-is-selected-and-copied.md	Stage 5	crates/viewer-qt/cpp/window.cpp	33ff3ecbceb161ad
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-qt/src/host.rs	424a8861d2a31ea9
-how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ui/src/bin/quorra-confined/events.rs	317ece155e1a2c67
+how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ui/src/bin/quorra-confined/events.rs	3a26beae16e79462
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ui/src/bin/quorra-confined/input.rs	e976b52ff941643b
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ui/src/bin/quorra/typing/clipboard.rs	fd5e6549e0b14a28
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ui/src/clipboard.rs	dfed6eb6be4fa586
@@ -584,12 +586,12 @@ how-text-is-selected-and-copied.md	The whole walk	crates/pdf-model/src/content/r
 how-text-is-selected-and-copied.md	The whole walk	crates/pdf-model/src/content/run.rs	a4b8abad0441c019
 how-text-is-selected-and-copied.md	The whole walk	crates/pdf-model/src/content/text	6dbdda0474aa7c74
 how-text-is-selected-and-copied.md	The whole walk	crates/pdf-model/src/structure.rs	b11b8e6e2bccab81
-how-text-is-selected-and-copied.md	The whole walk	crates/viewer-core/src/command.rs	2d58d6b7f5ffc4e1
-how-text-is-selected-and-copied.md	The whole walk	crates/viewer-core/src/open.rs	f259ff2448837460
-how-text-is-selected-and-copied.md	The whole walk	crates/viewer-core/src/open/interpretation.rs	85aff1a85bc35bf1
+how-text-is-selected-and-copied.md	The whole walk	crates/viewer-core/src/command.rs	f914105037efaaef
+how-text-is-selected-and-copied.md	The whole walk	crates/viewer-core/src/open.rs	7d1f91e50249a7ad
+how-text-is-selected-and-copied.md	The whole walk	crates/viewer-core/src/open/interpretation.rs	ac1273e2df0c6f9c
 how-text-is-selected-and-copied.md	The whole walk	crates/viewer-core/src/query.rs	703682ef307dd2a5
 how-text-is-selected-and-copied.md	The whole walk	crates/viewer-core/src/select.rs	2e5d5cf7a476f7ee
-how-text-is-selected-and-copied.md	The whole walk	crates/viewer-core/src/viewer/editing.rs	532d4b3a7a9a1687
+how-text-is-selected-and-copied.md	The whole walk	crates/viewer-core/src/viewer/editing.rs	e68c124c93975b23
 how-text-is-selected-and-copied.md	The whole walk	crates/viewer-core/src/viewer/pointer.rs	eec19df98c780ef6
 how-text-is-selected-and-copied.md	The whole walk	crates/viewer-host/src/copying.rs	29e5662da1c80fd7
 how-text-is-selected-and-copied.md	The whole walk	doc/crate-map.md	4c4d2ff9aad30e19

@@ -246,6 +246,7 @@ const fn kind(edit: &Edit) -> &'static str {
         Edit::Markup { .. } => "a markup",
         Edit::Redact { .. } => "places marked for removal",
         Edit::DiscardRedactions => "marks discarded",
+        Edit::Pages { .. } => "pages changed",
         Edit::FreeText { .. } => "a text box",
         Edit::SetFreeText { .. } => "a text box retyped",
         Edit::SetNoteText { .. } => "a note retyped",
@@ -265,7 +266,7 @@ const fn kind(edit: &Edit) -> &'static str {
 }
 
 /// How many arms [`kind`] has.
-const KINDS: usize = 20;
+const KINDS: usize = 21;
 
 /// One edit of every kind, each of them one this document takes.
 fn every_edit() -> Vec<Edit> {
@@ -276,7 +277,7 @@ fn every_edit() -> Vec<Edit> {
         mime: None,
         home,
     };
-    vec![
+    [
         Edit::SetField {
             field: named("name"),
             value: Entered::Text("12".to_owned()),
@@ -363,6 +364,25 @@ fn every_edit() -> Vec<Edit> {
             },
         },
     ]
+    .into_iter()
+    .chain(every_page_work())
+    .collect()
+}
+
+/// The pages turned, moved, taken out and duplicated.
+fn every_page_work() -> [Edit; 4] {
+    use crate::{PageWork, ViewTurn, WhichPages};
+    [
+        (vec![0], PageWork::Turn(ViewTurn::Quarter)),
+        (vec![0, 2], PageWork::Down),
+        (vec![2], PageWork::Delete),
+        // The one with no field on it.
+        (vec![2], PageWork::Duplicate),
+    ]
+    .map(|(pages, work)| Edit::Pages {
+        which: WhichPages::These(pages),
+        work,
+    })
 }
 
 /// Every kind of edit, done, undone and done again, leaves what a fresh reading of each page gives:
@@ -384,8 +404,12 @@ fn what_is_kept_over_an_edit_is_what_a_fresh_reading_gives() {
             does(&mut viewer, Command::Select(Selection::All));
         }
         let logged = open(&viewer).log.len();
-        does(&mut viewer, Command::Edit(edit));
-        assert!(open(&viewer).log.len() > logged, "{name} was made");
+        let asked = format!("{edit:?}");
+        let said: Vec<_> = viewer.handle(Command::Edit(edit)).collect();
+        assert!(
+            open(&viewer).log.len() > logged,
+            "{name} was made: {asked}: {said:?}"
+        );
         everything_held_is_current(&mut viewer, name);
         does(&mut viewer, Command::Undo);
         everything_held_is_current(&mut viewer, &format!("{name}, undone"));

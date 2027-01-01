@@ -185,6 +185,8 @@ WINDOW_STEPS+=(files_after_page_one)
 WINDOW_STEPS+=(finds_counted)
 # A copy that takes less room: its sizes, the copy, the work stopped and closed over (ADRs 11587, 11588).
 WINDOW_STEPS+=(made_smaller)
+# Pages taken out, brought back, moved and turned, saved and opened again (ADR 11675).
+WINDOW_STEPS+=(pages_in_order)
 in_list() { # name item…
     local name=$1 item
     shift
@@ -6593,6 +6595,55 @@ finds_counted() {
     else
         verdict "$step" wrong "the last row does not go to page 3: $(title)"
     fi
+}
+
+# pages_in_order: the page in front taken out and brought back, put one place down and turned, the last one
+# taken out, and the whole saved. The title says how many pages there are and which is in front, and the
+# file says by itself which page stands where.
+pages_in_order() {
+    local step=pages copy="$FIXTURES/drive-pages.pdf" seen
+    local wanted="41 pages: 2/0 1/90 3/0 last 41/0"
+    cp "$FIXTURES/drive-errands.pdf" "$copy"
+    rm -f "${copy%.pdf}.edited.pdf"
+    # A command found by its name, whichever window's menu it stands in.
+    asked_for() { key alt+q; xdotool type --delay 100 "$1"; sleep 0.5; xdotool key --delay 300 Return; sleep 1.2; }
+    launch "$copy"
+    expect_title "$step-open" "page 1 of 42"
+    key ctrl+shift+d; shot "$step-deleted"
+    expect_title "$step-deleted" "page 1 of 41"
+    key ctrl+z
+    # The page that came in front stays there, and the one that is back stands before it.
+    expect_title "$step-undone" "page 2 of 42"
+    key Home
+    asked_for "move page down"
+    # The page in front stays in front, where it stands now.
+    expect_title "$step-moved" "page 2 of 42"
+    asked_for "quarter right"; shot "$step-turned"
+    key End; key ctrl+shift+d
+    expect_title "$step-last-deleted" "page 41 of 41"
+    key_then "$SAVED" ctrl+s
+    seen=$(python3 - "${copy%.pdf}.edited.pdf" 2>&1 <<'PY'
+import re
+import sys
+
+import pikepdf
+
+pdf = pikepdf.open(sys.argv[1])
+def said(page):
+    number = re.search(rb"Page (\d+)", page.Contents.read_bytes()).group(1).decode()
+    return f"{number}/{int(page.get('/Rotate', 0))}"
+print(len(pdf.pages), "pages:", *(said(page) for page in pdf.pages[:3]), "last", said(pdf.pages[-1]))
+PY
+    )
+    if [ "$seen" = "$wanted" ]; then
+        verdict "$step-saved" works "$seen"
+    else
+        verdict "$step-saved" wrong "$seen, wanted $wanted"
+    fi
+    launch "${copy%.pdf}.edited.pdf"
+    expect_title "$step-opened-again" "page 1 of 41"
+    shot "$step-opened-again"
+    rm -f "$copy" "${copy%.pdf}.edited.pdf"
 }
 
 # made_smaller: a copy that takes less room, by the keys of each window. Its sizes come and an arrow

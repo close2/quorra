@@ -22,6 +22,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use pdf_syntax::Document;
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
 
+pub(crate) mod arrange;
+
 /// The four entries Table 31 marks "( Required; inheritable )" or "( Optional; inheritable )".
 ///
 /// Written out rather than derived, because the table is the only place the standard says which

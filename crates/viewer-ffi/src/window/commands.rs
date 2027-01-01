@@ -473,6 +473,42 @@ mod tests {
         );
     }
 
+    /// The rows of the *Pages* menu change the page in front, each an edit *Undo* takes back; the lists
+    /// that name pages are owed again, and the copy that is saved holds what the window shows.
+    #[test]
+    fn the_pages_menu_changes_the_pages() {
+        let mut window = three_pages("pages.pdf");
+        let pages = |window: &Window| match window.state.viewer.query(Query::PageCount) {
+            Answer::Count(pages) => pages,
+            other => panic!("a document is open, not {other:?}"),
+        };
+        window.choose(row("Duplicate Page")).expect("a row");
+        assert_eq!((pages(&window), page_shown(&window)), (4, 0));
+        let owed = window.take_owed();
+        assert!((0..owed.len()).any(|index| owed.kind(index) == Some(crate::OwedKind::Panels)));
+        window.choose(row("Move Page Down")).expect("a row");
+        assert_eq!(page_shown(&window), 1, "the page stays in front");
+        window.choose(row("Delete Pages")).expect("a row");
+        window.choose(row("Quarter Right")).expect("a row");
+        assert_eq!(pages(&window), 3);
+        let place = std::env::temp_dir().join(format!("quorra-ffi-pages-{}", std::process::id()));
+        let shown = window.document_shown();
+        window.save_copy(shown, &place);
+        let saved = std::fs::read(&place).expect("the copy is written");
+        std::fs::remove_file(place).expect("the copy is removed");
+        let saved = pdf_syntax::Document::open(saved).expect("the copy opens");
+        let turned: Vec<u16> = pdf_model::Pages::new(&saved)
+            .every()
+            .into_iter()
+            .map(|page| page.expect("a page").rotate)
+            .collect();
+        assert_eq!(turned, [0, 90, 0]);
+        for left in [3, 4, 4, 3] {
+            window.choose(row("Undo")).expect("a row");
+            assert_eq!(pages(&window), left);
+        }
+    }
+
     /// Alt with a key of the table's is the window's; every other is the system's, and nothing is
     /// done for it.
     #[test]

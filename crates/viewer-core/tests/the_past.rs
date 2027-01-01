@@ -636,6 +636,7 @@ fn kind(edit: &Edit) -> usize {
         Edit::Comments { .. } => 17,
         Edit::Redact { .. } => 18,
         Edit::DiscardRedactions => 19,
+        Edit::Pages { .. } => 20,
     }
 }
 
@@ -723,6 +724,13 @@ fn every_kind() -> Vec<(Vec<Edit>, Edit)> {
         ),
         (vec![], black_out()),
         (vec![black_out()], Edit::DiscardRedactions),
+        (
+            vec![],
+            Edit::Pages {
+                which: viewer_core::WhichPages::InFront,
+                work: viewer_core::PageWork::Turn(viewer_core::ViewTurn::Quarter),
+            },
+        ),
         (vec![], Edit::Delete { annotation: THEIRS }),
         (
             vec![],
@@ -773,7 +781,7 @@ fn no_kind_of_edit_is_without_its_undo() {
     let all = every_kind();
     let mut kinds: Vec<usize> = all.iter().map(|(_, edit)| kind(edit)).collect();
     kinds.sort_unstable();
-    assert_eq!(kinds, (0..20).collect::<Vec<_>>(), "one of each kind");
+    assert_eq!(kinds, (0..21).collect::<Vec<_>>(), "one of each kind");
     for (before, wanted) in all {
         let mut viewer = opened();
         does(&mut viewer, Command::Select(Selection::All));

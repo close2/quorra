@@ -466,7 +466,9 @@ draws a frame instead (`crates/viewer-host/src/annotating/blacking.rs`, ADR 1141
    after it. The press in the left half of `D` is offset 4, just after `Der `; the drag to the right
    half of `ker`'s `r` is offset 11. Each end is a `Spot` — a page and an offset — so a drag down a
    column of pages selects the first page's tail, the pages between whole and the last page's head
-   (ADR 0225 is a click as an offset and a drag as two).
+   (ADR 0225 is a click as an offset and a drag as two). Where the pages are put in another order, each end
+   goes with its page, and a selection whose page is taken out, or whose pages no longer follow each other, is gone
+   (`crates/viewer-core/src/open/page_order.rs::follow_the_pages`, ADR 11675).
 3. **Two spots become one range per page.** `crates/viewer-core/src/open/interpretation.rs::spans` orders the ends
    and answers each page's part, which is the one place the text, the highlight, the logical order
    and §12.5.6.10's markup read a selection from, so the four cannot disagree. Here it is one range,

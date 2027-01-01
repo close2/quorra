@@ -7,6 +7,8 @@ use pdf_model::view::{CommentState, Entered, MarkFill, Markup};
 use pdf_syntax::ObjectId;
 use viewer_core::{AttachHome, CommentDeed, Edit, MOST_PLACES_AT_ONCE, Marking, Place};
 
+mod pages;
+
 use super::error::ProtocolError;
 use super::wire::{Reader, Writer};
 
@@ -21,6 +23,9 @@ const REDACT: u8 = 18;
 
 /// [`Edit::DiscardRedactions`]'s tag.
 const DISCARD_REDACTIONS: u8 = 19;
+
+/// [`Edit::Pages`]'s tag.
+const PAGES: u8 = 20;
 
 /// A field's value: cleared, a string, several chosen indices, or a button's widget.
 fn encode_entered(writer: &mut Writer, value: &Entered) {
@@ -205,6 +210,11 @@ pub(super) fn encode_edit(writer: &mut Writer, edit: &Edit) {
                 MarkFill::Grey => 2,
             });
             encode_marking(writer, at);
+        }
+        // Something done to pages of the document (ADR 11675).
+        Edit::Pages { which, work } => {
+            writer.u8(PAGES);
+            pages::encode(writer, which, *work);
         }
         Edit::DiscardRedactions => {
             writer.u8(DISCARD_REDACTIONS);
@@ -503,6 +513,7 @@ pub(super) fn decode_edit(reader: &mut Reader<'_>) -> Result<Edit, ProtocolError
             }
         }
         DISCARD_REDACTIONS => Edit::DiscardRedactions,
+        PAGES => pages::decode(reader)?,
         code @ 8..=13 => decode_comment(code, reader)?,
         value => {
             return Err(ProtocolError::Unrecognised {

@@ -43,6 +43,7 @@ mod information;
 mod looks;
 mod markup;
 mod optional_content;
+mod page_deeds;
 mod pages;
 mod redaction;
 mod script_annotations;
@@ -74,6 +75,7 @@ pub(crate) use fields::alternative_name;
 pub use fields::{entered_at_most, field_at, field_at_in_view, field_name, is_file_select};
 pub use information::AboutTheDocument;
 pub use looks::Looks;
+pub use page_deeds::LedThere;
 pub use redaction::MarkFill;
 pub use script_model::{
     Alignment, AnnotationChange, AnnotationReach, AnnotationState, BookmarkState, BorderStyle,
