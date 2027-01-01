@@ -11,7 +11,9 @@ The page's area has an automation peer, and beneath it a peer for each element o
 
 **What changed is told once it has come to rest**, in one piece for several changes, and only to a program that listens for it. One that only asks is answered with the pages as they are when it asks.
 
-**A field is told in its place among the words, and answers through its control.** The window puts a WinUI control over a field. The element hands that control's own patterns and keyboard on, so what is being typed is what is read. The control stays where it is for whoever goes through the controls, and is taken out of the view that is for reading the content, where the field would otherwise come twice.
+**A field is told in its place among the words, and answers through its control.** The window puts a WinUI control over a field. The element hands that control's own patterns and keyboard on, so what is being typed is what is read. The control stays where it is for whoever goes through the controls, and is taken out of the view that is for reading the content, where the field would otherwise come twice. For a box that is typed into the element answers the Value pattern itself, from the box: XAML keeps that pattern of a `TextBox` within itself, and the box's peer hands out none. A password is not told.
+
+**A page without a structure has its words in its text alone.** Nothing states what they are, so they are no elements; the sentence that says so is one, and so are the fields and the links.
 
 **The keyboard is on the page, and is said to be**: on the annotation the page's own keys have reached, or else on the page most of which is in view.
 

@@ -500,7 +500,10 @@ internal sealed partial class ElementPeer(PageTelling telling, ulong id) : Autom
         // The control over a field is the field, with what is being typed into it.
         if (patternInterface != PatternInterface.ScrollItem && Over is AutomationPeer over)
         {
-            return over.GetPattern(patternInterface);
+            // A box that is typed into keeps its Value pattern within XAML: its peer hands out none, though UI
+            // Automation is given one for the box itself. So this answers for the box.
+            return over.GetPattern(patternInterface)
+                ?? (patternInterface == PatternInterface.Value && Box is not null ? this : null!);
         }
         uint kind = now[index].kind;
         bool inTable = now[index].table < (nuint)now.Count;
@@ -540,14 +543,43 @@ internal sealed partial class ElementPeer(PageTelling telling, ulong id) : Autom
     /// <inheritdoc/>
     public void ScrollIntoView() => telling.Ask(id, Native.QUORRA_ACCESSIBLE_ACT_SHOW, "a place on the page shown");
 
-    /// <inheritdoc/>
-    public string Value => Text(ValuePart(Kind));
+    // The box over this field that is typed into, null where there is none.
+    private Control? Box => Here is var (now, index) && telling.ControlOver(now, index) is Control box and (TextBox or PasswordBox)
+        ? box
+        : null;
 
-    /// <summary>What can be changed has a control over it, which answers in place of this.</summary>
-    public bool IsReadOnly => true;
+    /// <summary>What the field holds, with what is being typed; a password is never told.</summary>
+    public string Value => Box switch
+    {
+        TextBox box => box.Text,
+        PasswordBox => throw new InvalidOperationException("A password is not read out."),
+        _ => Text(ValuePart(Kind)),
+    };
+
+    /// <summary>Whether no words can be given to it: what the page draws itself takes none.</summary>
+    public bool IsReadOnly => Box switch
+    {
+        TextBox box => box.IsReadOnly || !box.IsEnabled,
+        PasswordBox box => !box.IsEnabled,
+        _ => true,
+    };
 
     /// <inheritdoc/>
-    public void SetValue(string value) => throw new InvalidOperationException("The page draws this field, and no words can be given to it.");
+    public void SetValue(string value)
+    {
+        if (IsReadOnly)
+        {
+            throw new InvalidOperationException("No words can be given to this field.");
+        }
+        if (Box is TextBox box)
+        {
+            box.Text = value;
+        }
+        else if (Box is PasswordBox hidden)
+        {
+            hidden.Password = value;
+        }
+    }
 
     /// <inheritdoc/>
     public ToggleState ToggleState => Is(Native.QUORRA_ACCESSIBLE_IS_NEITHER) ? ToggleState.Indeterminate

@@ -3179,8 +3179,11 @@ function Show-Told {
       $said = Wait-For $id { $_.Name -like 'this document states no logical structure*' } 60
       $told = Read-Told $id
       $found = ($told | ForEach-Object { "$($_.Kind) '$($_.Name)'" }) -join ', '
-      Verdict ($null -ne $said -and ($told.Name -join ' ') -like '*Harbour lights*' -and 'Your name' -in $told.Name) `
-        'a page without a structure says so, and then its words and its field' $found
+      Verdict ($null -ne $said -and 'Your name' -in $told.Name) 'a page without a structure says so, and tells of its field' $found
+      # No structure says what its words are, so they are no elements of their own and stand in the page's text.
+      $page = $told | Where-Object Kind -eq 'Document' | Select-Object -First 1
+      $all = (Get-Pattern $page $pages).DocumentRange.GetText(-1)
+      Verdict ($all -like '*Harbour lights*They burn, as the list says.*') 'and its words are read in its text' "'$all'"
     }
   } finally {
     if (-not $reader.HasExited) { Stop-Process -Id $id -Force }
