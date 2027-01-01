@@ -68,6 +68,9 @@ pub(super) struct Dialogue {
     about: gtk4::Box,
     rows: gtk4::Box,
     drawn: Rc<RefCell<Vec<Drawn>>>,
+    /// For each several, by its number, a choice of it that is never shown: what the choices there are join.
+    /// GTK draws a choice that stands alone as a tick.
+    several: Rc<RefCell<Vec<(u8, gtk4::CheckButton)>>>,
     says: gtk4::Label,
     go: gtk4::Button,
     stop: gtk4::Button,
@@ -151,6 +154,7 @@ impl Dialogue {
             about,
             rows,
             drawn: Rc::default(),
+            several: Rc::default(),
             says,
             go: go.clone(),
             stop: stop.clone(),
@@ -213,15 +217,6 @@ impl Dialogue {
             }
             stays
         });
-        let mut firsts: Vec<(u8, gtk4::CheckButton)> = Vec::new();
-        for drawn in &before {
-            if let Kind::Choice { of, .. } = drawn.row.kind
-                && let Some(choice) = drawn.control.and_downcast_ref::<gtk4::CheckButton>()
-                && !firsts.iter().any(|(first, _)| *first == of)
-            {
-                firsts.push((of, choice.clone()));
-            }
-        }
         let mut before = before.into_iter().peekable();
         let mut now: Vec<Drawn> = Vec::with_capacity(rows.len());
         for row in rows {
@@ -231,7 +226,7 @@ impl Dialogue {
                 }
                 stays
             } else {
-                let came = self.drawn(row, &mut firsts);
+                let came = self.drawn(row);
                 self.rows
                     .insert_child_after(&came.whole, now.last().map(|last| &last.whole));
                 came
@@ -241,8 +236,8 @@ impl Dialogue {
         *self.drawn.borrow_mut() = now;
     }
 
-    /// Row `row`, which stands nowhere yet. `firsts` holds the first choice of each several.
-    fn drawn(&self, row: &Row, firsts: &mut Vec<(u8, gtk4::CheckButton)>) -> Drawn {
+    /// Row `row`, which stands nowhere yet.
+    fn drawn(&self, row: &Row) -> Drawn {
         let column = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
         let mut drawn = Drawn {
             row: row.clone(),
@@ -290,10 +285,7 @@ impl Dialogue {
                 drawn.title.add_css_class("heading");
                 let choice = gtk4::CheckButton::new();
                 choice.set_child(Some(&column));
-                match firsts.iter().find(|(first, _)| first == of) {
-                    Some((_, first)) => choice.set_group(Some(first)),
-                    None => firsts.push((*of, choice.clone())),
-                }
+                choice.set_group(Some(&self.one_of(*of)));
                 self.toggles(row.id, &choice, true);
                 drawn.is_the_control(&choice);
             }
@@ -343,6 +335,17 @@ impl Dialogue {
         }
         drawn.change(row);
         drawn
+    }
+
+    /// The choice never shown of the several `of`.
+    fn one_of(&self, of: u8) -> gtk4::CheckButton {
+        let mut several = self.several.borrow_mut();
+        if let Some((_, one)) = several.iter().find(|(number, _)| *number == of) {
+            return one.clone();
+        }
+        let one = gtk4::CheckButton::new();
+        several.push((of, one.clone()));
+        one
     }
 
     fn presses(&self, id: Id, button: &gtk4::Button) {

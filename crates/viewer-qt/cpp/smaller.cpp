@@ -213,7 +213,8 @@ void SmallerDialog::show(const QtSmaller& now)
             QAccessible::updateAccessibility(&said);
         }
     }
-    const bool went = inARow && (focusWidget() == nullptr || !focusWidget()->isVisibleTo(this));
+    // Qt hands the keyboard of a row that is hidden to whatever comes next, so it is asked of the row that had it.
+    const bool went = inARow && !had->isVisibleTo(this);
     if (went || (!now.works && stop_->hasFocus()) || (!now.good && go_->hasFocus())) {
         // The keyboard on a row that went, or on a button that is not to be pressed, would be nowhere.
         keyboardTo(now.first);

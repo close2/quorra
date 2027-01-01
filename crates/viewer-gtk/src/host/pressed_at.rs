@@ -25,6 +25,8 @@ thread_local! {
     /// The keys, by hardware code, that are down in any of this program's windows. GTK 4 says of no
     /// press that it is a repeat, so one that comes while its key is here is.
     static DOWN: RefCell<BTreeSet<u32>> = const { RefCell::new(BTreeSet::new()) };
+    /// The windows whose keys are heard.
+    static HEARD: RefCell<Vec<glib::WeakRef<gtk4::Window>>> = const { RefCell::new(Vec::new()) };
     /// Whether what the person did last is the repeat of a key held down.
     static REPEATS: Cell<bool> = const { Cell::new(false) };
 }
@@ -33,6 +35,38 @@ thread_local! {
 pub(crate) fn comes_down(code: u32) {
     let is_new = DOWN.with_borrow_mut(|down| down.insert(code));
     REPEATS.set(!is_new);
+}
+
+/// How long the keyboard may be on its way from one of this program's windows to the next.
+const ON_ITS_WAY: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// Once the keyboard has left `window` for none of the windows heard here, no key is held.
+///
+/// A file dialogue hears the release of the Return that opened it, and nobody here does: that Return would
+/// count as held for good, and the next question would take its first press for a repeat.
+fn forgets_when_left(window: &gtk4::Window) {
+    HEARD.with_borrow_mut(|heard| {
+        heard.retain(|window| window.upgrade().is_some());
+        heard.push(window.downgrade());
+    });
+    window.connect_is_active_notify(|window| {
+        if !window.is_active() {
+            glib::timeout_add_local_once(ON_ITS_WAY, forget_where_none_is_active);
+        }
+    });
+}
+
+/// Forgets the keys held where the keyboard is in no window heard here.
+fn forget_where_none_is_active() {
+    let here = HEARD.with_borrow(|heard| {
+        heard
+            .iter()
+            .filter_map(glib::WeakRef::upgrade)
+            .any(|window| window.is_active())
+    });
+    if !here {
+        DOWN.with_borrow_mut(BTreeSet::clear);
+    }
 }
 
 /// The key `code` is let go.
@@ -87,6 +121,7 @@ pub(crate) fn watch(window: &impl IsA<gtk4::Window>) {
         glib::Propagation::Proceed
     });
     keys.connect_key_released(|_, _, code, _| goes_up(code));
+    forgets_when_left(window.as_ref());
     window.as_ref().add_controller(keys);
     hear_the_presses(window, |time| {
         is_its_own(time, 0);
@@ -130,6 +165,7 @@ pub(crate) fn guard(dialog: &gtk4::Window, parent: &impl IsA<gtk4::Window>) {
         before.borrow_mut().remove(&code);
     });
     dialog.add_controller(keys);
+    forgets_when_left(dialog);
     let number = GUARDED.get().wrapping_add(1);
     GUARDED.set(number);
     let seen = Rc::clone(&drawn);
@@ -252,6 +288,19 @@ mod tests {
         hand(&under, false);
         under.destroy();
         over.destroy();
+    }
+
+    /// A key let go in a window that is not heard, as a file dialogue is, is not held for good.
+    #[gtk4::test]
+    fn a_key_is_forgotten_once_the_keyboard_is_elsewhere() {
+        let window = gtk4::Window::new();
+        super::watch(&window);
+        hand(&window, true);
+        super::forget_where_none_is_active();
+        hand(&window, true);
+        assert!(!super::repeats(), "a press, for its release was not heard");
+        hand(&window, false);
+        window.destroy();
     }
 
     /// Runs the main loop until `done`.

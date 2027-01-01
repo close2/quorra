@@ -149,7 +149,7 @@ converter asks, so its answer can be written down in advance**, in a file. That 
    reads one or the other and refuses both at once. A window offers the operator's own profiles
    beside the shipped ones from a directory a host names (`archiving.rs::offer_profiles_from`):
    `crates/pdf-archive-convert/src/profiles.rs::operators_profiles` reads its `.toml` files when the
-   chooser opens, never at launch, under a bound on how many and how long, and offers only those
+   archive's steps open, never at launch, under a bound on how many and how long, and offers only those
    that read at all six targets and state a name no other profile states. An operator's file may
    name a shipped profile as its `[profile] base` and state only the sites it answers
    differently: `crates/pdf-archive-convert/src/base.rs` merges the two files' tables before
@@ -1030,7 +1030,7 @@ whose output verdict was not taken.
 **Question answered:** what does a person, a program and a later reader of the archive each learn
 about what was done?
 
-Three readers, three forms, one source. `crates/pdf-archive-convert/src/report.rs::Conversion` is
+Four readers, four forms, one source. `crates/pdf-archive-convert/src/report.rs::Conversion` is
 what one conversion did — what conformed already, each requirement decided under its clause with
 its places and what changed, what was refused and why, what was lost with authorisation, every
 appearance constructed, every face substituted, and the output's own verdict — and it reaches the
@@ -1098,6 +1098,11 @@ caller through `crates/pdf-archive-convert/src/lib.rs::Converted`'s `conversion`
   `loss` the sentence the error stream prints after *accessibility:*, and where the claim was cut
   because the source did not meet its part, `unmet` with each finding and `tolerated` with what
   the PDF world tolerates of them, or `null` (`pdf-transform/src/lib.rs::shortfall_json`, ADR 7853).
+- **For a window's dialogue**, `crates/pdf-archive-convert/src/facts.rs::Fact` under `--report=facts`: one thing a
+  line with tabs between its words, and only what a person is asked about or told before anything is kept — what
+  was lost and on which pages, or what stands in the way, grouped by the answer that would let it pass. The
+  pages are found from the places the validator kept (`Decided::at`), and the window's own words are made from
+  these lines rather than cut out of the sentences above (ADR 11666, ADR 11667).
 - **For the archive's later reader**, the file itself: the `xmpMM:History` entries stage 2 composed
   and stage 3 inserted
   (`pdf-model/src/xmp.rs` writes them into the packet). The invoice's output carries three, each an
@@ -1135,6 +1140,7 @@ flowchart TD
     CONV["report.rs::Conversion<br/>decided, achieved, substituted, appearances, settled"]
     TEXT["Conversion::render: stderr, for a person"]
     JSON["Conversion::to_json: --report=json, for a program"]
+    FACTS["facts.rs::Fact: --report=facts, for a window's dialogue<br/>ADR 11666"]
     XMP["the file's xmpMM:History: one converted entry per recorded action<br/>pdf-model/src/xmp.rs"]
     REQ{"report.requested empty?"}
     EXEC["carry_out_the_requests: executor.rs::execute, results into the plan"]
@@ -1144,6 +1150,7 @@ flowchart TD
 
     CONV --> TEXT
     CONV --> JSON
+    CONV --> FACTS
     CONV --> REQ
     XMP -. "composed in stage 2, inserted in stage 3, read by any later reader" .- CONV
     REQ -->|"no"| EXEC --> AGAIN
@@ -1158,8 +1165,8 @@ flowchart TD
 `crates/pdf-model/src/xmp.rs`,
 `crates/quorra-transform/src/bin/quorra-transform.rs`, `crates/pdf-transform/src/executor.rs`,
 `crates/quorra-transform/src/bin/quorra-transform-worker.rs`, `crates/pdf-transform/src/lib.rs`
-(`Exit`, `Report::exit`, `Report::failure_to_json`, `Unopened`, `shortfall_json`), `crates/pdf-transform/src/mend.rs`, ADR 11065, `crates/pdf-archive-convert/src/profiles.rs`, ADR 0927, ADR 2140, ADR 6269, ADR 6653, ADR 7789, ADR 7853, ADR 9134, ADR 9167, ADR 9367, ADR 9391, ADR 9407, ADR 9431, ADR 9447, ADR 9471, ADR 9594, ADR 9595, ADR 9776, ADR 9813, ADR 9818, ADR 9870, ADR 10005, ADR 10224, ADR 10238, ADR 11577, ADR 11579 and ADR 11653,
-`crates/pdf-archive-convert/src/report/records.rs`. Redraw it
+(`Exit`, `Report::exit`, `Report::failure_to_json`, `Unopened`, `shortfall_json`), `crates/pdf-transform/src/mend.rs`, ADR 11065, `crates/pdf-archive-convert/src/profiles.rs`, ADR 0927, ADR 2140, ADR 6269, ADR 6653, ADR 7789, ADR 7853, ADR 9134, ADR 9167, ADR 9367, ADR 9391, ADR 9407, ADR 9431, ADR 9447, ADR 9471, ADR 9594, ADR 9595, ADR 9776, ADR 9813, ADR 9818, ADR 9870, ADR 10005, ADR 10224, ADR 10238, ADR 11577, ADR 11579, ADR 11653, ADR 11666 and ADR 11667,
+`crates/pdf-archive-convert/src/report/records.rs`, `crates/pdf-archive-convert/src/facts.rs`. Redraw it
 when an exit status joins or leaves, when a
 field joins the report without joining both its forms, when the statement page
 (`Conversion.statement`) stops being named in the report, or when the tool loop leaves the caller.
@@ -1174,8 +1181,8 @@ signed source, whose signatures lose their values under the loss `signature-asse
 named with what verifying them found (`crates/pdf-archive-convert/src/signatures.rs`); a
 departure from the standard, which only `--config` with `--depart-from-the-standard` can make
 (`doc/profiles/factur-x.toml` is the one written); a stream whose data is outside the file, fetched
-by the caller under ADR 1199; the window's archive command (`crates/viewer-host/src/archiving.rs`,
-ADR 1966); and the validator's own reading of each requirement, which is `pdf-archive`'s tables
+by the caller under ADR 1199; the window's archive command and its three steps (`crates/viewer-host/src/archiving.rs`,
+`crates/viewer-host/src/archiving/steps.rs`, ADRs 1966 and 11667); and the validator's own reading of each requirement, which is `pdf-archive`'s tables
 under `crates/pdf-archive/src/table/`. `doc/pdfa-remedies.md` joins every problem the converter
 knows to every remedy for it (ADR 2514), `doc/pdf-a-conversion-limits.md` is the converter's
 specification of behaviour, and `doc/pdf-a-mitigations.md` argues each remedy; they are the next

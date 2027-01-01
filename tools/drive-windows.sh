@@ -5531,6 +5531,8 @@ archive_in_steps() {
     rm -f "$copy"
     key shift+a
     wait_for 20 named "It looks the same in fifty years"
+    # The bus names the rows before the first paint, and a key before that is not the dialogue's (ADR 10370).
+    sleep 1
     press Return Return
     if wait_for 120 named "The archive is ready" && named "2. What may be lost?" "As shown"; then
         press Escape
@@ -5548,6 +5550,8 @@ archive_in_steps() {
     click $PAGE
     key shift+a
     wait_for 20 named "It looks the same in fifty years"
+    # The bus names the rows before the first paint, and a key before that is not the dialogue's (ADR 10370).
+    sleep 1
     press Return Return
     if ! wait_for 120 named "Something stands in the way"; then
         shot "$step-asks"; verdict "$step-asks" wrong "the third step does not ask"; return
