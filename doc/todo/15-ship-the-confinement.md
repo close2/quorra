@@ -114,7 +114,7 @@ measurement asks for more.
 `quorra-gtk --confined` is the ordinary window, `viewer_gtk::Host`, over `Seat`'s confined side: each
 document has a worker of its own, this machine's fonts are lent (`--no-machine-fonts` turns that off), and a
 missing worker is an error that is said (ADR 11640). What a command caused is heard at a later turn of the
-window's loop, and an act made out of an answer waits for it (ADR 11641). `tools/drive-windows.sh --confined`
+window's loop, and an act made out of an answer waits for it, while what is drawn stands as it was last said (ADRs 11641, 11642). `tools/drive-windows.sh --confined`
 drives it with the ordinary window's steps, and `QUORRA_TESTS_CONFINED=1` runs the crate's suite over workers.
 
 **The former window stands under `--former-confined-window`** until stage W's round 8 takes it away. It is

@@ -548,6 +548,8 @@ pub struct Host {
     print_sheet: Option<viewer_host::printing::PrintingPage>,
     /// The page that a worker reads is looked at, for a bar to go up where that is long.
     looks_at_the_reading: bool,
+    /// The timer of [`Self::look_for_answers`] runs.
+    looks_for_answers: bool,
     /// The page of a print job that is drawn once the worker that reads the document has answered for it.
     print_awaits: Option<printing::Awaited>,
     /// The menu a person asked for that opens once the worker has said what it is made out of.
@@ -761,6 +763,7 @@ impl Host {
                 print_awaits: None,
                 menu_awaits: None,
                 looks_at_the_reading: false,
+                looks_for_answers: false,
                 print_uncounted: false,
                 press_print: None,
                 script_dialogue: None,

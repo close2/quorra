@@ -85,6 +85,9 @@ impl Host {
         self.pump_presentation();
         self.pump_drawing();
         self.look_at_the_reading();
+        if self.state.looking() {
+            self.look_for_answers();
+        }
         #[cfg(test)]
         {
             // What the repaint asked is answered by another one.
