@@ -123,7 +123,7 @@ how-a-form-field-is-filled.md	Stage 2	crates/viewer-gtk/src/controls.rs	9624b7f7
 how-a-form-field-is-filled.md	Stage 2	crates/viewer-host/src/card_keys.rs	fc11064fd3521361
 how-a-form-field-is-filled.md	Stage 2	crates/viewer-host/src/form.rs	b119527213dafc0d
 how-a-form-field-is-filled.md	Stage 2	crates/viewer-host/src/in_order.rs	2afb025215e3c87d
-how-a-form-field-is-filled.md	Stage 2	crates/viewer-host/src/kept_edits.rs	6f5d0ae5014ce22f
+how-a-form-field-is-filled.md	Stage 2	crates/viewer-seat/src/kept_edits.rs	6f5d0ae5014ce22f
 how-a-form-field-is-filled.md	Stage 2	crates/viewer-host/src/keys.rs	535cc0834c074a72
 how-a-form-field-is-filled.md	Stage 2	crates/viewer-host/src/native_window.rs	716a9861ac6daa32
 how-a-form-field-is-filled.md	Stage 2	crates/viewer-host/src/ribbon.rs	537bf66c6e50166a

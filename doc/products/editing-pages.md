@@ -47,6 +47,6 @@ afterwards is round 3460's.
 The batch tool deletes, moves, copies and turns pages, splits and merges (`crates/pdf-transform/src/pages.rs:183`, `split.rs`, `merge.rs:258`), and three
 page edits are written *in place* for the file faces (`update.rs:179`). The windows show thumbnails and go there by a click
 (`crates/viewer-gtk/src/pages.rs`), nothing more. Undo is better than anybody's: a log of everything, replayed (`crates/viewer-core/src/open/edits.rs:269`), and
-edits outlive a worker that stops (`crates/viewer-host/src/kept_edits.rs`). Saving always writes a new file beside the original
+edits outlive a worker that stops (`crates/viewer-seat/src/kept_edits.rs`). Saving always writes a new file beside the original
 (`crates/viewer-host/src/saving.rs:430`), which is safe and is not what a person means by *Save*. A certified document asks through the reader's own levels
 (`crates/pdf-model/src/restriction.rs:895`); an ordinary signature is not mentioned before an edit.

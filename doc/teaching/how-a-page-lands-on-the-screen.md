@@ -731,14 +731,17 @@ ADRs 11535, 11536).
    pipe: the confined process holds the rasteriser and answers the render round trip itself
    (`crates/viewer-confined/src/protocol.rs`; `Uncarried`, in
    `crates/viewer-confined/src/protocol/error.rs`), so item 3's duty is the worker's there
-   and not the window's. A `Seat` over such a worker keeps the window's thread from ever waiting on that pipe: a thread of its own
-   carries commands and questions over and brings back what was said, an answer that has not come is `NotYet`, and of a page that
-   crossed as marks the seat makes an `Event::NeedsRender` of its own, which the window answers as in item 3
-   (`crates/viewer-seat/src/confined.rs`, `crates/viewer-seat/src/confined/courier.rs`, ADRs 11568, 11569).
+   and not the window's. A `Seat` over such workers, one for each document, keeps the window's thread from ever waiting on their
+   pipes: a thread for each carries commands and questions over and brings back what was said, an answer that has not come is
+   `NotYet`, and of a page that crossed as marks the seat makes an `Event::NeedsRender` of its own, which the window answers as
+   in item 3 (`crates/viewer-seat/src/confined.rs`, `crates/viewer-seat/src/confined/courier.rs`, ADRs 11568, 11569, 11593).
+   Where a worker dies, another is sent the file, the edits and the view, and the window goes on
+   (`crates/viewer-seat/src/confined/keeper.rs`, ADR 11572).
    What crosses is one codec per concern under `crates/viewer-confined/src/protocol/` (ADR 2256).
    A host sends a command or a question; the worker answers with events or an answer, and a frame
    answer carries the page as pixels, as marks or as a window, or names it as the one last sent. What an
-   undo would take back is asked in a frame of its own (`crates/viewer-confined/src/protocol/steps.rs`, ADR 11283):
+   undo would take back is asked in a frame of its own (`crates/viewer-confined/src/protocol/steps.rs`, ADR 11283), and so is
+   whether the document allows an operation (`crates/viewer-confined/src/protocol/by_method.rs`, ADR 11597):
 
    ```mermaid
    flowchart LR
