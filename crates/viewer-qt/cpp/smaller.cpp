@@ -194,7 +194,11 @@ void SmallerDialog::show(const QtSmaller& now)
         says_->setText(says);
         says_->setVisible(!says.isEmpty());
         if (isVisible() && !says.isEmpty()) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
             QAccessibleAnnouncementEvent said(this, says);
+#else
+            QAccessibleEvent said(says_, QAccessible::Alert);
+#endif
             QAccessible::updateAccessibility(&said);
         }
     }
