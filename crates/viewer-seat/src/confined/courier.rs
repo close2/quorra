@@ -66,7 +66,7 @@ pub(super) enum Ask {
     /// The same in an exchange of its own.
     ByMethodAlone(Method),
     /// Read this page for a list beside the page, and say so here: on a thread of the worker's, which this
-    /// one is told to ask again after a while ([`ByMethod::Later`]).
+    /// one is told to ask again after a while (`Answered::Later`).
     Beside(Method, Sender<Option<ByMethod>>),
     /// Look for words so from here on, which is the window's `number`th command.
     MatchAs {

@@ -117,7 +117,7 @@ missing worker is an error that is said (ADR 11640). What a command caused is he
 window's loop, and an act made out of an answer waits for it, while what is drawn stands as it was last said (ADRs 11641, 11642). `tools/drive-windows.sh --confined`
 drives it with the ordinary window's steps, and `QUORRA_TESTS_CONFINED=1` runs the crate's suite over workers.
 
-**The former window stands under `--former-confined-window`** until stage W's round 8 takes it away. It is
+**The former window stands under `--former-confined-window`** until a round of its own takes it away. It is
 `viewer_gtk::ConfinedWindow` (ADR 5005): this process reads no byte of the
 document, pages come from `pdf-view-worker` on both payload arms, the exchange runs on a courier
 thread so GTK's never waits on the pipe, Escape kills the worker and takes the drawing thread back,
