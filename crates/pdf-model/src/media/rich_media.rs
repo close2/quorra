@@ -989,6 +989,14 @@ fn asset(
             if video { "video" } else { "sound" }
         ));
     }
+    if let Data::Embedded(file) = &data
+        && let Some(coding) = super::undecoded(document, &stated, file)
+    {
+        return Err(format!(
+            "its {kind_said} instance's asset is {coding}, which this program's player does not \
+             decode; it is handed over as a file to save"
+        ));
+    }
     let guessed = guessed.then(|| {
         format!(
             "its {kind_said} instance's asset states no Table 44 /Subtype, so its type, {stated}, \

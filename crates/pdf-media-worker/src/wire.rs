@@ -930,7 +930,7 @@ pub const FRAME_VIDEO_TRACK: u8 = 14;
 /// closing that says how the run ended.
 pub const FRAME_PICTURES: u8 = 15;
 /// The kind of a reply: worker to host, the sentence that the movie's video track is interlaced
-/// H.264, which this worker hands to this machine's own player rather than decode.
+/// H.264, which this worker does not decode.
 pub const FRAME_INTERLACED: u8 = 16;
 
 /// Largest access unit of a video run, in bytes.
@@ -1337,7 +1337,7 @@ pub fn decode_picture(
 pub enum RunEnd {
     /// Every unit decoded; the pictures it let out were the items.
     Decoded,
-    /// The stream is interlaced, which is handed to this machine's own player; the sentence says so.
+    /// The stream is interlaced, which no decoder here reads; the sentence says so.
     Interlaced(String),
     /// The worker refused the run, in this sentence.
     Refused(String),

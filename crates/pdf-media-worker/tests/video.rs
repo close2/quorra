@@ -97,7 +97,7 @@ fn an_mbaff_sequence_is_handed_off_by_name_before_any_picture() {
     let refused = Session::for_track(4, &sets).expect_err("MBAFF");
     assert!(matches!(refused, VideoError::Interlaced(_)), "{refused:?}");
     assert!(
-        refused.to_string().contains("this machine's own player"),
+        refused.to_string().contains("an interlaced H.264 stream"),
         "{refused}"
     );
 }

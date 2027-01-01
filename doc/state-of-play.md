@@ -200,7 +200,8 @@ its AAC decoded by `rusty_aac`'s scalar build in the worker with the track's edi
 `MH` volume, duration, repeat count and auto-play, a sound held at its start played by Space (ADRs
 3349 to 3351); an MP4 clip's progressive H.264 video track is decoded in the same worker by
 `rusty_h264-decoder`'s scalar build, its pictures written into a sealed ring a run at a time and
-checked by the host, an interlaced track handed off by name (ADRs 3526 to 3528), each picture
+checked by the host, an interlaced track left to this machine's player (ADRs 3526 to 3528), as is every clip whose file says it is
+coded in a way the worker does not decode, before it is played (ADR 11636), each picture
 carrying its sequence's VUI signal and converted to RGB by that signal's matrix, range and chroma
 siting on the device (`render-raster`) and on the processor as the oracle (`render-cpu`, ADR 3529)
 — drawn over the screen annotation in `quorra`, GTK, Qt and the C ABI's window and fitted by

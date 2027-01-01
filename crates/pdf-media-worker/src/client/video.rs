@@ -53,8 +53,7 @@ impl MediaWorker {
     ///
     /// # Errors
     ///
-    /// [`MediaError::Interlaced`] for field or MBAFF coding, which is the caller's to hand to this
-    /// machine's own player and say so; [`MediaError::Refused`] for a file, a track or a stream the
+    /// [`MediaError::Interlaced`] for field or MBAFF coding; [`MediaError::Refused`] for a file, a track or a stream the
     /// worker refuses, or an answer it could not have given; and the ring's, the stream's and the
     /// transport's failures.
     pub fn decode_mp4_video(

@@ -86,8 +86,11 @@ pub const MAX_ITEMS: usize = 4096;
 pub const MAX_MARKERS: usize = 4096;
 
 mod asf;
+mod coding;
 mod program_stream;
 mod swf;
+
+pub use coding::undecoded;
 
 /// What a clip's container states about its timeline.
 #[derive(Debug, Clone, PartialEq)]
@@ -215,8 +218,7 @@ pub fn is_mp4_sound(content_type: &str) -> bool {
 
 /// Whether `content_type` names an ISO base media file whose type is `video/` — the MP4 and 3GPP
 /// families' picture types — which a host that shows video plays itself, its H.264 track decoded
-/// in the confined media worker (ADR 3538). A file so named whose video is not H.264, or is
-/// interlaced, is refused or handed on by the player, by name.
+/// in the confined media worker (ADR 3538). What a file so named holds is [`undecoded`]'s to say.
 #[must_use]
 pub fn is_mp4_video(content_type: &str) -> bool {
     family(content_type) == Some(Family::BaseMedia)
