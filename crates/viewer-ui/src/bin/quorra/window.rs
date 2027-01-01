@@ -1709,7 +1709,11 @@ impl App {
         // this one draws. Taken before `receive`, so that the panel's lists do not ask for
         // the outline on this thread first.
         self.prepare();
+        // A list of commands that is up, and what is typed in it, was asked of a window that held no
+        // document, so this one takes no other's place under it (ADR 11602).
+        let searching = std::mem::take(&mut self.commands.search);
         self.receive(events);
+        self.commands.search = searching;
     }
 
     /// Starts the thread that reads what page one does not need, or makes a signed document's report

@@ -351,10 +351,10 @@ fn the_windows_hearing_is_the_one_the_opening_thread_handed_back() {
     let _ = std::fs::remove_file(&path);
 }
 
-/// **A page turned while the document is still being opened is turned once it is there** (ADR 11574).
-#[test]
-fn a_page_turned_before_the_document_is_there_is_turned() {
-    let path = temporary("turned-early.pdf");
+/// A window as it is launched on a document of two pages, which is still being opened, and where the
+/// document is.
+fn launched_on_two_pages(name: &str) -> (App, PathBuf) {
+    let path = temporary(name);
     std::fs::write(
         &path,
         file_of(&[
@@ -383,11 +383,18 @@ fn a_page_turned_before_the_document_is_there_is_turned() {
             (viewer, events, missing)
         }
     });
-    let mut app = launched(
+    let app = launched(
         &path,
         viewer_host::ReaderWords::default().trusting(),
         opening,
     );
+    (app, path)
+}
+
+/// **A page turned while the document is still being opened is turned once it is there** (ADR 11574).
+#[test]
+fn a_page_turned_before_the_document_is_there_is_turned() {
+    let (mut app, path) = launched_on_two_pages("turned-early.pdf");
     app.pressed(&Key::Named(NamedKey::PageDown));
     app.take_the_opening();
     app.dispatch(Command::Resize {
@@ -403,6 +410,22 @@ fn a_page_turned_before_the_document_is_there_is_turned() {
         app.viewer.query(Query::CurrentPage),
         Answer::Page { index: 1, .. }
     ));
+}
+
+/// **The list of commands asked for while the document is still being opened stays up as it comes, with
+/// what is typed in it** (ADR 11602): its letters would otherwise be the page's own keys.
+#[test]
+fn a_list_of_commands_asked_for_before_the_document_is_there_stays_up() {
+    let (mut app, path) = launched_on_two_pages("searched-early.pdf");
+    app.alt = true;
+    app.pressed(&Key::Character("q"));
+    app.alt = false;
+    app.pressed(&Key::Character("m"));
+    app.take_the_opening();
+    app.pressed(&Key::Character("a"));
+    assert!(app.commands.search.shown);
+    assert_eq!(app.commands.search.typed(), "ma");
+    let _ = std::fs::remove_file(&path);
 }
 
 /// **A reopen of the document in front stops the preparation the join started for it** (ADR
