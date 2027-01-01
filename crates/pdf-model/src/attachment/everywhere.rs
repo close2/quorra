@@ -129,6 +129,7 @@ pub struct Everywhere {
 /// It enters every page and every structure element, so nothing on the launch path asks it.
 #[must_use]
 pub fn everywhere(document: &Document) -> Everywhere {
+    // not a repair: every page is wanted, so there is always an answer.
     while_wanted(document, &|| true).unwrap_or_default()
 }
 
