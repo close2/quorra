@@ -10,8 +10,6 @@ Clauses: none.
 
 `quorra_window_smaller_goes` makes the copy the caller's chooser asks for next the smaller one; `quorra_window_copy_name` and `quorra_window_save_copy` are then about it, as for a clean copy (ADR 11389). The library's timer brings the sizes, so the caller has no thread and no wait of its own.
 
-Until the C# window draws it, that window says of the command what it says of any act it has no arm for: that it is not there yet.
-
 ## Not chosen
 
 - *The list of ADR 11389 with more kinds*: it is a moment that is answered once, and its rows have no name that stays.

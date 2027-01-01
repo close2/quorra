@@ -197,8 +197,11 @@ internal sealed class SmallerDialogue
     private const double Bar = 18;
     private const double Swatch = 12;
 
-    // The room before the words of a box that is ticked or chosen, which words without a box keep too.
-    private const double Indent = 28;
+    // The room the keyboard's frame has on each side of a box that is ticked or chosen.
+    private const double FrameRoom = 7;
+
+    // The room before the words of such a box, which words without a box keep too.
+    private const double Indent = FrameRoom + 28;
 
     private readonly XamlRoot root;
     private readonly Func<string, Style> look;
@@ -500,11 +503,13 @@ internal sealed class SmallerDialogue
         return one;
     }
 
-    // The keyboard's frame stands clear of the box and of the last letter of a line.
+    // The keyboard's frame stands clear of the box and of the last letter of a line. A dialogue draws nothing
+    // past its content, so the room for the frame is inside it.
     private static ToggleControl Boxed<ToggleControl>(ToggleControl box)
         where ToggleControl : Control
     {
-        box.FocusVisualMargin = new Thickness(-7, -3, -7, -3);
+        box.FocusVisualMargin = new Thickness(-FrameRoom, -3, -FrameRoom, -3);
+        box.Margin = new Thickness(FrameRoom, 0, FrameRoom, 0);
         box.HorizontalAlignment = HorizontalAlignment.Stretch;
         box.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         return box;

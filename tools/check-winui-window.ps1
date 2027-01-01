@@ -2178,12 +2178,13 @@ function Show-Smaller([string]$look, [switch]$Whole) {
       (Get-Pattern (Get-Tab $id 'Document') $selection).Select()
       Press (Get-Button $id 'Make Smaller*')
       $null = Get-Way $id 'Lose nothing*% less' 60
+      (Get-Pattern (Get-Way $id 'Good for the screen*') $selection).Select()
       $worked = Wait-Workers $true
       Press (& $button 'SecondaryButton')
       $says = Get-Says $id 'Stopped.*'
       $rests = Wait-Workers $false 10
       Verdict ($worked -and $null -ne $says -and $rests) 'from the tab Document it opens too, and Stop ends the work' "worked: $worked; '$($says.Name)'; $((Get-Workers).Count) still at it"
-      Verdict ((Get-Focus) -like "RadioButton 'Lose nothing*") 'the keyboard goes from Stop to the way that is chosen' "the keyboard at $(Get-Focus)"
+      Verdict ((Get-Focus) -like "RadioButton 'Good for the screen*") 'the keyboard goes from Stop to the way that is chosen' "the keyboard at $(Get-Focus)"
       Shoot "$look-smaller-stopped"
     }
     Step 'a dialogue for a smaller copy is closed while it works' {
