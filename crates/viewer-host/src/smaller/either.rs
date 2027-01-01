@@ -57,6 +57,15 @@ impl InRows {
         }
     }
 
+    /// Goes back from a page that is looked at to the rows; whether one was, and the dialogue is not to be
+    /// closed by the key that closes it.
+    pub fn goes_back(&mut self) -> bool {
+        match self {
+            Self::Smaller(_) => false,
+            Self::Archive(steps) => steps.goes_back(),
+        }
+    }
+
     /// Looks for an answer and asks the next question; whether there is something new to show.
     pub fn look(&mut self, wake: impl FnOnce() -> Wake) -> bool {
         match self {

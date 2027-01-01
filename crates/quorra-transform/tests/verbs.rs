@@ -2553,6 +2553,62 @@ fn a_window_is_told_what_an_archive_loses() {
     );
 }
 
+/// `archive --show-changes` says on standard error which pages look different and how much, and whether a loss
+/// has said that they may; the file and the exit status are those of a run without it (ADR 11694).
+#[test]
+fn an_archive_is_held_against_its_document() {
+    let dir = scratch();
+    let drawn = "q 80 0 0 80 10 10 cm /P Do Q";
+    std::fs::write(
+        dir.join("in.pdf"),
+        written(&[
+            "<</Type/Catalog/Pages 2 0 R>>".to_owned(),
+            "<</Type/Pages/Count 2/Kids[3 0 R 4 0 R]/MediaBox[0 0 100 100]>>".to_owned(),
+            "<</Type/Page/Parent 2 0 R/Contents 5 0 R/Resources<</XObject<</P 6 0 R>>>>>>".to_owned(),
+            "<</Type/Page/Parent 2 0 R/Resources<<>>>>".to_owned(),
+            format!("<</Length {}>>\nstream\n{drawn}\nendstream", drawn.len()),
+            "<</Type/XObject/Subtype/Image/Width 2/Height 2/BitsPerComponent 8/ColorSpace/DeviceGray\
+             /Interpolate true/Length 4>>\nstream\n\x00\x7f\x7f\x00\nendstream"
+                .to_owned(),
+        ]),
+    )
+    .expect("written");
+    let archive = |name: &str, more: &[&str]| {
+        let mut arguments = vec![
+            "archive",
+            "in.pdf",
+            "--to=2b",
+            "--profile=as-shown",
+            "-o",
+            name,
+        ];
+        arguments.extend(more);
+        let (code, out, said) = run(&dir, &arguments);
+        (code, out, said, std::fs::read(dir.join(name)).ok())
+    };
+    let (code, _, said, without) = archive("without.pdf", &[]);
+    assert!(!said.contains("changes:"), "{said}");
+    let (shown_code, _, said, with) = archive("with.pdf", &["--show-changes"]);
+    assert_eq!(shown_code, code);
+    assert!(with.is_some() && with == without, "the same file");
+    let changes: Vec<&str> = said
+        .lines()
+        .filter_map(|line| line.strip_prefix("changes: "))
+        .collect();
+    let [page, sum] = changes[..] else {
+        panic!("one page and the sum: {said}");
+    };
+    // The smoothing of the picture on page 1 is what is lost, and that loss is announced.
+    assert!(
+        page.starts_with("page 1: looks different in 1 place, "),
+        "{page}"
+    );
+    assert!(page.ends_with("a loss above says that it may"), "{page}");
+    assert_eq!(sum, "1 of 2 pages looks different");
+    // What goes to standard output is no file that could be read again.
+    assert_eq!(archive("-", &["--show-changes"]).0, 1);
+}
+
 /// `optimize --paths shorten` says how many numbers lost digits and what that saved, `--what` says
 /// what it would give, and without the flag no number changes (ADR 11561, ADR 11562).
 #[test]

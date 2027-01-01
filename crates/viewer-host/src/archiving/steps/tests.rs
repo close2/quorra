@@ -256,7 +256,7 @@ fn an_answer_lets_it_go_on() {
     let shown = steps.shown();
     assert!(shown.good, "{shown:#?}");
     assert!(
-        shown.rows.iter().any(|row| row.kind == Kind::One),
+        (shown.rows.iter()).any(|row| matches!(Row::of(row.id), Some(Row::Lost(_)))),
         "{shown:#?}"
     );
 
@@ -270,4 +270,91 @@ fn an_answer_lets_it_go_on() {
     let other = steps_over(document, Some("2u:as-shown"), Some(&elsewhere));
     assert_eq!(&other.asked(), elsewhere.asked());
     assert_eq!(other.answers, [], "the answers are of one document");
+}
+
+/// ADR 11054: a loss opens its page over the list, Escape goes back to the loss, a page nobody announced is
+/// marked, and the file is there to be saved while the pages are still compared.
+#[test]
+fn a_loss_opens_its_page() {
+    crate::worker_programs::require(&crate::worker_programs::DIFFERENCE);
+    let mut steps = steps(Some("2b:as-shown"));
+    steps.step = Step::Will;
+    let told = Fact::Lost {
+        loss: Loss::ImageSmoothing,
+        count: 1,
+        pages: vec![1],
+    };
+    steps.landed(Ok(runner::Came {
+        file: Some(test_document()),
+        facts: vec![told],
+    }));
+    steps.look(|| None);
+    let shown = steps.shown();
+    assert!(shown.good && shown.works, "{shown:#?}");
+    until_done(&mut steps);
+    let shown = steps.shown();
+    assert!(!shown.works, "{shown:#?}");
+    let of_the_loss = shown.rows.iter().find(|row| row.value == "page 1");
+    let opens = of_the_loss.expect("the loss names its page").clone();
+    assert_eq!(opens.kind, Kind::Opens { back: false });
+    assert!(titles(&shown).contains(&"No page looks different"));
+
+    steps.did(&Did::Pressed(opens.id));
+    until_done(&mut steps);
+    let page = steps.shown();
+    assert!(page.good, "what is looked at can be saved");
+    assert_eq!(
+        titles(&page),
+        [
+            "Back to the list",
+            "Page 1 as it will be",
+            "Show the page as it is now"
+        ]
+    );
+    assert!(steps.goes_back());
+    assert!(!steps.goes_back());
+    assert_eq!(steps.shown().first, opens.id);
+    press(&mut steps, "2. What may be lost?");
+    assert!(!titles(&steps.shown()).contains(&"No page looks different"));
+}
+
+/// A loss that is a part of the file and names no page opens where pages look different, and where none does
+/// it has nothing to open.
+#[test]
+fn a_loss_without_a_page_opens_what_looks_different() {
+    crate::worker_programs::require(&crate::worker_programs::DIFFERENCE);
+    let blank = {
+        let whole = String::from_utf8_lossy(&test_document()).into_owned();
+        whole.replace("re f", "re n").into_bytes()
+    };
+    for (made, opens) in [(blank, true), (test_document(), false)] {
+        let mut steps = steps(Some("2b:as-shown"));
+        steps.step = Step::Will;
+        steps.landed(Ok(runner::Came {
+            file: Some(made),
+            facts: vec![Fact::Lost {
+                loss: Loss::ImageSmoothing,
+                count: 1,
+                pages: Vec::new(),
+            }],
+        }));
+        steps.look(|| None);
+        until_done(&mut steps);
+        let row = steps
+            .shown()
+            .rows
+            .into_iter()
+            .find(|row| row.id == Row::Lost(0).id());
+        let row = row.expect("the loss");
+        assert_eq!(row.kind == Kind::Opens { back: false }, opens);
+        steps.did(&Did::Pressed(row.id));
+        assert_eq!(
+            titles(&steps.shown()).contains(&"Page 1 as it will be"),
+            opens
+        );
+    }
+}
+
+fn titles(shown: &Shown) -> Vec<&str> {
+    shown.rows.iter().map(|row| row.title.as_str()).collect()
 }

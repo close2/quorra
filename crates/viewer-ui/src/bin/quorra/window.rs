@@ -623,6 +623,7 @@ impl ApplicationHandler for App {
             // Whether a screen reader is told this is the window a person is in (ADR 1565).
             WindowEvent::Focused(active) => {
                 if !active {
+                    self.smaller_lets_go();
                     self.look(viewer_host::Hold::LetGo);
                 }
                 self.window_focused(active);
@@ -967,6 +968,7 @@ impl App {
             let at = self.cards.pressed(self.card_up(), event.repeat);
             self.pressed_at(&event.logical_key.as_ref(), at);
         } else {
+            self.smaller_lets_go();
             // Any key: it is asked whether one was held, and no other is held over a page.
             self.look(viewer_host::Hold::LetGo);
         }

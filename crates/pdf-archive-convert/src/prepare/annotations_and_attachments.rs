@@ -98,6 +98,9 @@ pub(crate) struct Appearances {
     /// subdictionary names: the one its `/AS` selects and `Off`, each the stream drawing nothing
     /// (ADR 3340).
     pub(crate) blank_toggles: BTreeMap<ObjectId, Vec<Vec<u8>>>,
+    /// The `/Rect` of each annotation whose own does not hold the marks it states
+    /// ([`pdf_model::appearance::Written::rect`], ADR 11696).
+    pub(crate) rects: BTreeMap<ObjectId, [f32; 4]>,
     /// Every appearance written, for the report.
     pub(crate) constructed: Vec<WrittenAppearance>,
     /// How many places the requirement failed at that section 6.3.1's removal takes off the page.
@@ -210,6 +213,7 @@ pub(super) fn prepare_appearances(
     let mut constructed = Vec::new();
     let mut push_buttons = BTreeSet::new();
     let mut blank_toggles = BTreeMap::new();
+    let mut rects = BTreeMap::new();
     let mut removed = 0_usize;
     for missing in pdf_archive::annotations_without_an_appearance(document, target) {
         let annotation = missing
@@ -302,6 +306,9 @@ pub(super) fn prepare_appearances(
         if button {
             push_buttons.insert(annotation);
         }
+        if let Some(rect) = built.rect {
+            rects.insert(annotation, rect);
+        }
         let form = streams_numbered(document, spare, &mut written, built.stream)?;
         written.push((stream, form));
         constructed.push(WrittenAppearance {
@@ -314,6 +321,7 @@ pub(super) fn prepare_appearances(
         written,
         push_buttons,
         blank_toggles,
+        rects,
         constructed,
         removed,
     })

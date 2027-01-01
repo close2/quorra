@@ -12,6 +12,7 @@
 
 mod in_short;
 mod placed;
+mod seen;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -23,6 +24,7 @@ use crate::{Conversion, Decided, Decision, Loss, Losses};
 
 pub use in_short::InShort;
 use placed::Placed;
+pub use seen::is_announced;
 
 /// The most pages one line names. A person goes to the first of them; the count says how many there are.
 pub const MOST_PAGES: usize = 64;

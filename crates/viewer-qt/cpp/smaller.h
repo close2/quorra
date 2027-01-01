@@ -10,6 +10,7 @@
 #include <vector>
 
 #include <QDialog>
+#include <QSize>
 #include <QString>
 
 #include "viewer-qt/src/bridge.cxx.h"
@@ -25,6 +26,7 @@ class QVBoxLayout;
 namespace quorra_qt {
 
 class SmallerBar;
+class SmallerPage;
 
 /// What the dialogue tells the window it stands over.
 struct SmallerAsks {
@@ -32,6 +34,12 @@ struct SmallerAsks {
     std::function<void(std::uint32_t id)> pressed;
     /// This stands in the row's line.
     std::function<void(std::uint32_t id, const QString& typed)> typed;
+    /// The key or the pointer is held down on the row, or let go of.
+    std::function<void(std::uint32_t id, bool down)> held;
+    /// The person wants out of what is shown; whether there was a way back in it, and the dialogue stays.
+    std::function<bool()> back;
+    /// The page that is looked at, as it is now or as it will be.
+    std::function<QtDrawing(bool original)> drawing;
     /// What is being worked out is not wanted.
     std::function<void()> stopped;
     /// The dialogue was closed.
@@ -66,6 +74,7 @@ private:
         SmallerBar* bar = nullptr;
         QAbstractButton* button = nullptr;
         QLineEdit* line = nullptr;
+        SmallerPage* page = nullptr;
     };
 
     void showTheRows(const QtSmaller& now);
@@ -74,6 +83,7 @@ private:
     Shown rowOf(const QtSmallerRow& row);
     void change(const Shown& shown, const QtSmallerRow& row);
     void keepInSight();
+    void makeRoom(const QtSmaller& now);
 
     SmallerAsks asks_;
     std::vector<Shown> rows_;
@@ -88,6 +98,8 @@ private:
     QPushButton* close_;
     QPushButton* go_;
     QPushButton* stop_;
+    /// The size it had before a page was looked at, which takes the room of the window beneath it.
+    QSize beforeAPage_;
     /// Whether the controls are being set to what holds, which is nothing a person did.
     bool showing_ = false;
     /// Whether the window ended it.

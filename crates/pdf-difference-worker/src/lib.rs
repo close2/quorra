@@ -1,5 +1,5 @@
 //! Compares a signed file with every version somebody signed, in a locked process of its own, the
-//! pages in view first (ADRs 11435, 11436).
+//! pages in view first (ADRs 11435, 11436), and two documents as they look.
 //!
 //! [`pdf_difference`] says what is another than what was signed. It reads the file twice over, follows
 //! every changed object and draws pages, so it is long work over a stranger's bytes, and none of it
@@ -15,14 +15,21 @@
 //! **A worker that dies, runs out of time or is not there never says that nothing changed.** The page
 //! it was at is one of which it cannot be said, and the report says so ([`pdf_difference::CannotSay`]).
 //!
+//! **Two documents are compared by the same program** (ADR 11693): [`Two`] holds a file against the one that
+//! was made of it, such as an archive, page by page as they look, and draws any page of both for a person.
+//!
 //! [`wire`] is what crosses between them.
 #![forbid(unsafe_code)]
 
+mod asking;
 mod client;
+mod two;
 pub mod wire;
 mod worker;
 
 pub use client::{Asked, Bounds, Comparison};
+pub use pdf_difference::{Beside, Drawn};
+pub use two::{AskedOfTwo, LookedAt, One, Two};
 pub use worker::serve;
 
 /// What crosses the pipe is this build's.

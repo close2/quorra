@@ -738,6 +738,10 @@ impl App {
             self.wheel_the_menu(by > 0.0);
             return;
         }
+        if self.smaller_card.shown() {
+            self.wheel_the_smaller(by > 0.0);
+            return;
+        }
         if self.commands.search.shown {
             self.wheel_the_commands(by);
             return;

@@ -29,6 +29,8 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
+#[path = "archive/marks_past_their_rect.rs"]
+mod marks_past_their_rect;
 #[path = "../../../tools/conformance/test-support/scratch_dir.rs"]
 mod scratch_dir;
 use scratch_dir::ScratchDir;

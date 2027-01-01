@@ -1867,7 +1867,9 @@ impl Rewrite {
                  button's /N is a subdictionary holding that form alone, with the AS selecting it; \
                  a check box's or radio button's that states no caption is a subdictionary of the \
                  states its AS and section 12.7.5.2.3 name, each drawing the border and \
-                 background it states, or nothing where it states neither, as this viewer draws it"
+                 background it states, or nothing where it states neither, as this viewer draws \
+                 it; and a line or a mark drawn by hand that reaches past its annotation's Rect \
+                 has the Rect made large enough, without which section 8.10.2 cuts it off"
             }
             Self::SubstituteFontProgram => {
                 "a font the file renders and does not embed gains one of the faces this program \
@@ -4729,6 +4731,11 @@ impl Rewriter<'_> {
             let mut appearance = Dictionary::new();
             appearance.insert(Name::new(&b"N"[..]), normal);
             out.insert(Name::new(&b"AP"[..]), Object::Dictionary(appearance));
+            if let Some(rect) = appearances.rects.get(&id) {
+                // The stream is clipped to its box, and the box is mapped onto this rectangle.
+                let edges = rect.iter().map(|edge| Object::Real(f64::from(*edge)));
+                out.insert(Name::new(&b"Rect"[..]), Object::Array(edges.collect()));
+            }
             count(applied, Rewrite::AppearanceDictionary);
             changed = true;
         }

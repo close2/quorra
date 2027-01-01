@@ -209,6 +209,17 @@ impl Source {
         }
     }
 
+    /// The password that opens this source: the one the caller holds, or the one of the list that did;
+    /// `None` where it needs none, or where it has not been opened with the list yet.
+    #[must_use]
+    pub fn password(&self) -> Option<&Secret> {
+        match &self.password {
+            Password::Default => None,
+            Password::One(password) => Some(password),
+            Password::AnyOf { list, opened_by } => list.lines().get((*opened_by.get()?)?),
+        }
+    }
+
     /// How many bytes the source is.
     #[must_use]
     pub fn len(&self) -> usize {

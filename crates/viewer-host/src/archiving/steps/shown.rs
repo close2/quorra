@@ -3,11 +3,12 @@
 
 use pdf_archive::{Level, Target};
 use pdf_archive_convert::Loss;
-use pdf_archive_convert::facts::{Answer, NO_FILE};
+use pdf_archive_convert::facts::{Answer, NO_FILE, is_announced};
 use pdf_transform::smaller::size;
 
 use super::{Came, FIRST, FIRST_PROFILES, NEXT, Problem, Row, Step, Steps, TITLE};
-use crate::smaller::{GO, Kind, Row as Shows, Shown};
+use crate::before_and_after::BeforeAndAfter;
+use crate::smaller::{GO, Id, Kind, Row as Shows, Shown};
 use crate::untrusted;
 
 /// The most bytes of a sentence of the converter's, which can hold a name the document gave.
@@ -160,6 +161,9 @@ impl Steps {
     /// What a window shows now.
     #[must_use]
     pub fn shown(&self) -> Shown {
+        if let Some((rows, first)) = self.beside.as_ref().and_then(BeforeAndAfter::page) {
+            return self.shown_of(Vec::new(), rows, first);
+        }
         let mut rows = Vec::new();
         for (step, title) in Step::ALL.into_iter().zip([
             "1. For what?",
@@ -186,10 +190,21 @@ impl Steps {
         let chosen = rows
             .iter()
             .find(|row| matches!(row.kind, Kind::Choice { on: true, .. }));
+        let came_from = (self.beside.as_ref())
+            .and_then(BeforeAndAfter::came_from)
+            .filter(|_| self.step == Step::Will);
+        let first = came_from
+            .or(chosen.map(|row| row.id))
+            .unwrap_or_else(|| Row::Step(self.step).id());
+        self.shown_of(about, rows, first)
+    }
+
+    /// The dialogue around `rows`.
+    fn shown_of(&self, about: Vec<String>, rows: Vec<Shows>, first: Id) -> Shown {
         Shown {
             title: TITLE,
             about,
-            first: chosen.map_or(Row::Step(self.step).id(), |row| row.id),
+            first,
             rows,
             says: self.says(),
             go: if self.step == Step::Will { GO } else { NEXT },
@@ -197,7 +212,7 @@ impl Steps {
                 Step::For | Step::May => self.barred(self.target).is_none(),
                 Step::Will => self.is_ready(),
             },
-            works: self.works(),
+            works: self.works() || (self.beside.as_ref()).is_some_and(BeforeAndAfter::compares),
         }
     }
 
@@ -274,21 +289,7 @@ impl Steps {
     fn rows_of_what_came(&self) -> Vec<Shows> {
         match &self.came {
             None | Some(Came::Nothing(_) | Came::NoWorker) => Vec::new(),
-            Some(Came::File(_, lost)) if lost.is_empty() => vec![row(
-                Row::Words,
-                Kind::Words,
-                "",
-                "Nothing is lost that a person sees, reads or hears.",
-            )],
-            Some(Came::File(_, lost)) => (0_usize..)
-                .zip(lost)
-                .map(|(at, (loss, count, pages))| {
-                    let short = loss.in_short();
-                    let mut shows = row(Row::Lost(at), Kind::One, short.lost(*count), short.means);
-                    shows.value = on_pages(pages);
-                    shows
-                })
-                .collect(),
+            Some(Came::File(_, lost)) => self.rows_of_an_archive(lost),
             Some(Came::Stops(problems, pictures)) => {
                 let mut rows = Vec::new();
                 for (at, problem) in (0_usize..).zip(problems) {
@@ -307,6 +308,37 @@ impl Steps {
                 rows
             }
         }
+    }
+
+    /// What the archive lost, each with its pages to look at, and then which pages look different.
+    fn rows_of_an_archive(&self, lost: &[(Loss, usize, Vec<usize>)]) -> Vec<Shows> {
+        let mut rows: Vec<Shows> = (0_usize..)
+            .zip(lost)
+            .map(|(at, (loss, count, pages))| {
+                let short = loss.in_short();
+                let opens = self.beside.as_ref().is_some_and(|beside| {
+                    let may_differ = || beside.compares() || !beside.different().is_empty();
+                    !pages.is_empty() || (loss.may_be_seen() && may_differ())
+                });
+                let kind = if opens {
+                    Kind::Opens { back: false }
+                } else {
+                    Kind::One
+                };
+                let mut shows = row(Row::Lost(at), kind, short.lost(*count), short.means);
+                shows.value = on_pages(pages);
+                shows
+            })
+            .collect();
+        if rows.is_empty() {
+            let nothing = "Nothing is lost that a person sees, reads or hears.";
+            rows.push(row(Row::Words, Kind::Words, "", nothing));
+        }
+        if let Some(beside) = &self.beside {
+            let lost = || lost.iter().map(|(loss, _, pages)| (*loss, &pages[..]));
+            rows.extend(beside.rows(|page| is_announced(lost(), page)));
+        }
+        rows
     }
 
     fn rows_of_a_problem(&self, at: usize, problem: &Problem) -> Vec<Shows> {

@@ -11,6 +11,9 @@
 //! conversion stops, the third step is the question what to do about it: every place that stands in the way,
 //! in a sentence, with the answers it admits and what each costs. An answer runs it again. What is saved at
 //! the end is the file whose losses are shown, and no second one is made.
+//!
+//! **The third step shows too what the archive looks like**: while its losses are read, every page is compared
+//! with the document's ([`crate::before_and_after`]), and a loss opens its first page (ADRs 11054, 11695).
 
 mod runner;
 mod shown;
@@ -23,7 +26,10 @@ use pdf_archive_convert::facts::{Answer, Fact, is_untagged_for};
 use pdf_archive_convert::{Loss, Losses};
 use viewer_core::{Archiving, DocumentId, Secret};
 
+use pdf_difference_worker::One;
+
 use super::{Offered, Wake, offered};
+use crate::before_and_after::BeforeAndAfter;
 use crate::message_line::{Saying, about};
 use crate::smaller::{Did, Id};
 use runner::{NoAnswer, NotBegun, Running};
@@ -158,10 +164,10 @@ struct Problem {
 }
 
 /// What the conversion came to.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 enum Came {
     /// The archive, and what it lost: how often, and on which pages.
-    File(Vec<u8>, Vec<(Loss, usize, Vec<usize>)>),
+    File(pdf_syntax::FileBytes, Vec<(Loss, usize, Vec<usize>)>),
     /// What stands in the way, and whether every page can be kept as a picture instead.
     Stops(Vec<Problem>, bool),
     /// Nothing, and why.
@@ -235,6 +241,8 @@ pub struct Steps {
     stale: bool,
     /// The targets this document cannot reach, and why: known from the beginning, or found by a conversion.
     beyond: Vec<(Target, String)>,
+    /// The archive beside the document, from when there is one.
+    beside: Option<BeforeAndAfter>,
 }
 
 impl Steps {
@@ -266,6 +274,7 @@ impl Steps {
                 .filter(|target| untagged && described(target))
                 .map(|target| (target, shown::UNTAGGED.to_owned()))
                 .collect(),
+            beside: None,
         };
         // What is chosen is in sight.
         steps.more_targets = !FIRST.contains(&steps.target);
@@ -313,13 +322,22 @@ impl Steps {
 
     /// Takes in what a person did.
     pub fn did(&mut self, did: &Did) {
+        if let Some(beside) = &mut self.beside {
+            beside.did(did);
+        }
         let pressed = match did {
+            Did::Stopped if !self.works() && self.beside.is_some() => {
+                if let Some(beside) = &mut self.beside {
+                    beside.stop();
+                }
+                return;
+            }
             Did::Stopped => {
                 self.work = Work::Stopped;
                 return;
             }
             Did::Pressed(id) => Row::of(*id),
-            Did::Typed(..) => None,
+            Did::Typed(..) | Did::Held(..) => None,
         };
         let Some(row) = pressed else {
             return;
@@ -364,7 +382,22 @@ impl Steps {
                 }
                 self.again();
             }
-            Row::Words | Row::Lost(_) | Row::Problem(_) => {}
+            Row::Lost(at) => {
+                if let (Some(Came::File(_, lost)), Some(beside)) = (&self.came, &mut self.beside)
+                    && let Some((_, _, pages)) = lost.get(at)
+                {
+                    // One that is a part of the file and not of a page is looked at where pages differ.
+                    let pages = if pages.is_empty() {
+                        beside.different()
+                    } else {
+                        pages.clone()
+                    };
+                    if let Some(first) = pages.first().copied() {
+                        beside.open(first, pages, row.id());
+                    }
+                }
+            }
+            Row::Words | Row::Problem(_) => {}
         }
     }
 
@@ -374,6 +407,9 @@ impl Steps {
             return;
         }
         self.step = step;
+        if let Some(beside) = &mut self.beside {
+            beside.goes_back();
+        }
         self.goes_again();
     }
 
@@ -382,6 +418,7 @@ impl Steps {
         if other {
             self.answers.clear();
             self.came = None;
+            self.beside = None;
             self.work = Work::Idle;
             self.stale = false;
         }
@@ -397,6 +434,7 @@ impl Steps {
 
     /// The conversion runs again with the answers as they are now; what it came to before stays in sight.
     fn again(&mut self) {
+        self.beside = None;
         self.work = Work::Idle;
         self.stale = true;
     }
@@ -420,12 +458,16 @@ impl Steps {
             Work::Running(running) => running.look(),
             Work::Idle | Work::Stopped => None,
         };
-        let moved = answer.is_some();
+        let mut moved = answer.is_some();
         if let Some(answer) = answer {
             self.work = Work::Idle;
             self.landed(answer);
         }
+        if let Some(beside) = &mut self.beside {
+            moved |= beside.look();
+        }
         if !self.wants_a_run() {
+            self.compare(wake);
             return moved;
         }
         let password = self.of.password.as_ref().map(crate::password::copy);
@@ -447,6 +489,29 @@ impl Steps {
         true
     }
 
+    /// Begins to compare the archive with the document, where there is one that is not compared yet.
+    fn compare(&mut self, wake: impl FnOnce() -> Wake) {
+        let (Some(Came::File(file, _)), None, false) = (&self.came, &self.beside, self.stale)
+        else {
+            return;
+        };
+        let was = One {
+            bytes: self.of.bytes.clone(),
+            password: self.of.password.as_ref().map(crate::password::copy),
+        };
+        // An archive is never encrypted.
+        let is = One {
+            bytes: file.clone(),
+            password: None,
+        };
+        self.beside = Some(BeforeAndAfter::of(was, is, wake()));
+    }
+
+    /// Goes back from a page that is looked at to the third step; whether one was.
+    pub fn goes_back(&mut self) -> bool {
+        self.beside.as_mut().is_some_and(BeforeAndAfter::goes_back)
+    }
+
     /// Whether a conversion runs.
     const fn works(&self) -> bool {
         matches!(self.work, Work::Running(_))
@@ -461,7 +526,8 @@ impl Steps {
     /// How long to wait before looking again, or `None` where nothing is worked out.
     #[must_use]
     pub fn interval(&self) -> Option<Duration> {
-        (self.works() || self.wants_a_run()).then_some(crate::submit::LOOK)
+        let beside = (self.beside.as_ref()).is_some_and(BeforeAndAfter::is_at_work);
+        (self.works() || self.wants_a_run() || beside).then_some(crate::submit::LOOK)
     }
 
     fn landed(&mut self, answer: Result<runner::Came, NoAnswer>) {
@@ -470,7 +536,7 @@ impl Steps {
             Ok(runner::Came {
                 file: Some(file),
                 facts,
-            }) => Came::File(file, lost(facts)),
+            }) => Came::File(file.into(), lost(facts)),
             Ok(runner::Came { file: None, facts }) => {
                 let (problems, pictures) = problems(facts);
                 self.note_what_is_beyond(&problems, pictures);
@@ -531,7 +597,7 @@ impl Steps {
             let why = "Nothing was finished to be saved.";
             return (about::not_archived(self.target, why), false);
         };
-        match crate::saving::copied(place, file) {
+        match crate::saving::copied_whole(place, file) {
             Ok(_) => {
                 let name = place
                     .file_name()

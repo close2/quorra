@@ -180,7 +180,19 @@ impl App {
         self.smaller_answered(pressed);
     }
 
-    /// The pointer pressed at `at` while the card is up. The release does nothing.
+    /// A key was let go of while the card is up.
+    pub(crate) fn smaller_lets_go(&mut self) {
+        let let_go = self.smaller_card.let_go();
+        self.smaller_answered(let_go);
+    }
+
+    /// The wheel was turned while the card is up.
+    pub(crate) fn wheel_the_smaller(&mut self, down: bool) {
+        let went = self.smaller_card.wheel(down);
+        self.smaller_answered(went);
+    }
+
+    /// The pointer pressed at `at` while the card is up, or let go.
     pub(crate) fn pressed_the_smaller(
         &mut self,
         at: (f32, f32),
@@ -189,10 +201,12 @@ impl App {
         let Some((window, chrome)) = self.window().zip(self.chrome.as_ref()) else {
             return;
         };
-        if element == winit::event::ElementState::Pressed {
-            let pressed = self.smaller_card.press(chrome, at, window);
-            self.smaller_answered(pressed);
-        }
+        let pressed = if element == winit::event::ElementState::Pressed {
+            self.smaller_card.press(chrome, at, window)
+        } else {
+            self.smaller_card.let_go()
+        };
+        self.smaller_answered(pressed);
     }
 
     fn smaller_answered(&mut self, pressed: SmallerPress) {
@@ -200,6 +214,13 @@ impl App {
             SmallerPress::Nothing => {}
             SmallerPress::Moved => self.redraw(),
             SmallerPress::Did(did) => self.smaller_did(did),
+            SmallerPress::Back => {
+                if self.smaller.as_mut().is_some_and(InRows::goes_back) {
+                    self.show_the_smaller();
+                } else {
+                    self.put_the_smaller_away();
+                }
+            }
             SmallerPress::Closed => self.put_the_smaller_away(),
             SmallerPress::Goes => {
                 let Some(up) = &mut self.smaller else {

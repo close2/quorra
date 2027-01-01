@@ -1872,6 +1872,17 @@ pub trait NativeWindow {
         smaller::did(self, did);
     }
 
+    /// The person wants out of what its dialogue shows: back from a page that is looked at to the rows, and
+    /// whether that was all. Where it was not, the window closes the dialogue.
+    fn smaller_goes_back(&mut self) -> bool {
+        let up = self.state_mut().smaller.as_mut();
+        let back = up.is_some_and(crate::smaller::InRows::goes_back);
+        if back {
+            self.show_smaller();
+        }
+        back
+    }
+
     /// The person put its dialogue away: what is being worked out is stopped, and nothing is kept.
     fn close_smaller(&mut self) {
         self.state_mut().smaller = None;

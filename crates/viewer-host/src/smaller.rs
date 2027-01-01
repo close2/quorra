@@ -29,7 +29,8 @@ use crate::message_line::{Saying, about};
 use runner::{Answer, Asked, NoAnswer, Running};
 
 pub use either::InRows;
-pub use shown::{Id, Kind, Row, SHADES, Shown, Slice};
+pub use pdf_difference_worker::Drawn;
+pub use shown::{Id, Kind, Picture, Row, SHADES, Shown, Slice};
 
 /// The command as the one table names it.
 pub const COMMAND: &str = "Make Smaller…";
@@ -127,6 +128,8 @@ pub enum Did {
     Pressed(Id),
     /// Wrote this in the line of a row.
     Typed(Id, String),
+    /// Holds down the space bar or the pointer on the picture of this row, or let go of it.
+    Held(Id, bool),
     /// Pressed [`STOP`].
     Stopped,
 }
@@ -308,10 +311,11 @@ impl Making {
                 | Id::Heavy
                 | Id::Losses
                 | Id::Archive(_)
+                | Id::Beside(_)
                 | Id::Dots(_) => return,
             },
             Did::Typed(Id::Size, typed) => self.typed = (typed, Some(Instant::now())),
-            Did::Typed(..) => return,
+            Did::Typed(..) | Did::Held(..) => return,
         }
         self.stopped = false;
     }

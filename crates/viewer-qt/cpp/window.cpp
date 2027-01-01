@@ -4358,6 +4358,17 @@ void MainWindow::showTheSmaller()
         const QByteArray utf8 = typed.toUtf8();
         host.smaller_typed(id, rust::Str(utf8.constData(), static_cast<std::size_t>(utf8.size())));
     });
+    done.held = asks([](Host& host, std::uint32_t id, bool down) { host.smaller_held(id, down); });
+    done.back = [this] {
+        bool went = false;
+        {
+            Busy guard(busy_);
+            went = host_->smaller_goes_back();
+        }
+        applyUpdates();
+        return went;
+    };
+    done.drawing = [this](bool original) { return host_->smaller_drawing(original); };
     done.stopped = asks([](Host& host) { host.smaller_stopped(); });
     done.closed = asks([](Host& host) { host.smaller_closed(); });
     done.on = asks([](Host& host) { host.smaller_goes_on(); });

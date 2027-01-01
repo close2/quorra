@@ -1175,6 +1175,19 @@ pub mod ffi {
         value: String,
         /// The sentence under it.
         sentence: String,
+        /// Which drawing a page has, for [`Host::smaller_drawing`]; nought for none.
+        drawing: u64,
+    }
+
+    /// One drawing of a page that is looked at in it: no dots where there is none.
+    #[derive(Debug, Clone)]
+    struct QtDrawing {
+        /// How many dots wide.
+        width: u32,
+        /// And high.
+        height: u32,
+        /// Four bytes for each, red, green, blue and how much of it there is.
+        dots: Vec<u8>,
     }
 
     /// The dialogue of settings: `viewer_host::settings_dialogue`'s pages, with the words of its buttons.
@@ -1754,6 +1767,12 @@ pub mod ffi {
         fn smaller_pressed(self: &mut Host, id: u32);
         /// `typed` stands in its row `id`.
         fn smaller_typed(self: &mut Host, id: u32, typed: &str);
+        /// The key or the pointer is held down on its row `id`, or let go of.
+        fn smaller_held(self: &mut Host, id: u32, down: bool);
+        /// The page that is looked at in it, as it is now or as it will be.
+        fn smaller_drawing(self: &Host, original: bool) -> QtDrawing;
+        /// The person wants out of what it shows; whether there was a way back in it, and it stays.
+        fn smaller_goes_back(self: &mut Host) -> bool;
         /// What it works out is not wanted.
         fn smaller_stopped(self: &mut Host);
         /// It was closed.

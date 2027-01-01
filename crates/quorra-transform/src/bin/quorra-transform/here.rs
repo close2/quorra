@@ -20,6 +20,8 @@ use super::files::{FileSinks, Guard};
 pub(super) struct Here {
     /// The rule every pass's file outputs are held to (A1413).
     pub(super) guard: Guard,
+    /// What `--show-changes` holds on to for its comparison, where it was asked for.
+    pub(super) changes: Option<super::changes::Changes>,
 }
 
 #[expect(
@@ -38,7 +40,11 @@ impl World for Here {
     fn document(&mut self, path: &Path) -> std::io::Result<pdf_syntax::FileBytes> {
         // On disk rather than read whole: ADR 0809's window, so that a merge of six-gigabyte
         // inputs costs each one's trailer, table and selected pages rather than its bytes.
-        pdf_syntax::FileBytes::on_disk(path)
+        let bytes = pdf_syntax::FileBytes::on_disk(path)?;
+        if let Some(changes) = &mut self.changes {
+            changes.read(&bytes);
+        }
+        Ok(bytes)
     }
 
     fn password(&mut self, descriptor: u32) -> std::io::Result<String> {
@@ -85,7 +91,17 @@ impl World for Here {
         if to_stdout {
             Box::new(StdoutSinks::default())
         } else {
-            Box::new(FileSinks::new(self.guard.clone()))
+            let sinks = FileSinks::new(self.guard.clone());
+            Box::new(match &self.changes {
+                Some(changes) => sinks.telling(changes.written()),
+                None => sinks,
+            })
+        }
+    }
+
+    fn to_compare(&mut self, password: &str, lost: &[String]) {
+        if let Some(changes) = &mut self.changes {
+            changes.told(password, lost);
         }
     }
 
