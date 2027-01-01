@@ -2452,6 +2452,53 @@ fn a_file_is_weighed_and_its_heavy_page_is_drawn_only_when_asked() {
     assert!(!dir.join("no.pdf").exists());
 }
 
+/// `--report=facts` says on standard output what a window shows: the shares and that a page may be heavy,
+/// and of a file that is made each heavy page (ADR 11585). It is for `optimize` with a file to write, and
+/// `--shares-only` for a weighing.
+#[test]
+fn a_window_is_told_facts() {
+    use pdf_transform::smaller::facts::Fact;
+    let dir = scratch();
+    std::fs::write(dir.join("in.pdf"), a_heavy_page()).expect("written");
+    let facts = |arguments: &[&str]| {
+        let (code, out, said) = run(
+            &dir,
+            &[&["optimize", "in.pdf", "--report=facts"], arguments].concat(),
+        );
+        assert_eq!(code, 0, "{said}");
+        let lines = String::from_utf8(out).expect("text");
+        lines
+            .lines()
+            .map(|line| Fact::read(line).expect("a fact"))
+            .collect::<Vec<_>>()
+    };
+    let shares = facts(&["--what", "--shares-only"]);
+    let whole = std::fs::metadata(dir.join("in.pdf")).expect("there").len();
+    assert_eq!(
+        shares.first(),
+        Some(&Fact::File(usize::try_from(whole).expect("small")))
+    );
+    assert!(shares.contains(&Fact::MayBeHeavy), "{shares:?}");
+    let drawn = facts(&["--draw-heavy=72", "-o", "drawn.pdf"]);
+    assert!(
+        matches!(
+            drawn[..],
+            [Fact::Heavy {
+                page: 1,
+                stays: None,
+                ..
+            }]
+        ),
+        "{drawn:?}"
+    );
+    for refused in [
+        &["optimize", "in.pdf", "--report=facts", "-o", "-"][..],
+        &["optimize", "in.pdf", "--shares-only", "-o", "no.pdf"],
+    ] {
+        assert_eq!(run(&dir, refused).0, 1, "{refused:?}");
+    }
+}
+
 /// `optimize --paths shorten` says how many numbers lost digits and what that saved, `--what` says
 /// what it would give, and without the flag no number changes (ADR 11561, ADR 11562).
 #[test]

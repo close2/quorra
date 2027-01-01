@@ -603,6 +603,22 @@ fn no_shipped_profile_accepts_at_one_site_what_another_site_takes() {
 /// the owner's words for the distance between them are that it is very little. An absent key is `-`.
 const DIFFERENCES: &[(&str, &str, &str, &str, &str)] = &[
     (
+        "profile",
+        "document-as-images",
+        "discard",
+        "-",
+        "a link followed, a field filled and an outline opened are on the screen and not on paper, so \
+         as-shown refuses the document that at-least-a-scan writes as one picture a page (ADR 11577)",
+    ),
+    (
+        "site.\"forms/no-xfa-key\"",
+        "dynamic",
+        "preserve",
+        "stop",
+        "a form whose pages are laid out as it opens was never shown by the window, so as-shown has nothing of it to \
+         archive, and at-least-a-scan keeps what people wrote into it (ADR 11619)",
+    ),
+    (
         "site.\"annotations/file-attachment-only-in-embedded-file-files\".target.\"2a\"",
         "try",
         "-",
@@ -648,7 +664,7 @@ const DIFFERENCES: &[(&str, &str, &str, &str, &str)] = &[
         "site.\"annotations/appearance-dictionary-present\"",
         "try",
         "-",
-        "discard:field-appearances",
+        "discard:field-appearances, discard:undrawn-annotation",
         STAND_IN,
     ),
     (
@@ -662,7 +678,7 @@ const DIFFERENCES: &[(&str, &str, &str, &str, &str)] = &[
         "site.\"annotations/appearance-dictionary-present-from-base-standard\"",
         "try",
         "-",
-        "discard:field-appearances",
+        "discard:field-appearances, discard:undrawn-annotation",
         STAND_IN,
     ),
     (

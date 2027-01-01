@@ -370,6 +370,7 @@ impl Host {
             | viewer_host::WindowAct::UnlockedCopy
             | viewer_host::WindowAct::CopyForPeople
             | viewer_host::WindowAct::EarlierStates
+            | viewer_host::WindowAct::MakeSmaller
             | viewer_host::WindowAct::Remembered(_) => self.ask_first(act),
             viewer_host::WindowAct::Find => self.update.find_bar = true,
             viewer_host::WindowAct::FindAgain { backward } => self.find_again(backward),

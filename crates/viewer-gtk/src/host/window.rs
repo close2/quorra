@@ -612,6 +612,7 @@ pub(super) fn build_window(
         commands,
         levels,
         settings: Vec::new(),
+        smaller: None,
         status_bar,
         status,
         loading,

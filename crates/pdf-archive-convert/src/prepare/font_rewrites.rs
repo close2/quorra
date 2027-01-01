@@ -21,6 +21,24 @@ use pdf_syntax::object::ObjectId;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
+/// The resource entries that leave the file beside the pictures: `fenced`'s where every page it asks
+/// for was kept as one, and none otherwise.
+fn left_out_beside(
+    fenced: &super::super::fenced::Fenced,
+    substitutes: Option<&Substitutes>,
+) -> super::super::unreferenced::Removal {
+    let photographed: BTreeSet<usize> = substitutes
+        .into_iter()
+        .flat_map(|substitutes| &substitutes.photographed)
+        .map(|taken| taken.page.saturating_sub(1))
+        .collect();
+    if fenced.pages.keys().all(|page| photographed.contains(page)) {
+        fenced.entries_left_out()
+    } else {
+        super::super::unreferenced::Removal::default()
+    }
+}
+
 /// Every font object the two Unicode requirements were found to fail at.
 ///
 /// The population the derivation runs over, read off the validator's report rather than out of
@@ -85,6 +103,9 @@ pub(super) struct PreparedFonts {
     pub(super) substitutes: Result<Substitutes, Because>,
     /// The programs whose stated advances are to be restated, or why none can be.
     pub(super) metrics: Result<Metrics, Because>,
+    /// The resource entries that leave the file beside the pictures, on the pages that never draw
+    /// with them; none where a page asked for was not kept as a picture (ADR 11609).
+    pub(super) left_out: super::super::unreferenced::Removal,
     /// The `xmpMM:History` parameters the substitution has to record, empty where there is none.
     pub(super) recorded: String,
 }
@@ -117,6 +138,8 @@ pub(super) struct KeptAsPictures<'a> {
     /// The annotations those pictures are drawn with
     /// ([`Provenance::along`](super::Provenance::along)).
     pub(super) along: Option<&'a super::super::fenced::TakenAlong>,
+    /// The streams section 5.1 refuses, whose pages that row is answered on (ADR 11609).
+    pub(super) refused: &'a BTreeSet<ObjectId>,
     /// The pictures drawn so far ([`Provenance::pictures`](super::Provenance::pictures)).
     pub(super) drawn: Option<&'a fonts::Pictures>,
 }
@@ -169,7 +192,7 @@ pub(super) fn prepare_fonts(
                 |row: &str| plan.authorised_at(row).grants(Loss::ContentAsDrawn);
             let mut fenced = super::super::fenced::pages(
                 document,
-                (input, pictured, along),
+                (input, pictured, along, kept.refused),
                 survey,
                 written,
                 &drawn_admitted_at,
@@ -237,6 +260,7 @@ pub(super) fn prepare_fonts(
         }
         _ => Err(Because::NotBuiltYet(NOT_ASKED_FOR)),
     };
+    let left_out = left_out_beside(&fenced, substitutes.as_ref().ok());
     let mut recorded = substitutes.as_ref().map_or_default(Substitutes::recorded);
     // A twin code named for its character in a program the file embeds is a restated encoding,
     // and the file's history says which, as it does for a substituted face (`doc/adr/3153`).
@@ -261,6 +285,7 @@ pub(super) fn prepare_fonts(
     PreparedFonts {
         substitutes,
         metrics,
+        left_out,
         recorded,
     }
 }

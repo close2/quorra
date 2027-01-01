@@ -206,6 +206,7 @@ fn convert_now(
         decisions,
         pictures: &pictures,
         redrawn: None,
+        pictured: None,
     };
     let conversion = run_every_step(run, &sinks as &dyn Sinks, &mut report, super::Pass::Once)
         .map_err(|refusal| format!("{what} does not convert to {target}: {refusal}"))?;
@@ -288,11 +289,14 @@ pub(super) const MOST_IMPORTED_OBJECTS: usize = 65_536;
 ///
 /// The derived pages' structure is the program's, and §14.8.2.2.1 would make marks no
 /// marked-content sequence brackets artifacts of a tagged archive: the refusal
-/// [`super::tagged::MARKS_IN_A_TAGGED_DOCUMENT`] gives an annotation's marks, for the same reason.
+/// [`super::tagged::MARKS_IN_A_TAGGED_DOCUMENT`] gives an annotation's marks, for the same reason, and
+/// lifted as that one is ([`super::tagged::marks_may_stand_outside`]).
 pub(super) const DERIVED_PAGES_IN_A_TAGGED_DOCUMENT: &str = "the derived PDF's pages would be \
      appended to a document that describes its content in a structure tree, and naming a \
      structure type for marks a program drew is what this conversion will not do (ISO 32000-2 \
-     Table 355, ISO 19005-2 clause 6.7.1); placement = \"attach\" keeps the derived file instead";
+     Table 355, ISO 19005-2 clause 6.7.1); placement = \"attach\" keeps the derived file instead, and \
+     the loss tagging-of-preserved-marks keeps its pages outside the tree, as an artifact, at every \
+     target but Level A";
 
 /// Why a derived file's pages are not laid out because the file does not open.
 const DERIVED_PAGES_DO_NOT_OPEN: &str = "the PDF this converter converted from the tool's output \

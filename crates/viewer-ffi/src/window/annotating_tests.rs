@@ -261,7 +261,7 @@ fn an_attached_file_is_removed_through_the_window_as_in_process() {
     let _ = std::fs::remove_file(&filed);
     let _ = in_process
         .handle(chosen.into_command(viewer_core::AttachHome::Document))
-        .count();
+        .len();
     let expected = names(in_process);
     assert_eq!(expected.len(), 1, "the in-process tree holds the file");
 
@@ -284,7 +284,7 @@ fn an_attached_file_is_removed_through_the_window_as_in_process() {
             .handle(Command::Edit(viewer_core::Edit::Detach {
                 name: name.clone(),
             }))
-            .count();
+            .len();
     }
     assert_eq!(names(&window.state.viewer), names(in_process));
     assert_eq!(
@@ -559,6 +559,6 @@ fn a_removal_offered_while_the_chosen_tab_waits_lists_its_own_files() {
 }
 
 /// The names a removal is chosen from in `viewer`.
-fn names(viewer: &viewer_core::Viewer) -> Vec<String> {
+fn names(viewer: &viewer_seat::Seat) -> Vec<String> {
     viewer_host::attaching::detachable(viewer).expect("a viewer in this process knows")
 }

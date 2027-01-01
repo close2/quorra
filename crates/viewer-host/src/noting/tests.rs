@@ -3,7 +3,8 @@
 use pdf_model::popup::Comment;
 use pdf_model::view::CommentState;
 use pdf_syntax::ObjectId;
-use viewer_core::{Answer, Command, DocumentId, Edit, PageName, Query, Viewer};
+use viewer_core::{Answer, Command, DocumentId, Edit, PageName, Query};
+use viewer_seat::Seat;
 
 use super::{Button, Noting, WAITING, beside, free_of, reading, thread};
 use crate::preferences::Preferences;
@@ -50,7 +51,7 @@ fn document(more: &[&str]) -> Vec<u8> {
 
 /// A window's three halves: its viewer, its box and its settings.
 struct Window {
-    viewer: Viewer,
+    viewer: Seat,
     noting: Noting,
     preferences: Preferences,
 }
@@ -65,6 +66,7 @@ impl Window {
                 password: None,
                 fragment: None,
             })
+            .into_iter()
             .for_each(drop);
         Self {
             viewer,
@@ -76,7 +78,7 @@ impl Window {
     /// What came of something, sent as a window sends it; what it said is handed back.
     fn carried(&mut self, came: super::Came) -> Option<&'static str> {
         for command in came.send {
-            self.viewer.handle(command).for_each(drop);
+            self.viewer.handle(command).into_iter().for_each(drop);
         }
         let popups = crate::popup::open(&self.viewer);
         self.noting.follow(&self.viewer, &popups);
@@ -140,7 +142,11 @@ fn a_new_note_is_one_step_and_an_empty_box_leaves_none() {
     let past = window.past();
     assert_eq!(past.len(), 1, "{past:?}");
     assert!(past.iter().any(|line| line.contains("ask Ada")), "{past:?}");
-    window.viewer.handle(Command::Undo).for_each(drop);
+    window
+        .viewer
+        .handle(Command::Undo)
+        .into_iter()
+        .for_each(drop);
     let Answer::Popups(popups) = window.viewer.query(Query::Popups) else {
         panic!("popups")
     };
@@ -184,6 +190,7 @@ fn the_place_of_a_new_note_goes_with_the_page() {
             zoom: viewer_core::Zoom::Scale(3.0),
             at: Some((0.0, 0.0)),
         })
+        .into_iter()
         .for_each(drop);
     let after = window.shown().about;
     assert!(
@@ -247,7 +254,11 @@ fn a_state_has_a_name_and_the_tick_goes_on_and_off() {
     window.carried(came);
     assert_eq!(window.shown().states, ["Rejected: Bert"]);
     // Undone, the box says what the document says.
-    window.viewer.handle(Command::Undo).for_each(drop);
+    window
+        .viewer
+        .handle(Command::Undo)
+        .into_iter()
+        .for_each(drop);
     let popups = crate::popup::open(&window.viewer);
     assert!(window.noting.follow(&window.viewer, &popups));
     assert_eq!(window.shown().states.len(), 0);

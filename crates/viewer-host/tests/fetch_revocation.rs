@@ -17,10 +17,11 @@ use std::io::{BufRead as _, BufReader, Write as _};
 use std::net::TcpListener;
 use std::time::Duration;
 
-use viewer_core::{Answer, Command, DocumentId, Query, Viewer};
+use viewer_core::{Answer, Command, DocumentId, Query};
 use viewer_host::remembered::Remember;
 use viewer_host::submit::reach::Reach;
 use viewer_host::submit::{Asked, Reply, Response, Returned, Submitter};
+use viewer_seat::Seat;
 
 const SIGNED: &[u8] =
     include_bytes!("../../viewer-core/tests/fixtures/fetched_revocation/signed.pdf");
@@ -84,9 +85,9 @@ fn fetched(url: &str) -> Returned {
 }
 
 /// The fixture open, its root named as the anchor at the fixture's instant.
-fn viewer() -> Viewer {
+fn viewer() -> Seat {
     let at = HOST_TIME.trim().parse::<i64>().expect("a Unix instant");
-    let mut viewer = Viewer::new(800, 1000, 1.0);
+    let mut viewer = Seat::here(800, 1000, 1.0);
     viewer
         .handle(Command::Open {
             id: DOCUMENT,
@@ -94,6 +95,7 @@ fn viewer() -> Viewer {
             password: None,
             fragment: None,
         })
+        .into_iter()
         .for_each(drop);
     viewer
         .handle(Command::Trust(viewer_core::TrustPolicy {
@@ -106,6 +108,7 @@ fn viewer() -> Viewer {
             lists: pdf_signature::trusted_list::Lists::none(),
             suites: pdf_signature::verdict::SuiteConstraint::default(),
         }))
+        .into_iter()
         .for_each(drop);
     viewer
 }
@@ -226,7 +229,7 @@ fn a_fetched_crl_leaves_nothing_wanted() {
         asker_left: false,
     };
     let command = returned.follow_up().expect("a 2xx is handed on");
-    viewer.handle(command).for_each(drop);
+    viewer.handle(command).into_iter().for_each(drop);
     assert!(
         matches!(viewer.query(Query::RevocationLocations), Answer::RevocationLocations(wanted) if wanted.is_empty()),
         "the root's CRL answers the signer's status"
@@ -252,7 +255,7 @@ fn standing(messages: &viewer_host::message_line::Messages) -> Vec<(String, Vec<
 #[test]
 fn the_line_asks_the_issuer_and_says_what_it_answered() {
     let mut viewer = viewer();
-    viewer.handle(Command::Report).for_each(drop);
+    viewer.handle(Command::Report).into_iter().for_each(drop);
     let mut messages = viewer_host::message_line::Messages::default();
     let changes = viewer_host::signed_changes::SignedChanges::default();
     messages.page_seen(DOCUMENT);
@@ -300,6 +303,7 @@ fn the_line_asks_the_issuer_and_says_what_it_answered() {
     let reached = issuers.heard(&returned).expect("the only request ended");
     viewer
         .handle(returned.follow_up().expect("a 2xx is handed on"))
+        .into_iter()
         .for_each(drop);
     viewer_host::issuers::say(
         &mut messages,
@@ -331,7 +335,7 @@ fn the_line_asks_the_issuer_and_says_what_it_answered() {
 #[test]
 fn an_issuer_is_being_asked_until_they_answer() {
     let mut viewer = viewer();
-    viewer.handle(Command::Report).for_each(drop);
+    viewer.handle(Command::Report).into_iter().for_each(drop);
     let mut messages = viewer_host::message_line::Messages::default();
     let changes = viewer_host::signed_changes::SignedChanges::default();
     messages.page_seen(DOCUMENT);
@@ -404,16 +408,17 @@ fn files(directory: &std::path::Path, private: bool) -> viewer_host::remembered:
 /// Asks for the document of `viewer` where the list is published, and has `issuers` keep what came.
 fn asks_and_keeps(
     issuers: &mut viewer_host::issuers::Issuers,
-    viewer: &mut Viewer,
+    viewer: &mut Seat,
     files: &mut viewer_host::remembered::Files,
     remember: Remember,
 ) -> viewer_host::issuers::Reached {
-    viewer.handle(Command::Report).for_each(drop);
+    viewer.handle(Command::Report).into_iter().for_each(drop);
     let returned = answered("http://crl.example.test/root.crl", 200, CRL.to_vec());
     issuers.begun(DOCUMENT, 1);
     let reached = issuers.heard(&returned).expect("the only request ended");
     viewer
         .handle(returned.follow_up().expect("a 2xx is handed on"))
+        .into_iter()
         .for_each(drop);
     issuers.keep(viewer, DOCUMENT, files, remember, host_time(), reached)
 }
@@ -435,11 +440,11 @@ fn an_answer_in_force_is_used_again_and_said_with_its_day() {
     let mut issuers = viewer_host::issuers::Issuers::default();
     let nothing = issuers.recall(&viewer, DOCUMENT, &second, Remember::On, later);
     assert!(nothing.is_empty(), "its signatures were not checked yet");
-    viewer.handle(Command::Report).for_each(drop);
+    viewer.handle(Command::Report).into_iter().for_each(drop);
     let kept = issuers.recall(&viewer, DOCUMENT, &second, Remember::On, later);
     assert_eq!(kept.len(), 1);
     for answer in kept {
-        viewer.handle(answer).for_each(drop);
+        viewer.handle(answer).into_iter().for_each(drop);
     }
     let again = issuers.recall(&viewer, DOCUMENT, &second, Remember::On, later);
     assert!(again.is_empty(), "looked for once");
@@ -513,7 +518,7 @@ fn nothing_of_an_issuer_is_kept_where_no_files_are_remembered() {
         assert!(issuers_directory.exists());
         let mut private = self::files(directory.path(), true);
         let mut viewer = viewer();
-        viewer.handle(Command::Report).for_each(drop);
+        viewer.handle(Command::Report).into_iter().for_each(drop);
         let mut issuers = viewer_host::issuers::Issuers::default();
         let kept = issuers.recall(&viewer, DOCUMENT, &private, Remember::On, host_time());
         assert!(kept.is_empty(), "a private window does not read it either");

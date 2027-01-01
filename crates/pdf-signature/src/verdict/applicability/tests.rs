@@ -764,6 +764,7 @@ fn a_tokens_unit_is_the_certificate_its_signer_info_names() {
     let mut assessment = Assessment {
         components: Vec::new(),
         issues: Vec::new(),
+        kept_by_certificate: false,
     };
     assessment.other_keys(&[OtherKey {
         role: KeyRole::TimeStampingUnit,
@@ -925,6 +926,7 @@ fn a_delegated_responder_is_asked_and_compared_with_its_issuer() {
     let mut assessment = Assessment {
         components: Vec::new(),
         issues: Vec::new(),
+        kept_by_certificate: false,
     };
     assessment.certifications(&pairs);
     let ca_role = KeyRole::CertificationAuthority { position: 1 };

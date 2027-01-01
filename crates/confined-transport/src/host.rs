@@ -466,7 +466,7 @@ impl Host {
         self.write_frame(kind, payload, descriptor)
     }
 
-    /// Writes a frame of `kind` for each of `payloads`, in one write, and reads nothing back.
+    /// Writes each of `frames`, a kind and a payload, in one write, and reads nothing back.
     ///
     /// **For questions of a few bytes, where [`Host::send`]'s two writes a frame cost more than the
     /// copy into one buffer**: nine questions behind a command are one system call and not eighteen
@@ -475,18 +475,18 @@ impl Host {
     /// # Errors
     ///
     /// See [`TransportError`].
-    pub fn send_together(&mut self, kind: u8, payloads: &[Vec<u8>]) -> Result<(), TransportError> {
-        if payloads.is_empty() {
+    pub fn send_together(&mut self, frames: &[(u8, Vec<u8>)]) -> Result<(), TransportError> {
+        if frames.is_empty() {
             return Ok(());
         }
         self.still_running()?;
-        let bytes = payloads
+        let bytes = frames
             .iter()
-            .map(|payload| payload.len().saturating_add(frame::HEADER_LEN))
+            .map(|(_, payload)| payload.len().saturating_add(frame::HEADER_LEN))
             .sum();
         let mut together = Vec::with_capacity(bytes);
-        for payload in payloads {
-            together.extend_from_slice(&frame::header(kind, payload.len()));
+        for (kind, payload) in frames {
+            together.extend_from_slice(&frame::header(*kind, payload.len()));
             together.extend_from_slice(payload);
             self.traffic.sent(payload.len());
         }

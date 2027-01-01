@@ -6,8 +6,9 @@
 //! withdrawal nobody could ask about is accepted, so that what is left to say is the file's own.
 #![expect(clippy::expect_used, reason = "made files and a fixed clock")]
 
-use viewer_core::{Command, DocumentId, Outcome, SignedBy, Viewer};
+use viewer_core::{Command, DocumentId, Outcome, SignedBy};
 use viewer_host::message_line::{ActDoes, Reply, Saying, Subject, about, on_paper, told};
+use viewer_seat::Seat;
 
 const DOCUMENT: DocumentId = DocumentId(1);
 /// 2026-12-28 12:00 UTC, three hours after the files were made.
@@ -30,9 +31,14 @@ enum Trusts {
     TheRootStrictly,
 }
 
-fn opened(bytes: &[u8], trusts: Trusts) -> Viewer {
+fn opened(bytes: &[u8], trusts: Trusts) -> Seat {
+    opened_at(bytes, trusts, NOON)
+}
+
+/// The same with the reader's clock at `now`.
+fn opened_at(bytes: &[u8], trusts: Trusts, now: i64) -> Seat {
     use pdf_signature::verdict::Acceptance;
-    let mut viewer = Viewer::new(400, 400, 1.0);
+    let mut viewer = Seat::here(400, 400, 1.0);
     viewer
         .handle(Command::Open {
             id: DOCUMENT,
@@ -40,6 +46,7 @@ fn opened(bytes: &[u8], trusts: Trusts) -> Viewer {
             password: None,
             fragment: None,
         })
+        .into_iter()
         .for_each(drop);
     if !matches!(trusts, Trusts::Nobody) {
         let acceptance = match trusts {
@@ -55,23 +62,33 @@ fn opened(bytes: &[u8], trusts: Trusts) -> Viewer {
                             "other-task-root.cer".to_owned(),
                             file!("other-task-root.cer").to_vec(),
                         ),
+                        (
+                            "until-2028-root.cer".to_owned(),
+                            file!("until-2028-root.cer").to_vec(),
+                        ),
                     ],
                     "the made files".to_owned(),
-                    pdf_signature::x509::Instant::from_unix_seconds(NOON),
+                    pdf_signature::x509::Instant::from_unix_seconds(now),
                 ),
                 acceptance,
                 lists: pdf_signature::trusted_list::Lists::none(),
                 suites: pdf_signature::verdict::SuiteConstraint::default(),
             }))
+            .into_iter()
             .for_each(drop);
     }
-    viewer.handle(Command::Report).for_each(drop);
+    viewer.handle(Command::Report).into_iter().for_each(drop);
     viewer
 }
 
 /// The line on the signatures, and the signatures it speaks of.
 fn line(bytes: &[u8], trusts: Trusts) -> (Option<Saying>, Vec<SignedBy>) {
-    let viewer = opened(bytes, trusts);
+    line_at(bytes, trusts, NOON)
+}
+
+/// The same with the reader's clock at `now`.
+fn line_at(bytes: &[u8], trusts: Trusts, now: i64) -> (Option<Saying>, Vec<SignedBy>) {
+    let viewer = opened_at(bytes, trusts, now);
     let facts = viewer.facts(DOCUMENT).expect("it is open");
     let line = about::document(&facts)
         .into_iter()
@@ -249,6 +266,60 @@ fn nobody_is_confirmed_where_nobody_is_trusted() {
     );
 }
 
+/// What an RSA key of 2048 bits is worth as the years pass (ADR 11615). ETSI TS 119 312 Table 6 lets
+/// it count through 2026, and clause 8.4's paragraph under it through 2028 where the signer's certificate
+/// was issued by the end of 2026 and ends by the end of 2028. A time stamp of 2026 keeps what it covers
+/// (ETSI EN 319 102-1 clause 5.5.4), and SHA-1, which no table lists, never counted.
+#[test]
+fn a_method_that_ran_out_is_told_from_one_nobody_should_use() {
+    const YEAR_2027: i64 = 1_814_400_000; // 2027-07-01 00:00 UTC
+    const YEAR_2029: i64 = 1_877_558_400; // 2029-07-01 00:00 UTC
+    const RAN_OUT: &str = "Unchanged since it was signed. Nothing proves that it was signed before its \
+                           method ran out.";
+    const NOT_SAFE: &str = "Unchanged since it was signed. The signature is made with a method that is \
+                            not held to be safe any more.";
+    let (two, one) = (
+        "Signed by Signer Two. You see what was signed.",
+        "Signed by Signer One. You see what was signed.",
+    );
+    let short = "Signed by Signer Shortlived. You see what was signed.";
+    for (bytes, expected) in [
+        // Its certificate ends with 2034.
+        (
+            file!("11-name-entry-says-another-person.pdf"),
+            [two, RAN_OUT, RAN_OUT],
+        ),
+        // The same certificates, and a time stamp of 28 December 2026.
+        (file!("13-time-stamped.pdf"), [one, one, one]),
+        // Its certificate ends with 2028.
+        (
+            file!("certificate-until-2028.pdf"),
+            [
+                short,
+                short,
+                "Unchanged since it was signed. The certificate of Signer Shortlived ran out on 31 \
+                 December 2028.",
+            ],
+        ),
+        (file!("12-sha1.pdf"), [NOT_SAFE, NOT_SAFE, NOT_SAFE]),
+    ] {
+        for (now, expected) in [NOON, YEAR_2027, YEAR_2029].into_iter().zip(expected) {
+            let said = line_at(bytes, Trusts::TheRoot, now)
+                .0
+                .expect("it is signed");
+            assert_eq!(said.sentence, expected, "at {now}");
+            let has_ended = said.longer.contains(
+                "A method to sign with counts only until a set day, and the day of this one is past. \
+                 That is no sign that somebody broke it. A time stamp from before that day could have \
+                 proved it.",
+            );
+            assert_eq!(has_ended, expected == RAN_OUT, "{}", said.longer);
+            let could_be_forged = said.longer.contains("forge such a signature");
+            assert_eq!(could_be_forged, expected == NOT_SAFE, "{}", said.longer);
+        }
+    }
+}
+
 /// The cases ADR 10915 keeps apart and none of the eighteen is: each in its own words.
 #[test]
 fn a_cut_file_a_gap_and_a_short_range_are_three_things() {
@@ -403,6 +474,7 @@ fn a_tab_that_shows_what_was_signed_says_so() {
                 of: DOCUMENT,
                 signature: 0,
             })
+            .into_iter()
             .for_each(drop);
         let facts = viewer.facts(SHOWN).expect("it opened");
         assert_eq!(about::document(&facts)[0].sentence, expected);
@@ -578,10 +650,11 @@ fn the_state_a_save_left_is_told_for_what_it_is() {
     let once = DocumentId(2);
     let first_line = |command: Command| {
         let mut viewer = opened(bytes, Trusts::TheRoot);
-        viewer.handle(command).for_each(drop);
-        viewer.handle(Command::Report).for_each(drop);
+        viewer.handle(command).into_iter().for_each(drop);
+        viewer.handle(Command::Report).into_iter().for_each(drop);
         let refused = viewer
             .handle(Command::Save)
+            .into_iter()
             .any(|event| matches!(event, viewer_core::Event::Refused { .. }));
         assert!(refused, "it can be read and not changed");
         let facts = viewer.facts(once).expect("it is open");

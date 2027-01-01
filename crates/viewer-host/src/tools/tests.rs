@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use viewer_core::Viewer;
+use viewer_seat::Seat;
 
 use super::*;
 use crate::menu::plain_row;
@@ -152,6 +152,8 @@ fn a_bar_holds_its_task_but_for_what_the_row_shows() {
     assert_eq!(
         names(&document.shown),
         [
+            "Make Smaller…",
+            "[Line]",
             "Make an Archive Copy…",
             "[Line]",
             "Attach a File…",
@@ -318,15 +320,13 @@ fn four_pages() -> Vec<u8> {
 
 /// A window of 600 by 400 over [`four_pages`], with no toolkit.
 pub(crate) fn window() -> WindowState {
-    let mut viewer: Viewer = crate::loading::viewer((600, 400));
-    let events: Vec<_> = viewer
-        .handle(Command::Open {
-            id: DOCUMENT,
-            bytes: four_pages().into(),
-            password: None,
-            fragment: None,
-        })
-        .collect();
+    let mut viewer: Seat = crate::loading::viewer((600, 400));
+    let events: Vec<_> = viewer.handle(Command::Open {
+        id: DOCUMENT,
+        bytes: four_pages().into(),
+        password: None,
+        fragment: None,
+    });
     assert!(!events.is_empty());
     let mut window = WindowState::new(
         Path::new("four.pdf"),
@@ -373,7 +373,7 @@ fn the_page_s_field_shows_the_name_and_the_place() {
     // "1" is the third page's name and the first page's place: the name wins.
     let go = page_typed(&window.viewer, " 1 ").expect("a page");
     assert!(matches!(go, Command::GoTo(PageTarget::Index(2))), "{go:?}");
-    window.viewer.handle(go).for_each(drop);
+    window.viewer.handle(go).into_iter().for_each(drop);
     assert_eq!(
         looked(&mut window).page,
         PageField {
@@ -405,12 +405,14 @@ fn the_size_s_field_says_which_way_of_fitting_is_on() {
     window
         .viewer
         .handle(size_typed("75").expect("a size"))
+        .into_iter()
         .for_each(drop);
     assert_eq!(looked(&mut window).size.shown, "75%");
     assert_eq!(looked(&mut window).size.chosen, Some(4));
     window
         .viewer
         .handle(size_typed("80").expect("a size"))
+        .into_iter()
         .for_each(drop);
     assert_eq!(looked(&mut window).size.chosen, None);
 }
@@ -520,12 +522,14 @@ fn escape_unmarks_before_it_closes_the_bar() {
     window
         .viewer
         .handle(Command::Select(viewer_core::Selection::All))
+        .into_iter()
         .for_each(drop);
     assert_eq!(highlight(&looked(&mut window)), None);
     assert_eq!(step_back(&mut window), None);
     window
         .viewer
         .handle(Command::Select(viewer_core::Selection::None))
+        .into_iter()
         .for_each(drop);
     assert!(step_back(&mut window).is_some());
 }

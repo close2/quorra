@@ -58,8 +58,8 @@ impl Share {
         }
     }
 
-    /// Its name in the JSON report.
-    fn key(self) -> &'static str {
+    /// Its name in the JSON report, and among a window's facts.
+    pub(crate) fn key(self) -> &'static str {
         match self {
             Self::Attached => "attached_files",
             other => other.name(),
@@ -102,6 +102,8 @@ pub struct Weighing {
     pub parts: Vec<Part>,
     /// Everything else.
     pub rest: usize,
+    /// Whether the painting of a page takes so much that drawing it may be worth it.
+    pub may_be_heavy: bool,
     /// The pages whose painting is what is large, and what drawing them would give.
     pub heavy: Vec<HeavyPage>,
     /// The dots an inch that was asked of.
@@ -306,11 +308,27 @@ pub struct WeighPlan {
     pub dots: u16,
     /// The one setting asked about for the pictures; [`STEPS`] where none is.
     pub pictures: Option<PicturePlan>,
+    /// Whether the shares are all that is wanted, without what any loss would give: what reads no page's
+    /// painting, and so is there at once.
+    pub shares_only: bool,
 }
 
 /// Runs the plan: everything into the report, nothing into a sink.
 pub(crate) fn run(plan: WeighPlan, document: &Document, budget: &Budget, report: &mut Report) {
-    let heavy = crate::smaller::draw(document, plan.dots, Streams::DEFAULT, budget, &Edits::new());
+    if plan.shares_only {
+        let mut weighing = weigh(document, Vec::new(), plan.dots);
+        weighing.may_be_heavy = crate::smaller::may_be_heavy(document, budget);
+        report.listed.push(Listed::Weighing(weighing));
+        return;
+    }
+    let heavy = crate::smaller::draw(
+        document,
+        plan.dots,
+        Streams::DEFAULT,
+        budget,
+        &Edits::new(),
+        BTreeSet::new(),
+    );
     let album = Album::of(document, Streams::DEFAULT);
     let pictures = if album.is_empty() {
         Vec::new()
@@ -381,6 +399,7 @@ fn weigh(document: &Document, heavy: Vec<HeavyPage>, dots: u16) -> Weighing {
         total,
         parts,
         rest,
+        may_be_heavy: !heavy.is_empty(),
         heavy,
         dots,
         pictures: Vec::new(),

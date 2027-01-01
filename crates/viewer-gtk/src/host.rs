@@ -128,6 +128,7 @@ mod shown_here;
 mod signature_strip;
 #[cfg(test)]
 mod signature_strip_tests;
+mod smaller;
 mod sounds;
 pub(crate) mod stand_in;
 mod tabs;
@@ -494,6 +495,8 @@ struct Ui {
     find_beside: find::Beside,
     /// The dialogues of settings that are up.
     settings: Vec<crate::settings::Dialogue>,
+    /// The dialogue of *Make Smaller…*, while it is up.
+    smaller: Option<smaller::Dialogue>,
 }
 
 /// One document, one window, and the loop between them.
@@ -929,6 +932,10 @@ impl NativeWindow for Host {
 
     fn choose_where(&mut self, copying: viewer_host::clean::Copying) {
         self.choose_a_made_copy(copying);
+    }
+
+    fn show_smaller(&mut self) {
+        self.draw_the_smaller();
     }
 
     fn close_unasked(&mut self, closing: viewer_host::unsaved::Closing) {

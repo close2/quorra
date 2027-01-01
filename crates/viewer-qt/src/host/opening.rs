@@ -107,9 +107,9 @@ impl Host {
                     .trace
                     .say(Topic::Launch, format_args!("outline and page tree read"));
             }
-            self.state.viewer.prepared(prepared).collect()
+            self.state.viewer.prepared(prepared)
         } else {
-            self.state.viewer.report_in_place().collect()
+            self.state.viewer.report_in_place()
         };
         for event in events {
             self.react(event, &mut queue);

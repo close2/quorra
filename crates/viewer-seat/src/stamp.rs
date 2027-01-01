@@ -33,6 +33,28 @@ pub enum Stamp {
 }
 
 impl Stamp {
+    /// Whether a file held open that had `then` and has this now reads as it did.
+    ///
+    /// Its record's time is left out: it moves where another file is put in this one's place on the disk,
+    /// which changes no byte of the one that is held.
+    #[must_use]
+    pub fn reads_the_same_as(&self, then: &Self) -> bool {
+        match (self, then) {
+            (Self::Held, Self::Held) => true,
+            (
+                Self::OnDisk {
+                    length, modified, ..
+                },
+                Self::OnDisk {
+                    length: before,
+                    modified: at,
+                    ..
+                },
+            ) => length == before && modified == at,
+            (Self::Held, Self::OnDisk { .. }) | (Self::OnDisk { .. }, Self::Held) => false,
+        }
+    }
+
     /// The stamp of `bytes` now; `None` where the file system does not say.
     #[must_use]
     pub fn of(bytes: &FileBytes) -> Option<Self> {

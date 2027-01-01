@@ -60,6 +60,7 @@ confined-transport = { path = "crates/confined-transport", version = "0.1.0" }
 inherited-descriptors = { path = "crates/inherited-descriptors", version = "0.1.0" }
 viewer-confined = { path = "crates/viewer-confined", version = "0.1.0" }
 viewer-host = { path = "crates/viewer-host", version = "0.1.0" }
+viewer-seat = { path = "crates/viewer-seat", version = "0.1.0" }
 viewer-device = { path = "crates/viewer-device", version = "0.1.0" }
 viewer-display-link = { path = "crates/viewer-display-link", version = "0.1.0" }
 pdf-transform = { path = "crates/pdf-transform", version = "0.1.0" }

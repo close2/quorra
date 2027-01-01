@@ -80,7 +80,7 @@ impl LeftOff {
 ///
 /// None of a string under another encoding's prefix: U+0000 is a character there, which a packet
 /// cannot hold, and [`defined`] leaves it out as one of the bytes the row is asked about.
-pub(super) fn zeros_at_the_end(bytes: &[u8]) -> usize {
+pub(in super::super) fn zeros_at_the_end(bytes: &[u8]) -> usize {
     if bytes.starts_with(&UTF16BE) || bytes.starts_with(&UTF8) {
         return 0;
     }
@@ -112,7 +112,7 @@ fn terminator_under_a_prefix(bytes: &[u8]) -> usize {
 ///
 /// The text is [`text_string`]'s of the bytes kept, under the prefix they stood under, so a string
 /// all of whose bytes are defined reads as every other caller reads it.
-pub(super) fn defined(bytes: &[u8]) -> (String, Vec<(usize, u8)>) {
+pub(in super::super) fn defined(bytes: &[u8]) -> (String, Vec<(usize, u8)>) {
     let (bytes, terminator) =
         bytes.split_at(bytes.len().saturating_sub(terminator_under_a_prefix(bytes)));
     let (text, mut undefined) = defined_before_a_terminator(bytes);

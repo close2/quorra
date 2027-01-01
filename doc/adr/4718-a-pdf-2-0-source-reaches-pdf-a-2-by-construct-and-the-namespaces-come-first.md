@@ -1,5 +1,6 @@
 # 4718 — A PDF 2.0 source reaches PDF/A-2 construct by construct, and the namespaces come first
 
+Superseded in part by ADR 11581 (a key nothing restates is kept at a loss).
 Session 2561. Status: **accepted**; the survey is ADR 4773, the first decision ADR 4774 and the
 second ADR 4775, built in session 2571; the third is not built. Context: ISO 19005-2 sections 5.1 and
 6.1.2; ISO 32000-2 §7.2.2's version, §14.7.4, §14.8.6 and Annexes I, L and M; ISO/TS 32005:2023

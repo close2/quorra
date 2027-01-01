@@ -19,10 +19,11 @@ mod changed_documents;
 use std::path::{Path, PathBuf};
 
 use pdf_difference::{Baselines, Budget, Report, Survey};
-use viewer_core::{Command, DocumentId, PageTarget, Viewer};
+use viewer_core::{Command, DocumentId, PageTarget};
 use viewer_host::message_line::{Subject, about};
 use viewer_host::signature_strip::{Of, Plate, Room, Strip};
 use viewer_host::signed_changes::Compared;
+use viewer_seat::Seat;
 
 const DOCUMENT: DocumentId = DocumentId(1);
 /// 2026-12-28 12:00 UTC, after the files were made.
@@ -240,6 +241,13 @@ const FILES: &[File] = &[
         name: "certificate-for",
         why: "issued for another use",
         line: "Do not rely on this: the certificate of Signer Othertask was not issued for signing documents.",
+        flags: &[],
+        drawn: &[],
+    },
+    File {
+        name: "certificate-until",
+        why: "nothing changed; the certificate holds until the end of 2028",
+        line: "Signed by Signer Shortlived. You see what was signed.",
         flags: &[],
         drawn: &[],
     },
@@ -709,9 +717,9 @@ fn files() -> Vec<(String, Vec<u8>)> {
 }
 
 /// `bytes` open where the made signers are trusted, and its signatures checked.
-fn opened(bytes: &[u8]) -> Viewer {
+fn opened(bytes: &[u8]) -> Seat {
     use pdf_signature::verdict::{Acceptance, SuiteConstraint};
-    let of_a_file = ["root.cer", "other-task-root.cer"].map(|name| {
+    let of_a_file = ["root.cer", "other-task-root.cer", "until-2028-root.cer"].map(|name| {
         let certificate = std::fs::read(signed_files().join(name)).expect("a root");
         (name.to_owned(), certificate)
     });
@@ -722,7 +730,7 @@ fn opened(bytes: &[u8]) -> Viewer {
         "the made files".to_owned(),
         pdf_signature::x509::Instant::from_unix_seconds(NOON),
     );
-    let mut viewer = Viewer::new(PAGE.0, PAGE.1, 1.0);
+    let mut viewer = Seat::here(PAGE.0, PAGE.1, 1.0);
     for command in [
         Command::Open {
             id: DOCUMENT,
@@ -738,14 +746,14 @@ fn opened(bytes: &[u8]) -> Viewer {
         }),
         Command::Report,
     ] {
-        viewer.handle(command).for_each(drop);
+        viewer.handle(command).into_iter().for_each(drop);
     }
     viewer
 }
 
 /// The file in `viewer` compared to the end with each version somebody signed; `None` where a window does
 /// not compare, for nothing was saved after the last signature or no signed version is whole.
-fn compared(viewer: &Viewer) -> Option<Report> {
+fn compared(viewer: &Seat) -> Option<Report> {
     let bytes = viewer.file_to_compare(DOCUMENT)?;
     let document = pdf_syntax::Document::open(bytes).expect("it opens");
     let budget = Budget::new(u64::MAX, None);
@@ -781,11 +789,12 @@ fn is_at(place: [f32; 4], expected: [f32; 4]) -> bool {
 }
 
 /// The strip beside `file`, held to what it has to show. What is wrong is added to `wrong`.
-fn beside(file: &File, viewer: &mut Viewer, report: Option<&Report>, wrong: &mut Vec<String>) {
+fn beside(file: &File, viewer: &mut Seat, report: Option<&Report>, wrong: &mut Vec<String>) {
     let mut strip = Strip::default();
     let mut plates = |page: usize| -> Vec<Plate> {
         viewer
             .handle(Command::GoTo(PageTarget::Index(page)))
+            .into_iter()
             .for_each(drop);
         let room = Room {
             viewport: PAGE,

@@ -459,12 +459,14 @@ pub enum ActKind {
     /// *Save a Copy for Certain People…*: who they are, and what each may do, one step after another put up
     /// by the same call (ADR 11549).
     CopyForPeople = 49,
+    /// *Make Smaller…*: its dialogue put up, `quorra_window_smaller_open` (ADR 11588).
+    MakeSmaller = 50,
 }
 
 impl ActKind {
     /// How many acts this build answers with: `QUORRA_ACT_COUNT`. Not part of `quorra_abi_check`,
     /// for [`KeyKind::COUNT`]'s reason; `quorra_act_name` names one a caller has no arm for.
-    pub const COUNT: u32 = 50;
+    pub const COUNT: u32 = 51;
 
     /// The act a window act is, and the number it carries: [`WindowAct::ScrollBy`]'s distance, the
     /// place of [`WindowAct::ShowPanel`]'s tab or [`WindowAct::Layout`]'s arrangement, and zero for
@@ -518,6 +520,7 @@ impl ActKind {
             WindowAct::LockedCopy => Self::LockedCopy,
             WindowAct::UnlockedCopy => Self::UnlockedCopy,
             WindowAct::CopyForPeople => Self::CopyForPeople,
+            WindowAct::MakeSmaller => Self::MakeSmaller,
             WindowAct::CleanCopy => Self::CleanCopy,
             WindowAct::EarlierStates => Self::EarlierStates,
             WindowAct::Remembered(viewer_host::remembered::Wants::List) => Self::OpenRecent,
@@ -599,6 +602,7 @@ impl ActKind {
             47 => Self::OpenRecent,
             48 => Self::TakeOut,
             49 => Self::CopyForPeople,
+            50 => Self::MakeSmaller,
             _ => return None,
         })
     }
@@ -657,6 +661,7 @@ impl ActKind {
             Self::OpenRecent => "OpenRecent\0",
             Self::TakeOut => "TakeOut\0",
             Self::CopyForPeople => "CopyForPeople\0",
+            Self::MakeSmaller => "MakeSmaller\0",
         }
     }
 

@@ -210,7 +210,7 @@ There are two shapes of window, and the difference is who draws the field.
   and the caret and the selection are asked of the core (`Query::Caret`, `Query::FieldSelection`)
   so that they sit on the glyphs stage 5 lays out. `crates/viewer-ui/src/bin/quorra/window.rs`'s
   `pressed_at` offers every key to the card it was pressed at — a question, a script's among them, or
-  the print panel (ADR 8998) — then, where no card was up, to the box of a note and the bar beside marked words while the
+  the print panel (ADR 8998), or *Make Smaller…* (ADR 11586) — then, where no card was up, to the box of a note and the bar beside marked words while the
   keyboard is in them (`crates/viewer-ui/src/bin/quorra/noting.rs`, ADRs 11354, 11355), then to the menu of a right click while it is open or
   where the key opens it (`crates/viewer-ui/src/bin/quorra/context_menu.rs`, ADR 11212), then to *Find a Command*'s list while it is up or where
   the key opens it (`crates/viewer-ui/src/bin/quorra/commands.rs`, ADR 11166), then to the strip that names the signatures, and what was changed after them, beside the
@@ -233,7 +233,7 @@ There are two shapes of window, and the difference is who draws the field.
   (`crates/viewer-ui/src/bin/quorra-confined/typing.rs`, ADR 0713), reading the field's value back
   from its worker and sending the whole of it as one errand on a thread of its own (ADR 9086). It keeps
   each edit it sent, since the log they are in goes with the worker, and sends them once to the worker
-  that replaces a dead one (`crates/viewer-host/src/kept_edits.rs`, ADR 9821), as it does with those a window that ended
+  that replaces a dead one (`crates/viewer-seat/src/kept_edits.rs`, ADR 9821), as it does with those a window that ended
   had not saved, where the person asks for them back (ADR 11293). A letter for a field that no
   page on the screen shows, or that the focus has left, is not sent and is no key of the page (ADR 10318),
   and one typed behind a click waits until the worker has said which field the click reached (ADR 10371). A
@@ -251,7 +251,10 @@ their first paint.
 commands wait for it, and until then the viewer answers as it stood before them. A key or a click
 that would be made into a command out of such an answer has what waits carried out first, and is
 dropped with a sentence where what it was meant for is gone, by one rule in every window
-(`crates/viewer-host/src/in_order.rs`, ADR 10192).
+(`crates/viewer-host/src/in_order.rs`, ADR 10192). It is kept for that as what was pressed, for a second at most (ADR 10734), and
+so is one whose answer is still on its way from a worker: it is decided when the answer comes, and what was pressed after it
+after that (ADR 11571). A Tab pressed before the document is there is kept for it with
+the moves of the view (`crates/viewer-host/src/before_the_document.rs`, ADR 11574).
 
 **In every window a keystroke sends the whole value, not the key.** The six characters " today"
 are six `Edit::SetField` commands, each carrying everything the field now says
@@ -338,7 +341,7 @@ flowchart TD
 `crates/viewer-ui/src/bin/quorra/window.rs`, `crates/viewer-ui/src/bin/quorra/commands.rs`, `crates/viewer-ui/src/bin/quorra/context_menu.rs`, `crates/viewer-ui/src/winit_input.rs`,
 `crates/viewer-ui/src/bin/quorra-confined/typing.rs`, `crates/viewer-gtk/src/controls.rs`, `crates/viewer-qt/src/host/forms.rs`,
 `crates/viewer-qt/cpp/window.cpp`, `crates/viewer-core/src/command.rs`, ADR 0244, ADR 0245,
-ADR 0526, ADR 0713, ADR 1216, ADR 1592, ADR 2092, ADR 2756, ADR 3041, ADR 9086, ADR 9326, ADR 9440, ADR 9520, ADR 9603, ADR 9606, ADR 9750, ADR 9752, ADR 10053, ADR 10262, ADR 10370, ADR 10371, ADR 10374, ADR 11148, ADR 11166, ADR 11188, ADR 11212, ADR 11213, ADR 11250, ADR 11251, ADR 11282, ADR 11293, ADR 11297, ADR 11314, ADR 11354, ADR 11355, ADR 11379, ADR 11410, ADR 11427, ADR 11481, ADR 11509 and ADR 11573, `crates/viewer-ui/src/bin/quorra/noting.rs`, `crates/viewer-ui/src/bin/quorra/blackout.rs`, `crates/viewer-ui/src/bin/quorra/signatures.rs`, `crates/viewer-host/src/kept_edits.rs`, `crates/viewer-ui/src/bin/quorra/message_line.rs`, `crates/viewer-ui/src/bin/quorra/tools.rs`, `crates/viewer-host/src/card_keys.rs`, `crates/viewer-host/src/in_order.rs`, `crates/viewer-ui/src/bin/quorra/app.rs`, and `crates/viewer-ui/src/bin/quorra/typing/keys.rs`,
+ADR 0526, ADR 0713, ADR 1216, ADR 1592, ADR 2092, ADR 2756, ADR 3041, ADR 9086, ADR 9326, ADR 9440, ADR 9520, ADR 9603, ADR 9606, ADR 9750, ADR 9752, ADR 10053, ADR 10262, ADR 10370, ADR 10371, ADR 10374, ADR 11148, ADR 11166, ADR 11188, ADR 11212, ADR 11213, ADR 11250, ADR 11251, ADR 11282, ADR 11293, ADR 11297, ADR 11314, ADR 11354, ADR 11355, ADR 11379, ADR 11410, ADR 11427, ADR 11481, ADR 11509, ADR 11571, ADR 11573, ADR 11574 and ADR 11586, `crates/viewer-host/src/before_the_document.rs`, `crates/viewer-ui/src/bin/quorra/noting.rs`, `crates/viewer-ui/src/bin/quorra/blackout.rs`, `crates/viewer-ui/src/bin/quorra/signatures.rs`, `crates/viewer-seat/src/kept_edits.rs`, `crates/viewer-ui/src/bin/quorra/message_line.rs`, `crates/viewer-ui/src/bin/quorra/tools.rs`, `crates/viewer-host/src/card_keys.rs`, `crates/viewer-host/src/in_order.rs`, `crates/viewer-ui/src/bin/quorra/app.rs`, and `crates/viewer-ui/src/bin/quorra/typing/keys.rs`,
 `crates/viewer-ui/src/bin/quorra/typing/obscured.rs`, `crates/pdf-model/src/tab_order.rs` and
 `crates/viewer-core/src/viewer/editing.rs`. Redraw it when a host stops sending whole values, when
 `quorra` places a toolkit control, when a field starts taking Tab, when Tab stops crossing pages, when a new host joins — the .NET host of
@@ -791,7 +794,7 @@ would leave out something the person did is refused whole and nothing is written
    reader's work marked unsaved (ADR 8415). Either way the line above the page says which it was
    (`crates/viewer-host/src/message_line/about.rs::landed` and `written`, ADR 11213), and after a value was replaced it says that
    the earlier one is still in the file (ADR 11290), with *Save a Clean Copy…* as its answer: the same bytes go to a confined worker instead,
-   which writes the document whole and without its past, and the unsaved mark stays (`crates/viewer-host/src/clean.rs`, ADRs 11329, 11330). *Save a Copy with a Password…* and *Save a Copy without a Password…* go the same way (ADR 11375). So does *Save a Copy for Certain People…*, which only the holder of a key to one of the certificates chosen can open (ADRs 11543, 11547). In every such copy
+   which writes the document whole and without its past, and the unsaved mark stays (`crates/viewer-host/src/clean.rs`, ADRs 11329, 11330). *Save a Copy with a Password…* and *Save a Copy without a Password…* go the same way (ADR 11375). So does *Save a Copy for Certain People…*, which only the holder of a key to one of the certificates chosen can open (ADRs 11543, 11547). *Make Smaller…* weighs the same bytes, so the file it writes holds the value too, and the unsaved mark stays (`crates/viewer-host/src/native_window/smaller.rs`, ADR 11586). In every copy `clean.rs` makes
    a signed field is left out whole with its box, since the copy is not what was signed, and one that waits for a signature stays (ADR 11519). Where the person asks for it, a clean copy has no field left: the
    picture each widget shows is drawn by its page's own content, and one that cannot be is named and stays
    (`crates/pdf-transform/src/clean/joined.rs`, ADR 11524). The word goes to the file the bytes were made of, and not to
@@ -855,7 +858,7 @@ flowchart TD
 `crates/viewer-host/src/native_window/saves.rs`, `crates/viewer-core/src/viewer/signed_revision.rs`,
 `crates/pdf-model/src/view/script_model.rs`, `crates/pdf-model/src/restriction.rs`,
 `crates/pdf-model/src/view/writing/template_widgets.rs`, ADR 0100, ADR 1159, ADR 2396, ADR 2763, ADR 3953,
-ADR 3954, ADR 3992, ADR 4021, ADR 4031, ADR 6110, ADR 6157, ADR 6205, ADR 8245, ADR 8325, ADR 8415, ADR 9527, ADR 9568, ADR 10082, ADR 10158, ADR 10226, ADR 4219, ADR 10241, ADR 10374, ADR 11172, ADR 11213, ADR 11288, ADR 11289, ADR 11290, ADR 11314, ADR 11320, ADR 11332, ADR 11411, ADR 11451, ADR 11506, ADR 11519, ADR 11524, ADR 11543, ADR 11547, `crates/viewer-host/src/blackout.rs`, `crates/viewer-host/src/blackout/taking_out.rs`, `crates/pdf-model/src/view/information.rs`, `crates/viewer-host/src/message_line/about.rs` and `crates/pdf-model/src/view.rs`. Redraw it when a save stops being an incremental update, when the appearance stops being
+ADR 3954, ADR 3992, ADR 4021, ADR 4031, ADR 6110, ADR 6157, ADR 6205, ADR 8245, ADR 8325, ADR 8415, ADR 9527, ADR 9568, ADR 10082, ADR 10158, ADR 10226, ADR 4219, ADR 10241, ADR 10374, ADR 11172, ADR 11213, ADR 11288, ADR 11289, ADR 11290, ADR 11314, ADR 11320, ADR 11332, ADR 11411, ADR 11451, ADR 11506, ADR 11519, ADR 11524, ADR 11543, ADR 11547, ADR 11586, `crates/viewer-host/src/native_window/smaller.rs`, `crates/viewer-host/src/blackout.rs`, `crates/viewer-host/src/blackout/taking_out.rs`, `crates/pdf-model/src/view/information.rs`, `crates/viewer-host/src/message_line/about.rs` and `crates/pdf-model/src/view.rs`. Redraw it when a save stops being an incremental update, when the appearance stops being
 written as a new object beside the value, when the document scripts around a save move, or when a host's writing of
 `Event::Appended` changes.
 

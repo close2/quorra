@@ -41,7 +41,7 @@ pub fn card_follows(strip: &Strip, noting: &mut Noting) {
 pub fn clicked(
     strip: &Strip,
     noting: &mut Noting,
-    viewer: &viewer_core::Viewer,
+    viewer: &viewer_seat::Seat,
     at: (f32, f32),
 ) -> (f32, f32) {
     /// No page is here.
@@ -208,7 +208,7 @@ impl Strip {
     /// What `hold` asks for, with the card of `open` up.
     pub fn asks_to_look(
         &mut self,
-        viewer: &viewer_core::Viewer,
+        viewer: &viewer_seat::Seat,
         open: Option<Of>,
         hold: Hold,
     ) -> Look {

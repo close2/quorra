@@ -11,12 +11,13 @@
 //! > A PDF processor shall not incorporate the validation status of a signature (e.g. a checkmark for passed or an X for failed) into the appearance of the signature field.
 //!
 //! **A window holds no opinion about any of it.** Where the marks are is `viewer-core`'s
-//! ([`viewer_core::Viewer::signature_marks`]); what stands in the strip, where, in which words and
+//! ([`viewer_seat::Seat::signature_marks`]); what stands in the strip, where, in which words and
 //! colours is decided here; a window draws [`Shown`] and [`Over`] and tells which plate was pressed.
 //! It is not printed, copied or exported: only a window draws it.
 
 use crate::signed_changes::Compared;
-use viewer_core::{LooksSigned, Marked, PlaceInTheFile, SignatureMark, SignedBy, Viewer, Word};
+use viewer_core::{LooksSigned, Marked, PlaceInTheFile, SignatureMark, SignedBy, Word};
+use viewer_seat::Seat;
 
 use crate::message_line::{signed, told};
 
@@ -315,7 +316,7 @@ impl Strip {
     /// lists, and one whose report is not made yet, nothing.
     pub fn follow(
         &mut self,
-        viewer: &mut Viewer,
+        viewer: &mut Seat,
         room: Room,
         compared: Option<Compared<'_>>,
     ) -> bool {
@@ -592,7 +593,7 @@ impl Strip {
     /// The changed place to go to next, or before where it is `backward`: from the one whose card is
     /// `open`; else from the one last gone to, while its page is in sight; else from the pages in sight.
     /// After the last comes the first again. `None` where no change is known.
-    pub fn next_change(&mut self, viewer: &Viewer, open: Option<Of>, backward: bool) -> Option<Of> {
+    pub fn next_change(&mut self, viewer: &Seat, open: Option<Of>, backward: bool) -> Option<Of> {
         let order = self.flags.in_order();
         let in_sight = viewer.pages_in_sight();
         let from = open.or(self.gone_to.filter(|gone| {
@@ -650,7 +651,7 @@ impl Strip {
 }
 
 /// The pages in sight, each by its corners.
-fn pages_on_the_screen(viewer: &Viewer) -> Vec<[f32; 8]> {
+fn pages_on_the_screen(viewer: &Seat) -> Vec<[f32; 8]> {
     let pages = viewer.pages_in_sight().into_iter();
     pages
         .filter_map(|page| viewer.shown_at(PlaceInTheFile::Page(page)))

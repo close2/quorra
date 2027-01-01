@@ -172,6 +172,23 @@ impl Reaching {
         self.pages.len().saturating_sub(1)
     }
 
+    /// `objects` and every object that names one of them, at any distance.
+    pub(super) fn above(&self, objects: &BTreeSet<ObjectId>) -> BTreeSet<ObjectId> {
+        let mut above = BTreeSet::new();
+        let mut queue: Vec<ObjectId> = objects.iter().copied().collect();
+        while let Some(object) = queue.pop() {
+            if !above.insert(object) {
+                continue;
+            }
+            let holders = self.named_by.get(&object).into_iter().flatten();
+            queue.extend(holders.filter_map(|holder| match holder {
+                Holder::Object(named_by) => Some(*named_by),
+                Holder::Page(_) => None,
+            }));
+        }
+        above
+    }
+
     /// Whether any page reaches `object`.
     pub(super) fn reached(&self, object: ObjectId) -> bool {
         self.named_by.contains_key(&object)

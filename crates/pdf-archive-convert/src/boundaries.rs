@@ -44,8 +44,10 @@
 //! larger (or smaller) units with its content bracketed under the matching `cm`, every mark where
 //! it was measured in inches (`super::larger_units`, `doc/adr/2888`). A box with a side of no
 //! length is no box a page is drawn on, and is written as the one this reader drew the page on
-//! (`doc/adr/3142`). Sides no one unit brings inside the range are refused by name; tiling a page
-//! into several stays on the far side of ADR 0816's fence, since it composes pages nobody
+//! (`doc/adr/3142`). Where no unit brings every side inside the range, and the page states a crop box
+//! that narrows it, the media box is written as what the window shows, a
+//! [`super::Loss::PageBoundary`] (`doc/adr/11611`). Without such a crop box the page is refused by
+//! name; tiling it into several stays on the far side of ADR 0816's fence, since it composes pages nobody
 //! produced.
 //!
 //! # An entry an ancestor states governs every page beneath it
@@ -86,7 +88,8 @@ const OPTIONAL: [(&str, Boundary); 4] = [
 pub struct RemovedBoundary {
     /// The page, counting from one, as a report for a person states it.
     pub page: usize,
-    /// The boundary this row is about — `CropBox`, `BleedBox`, `TrimBox` or `ArtBox`.
+    /// The boundary this row is about — `CropBox`, `BleedBox`, `TrimBox` or `ArtBox`, or `MediaBox`
+    /// where it is written as what the window shows of the page.
     pub entry: &'static str,
     /// Whether the conversion removed *this* entry, or the rectangle moved because the entry it
     /// defaults to was removed.
@@ -246,6 +249,7 @@ pub(super) fn removal(
     };
     // The entries any holder lost, each asked of a page once.
     let removed_keys: BTreeSet<&'static str> = holders.values().flatten().copied().collect();
+    out.done.append(&mut out.restated.shown);
     for (index, page) in pages.into_iter().enumerate() {
         let Some(page) = page else {
             return Err(Because::NotBuiltYet(NO_SUCH_PAGE));
@@ -306,7 +310,7 @@ const LEAST: f32 = 3.0;
 /// Whole units, because the length is judged on the two numbers as they are written: a fraction
 /// carried through single precision can come to less than it was. Where the media box leaves no
 /// such place, the axis takes the media box's own two sides, which met the limit.
-fn within_the_limit(crop: [f32; 4], media: [f32; 4]) -> [f32; 4] {
+pub(super) fn within_the_limit(crop: [f32; 4], media: [f32; 4]) -> [f32; 4] {
     let axis = |low: f32, high: f32, first: f32, last: f32| {
         if high - low >= LEAST {
             return (low, high);
@@ -446,8 +450,8 @@ const NOT_STATED: &str = "this requirement was failed at a page boundary no obje
 
 /// Why a failing media box is refused, which is the catalogue's original *none*.
 pub(super) const THE_MEDIA_BOX_IS_THE_PAGE: &str = "this document states a MediaBox outside the \
-     range ISO 19005-2 section 6.1.13 admits that no unit brings inside it: sides further apart \
-     than the range's own ratio, or a side of no length on a page this reader draws on a box \
+     range ISO 19005-2 section 6.1.13 admits that no unit brings inside it, and no crop box inside \
+     the range narrows the page to: sides further apart than the range's own ratio, or a side of no length on a page this reader draws on a box \
      outside the range as well (doc/adr/3142). ISO 32000-2 \u{a7}7.7.3.3's Table 31 \
      makes that entry required and \u{a7}14.11.2.1 gives it no default, so there is nothing to \
      fall back to, and restating it under /UserUnit (doc/adr/2888) finds no factor; tiling it \

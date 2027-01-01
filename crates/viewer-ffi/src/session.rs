@@ -24,7 +24,8 @@ use crate::status::Status;
 use pdf_render::Rasterizer as _;
 use pdf_render::{Raster, RasterFormat};
 use render_cpu::CpuRasterizer;
-use viewer_core::{Command, Event, RenderRequest, Viewer};
+use viewer_core::{Command, Event, RenderRequest};
+use viewer_seat::Seat;
 
 /// One viewer, and the whole of what a `quorra_viewer *` points at.
 ///
@@ -35,7 +36,7 @@ use viewer_core::{Command, Event, RenderRequest, Viewer};
 #[derive(Debug)]
 pub struct Session {
     /// The state machine.
-    viewer: Viewer,
+    viewer: Seat,
     /// The reader's restriction policy, as this caller has set it.
     ///
     /// Held here because `quorra_restrict_operation` sets *one* operation's level and
@@ -113,12 +114,12 @@ impl Session {
     /// A viewer for a viewport of this size.
     ///
     /// The scale is device pixels per logical pixel, which is 2.0 on a doubled display.
-    /// [`Viewer::new`] takes it because a page must be rasterised at the resolution it will be
+    /// [`Seat::here`] takes it because a page must be rasterised at the resolution it will be
     /// shown at.
     #[must_use]
     pub fn new(width: u32, height: u32, scale: f32) -> Self {
         Self {
-            viewer: Viewer::new(width, height, scale),
+            viewer: Seat::here(width, height, scale),
             restrictions: viewer_core::RestrictionPolicy::default(),
             trust: viewer_core::TrustPolicy::default(),
             fresh_copy_for: None,
@@ -172,7 +173,7 @@ impl Session {
             self.copied = None;
         }
         let command = self.as_the_caller_named_it(command);
-        let events = self.viewer.handle(command).collect::<Vec<Event>>();
+        let events = self.viewer.handle(command);
         // A conversion's grant is answered here, whichever call released it — `quorra_archive`,
         // or `quorra_answer` after the ask level's question — because a C caller cannot run
         // the converter (`pdf_archive_convert`) and this library is its host (ADR 1954). In the
@@ -1380,6 +1381,38 @@ mod tests {
         assert_eq!(
             session.trust.acceptance,
             Acceptance::UnknownRevocationAccepted
+        );
+    }
+
+    /// A caller that holds its print while the viewer has not answered for a page is told so by
+    /// `NO_ANSWER`, with nothing held and the print standing, and asks again (ADRs 10459, 11567).
+    #[test]
+    fn a_hold_nobody_can_answer_yet_ends_nothing() {
+        use viewer_core::{Printing, Query, Sheet};
+        let level = viewer_host::printing::PrintLosses::ALL
+            .iter()
+            .position(|level| *level == viewer_host::printing::PrintLosses::Ask)
+            .and_then(|place| u32::try_from(place).ok())
+            .expect("a level the caller can name");
+        let mut session = Session::new(800, 1000, 1.0);
+        drop(session.open(1, note(), None, None));
+        drop(session.print(Printing::Start(Sheet {
+            media: None,
+            scale: 1.0,
+            page_scale: 1.0,
+        })));
+        let _silence = viewer_seat::unheard::for_the_next(1, |asked| {
+            matches!(
+                asked,
+                viewer_seat::unheard::Asked::Query(Query::PrintPage(_))
+            )
+        });
+        assert_eq!(session.print_hold(&[0], level), Err(Status::NoAnswer));
+        assert_eq!(session.print_held, None);
+        assert_eq!(
+            session.print_hold(&[0], level),
+            Ok(crate::kinds::PrintHoldKind::Print as u32),
+            "the print stood, and is held now"
         );
     }
 }

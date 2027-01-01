@@ -642,6 +642,8 @@ fn nothing_is_photographed_where_the_loss_was_not_authorised() {
     let source = a_page_with_text_and_an_undefined_operator();
     let mut plan = printing("at-least-a-scan", Target::Two(Level::B));
     plan.authorised.page_as_image = false;
+    // Nor is the whole document taken as pictures, which the profile grants as a loss of its own.
+    plan.authorised.document_as_images = false;
     let (report, output) = convert_with_plan(&source, &plan);
     assert!(output.is_none(), "no file is written");
     assert!(matches!(
@@ -1332,6 +1334,8 @@ fn a_tagged_document_keeps_the_refusal_where_the_tagging_loss_was_not_authorised
     let source = a_tagged_document_with_a_fault_on_its_first_page(target);
     let mut plan = printing("at-least-a-scan", target);
     plan.authorised.tagging_of_photographed_pages = false;
+    // Nor is the whole document taken as pictures, which the profile grants as a loss of its own.
+    plan.authorised.document_as_images = false;
     let (report, output) = convert_with_plan(&source, &plan);
     assert!(output.is_none(), "no file is written");
     assert_eq!(
@@ -1503,6 +1507,8 @@ fn a_layered_document_keeps_the_refusal_where_the_optional_content_loss_was_not_
     let source = a_layered_document_with_a_fault_on_its_first_page(target);
     let mut plan = printing("at-least-a-scan", target);
     plan.authorised.optional_content_of_photographed_pages = false;
+    // Nor is the whole document taken as pictures, which the profile grants as a loss of its own.
+    plan.authorised.document_as_images = false;
     let (report, output) = convert_with_plan(&source, &plan);
     assert!(output.is_none(), "no file is written");
     assert_eq!(

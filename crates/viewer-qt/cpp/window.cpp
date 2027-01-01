@@ -2809,7 +2809,6 @@ void MainWindow::say(const QString& what)
     status_->setToolTip(plainTip(what));
 }
 
-#if defined(QUORRA_QT_HAS_PRINT_SUPPORT)
 namespace {
 /// How long the print loop waits for a page's draw before it turns the window's loop once more:
 /// `viewer_host::printing::POLL`'s figure, short enough that a cancel is read within a frame or two.
@@ -2820,7 +2819,32 @@ constexpr std::uint8_t kPrintUncounted = 3;
 /// printed without one flashing over the window.
 constexpr int kPrintProgressAfter = 400;
 } // namespace
-#endif
+
+std::optional<QtPrintHold> MainWindow::holdOnceCounted(const rust::Vec<std::size_t>& pages)
+{
+    QtPrintHold hold = host_->print_hold(pages);
+    if (hold.verdict != kPrintUncounted) {
+        return hold;
+    }
+    // The pages are answered for inside this print and nowhere else, so it stands while the loop
+    // turns and brings the answers, and the count is asked again (ADR 10459).
+    QProgressDialog counting(text(hold.reasons), QStringLiteral("Cancel"), 0, 0, this);
+    counting.setWindowModality(Qt::WindowModal);
+    counting.setMinimumDuration(kPrintProgressAfter);
+    // Its clock runs from the first value: without one it is put up after Qt's own four seconds,
+    // however short the duration above.
+    counting.setValue(0);
+    while (hold.verdict == kPrintUncounted && !counting.wasCanceled()) {
+        QEventLoop turn;
+        QTimer::singleShot(kPrintPoll, &turn, &QEventLoop::quit);
+        turn.exec();
+        hold = host_->print_hold(pages);
+    }
+    if (hold.verdict == kPrintUncounted) {
+        return std::nullopt;
+    }
+    return hold;
+}
 
 // RFC 0004 §5's Qt print path — the one place in this tree that names a `QPrinter`.
 //
@@ -3061,26 +3085,14 @@ void MainWindow::runThePrintDialogue()
     // would leave out are counted and the reader's level applied on the Rust side, by the one
     // decision every print route asks (viewer_host::printing::hold, ADR 4797). A question is put
     // here; a job declined or refused spools nothing, and print_finish's last word names its marks.
-    QtPrintHold hold = host_->print_hold(printed);
-    if (hold.verdict == kPrintUncounted) {
-        // The pages are answered for inside this print and nowhere else, so it stands while the loop
-        // turns and brings the answers, and the count is asked again (ADR 10459).
-        QProgressDialog counting(text(hold.reasons), QStringLiteral("Cancel"), 0, 0, this);
-        counting.setWindowModality(Qt::WindowModal);
-        counting.setMinimumDuration(kPrintProgressAfter);
-        while (hold.verdict == kPrintUncounted && !counting.wasCanceled()) {
-            QEventLoop turn;
-            QTimer::singleShot(kPrintPoll, &turn, &QEventLoop::quit);
-            turn.exec();
-            hold = host_->print_hold(printed);
-        }
-        if (hold.verdict == kPrintUncounted) {
-            host_->print_stop_uncounted();
-            host_->print_finish();
-            applyUpdates();
-            return;
-        }
+    const std::optional<QtPrintHold> counted = holdOnceCounted(printed);
+    if (!counted) {
+        host_->print_stop_uncounted();
+        host_->print_finish();
+        applyUpdates();
+        return;
     }
+    const QtPrintHold& hold = *counted;
     if (hold.verdict == 1) {
         QDialog question(this);
         question.setWindowTitle(text(hold.title));
@@ -3965,6 +3977,9 @@ void MainWindow::applyUpdates()
     if (update.free_text) {
         QTimer::singleShot(0, this, [this] { editFreeText(); });
     }
+    if (update.smaller) {
+        QTimer::singleShot(0, this, [this] { showTheSmaller(); });
+    }
     if (update.settings) {
         QTimer::singleShot(0, this, [this] { openSettings(false, 0); });
     }
@@ -4309,6 +4324,52 @@ void MainWindow::askAList()
     }
     host_->list_answer(answered ? row : -1, other);
     applyUpdates();
+}
+
+void MainWindow::showTheSmaller()
+{
+    if (busy_) {
+        // A call is running whose end shows it: what is asked for here is what holds then.
+        QTimer::singleShot(0, this, [this] { showTheSmaller(); });
+        return;
+    }
+    const QtSmaller now = [this] {
+        Busy guard(busy_);
+        return host_->smaller();
+    }();
+    if (!now.up) {
+        if (smaller_ != nullptr) {
+            smaller_->goes();
+        }
+        return;
+    }
+    if (smaller_ != nullptr) {
+        smaller_->show(now);
+        return;
+    }
+    const auto asks = [this](auto call) {
+        return [this, call](auto... what) {
+            {
+                Busy guard(busy_);
+                call(*host_, what...);
+            }
+            applyUpdates();
+        };
+    };
+    SmallerAsks done;
+    done.pressed = asks([](Host& host, std::uint32_t id) { host.smaller_pressed(id); });
+    done.typed = asks([](Host& host, std::uint32_t id, const QString& typed) {
+        const QByteArray utf8 = typed.toUtf8();
+        host.smaller_typed(id, rust::Str(utf8.constData(), static_cast<std::size_t>(utf8.size())));
+    });
+    done.stopped = asks([](Host& host) { host.smaller_stopped(); });
+    done.closed = asks([](Host& host) { host.smaller_closed(); });
+    done.on = asks([](Host& host) { host.smaller_goes(); });
+    auto* dialog = new SmallerDialog(this, std::move(done), now);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowModality(Qt::WindowModal);
+    smaller_ = dialog;
+    dialog->open();
 }
 
 void MainWindow::openSettings(bool document, std::size_t page)
@@ -7022,6 +7083,63 @@ rust::Vec<rust::String> window_checks(rust::Box<Host> host, rust::Str chosen)
         fail(QStringLiteral("the chooser was not answered after its field was destroyed"));
     } else if (wrote) {
         fail(QStringLiteral("the chooser wrote into a field destroyed while it was open"));
+    }
+    return failed;
+}
+
+rust::Vec<rust::String> uncounted_print_checks(rust::Box<Host> host, bool cancel)
+{
+    qputenv("QT_QPA_PLATFORM", "offscreen");
+    qunsetenv("QT_QPA_PLATFORMTHEME");
+    static char program[] = "pdf-viewer-qt-checks";
+    static char* argv[] = {program, nullptr};
+    static int argc = 1;
+    QApplication app(argc, argv);
+
+    rust::Vec<rust::String> failed;
+    const auto fail = [&failed](const char* sentence) { failed.push_back(rust::String(sentence)); };
+
+    MainWindow window(std::move(host));
+    window.show();
+    // What a person sees of the wait, looked at by the window's own loop: that this runs at all is
+    // that the window is not blocked.
+    int seen = 0;
+    QTimer looking;
+    QObject::connect(&looking, &QTimer::timeout, &window, [&window, &seen, cancel] {
+        auto* counting = window.findChild<QProgressDialog*>();
+        if (counting == nullptr || !counting->isVisible()) {
+            return;
+        }
+        ++seen;
+        if (cancel) {
+            counting->cancel();
+        }
+    });
+    looking.start(5);
+    rust::Vec<std::size_t> pages;
+    pages.push_back(0);
+    const std::optional<QtPrintHold> hold = window.holdOnceCounted(pages);
+    looking.stop();
+    if (seen == 0) {
+        fail("no dialogue stood while the pages were counted");
+    }
+    if (cancel) {
+        if (hold) {
+            fail("the job goes on after its cancel");
+        }
+        window.host_->print_stop_uncounted();
+    } else if (!hold) {
+        fail("the job is given up though its pages were answered for");
+    } else if (hold->verdict != 1) {
+        fail("the job is not held for the question its losses put");
+    }
+    if (window.findChild<QProgressDialog*>() != nullptr) {
+        fail("the dialogue stands after the count");
+    }
+    window.host_->print_finish();
+    const QString last = text(window.host_->status());
+    if (cancel && !last.startsWith(QStringLiteral("nothing was printed"))) {
+        fail("a job that was cancelled does not say that nothing was printed");
     }
     return failed;
 }

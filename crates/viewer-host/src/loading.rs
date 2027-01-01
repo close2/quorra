@@ -40,8 +40,8 @@ use pdf_render::{DisplayList, TargetSpec};
 use render_cpu::{CpuRasterizer, Underway};
 use viewer_core::{
     Anticipated, Command, DocumentId, Edit, Event, Foreseen, PagePixels, PointerAction, ReadOut,
-    Viewer,
 };
+use viewer_seat::Seat;
 
 use crate::drawing::{GLIMPSE_AFTER, GLIMPSE_EVERY, WARN};
 use crate::in_order::Behind;
@@ -462,17 +462,17 @@ impl Ahead {
         matches.then_some(underway)
     }
 
-    /// [`Viewer::anticipate`], with the page drawn on a thread of its own as it is read on this
+    /// [`Seat::anticipate`], with the page drawn on a thread of its own as it is read on this
     /// one — the call an opening thread makes in its place.
     ///
     /// # Panics
     ///
-    /// Where the interpretation panicked, as [`Viewer::anticipate`] would have; or where the
+    /// Where the interpretation panicked, as [`Seat::anticipate`] would have; or where the
     /// drawing thread did, with its panic.
-    pub fn anticipate(&self, viewer: &mut Viewer) -> Vec<Event> {
+    pub fn anticipate(&self, viewer: &mut Seat) -> Vec<Event> {
         let something_to_say = viewer.front_may_have_something_to_say();
         let Some(anticipating) = viewer.anticipating() else {
-            return viewer.anticipate().collect();
+            return viewer.anticipate();
         };
         let parts = Parts::new();
         let reading = anticipating.reader();
@@ -481,7 +481,7 @@ impl Ahead {
         let holds_the_read = self.holds_the_read;
         // **The read stays on this thread and the drawing goes to a new one**, and the order is
         // a measurement: the read is the first frame's critical path, the opening thread is the
-        // one a launch has already placed (`Viewer::anticipate`'s read runs here), and a new
+        // one a launch has already placed (`Seat::anticipate`'s read runs here), and a new
         // thread may land on one of this machine's slower cores — the read lost a second to the
         // other order on the owner's display, where the drawer, which keeps up from either kind
         // of core, loses nothing that is waited for (ADR 1855 §4). The window's bar is fed as
@@ -510,7 +510,7 @@ impl Ahead {
             Ok(drawn) => drawn,
             Err(panic) => std::panic::resume_unwind(panic),
         };
-        let events = viewer.anticipated(read, Some(&parts)).collect();
+        let events = viewer.anticipated(read, Some(&parts));
         *lock(&self.shared.drawn) = drawn.map(|underway| (parts, underway));
         events
     }
@@ -553,7 +553,7 @@ impl Ahead {
 
     /// The read ahead of a page that has come onto the screen before its read ended, as the read a
     /// turn hands out: the page drawn beside what is left of it, taken in with [`Turning::land`]
-    /// (`doc/questions/A2806`, ADR 10247). `arrived` is [`Viewer::read_ahead_arrived`]'s answer, which
+    /// (`doc/questions/A2806`, ADR 10247). `arrived` is [`Seat::read_ahead_arrived`]'s answer, which
     /// a window asks for where it holds `reading`, and `ended` is [`Self::read_out`]'s.
     ///
     /// The page goes on being read on the one thread that read it from the start; the thread begun
@@ -749,21 +749,21 @@ impl Turning {
         self.began.elapsed()
     }
 
-    /// Takes the read into `viewer` ([`Viewer::anticipated`]) and hands back what it raised with
+    /// Takes the read into `viewer` ([`Seat::anticipated`]) and hands back what it raised with
     /// the drawing it was drawn beside, for the window's [`crate::Drawing::draw_ahead`] — after
-    /// which the window owes the viewer its [`Viewer::read_the_rest`]. Joins the thread, so it is
+    /// which the window owes the viewer its [`Seat::read_the_rest`]. Joins the thread, so it is
     /// asked once [`Self::ended`] says the join waits for nothing.
     ///
     /// # Panics
     ///
     /// Where the interpretation or the drawing panicked, with its panic, as a read on the
     /// window's own thread would have.
-    pub fn land(self, viewer: &mut Viewer) -> (Vec<Event>, Ahead) {
+    pub fn land(self, viewer: &mut Seat) -> (Vec<Event>, Ahead) {
         let (read, parts, drawn) = match self.thread.join() {
             Ok(read) => read,
             Err(panic) => std::panic::resume_unwind(panic),
         };
-        let events = viewer.anticipated(read, Some(&parts)).collect();
+        let events = viewer.anticipated(read, Some(&parts));
         *lock(&self.ahead.shared.drawn) = drawn.map(|underway| (parts, underway));
         (events, self.ahead)
     }
@@ -854,7 +854,7 @@ impl ReadingAhead {
         self.began.elapsed()
     }
 
-    /// Takes the read into `viewer` ([`Viewer::read_ahead_done`]) and says whether the page is
+    /// Takes the read into `viewer` ([`Seat::read_ahead_done`]) and says whether the page is
     /// now kept — `None` where the reading thread panicked, which keeps nothing and which the
     /// window tells the reader in [`read_ahead_stopped`]'s sentence. Joins the thread, so it is
     /// asked once [`Self::ended`] says the join waits for nothing.
@@ -866,7 +866,7 @@ impl ReadingAhead {
     /// release profile's decision about every panic, and not this read's to undo (ADR 8634); a
     /// panic is a defect in this program, and the confined viewer is where a document's bytes
     /// cannot end the window.
-    pub fn land(self, viewer: &mut Viewer) -> Option<bool> {
+    pub fn land(self, viewer: &mut Seat) -> Option<bool> {
         self.thread
             .join()
             .ok()
@@ -887,13 +887,13 @@ pub fn read_ahead_stopped(page: usize) -> String {
     )
 }
 
-/// Whether a command may bring a page on whose read [`Viewer::read_out`] hands out: a turn; a
+/// Whether a command may bring a page on whose read [`Seat::read_out`] hands out: a turn; a
 /// tick, inside which §12.4.4.1's `/Dur` and §12.4.4.2's navigation node advance the page (ADR
 /// 2360); and every command that can follow a destination (§12.3.2) to a page — an annotation,
 /// outline item or thread bead activated (§12.6.4.2's `GoTo` among its actions), a box turned with
 /// what it does (ADR 10147), a find that lands on its hit, a step along the history of views (ADR
 /// 8342), and the place of a change gone to (ADR 11281); and every command that can [`uncover`](uncovers) an unread page beside a read one
-/// (ADR 8365). A window handles one with its read left to it ([`Viewer::handle_unread`]); while a
+/// (ADR 8365). A window handles one with its read left to it ([`Seat::handle_unread`]); while a
 /// read is out, [`waits`] says which of them wait behind it.
 #[must_use]
 pub fn may_turn(command: &Command) -> bool {
@@ -913,9 +913,9 @@ pub fn may_turn(command: &Command) -> bool {
 
 /// Whether a command moves the view over the arrangement without naming a page: a scroll, a
 /// zoom, a resize or a turn of the view, which can uncover a page that is not read yet beside the one
-/// the view stands at, and the last of which has every page on the screen read again (ADR 11248). Its read is handed out where [`Viewer::read_out`] has one — the uncovered page is read off
+/// the view stands at, and the last of which has every page on the screen read again (ADR 11248). Its read is handed out where [`Seat::read_out`] has one — the uncovered page is read off
 /// the window's thread as a turned-to page is — and the command is otherwise ended at once with
-/// [`Viewer::read_the_rest`], whether or not it [`turned`] the page (ADR 8365).
+/// [`Seat::read_the_rest`], whether or not it [`turned`] the page (ADR 8365).
 #[must_use]
 pub fn uncovers(command: &Command) -> bool {
     matches!(
@@ -935,7 +935,7 @@ pub fn uncovers(command: &Command) -> bool {
 /// read, the core leaves a page it uncovers unread, and [`read_on`] hands that page out once the read
 /// is in. It buys the ticks of a scroll that arrive during a read, every one of which waited for the
 /// read's end; it costs a stretch of the window's ground where a page is not read yet. It waits where
-/// the read itself will move the view ([`Viewer::view_moves_beside_the_read`]). A check box or a radio
+/// the read itself will move the view ([`Seat::view_moves_beside_the_read`]). A check box or a radio
 /// button turned passes on the same terms: it is an edit whose value a person sees at once, and the page
 /// that what it does may lead to is left unread as an uncovered one is (ADR 10192).
 ///
@@ -947,7 +947,7 @@ pub fn uncovers(command: &Command) -> bool {
 /// back at every key rests on. Behind anything that may change the document itself — a link
 /// followed, a click, another document brought to the front — it keeps its place.
 #[must_use]
-pub fn waits(command: &Command, viewer: &Viewer, behind: &VecDeque<Behind>) -> bool {
+pub fn waits(command: &Command, viewer: &Seat, behind: &VecDeque<Behind>) -> bool {
     if behind.is_empty() {
         let moves = uncovers(command) || matches!(command, Command::Edit(Edit::Turn { .. }));
         return may_turn(command) && !(moves && viewer.view_moves_beside_the_read());
@@ -1022,7 +1022,7 @@ fn only_moves_the_view(waiting: &Behind) -> bool {
 /// queue is walked with the document each of its commands will meet (ADR 10262). A press that is kept and
 /// may come to an edit counts as one: asked about for nothing is better than lost (ADR 10734).
 #[must_use]
-pub fn documents_with_an_edit(behind: &VecDeque<Behind>, viewer: &Viewer) -> BTreeSet<DocumentId> {
+pub fn documents_with_an_edit(behind: &VecDeque<Behind>, viewer: &Seat) -> BTreeSet<DocumentId> {
     let mut front = viewer.in_front().map(|front| front.document());
     let mut worked_on = BTreeSet::new();
     for waiting in behind {
@@ -1060,36 +1060,8 @@ pub fn documents_with_an_edit(behind: &VecDeque<Behind>, viewer: &Viewer) -> BTr
 #[must_use]
 pub fn field_changed_by(command: &Command) -> Option<&QualifiedName> {
     match command.bare() {
-        Command::Edit(edit) => field_changed(edit),
+        Command::Edit(edit) => viewer_seat::kept_edits::field_changed(edit),
         _ => None,
-    }
-}
-
-/// [`field_changed_by`] of an edit.
-#[must_use]
-pub fn field_changed(edit: &Edit) -> Option<&QualifiedName> {
-    // Every edit is named, so that one added to the vocabulary is placed here.
-    match edit {
-        Edit::SetField { field, .. }
-        | Edit::Turn { field, .. }
-        | Edit::ChooseFile { field, .. } => Some(field),
-        Edit::Markup { .. }
-        | Edit::Redact { .. }
-        | Edit::DiscardRedactions
-        | Edit::FreeText { .. }
-        | Edit::SetFreeText { .. }
-        | Edit::SetNoteText { .. }
-        | Edit::Attach { .. }
-        | Edit::Detach { .. }
-        | Edit::SetInformation { .. }
-        | Edit::TakeOutMetadata { .. }
-        | Edit::Note { .. }
-        | Edit::Reply { .. }
-        | Edit::State { .. }
-        | Edit::Comments { .. }
-        | Edit::Delete { .. }
-        | Edit::Move { .. }
-        | Edit::Resize { .. } => None,
     }
 }
 
@@ -1135,10 +1107,7 @@ pub fn holds_an_edit_up(behind: &VecDeque<Behind>) -> bool {
 /// places or whose layers it switches, and what the window holds of that page is the old marks at the
 /// old size. A page shown as it was read before the last change has one, and is asked for at every size
 /// the view gives it (ADR 10181), so a zoom goes on showing it once one read of it is in.
-pub fn draws_beside_the_read(
-    viewer: &Viewer,
-    held: &(impl Iterator<Item = usize> + Clone),
-) -> bool {
+pub fn draws_beside_the_read(viewer: &Seat, held: &(impl Iterator<Item = usize> + Clone)) -> bool {
     !held.clone().any(|page| viewer.is_unread(page))
         && held.clone().any(|page| {
             matches!(
@@ -1154,51 +1123,51 @@ pub fn draws_beside_the_read(
 ///
 /// **`other_work` is whether the window's loop has work it does only while no read is out**: a search's
 /// next step, a script's timer. The next read is then put off where every page it would be of has a
-/// picture ([`Viewer::put_off_the_read`]), or somebody typing beside a slow page would keep that work
+/// picture ([`Seat::put_off_the_read`]), or somebody typing beside a slow page would keep that work
 /// from ever being done. The window does one round of it and hands the read out with [`read_again`]
 /// (ADR 10192).
 ///
 /// `waiting` is the first command that waits behind the read, handled next. Where it [`may_turn`]
 /// the page, what is unread is left for it, so that a page the turn leaves is not read first; a
 /// window hands it out after the command, whether or not that turned
-/// ([`Viewer::awaits_a_read`]). `window` is the window as it stands, or `None` before
+/// ([`Seat::awaits_a_read`]). `window` is the window as it stands, or `None` before
 /// its first layout, where the rest is read in place.
 pub fn read_on(
-    viewer: &mut Viewer,
+    viewer: &mut Seat,
     window: Option<Window>,
     waiting: Option<&Command>,
     other_work: bool,
 ) -> (Vec<Event>, Option<ReadOut>) {
     if waiting.is_some_and(may_turn) {
-        return (viewer.ask_for_what_is_read().collect(), None);
+        return (viewer.ask_for_what_is_read(), None);
     }
     if other_work && window.is_some() && viewer.put_off_the_read() {
-        return (viewer.read_the_rest().collect(), None);
+        return (viewer.read_the_rest(), None);
     }
     read_again(viewer, window)
 }
 
 /// The viewer of a window that reads its pages beside the drawing: one that shows a page with a slow
 /// JPEG 2000 picture at a first look, and is then handed the page's own read
-/// ([`Viewer::takes_a_first_look`], ADR 10665). `extent` is the window's, or nothing before it has one.
+/// ([`Seat::takes_a_first_look`], ADR 10665). `extent` is the window's, or nothing before it has one.
 #[must_use]
-pub fn viewer(extent: (u32, u32)) -> Viewer {
-    let mut viewer = Viewer::new(extent.0, extent.1, 1.0);
+pub fn viewer(extent: (u32, u32)) -> Seat {
+    let mut viewer = Seat::here(extent.0, extent.1, 1.0);
     viewer.takes_a_first_look(true);
     viewer
 }
 
 /// The next read, [`read_on`] having put it off or not: handed out where the viewer has one, and what
 /// is to be drawn asked for.
-pub fn read_again(viewer: &mut Viewer, window: Option<Window>) -> (Vec<Event>, Option<ReadOut>) {
+pub fn read_again(viewer: &mut Seat, window: Option<Window>) -> (Vec<Event>, Option<ReadOut>) {
     // Before the rest is read, so that the pages handed out are left to their read.
     let next = window.and_then(|window| viewer.read_out(window.viewport(), window.scale));
-    (viewer.read_the_rest().collect(), next)
+    (viewer.read_the_rest(), next)
 }
 
 /// Whether a command [`may_turn`] turns the page whatever it meets: only an outright turn. Every
 /// other one is a turn only where it [`turned`] the page, and is otherwise ended at once with
-/// [`Viewer::read_the_rest`], as [`Viewer::handle`] would have ended it — a link to a web page or a
+/// [`Seat::read_the_rest`], as [`Seat::handle`] would have ended it — a link to a web page or a
 /// field's toggle reads nothing off the window's thread (ADR 8342).
 #[must_use]
 pub fn turns_whatever_it_meets(command: &Command) -> bool {
@@ -1207,8 +1176,8 @@ pub fn turns_whatever_it_meets(command: &Command) -> bool {
 
 /// Whether a tick, or another command that only may turn ([`turns_whatever_it_meets`]), handled
 /// with its read left to the window turned the page, which is when its read is handed out; one
-/// that turned nothing is ended with [`Viewer::read_the_rest`] at once, so a script timer's
-/// re-read of a page stays where [`Viewer::handle`] made it (ADRs 1957, 2360, 8342).
+/// that turned nothing is ended with [`Seat::read_the_rest`] at once, so a script timer's
+/// re-read of a page stays where [`Seat::handle`] made it (ADRs 1957, 2360, 8342).
 #[must_use]
 pub fn turned(events: &[Event]) -> bool {
     events
@@ -1341,11 +1310,11 @@ mod tests {
 
     /// A document committed beside this crate, opened in a viewer with no viewport — the opening
     /// thread's state before page one is read.
-    fn opened() -> Viewer {
+    fn opened() -> Seat {
         let path =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../doc/PDF20_AN001-BPC.pdf");
         let bytes = std::fs::read(path).expect("the document is committed beside this crate");
-        let mut viewer = Viewer::new(0, 0, 1.0);
+        let mut viewer = Seat::here(0, 0, 1.0);
         let _ = viewer
             .handle(Command::Open {
                 id: DocumentId(1),
@@ -1353,18 +1322,19 @@ mod tests {
                 password: None,
                 fragment: None,
             })
-            .count();
+            .len();
         viewer
     }
 
     /// The first render request a viewer makes once it is told a viewport.
-    fn first_request(viewer: &mut Viewer) -> viewer_core::RenderRequest {
+    fn first_request(viewer: &mut Seat) -> viewer_core::RenderRequest {
         viewer
             .handle(Command::Resize {
                 width: 600,
                 height: 800,
                 scale: 1.0,
             })
+            .into_iter()
             .find_map(|event| match event {
                 Event::NeedsRender(request) => Some(request),
                 _ => None,
@@ -1393,12 +1363,12 @@ mod tests {
     }
 
     /// A page read inside [`GLIMPSE_AFTER`] — every page a launch gate measures — is read on the
-    /// opening thread's behalf and taken in exactly as `Viewer::anticipate` takes it, and nothing
+    /// opening thread's behalf and taken in exactly as `Seat::anticipate` takes it, and nothing
     /// is drawn ahead of it (ADR 1855).
     #[test]
     fn a_page_read_inside_the_wait_is_taken_in_as_anticipate_takes_it_and_drawn_after() {
         let mut before = opened();
-        let _ = before.anticipate().count();
+        let _ = before.anticipate().len();
         let asked_before = first_request(&mut before);
 
         let ahead = Ahead::page_sized();
@@ -1477,7 +1447,7 @@ mod tests {
             "it performs its actions as a link does"
         );
         assert!(!turns_whatever_it_meets(&turned_box));
-        let mut viewer = Viewer::new(300, 200, 1.0);
+        let mut viewer = Seat::here(300, 200, 1.0);
         let _ = viewer
             .handle(Command::Open {
                 id: DocumentId(1),
@@ -1485,8 +1455,8 @@ mod tests {
                 password: None,
                 fragment: None,
             })
-            .count();
-        let events: Vec<Event> = viewer.handle_unread(link).collect();
+            .len();
+        let events: Vec<Event> = viewer.handle_unread(link);
         assert!(turned(&events), "the link's destination turns the page");
         let read_out = viewer
             .read_out((300, 200), 1.0)

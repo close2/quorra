@@ -1,12 +1,13 @@
 //! What a viewer answers a caller reads, the same through either handle (ADR 2104).
 //!
-//! A `quorra_viewer *` owns its [`Viewer`] and a `quorra_window *` holds one inside the window's
+//! A `quorra_viewer *` owns its [`Seat`] and a `quorra_window *` holds one inside the window's
 //! state, and ADR 2088 refused lending the second out as the first: a `Session` owns its viewer by
 //! value. So what a caller *reads* — the panels' rows, the form on the page, the shapes the find bar
 //! and the selection draw — is answered by [`Reads`], a borrow of whichever viewer the handle holds,
 //! and the two families of entry points hand back the same owning handles from the same code.
 
-use viewer_core::{Answer, Query, Viewer};
+use viewer_core::{Answer, Query};
+use viewer_seat::Seat;
 
 use crate::status::Status;
 use crate::{Form, Matches, Miniature, Outline, Panel, Popups, Quads};
@@ -15,13 +16,13 @@ use crate::{Form, Matches, Miniature, Outline, Panel, Popups, Quads};
 #[derive(Debug, Clone, Copy)]
 pub struct Reads<'a> {
     /// The viewer whose answers these are.
-    viewer: &'a Viewer,
+    viewer: &'a Seat,
 }
 
 impl<'a> Reads<'a> {
     /// The view of `viewer`.
     #[must_use]
-    pub const fn of(viewer: &'a Viewer) -> Self {
+    pub const fn of(viewer: &'a Seat) -> Self {
         Self { viewer }
     }
 

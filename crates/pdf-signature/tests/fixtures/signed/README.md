@@ -27,5 +27,6 @@ The eighteen numbered files were made on 28 December 2026 with pyHanko:
 | 17 | a signature field was added, and nobody signed |
 | 18 | One and Two signed, then an update took the second field out of the form and the page |
 
-`generate.py` makes the other four with the `openssl` program: a certificate its own holder made, one issued for another use (its root is `other-task-root.cer`, which is itself), a range that
-leaves out the amount, and one that stops before the cross-reference table of its own save.
+`generate.py` makes the other five with the `openssl` program: a certificate its own holder made, one issued for another use (its root is `other-task-root.cer`, which is itself), a range that
+leaves out the amount, one that stops before the cross-reference table of its own save, and one under a certificate for an RSA key of 2048 bits that holds from 1 June 2026 to
+31 December 2028 (`until-2028-root.cer`, which is itself). The certificates of the numbered files' signers hold from 2025 to the end of 2034, but for those the table says otherwise of.

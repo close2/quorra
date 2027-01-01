@@ -38,6 +38,7 @@
 #include "message_line.h"
 #include "ribbon.h"
 #include "settings.h"
+#include "smaller.h"
 #include "viewer-qt/src/bridge.cxx.h"
 
 class QTextDocument;
@@ -584,6 +585,7 @@ public:
     friend rust::Vec<rust::String> window_checks(rust::Box<Host> host, rust::Str chosen);
     friend rust::Vec<rust::String> menu_bar_shown(rust::Box<Host> host);
     friend rust::Vec<rust::String> form_checks(rust::Box<Host> host);
+    friend rust::Vec<rust::String> uncounted_print_checks(rust::Box<Host> host, bool cancel);
     friend rust::Vec<rust::String> message_checks(rust::Box<Host> host);
     friend rust::Vec<rust::String> strip_checks(rust::Box<Host> host);
     /// Watches the window's `QWindow` for exposure once it exists, which is after `show`: §12.4.4's
@@ -706,6 +708,8 @@ private:
     void placeTextBox();
     /// Takes the editor away and gives the page the keyboard.
     void endTextBox();
+    /// The dialogue of *Make Smaller…* as the host says it is: put up, changed or gone (ADR 11587).
+    void showTheSmaller();
     /// The dialogue of settings at the page at `page`, or the one of what the document in front may do
     /// (ADR 11346).
     void openSettings(bool document, std::size_t page);
@@ -777,6 +781,9 @@ private:
     /// same directory, and a build without it keeps the preview and says the window has no
     /// printer (ADR 1203).
     void runThePrintDialogue();
+    /// What the job on `pages` is held at once the viewer has answered for each of them, behind a
+    /// progress dialogue while it has not (ADR 10459); nothing where a person pressed its Cancel.
+    std::optional<QtPrintHold> holdOnceCounted(const rust::Vec<std::size_t>& pages);
     /// ISO 19005's conversion chosen after launch: the six targets in a combo box over the shipped
     /// profiles in a list, each with its sentence, all of them the Rust side's words. The list has
     /// the keyboard, so the arrows move through the profiles and Enter converts, as on `quorra`'s
@@ -1056,6 +1063,8 @@ private:
     QAction* levels_ = nullptr;
     /// The dialogue of settings while it is up, and what watches their folder.
     QPointer<SettingsDialog> settings_;
+    /// The dialogue of *Make Smaller…* while it is up.
+    QPointer<SmallerDialog> smaller_;
     QFileSystemWatcher* watch_ = nullptr;
     /// The command menus, in `viewer_host::menu::Heading::ALL`'s order.
     std::vector<QMenu*> commands_;

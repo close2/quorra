@@ -155,9 +155,15 @@ pub(super) fn converted_again(
         decisions,
         pictures,
         redrawn: None,
+        pictured: None,
     };
-    let conversion =
-        run_pass(run, &sinks as &dyn Sinks, &mut report, (pass, &[])).map_err(|_| None)?;
+    let conversion = run_pass(
+        run,
+        &sinks as &dyn Sinks,
+        &mut report,
+        (pass, super::LeftFailing::NOTHING),
+    )
+    .map_err(|_| None)?;
     let Some((_, bytes)) = sinks.into_outputs().pop() else {
         return Err(report.refused.into_iter().next());
     };
@@ -228,6 +234,7 @@ pub(super) fn fold(conversion: &mut Conversion, second: Conversion, joined: Join
         statement,
         signatures,
         recovered_structure,
+        document_as_pictures,
         redrawn,
         press_assumed,
         rejected_destination,
@@ -245,6 +252,9 @@ pub(super) fn fold(conversion: &mut Conversion, second: Conversion, joined: Join
         unconstructed,
         unmapped_types,
         removed_files,
+        collection,
+        carried_transfers,
+        form_data,
         removed_unreferenced_resources,
         attachments,
         removed_annotations,
@@ -258,6 +268,7 @@ pub(super) fn fold(conversion: &mut Conversion, second: Conversion, joined: Join
         undecodable_streams,
         ascii_data_restated,
         damaged_data_restated,
+        text_strings_restated,
         within_the_limits,
         inks_renamed,
         unshown_programs_removed,
@@ -312,6 +323,7 @@ pub(super) fn fold(conversion: &mut Conversion, second: Conversion, joined: Join
     or_the_second(&mut conversion.profile, profile);
     or_the_second(&mut conversion.signatures, signatures);
     or_the_second(&mut conversion.recovered_structure, recovered_structure);
+    or_the_second(&mut conversion.document_as_pictures, document_as_pictures);
     conversion.redrawn.fonts.extend(redrawn.fonts);
     conversion.redrawn.not_redrawn.extend(redrawn.not_redrawn);
     conversion.redrawn.withheld |= redrawn.withheld;
@@ -337,6 +349,9 @@ pub(super) fn fold(conversion: &mut Conversion, second: Conversion, joined: Join
     conversion.kept_attachments.extend(kept_attachments);
     conversion.appearances.extend(appearances);
     conversion.removed_files.extend(removed_files);
+    conversion.collection = conversion.collection.take().or(collection);
+    conversion.form_data = conversion.form_data.take().or(form_data);
+    conversion.carried_transfers = conversion.carried_transfers.take().or(carried_transfers);
     conversion
         .removed_unreferenced_resources
         .extend(removed_unreferenced_resources);
@@ -356,6 +371,9 @@ pub(super) fn fold(conversion: &mut Conversion, second: Conversion, joined: Join
     conversion
         .damaged_data_restated
         .extend(damaged_data_restated);
+    conversion
+        .text_strings_restated
+        .extend(text_strings_restated);
     conversion.within_the_limits.extend(within_the_limits);
     conversion.inks_renamed.extend(inks_renamed);
     conversion

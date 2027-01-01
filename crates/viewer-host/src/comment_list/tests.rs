@@ -5,7 +5,8 @@ use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
 use pdf_syntax::ObjectId;
-use viewer_core::{Command, DocumentId, Edit, PageTarget, Viewer};
+use viewer_core::{Command, DocumentId, Edit, PageTarget};
+use viewer_seat::Seat;
 
 use super::{Act, Change, CommentList, FLASH, Row, RowId, State, Stepped, walk};
 
@@ -69,7 +70,7 @@ fn nth(at: u32) -> ObjectId {
 }
 
 struct Window {
-    viewer: Viewer,
+    viewer: Seat,
     list: CommentList,
     /// What a window's own list would hold, moved by the changes alone.
     mirror: usize,
@@ -85,6 +86,7 @@ impl Window {
                 password: None,
                 fragment: None,
             })
+            .into_iter()
             .for_each(drop);
         assert!(viewer.comments().is_some(), "it opened");
         Self {
@@ -117,7 +119,7 @@ impl Window {
     }
 
     fn does(&mut self, command: Command) {
-        self.viewer.handle(command).for_each(drop);
+        self.viewer.handle(command).into_iter().for_each(drop);
     }
 
     /// What the page is newly told to draw pale.
@@ -516,6 +518,7 @@ fn a_place_to_be_blacked_out_is_named_as_one_and_is_no_comment() {
             },
             fill: pdf_model::view::MarkFill::Black,
         }))
+        .into_iter()
         .for_each(drop);
     window.read();
     let entries: Vec<_> = (0..window.list.rows().len())

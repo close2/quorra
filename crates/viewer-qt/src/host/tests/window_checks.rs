@@ -18,7 +18,9 @@ use std::sync::mpsc::{Sender, channel};
 ///
 /// One thread is also one window at a time, and Qt admits one `QApplication` in a process. `work` opens
 /// its own host, which stays on the thread it was made on.
-fn on_the_window_thread<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+pub(super) fn on_the_window_thread<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> T {
     type Work = Box<dyn FnOnce() + Send>;
     static WINDOWS: OnceLock<Sender<Work>> = OnceLock::new();
     let windows = WINDOWS.get_or_init(|| {

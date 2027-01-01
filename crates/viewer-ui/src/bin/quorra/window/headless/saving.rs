@@ -252,6 +252,47 @@ fn a_clean_copy_holds_the_change_and_not_the_past() {
     let _ = std::fs::remove_dir_all(&directory);
 }
 
+/// *Make Smaller…* as a person goes through it with the keys alone: the sizes come, a way is chosen, the
+/// place is put away and asked for again, and the copy there is the smaller file. The card is back after a
+/// place that was not taken, and gone after one that was.
+#[test]
+fn a_document_is_made_smaller_by_the_keys() {
+    let directory = std::env::temp_dir().join(format!("quorra-smaller-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).expect("a directory");
+    let document = directory.join("form.pdf");
+    let loose = include_bytes!("../../../../../../viewer-host/tests/fixtures/packed-loosely.pdf");
+    std::fs::write(&document, loose).expect("the document");
+    let mut app = window_on(&document, viewer_host::ReaderWords::default());
+    app.first_page_seen();
+    app.make_smaller();
+    assert!(app.smaller_card.shown());
+    let begun = std::time::Instant::now();
+    while app.look_at_the_smaller().is_some() {
+        assert!(begun.elapsed() < std::time::Duration::from_mins(1));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    for key in [NamedKey::ArrowDown, NamedKey::Space, NamedKey::Enter] {
+        app.pressed(&Key::Named(key));
+    }
+    let place = directory.join("form.smaller.pdf");
+    assert!(!app.smaller_card.shown());
+    assert_eq!(app.filing.line.needle, place.to_string_lossy());
+    app.pressed(&Key::Named(NamedKey::Escape));
+    assert!(app.smaller_card.shown(), "the card is back");
+    app.save_a_copy(document.clone(), Some(Copying::Smaller));
+    assert!(app.smaller_card.shown(), "a file is there already");
+    app.pressed(&Key::Named(NamedKey::Enter));
+    app.pressed(&Key::Named(NamedKey::Enter));
+    assert!(!app.smaller_card.shown() && app.smaller.is_none());
+    assert!(std::fs::metadata(&place).expect("the copy").len() < loose.len() as u64);
+    assert_eq!(files(&directory), ["form.pdf", "form.smaller.pdf"]);
+
+    app.make_smaller();
+    app.pressed(&Key::Named(NamedKey::Escape));
+    assert!(!app.smaller_card.shown() && app.smaller.is_none());
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
 /// *Save a Copy with a Password…* as a person goes through it: the password twice, the place, the copy,
 /// which holds what they changed and opens with the password alone. Neither the files beside it nor
 /// anything the window said or keeps to say has the password.

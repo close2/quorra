@@ -19,9 +19,9 @@
 //!
 //! | number | what is inside it | what is not |
 //! |---|---|---|
-//! | **cold open** | `FileBytes::on_disk`, `Viewer::new`, `Command::Restrict`, `Command::Open` — `quorra.rs`'s `open_document` exactly, on a file whose page cache has just been dropped | the process's own creation, the window, the device |
+//! | **cold open** | `FileBytes::on_disk`, `Seat::here`, `Command::Restrict`, `Command::Open` — `quorra.rs`'s `open_document` exactly, on a file whose page cache has just been dropped | the process's own creation, the window, the device |
 //! | **warm open** | the same, second time, with the file in the page cache, in a child that kept its cores busy for thirty milliseconds first (ADR 1621) | the idle clock a core wakes at, which on a figure of a few tenths of a millisecond was half of what moved it |
-//! | **time to first page** | the document opening on one thread, and page one interpreted there (`Viewer::anticipate`, ADR 1531), while the graphics device comes up on this one, joined, given a viewport, and page one's pixels drawn on the device; the run prints a timeline from the process's spawn — each thread's milestones, one line each (ADR 1544) — and a hash of the frame | the outline and the page tree, read on a thread of their own after the join (ADR 1543) and joined after the clock stops;  winit's `EventLoop::new`, the window, the surface and the present |
+//! | **time to first page** | the document opening on one thread, and page one interpreted there (`Seat::anticipate`, ADR 1531), while the graphics device comes up on this one, joined, given a viewport, and page one's pixels drawn on the device; the run prints a timeline from the process's spawn — each thread's milestones, one line each (ADR 1544) — and a hash of the frame | the outline and the page tree, read on a thread of their own after the join (ADR 1543) and joined after the clock stops;  winit's `EventLoop::new`, the window, the surface and the present |
 //! | **time to first page from a cold page cache** | the same child, each sample begun by dropping the document's pages and reading back that none are left (`fincore`), so the open on the document thread waits for the disk — principle 2's "measured with a cold page cache" (ADR 2158) | the binary, the driver, the loader's libraries and the machine's fonts, whose pages are shared with every neighbour and are not dropped; a drop the filesystem ignored (`tmpfs`), which declines the figure rather than judging a warm one |
 //! | **cold bring-up** | `QuorraRasterizer::new_headless` in a process that has done nothing else | everything else |
 //! | **cold bring-up and time to first page, the shader cache cold** | the same two children, each pointed by [`COLD_SHADERS`] at a driver cache directory of its own that is empty when it starts — the launch after an install or a driver update | the driver's warm on-disk cache, which every other figure here has |
@@ -34,7 +34,7 @@
 //! | **bytes read** | `rchar` from `/proc/self/io` across the open, which is what principle 2's "reads the trailer and the objects page one needs — not the whole file" is a claim about | the binary's own loading, which is `mmap` rather than `read` |
 //! | **instructions an open executes** | every thread of a process that opens the document and stops, counted under callgrind in this program's own object — what principle 2's "cold open" asks about, with no clock in it (see [`open_kinstructions`]) | the disk, and how fast this machine happens to be executing today; the dynamic loader's relocation of the binary, which the link editor decides, and the C library's instructions, which the system's C library decides — both printed beside it (ADR 2666) |
 //! | **instructions the read of settings executes** | the person's one file of settings read, every setting in it changed, and the words a command line is read onto made of it, counted the same way as the difference from a start that finds no file (see [`counted_settings`], ADR 11240) | the search for the file's place, which is two environment variables; the disk |
-//! | **instructions a first frame executes** | every thread of a process that runs the program's sequence to page one's render request — the open, page one interpreted (`Viewer::anticipate`), and the first `Resize` at `quorra`'s default window, which arranges, raises Table 197's `/PV` and asks for the render — counted the same way (see [`phase_count_first_frame`], ADR 2944) | the device's encoding and draw of the request, and the window's own handling of the open's events; what the open alone executes is the row above |
+//! | **instructions a first frame executes** | every thread of a process that runs the program's sequence to page one's render request — the open, page one interpreted (`Seat::anticipate`), and the first `Resize` at `quorra`'s default window, which arranges, raises Table 197's `/PV` and asks for the render — counted the same way (see [`phase_count_first_frame`], ADR 2944) | the device's encoding and draw of the request, and the window's own handling of the open's events; what the open alone executes is the row above |
 //! | **instructions the script stage's first run executes** | the open sequence's first run, made in `pdf-script-worker`'s example [`FIRST_RUN_PROGRAM`] rather than in the worker: the realm constructed under the worker's budget, its wall ceiling lifted so that the load decides nothing (ADR 4729), with the bridge installed, and the document's first script run, collected by callgrind inside that one function, in the example's own object (ADR 3934) | the worker's process, its confinement and its frames, which valgrind cannot run confined and which the clocks keep; the open before the run |
 //!
 //! **Every duration above is elapsed time less the time the thread spent waiting for a
@@ -194,7 +194,8 @@ use std::time::{Duration, Instant};
 use pdf_script_worker::OpenCost;
 use pdf_syntax::FileBytes;
 use render_raster::QuorraRasterizer;
-use viewer_core::{Command, Event, PageTarget, Viewer};
+use viewer_core::{Command, Event, PageTarget};
+use viewer_seat::Seat;
 
 use launch_sequence::{Drawn, KeptWorkers, draw_one_timed, open_document};
 
@@ -1051,7 +1052,7 @@ fn ms(began: Instant) -> f64 {
 /// happened: a band on a duration that fell because nothing was drawn would otherwise read as an
 /// improvement (trap 27 — an assertion is only as good as what it excludes).
 fn draw_one(
-    viewer: &mut Viewer,
+    viewer: &mut Seat,
     backend: &mut QuorraRasterizer,
     command: Command,
 ) -> Option<(usize, usize)> {
@@ -1348,7 +1349,7 @@ fn phase_first_page(device_first: bool) {
     let opening = std::thread::spawn(move || {
         let (mut viewer, pages) = open_document(&path, Some(supplied));
         let opened = Instant::now();
-        viewer.anticipate().for_each(drop);
+        viewer.anticipate().into_iter().for_each(drop);
         (viewer, pages, opened, Instant::now())
     });
     // A window's device, as `quorra`'s is: the compute lane compiles on raster's warm-up thread
@@ -1419,7 +1420,7 @@ fn phase_first_page(device_first: bool) {
     let prepared = preparing
         .and_then(|thread| thread.join().ok())
         .map(|(prepared, at)| {
-            viewer.prepared(prepared).for_each(drop);
+            viewer.prepared(prepared).into_iter().for_each(drop);
             since(at)
         });
     // Hashed after the clock, so that a change to the launch path can be shown to have drawn the
@@ -1519,14 +1520,14 @@ fn read_xfa_beside_the_open(path: &Path) -> XfaRead {
 /// this one allocates for it is the runner's bookkeeping. Answers the child's fields for it, the
 /// instants measured from `began` like every other on the timeline.
 fn script_stage(
-    viewer: &mut Viewer,
+    viewer: &mut Seat,
     workers: &KeptWorkers,
     began: Instant,
     before_frame: usize,
 ) -> [(&'static str, String); 6] {
     let since = |instant: Instant| instant.duration_since(began).as_secs_f64() * 1e3;
     let presented = since(Instant::now());
-    viewer.handle(Command::Presented).for_each(drop);
+    viewer.handle(Command::Presented).into_iter().for_each(drop);
     let sequenced = since(Instant::now());
     let open_cost = workers.open_cost();
     let in_ms = |duration: Duration| format!("{:.3}", duration.as_secs_f64() * 1e3);
@@ -1577,7 +1578,10 @@ fn phase_page_turn() {
     // without it the first turn would read the outline and the whole page tree for its caption,
     // which no turn in `quorra` does.
     if let Some(preparation) = viewer.preparation() {
-        viewer.prepared(preparation.run()).for_each(drop);
+        viewer
+            .prepared(preparation.run())
+            .into_iter()
+            .for_each(drop);
     }
     // As many turns as the document has pages to turn to, up to [`TURNS`]. A five-page document
     // has four `Next`s in it and the fifth draws nothing, which is not a defect and must not read
@@ -1650,7 +1654,7 @@ fn slowest_of(figures: &[f64]) -> f64 {
 ///
 /// **The read ahead is done as a host does it**: once the frame in front has been answered and
 /// nothing is queued, the page is read on a thread of its own ([`viewer_core::ReadAhead::read`])
-/// and taken in before the next key ([`Viewer::read_ahead_done`]); only the key and its frame are
+/// and taken in before the next key ([`Seat::read_ahead_done`]); only the key and its frame are
 /// timed. A page the core hands nothing out for — the last, or one past the memo's budget — is
 /// turned onto all the same, so the figure says what a reader feels there too.
 ///
@@ -1673,7 +1677,10 @@ fn turns_read_ahead_and_back(
         std::process::exit(1);
     }
     if let Some(preparation) = viewer.preparation() {
-        viewer.prepared(preparation.run()).for_each(drop);
+        viewer
+            .prepared(preparation.run())
+            .into_iter()
+            .for_each(drop);
     }
     let mut ahead = Vec::new();
     for _ in 0..wanted {
@@ -1851,7 +1858,7 @@ fn counted_settings(into: &Path) -> Result<(f64, f64), String> {
 /// request, with nothing beside it, for counting (ADR 2944).
 ///
 /// `quorra`'s document thread opens the document ([`open_document`], the program's open) and
-/// interprets page one (`Viewer::anticipate`, ADR 1531); its window joins that thread, obeys
+/// interprets page one (`Seat::anticipate`, ADR 1531); its window joins that thread, obeys
 /// Table 29's `/PageMode`, whose panel narrows the page's share of the window, and dispatches the
 /// first `Command::Resize`. That `Resize` settles: it arranges the pages, raises Table 197's `/PV`
 /// for the page that became visible (§12.6.3, through `visibility_of`), and asks for page one's
@@ -1865,10 +1872,10 @@ fn counted_settings(into: &Path) -> Result<(f64, f64), String> {
 /// terminal lines — is the toolkit host's and is not counted either; the one answer of it that
 /// decides what the core is asked, the page mode's panel, is.
 ///
-/// **`Viewer::anticipate` and not the program's `viewer_host::Ahead`**: the program's call draws
+/// **`Seat::anticipate` and not the program's `viewer_host::Ahead`**: the program's call draws
 /// page one beside its read only once the read has run `GLIMPSE_AFTER`, a clock this child runs
 /// fifty times slower under callgrind, so a count of it would depend on the machine's speed. A
-/// page read inside that wait is read and taken in exactly as `Viewer::anticipate` takes it
+/// page read inside that wait is read and taken in exactly as `Seat::anticipate` takes it
 /// (`viewer-host`'s own test says so), and every row of this gate is read inside it.
 ///
 /// **Run with rayon's pool at one thread** ([`counted_kinstructions`] sets it): the program decodes
@@ -1886,7 +1893,7 @@ fn phase_count_first_frame() {
     // draws it early, and by the window that takes the document in (ADR 11214). The viewer finds the
     // answer once and keeps it (ADR 11305).
     std::hint::black_box(viewer.front_may_have_something_to_say());
-    viewer.anticipate().for_each(drop);
+    viewer.anticipate().into_iter().for_each(drop);
     std::hint::black_box(viewer.front_may_have_something_to_say());
     // `obey_page_mode`'s one answer that reaches the core: the panel it opens, before the first
     // `Resize` is dispatched.
@@ -1897,13 +1904,11 @@ fn phase_count_first_frame() {
         panel.show(tab);
     }
     let inset = panel.inset(WINDOW_SCALE);
-    let events: Vec<Event> = viewer
-        .handle(Command::Resize {
-            width: WINDOW.0.saturating_sub(inset).max(1),
-            height: WINDOW.1,
-            scale: WINDOW_SCALE,
-        })
-        .collect();
+    let events: Vec<Event> = viewer.handle(Command::Resize {
+        width: WINDOW.0.saturating_sub(inset).max(1),
+        height: WINDOW.1,
+        scale: WINDOW_SCALE,
+    });
     let commands = events
         .iter()
         .find_map(|event| match event {
@@ -2237,7 +2242,7 @@ struct Row {
     /// Thousands of instructions, the way [`Row::read_kib`] is kibibytes.
     open_kinstructions: Pin,
     /// The band on how many thousands of instructions the program's sequence to page one's render
-    /// request executes: the open, `Viewer::anticipate`, and the first `Resize` at [`WINDOW`].
+    /// request executes: the open, `Seat::anticipate`, and the first `Resize` at [`WINDOW`].
     ///
     /// **The counted figure for the first frame**, beside [`Row::open_kinstructions`] and never in
     /// place of it (ADR 2944): the program's open has no viewport, so page one's interpretation,

@@ -1,4 +1,4 @@
-//! A source stating PDF 2.0, written at PDF/A-2: what it holds past ISO 32000-1, and whether each
+//! A source stating PDF 2.0 or later, written at PDF/A-2: what it holds past ISO 32000-1, and whether each
 //! of those is restated in ISO 32000-1's terms (ADR 4718, ADR 4774, ADR 4775, ADR 4814, ADR 4815).
 //!
 //! ISO 19005-2 section 6.1.2 admits a `%PDF-1.n` header and section 5.1 asks the file to meet
@@ -31,7 +31,8 @@
 //!   page means, and the key is refused with that reason (ADR 6869).
 //! - **An annotation's `/BM /Normal`** (ISO 32000-2 Table 166, PDF 2.0) is taken off: the same
 //!   row makes `Normal` the blend mode of an annotation stating none, so nothing drawn changes.
-//!   Any other blend mode is refused, since a PDF 1.7 reader would paint it as `Normal` (ADR 6870).
+//!   Any other blend mode, which a PDF 1.7 reader would paint as `Normal`, goes into the
+//!   annotation's appearance, where that reader knows it (ADR 11613, `super::annotation_blends`).
 //! - **A go-to action's `/SD`** (ISO 32000-2 Table 202, PDF 2.0) is taken off where the `/D`
 //!   beside it names the same page and the same view: §12.3.2.3 has a structure destination
 //!   "behave identically to a destination" on the page its element identifies, so every reader
@@ -59,8 +60,13 @@
 //! - **What no PDF/A-2 file holds** — the encryption dictionary, the requirements array, and an
 //!   annotation ISO 19005-2 section 6.3.1 keeps out — is not read at all: its own requirement refuses it or writes the
 //!   file without it, so the header has nothing of it to answer for (ADR 6853, ADR 6895).
-//! - **Anything else** is named and refused, the construct rather than the version (ADR 4718's
-//!   fourth decision).
+//! - **A destination naming a structure element** is written as the destination on its page, which
+//!   §12.3.2.3 has it behave identically to ([`super::structure_destinations`], ADR 11583).
+//! - **Any other key**, and one of the above where its own answer does not hold, is kept as it is at
+//!   the loss `later-construct`: a PDF 2.0 reader reads the file as before, and a PDF 1.7 reader
+//!   passes over the key (ADR 11581).
+//! - **Anything else** - a value or an object ISO 32000-1's own key does not admit - is named and
+//!   refused, the construct rather than the version (ADR 4718's fourth decision).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
@@ -75,14 +81,14 @@ use pdf_syntax::{Document, Version};
 use super::{Loss, Losses};
 
 /// Why a source stating PDF 2.0 is not written at PDF/A-2 where the survey stopped at its bound.
-pub(super) const SURVEY_STOPPED: &str = "this document states PDF 2.0, and the survey of what it \
+pub(super) const SURVEY_STOPPED: &str = "this document states PDF 2.0 or later, and the survey of what it \
      holds past ISO 32000-1 stopped at its bound before it had read the whole file, so nothing says \
      the file is ISO 32000-1's; PDF/A-2 requires a %PDF-1.n header (ISO 19005-2 section 6.1.2) over \
      a file that meets ISO 32000-1 (section 5.1), and PDF/A-4 admits this one";
 
 /// Why a source stating PDF 2.0 is not written at PDF/A-2 where it holds a construct no
 /// restatement reaches.
-pub(super) const PAST_ISO_32000_1: &str = "this document states PDF 2.0 and holds constructs ISO \
+pub(super) const PAST_ISO_32000_1: &str = "this document states PDF 2.0 or later and holds constructs ISO \
      32000-1 does not define, each named in the report's past_iso_32000_1; PDF/A-2 requires a \
      %PDF-1.n header (ISO 19005-2 section 6.1.2) over a file that meets ISO 32000-1 (section 5.1), \
      and this converter restates only the version, and structure namespaces a PDF 1.7 reader reads \
@@ -90,7 +96,7 @@ pub(super) const PAST_ISO_32000_1: &str = "this document states PDF 2.0 and hold
 
 /// Why a source stating PDF 2.0 is not written at PDF/A-2a where an element's type reaches no
 /// type ISO 32000-1 defines.
-pub(super) const UNMAPPED_AT_LEVEL_A: &str = "this document states PDF 2.0 and holds structure \
+pub(super) const UNMAPPED_AT_LEVEL_A: &str = "this document states PDF 2.0 or later and holds structure \
      elements whose namespace's type no mapping in the file brings to a standard type ISO 32000-1 \
      defines, each named in the report's past_iso_32000_1; PDF/A-2a requires every non-standard \
      structure type to be mapped to the nearest functionally equivalent standard type in the role \
@@ -145,9 +151,16 @@ pub(super) struct Lowering {
     /// The annotations whose `/BM /Normal` is taken off, with how many places the survey read
     /// it at (ADR 6870).
     normal_blends: Option<(BTreeSet<ObjectId>, usize)>,
+    /// The annotations whose `/BM` names another mode, which their appearance is painted in.
+    carried_blends: BTreeMap<ObjectId, Name>,
     /// The keys taken off the objects stating them, each with how many places the survey read
     /// it at (ADRs 6893, 6894, 6896).
     removals: Vec<Removal>,
+    /// The page each destination naming a structure element is written with, and how many places
+    /// the survey read such a one at (ADR 11583).
+    destinations: Option<(super::structure_destinations::AsPages, usize)>,
+    /// Keys past ISO 32000-1 nothing above answers, kept at the loss `later-construct` (ADR 11581).
+    later: Vec<(String, usize)>,
     /// Constructs past ISO 32000-1 no restatement here reaches.
     refused: Vec<(String, usize)>,
 }
@@ -208,6 +221,7 @@ impl Lowering {
             .filter_map(|removal| removal.removed.loss())
             .chain(unmapped)
             .chain(associated)
+            .chain((!self.later.is_empty()).then_some(Loss::LaterConstruct))
             .fold(Losses::default(), Losses::with)
     }
 
@@ -232,6 +246,16 @@ impl Lowering {
         self.normal_blends
             .as_ref()
             .map(|(annotations, _)| annotations)
+    }
+
+    /// The annotations whose `/BM` goes into their appearance, each with the mode it names.
+    pub(super) const fn carried_blends(&self) -> &BTreeMap<ObjectId, Name> {
+        &self.carried_blends
+    }
+
+    /// The page each destination naming a structure element is written with, where there is one.
+    pub(super) fn destinations(&self) -> Option<&super::structure_destinations::AsPages> {
+        self.destinations.as_ref().map(|(pages, _)| pages)
     }
 
     /// The keys taken off the objects stating them.
@@ -298,6 +322,14 @@ impl Lowering {
                  /BM is painted in the Normal blend mode (ISO 32000-2 Table 166)"
             )
         });
+        let carried = self.carried_blends.len();
+        let carried = (carried > 0).then(|| {
+            format!(
+                "an annotation's /BM naming another blend mode than Normal ({carried}): written into \
+                 the annotation's appearance, which a PDF 1.7 reader composites the same (ISO 32000-1 \
+                 12.5.5 and 11.4.8)"
+            )
+        });
         let removals = self.removals.iter().map(|removal| {
             format!(
                 "{} ({}): {}",
@@ -306,11 +338,28 @@ impl Lowering {
                 removal.removed.why()
             )
         });
+        let destinations = self.destinations.iter().map(|(_, places)| {
+            format!(
+                "a destination naming a structure element ({places}): written as the destination on \
+                 the page that element identifies, which it behaves identically to (ISO 32000-2 \
+                 12.3.2.3)"
+            )
+        });
+        let later = self.later.iter().map(|(construct, places)| {
+            format!(
+                "{construct} ({places}): kept as it is, since ISO 32000-1 does not forbid a key it \
+                 does not define; what it says is read by a PDF 2.0 reader and not by a PDF 1.7 \
+                 one (the loss later-construct)"
+            )
+        });
         refused
+            .chain(destinations)
+            .chain(later)
             .chain(unmapped)
             .chain(mapped)
             .chain(lifted)
             .chain(blends)
+            .chain(carried)
             .chain(removals)
             .chain(associated)
             .chain(kept)
@@ -351,10 +400,13 @@ pub(super) fn catalog_as_lowered(
     lowered
 }
 
-/// Whether a version is one this module answers for at part 2: a 2.n, which states what PDF 2.0
-/// added and nothing a later standard did.
+/// Whether a version is one this module answers for at part 2: 2.0 or later.
+///
+/// A version past ISO 32000-2's is a number no standard defines, over a file this reader read as
+/// PDF 2.0. What the survey finds of PDF 2.0 is answered as in a 2.0 file, and a key no standard
+/// defines is one ISO 32000-1 does not forbid and every reader passes over (ADR 11581).
 pub(super) fn answers(stated: Version) -> bool {
-    stated.major == 2
+    stated.major >= Version::SUPPORTED.major
 }
 
 /// Reads the survey and the structure.
@@ -369,6 +421,7 @@ fn read(document: &Document) -> Lowering {
     };
     let mut namespaces = Vec::new();
     let mut blends = Vec::new();
+    let mut destinations = 0usize;
     for (construct, places) in survey.constructs() {
         if is_namespace_key(construct) {
             namespaces.push((construct.to_string(), places));
@@ -383,34 +436,45 @@ fn read(document: &Document) -> Lowering {
                     objects,
                     places,
                 }),
-                Err(why) => lowering
-                    .refused
-                    .push((format!("{construct}, {why}"), places)),
+                Err(why) => lowering.later.push((format!("{construct}, {why}"), places)),
             }
-        } else if let Some(why) = refused_by_name(construct) {
-            lowering
-                .refused
-                .push((format!("{construct}, {why}"), places));
+        } else if super::structure_destinations::is_one(construct) {
+            destinations = destinations.saturating_add(places);
         } else if is_page_output_intents(construct) {
             match LiftedIntents::of(document) {
                 Ok(lifted) => lowering.lifted = Some(lifted),
-                Err(why) => lowering
-                    .refused
-                    .push((format!("{construct}, {why}"), places)),
+                Err(why) => lowering.later.push((format!("{construct}, {why}"), places)),
             }
+        } else if matches!(construct, Construct::Key { .. }) {
+            lowering.later.push((construct.to_string(), places));
         } else {
             lowering.refused.push((construct.to_string(), places));
         }
     }
     if !blends.is_empty() {
         let read: usize = blends.iter().map(|(_, places)| *places).sum();
-        match normal_blends(document, read) {
-            Ok(annotations) => lowering.normal_blends = Some((annotations, read)),
-            Err(why) => lowering.refused.extend(
+        match annotation_blends(document, read) {
+            Ok((normal, carried)) => {
+                lowering.normal_blends = (!normal.is_empty()).then(|| {
+                    let places = normal.len();
+                    (normal, places)
+                });
+                lowering.carried_blends = carried;
+            }
+            Err(why) => lowering.later.extend(
                 blends
                     .into_iter()
                     .map(|(construct, places)| (format!("{construct}, {why}"), places)),
             ),
+        }
+    }
+    if destinations > 0 {
+        match super::structure_destinations::AsPages::of(document) {
+            Some(pages) => lowering.destinations = Some((pages, destinations)),
+            None => lowering.refused.push((
+                "a structure destination, in a document of no page it could name".to_owned(),
+                destinations,
+            )),
         }
     }
     if namespaces.is_empty() {
@@ -682,22 +746,6 @@ const COMPENSATION_STATED: &str = "which states ON or OFF, deciding whether a CI
 const NO_PROFILE_EMBEDDED: &str = "in an output intent embedding no DestOutputProfile, so the \
      reference names the one profile its colours are referred to";
 
-/// Why a construct no restatement reaches is refused, where its own reason is worth the report's
-/// words.
-fn refused_by_name(construct: &Construct) -> Option<&'static str> {
-    match construct {
-        Construct::Object { object, .. } if *object == "Dest0StructArray" => {
-            Some(STRUCTURE_DESTINATION_ALONE)
-        }
-        _ => None,
-    }
-}
-
-/// Why a structure destination standing where a destination does is refused.
-const STRUCTURE_DESTINATION_ALONE: &str = "a structure destination with no page destination \
-     beside it: a PDF 1.7 reader reads a destination's first element as a page object (ISO \
-     32000-1 12.3.2.2), and this one names a structure element";
-
 /// Whether a construct is one of the associated-file keys the owner's answer to Q2332 keeps at the
 /// loss `associated-file-relationship` (ADR 7029): §14.13's `/AF` in the catalog (Table 29) or a
 /// structure element (Table 355), and Table 43's `/AFRelationship` and `/Thumb` in a file
@@ -721,20 +769,26 @@ fn is_annotation_blend_mode(construct: &Construct) -> bool {
     )
 }
 
-/// The annotations whose `/BM` is taken off, where every one the pages list states `/Normal` and
-/// they are as many as the survey read the key at; otherwise why the key stays.
+/// The annotations whose `/BM` names the mode they are painted in without it, and the ones whose
+/// appearance takes the mode they name, where the two are as many as the survey read the key at;
+/// otherwise why the key stays.
 ///
 /// ISO 32000-2 §12.5.2, Table 166's `/BM` row:
 ///
 /// > If this key is not present, blending shall take place using the Normal blend mode.
 ///
 /// So an annotation stating `/Normal` is painted as one stating nothing, and taking the key off
-/// changes nothing drawn. Another blend mode is one a PDF 1.7 reader, which knows no annotation
-/// `/BM`, would paint as `Normal`, and it stays refused. The annotations are those the pages'
+/// changes nothing drawn; `Compatible` is the same mode (§11.3.5's Table 134). Another blend mode is
+/// one a PDF 1.7 reader, which knows no annotation `/BM`, would paint as `Normal`, and the
+/// appearance takes it (`super::annotation_blends`). The annotations are those the pages'
 /// `/Annots` list; where the survey read the key at more places than that, one it reached
 /// elsewhere would keep it, and the key stays refused rather than half taken off.
-fn normal_blends(document: &Document, read: usize) -> Result<BTreeSet<ObjectId>, &'static str> {
-    let mut annotations = BTreeSet::new();
+fn annotation_blends(
+    document: &Document,
+    read: usize,
+) -> Result<(BTreeSet<ObjectId>, BTreeMap<ObjectId, Name>), &'static str> {
+    let mut normal = BTreeSet::new();
+    let mut carried = BTreeMap::new();
     for page in pdf_model::Pages::new(document)
         .every()
         .into_iter()
@@ -752,26 +806,61 @@ fn normal_blends(document: &Document, read: usize) -> Result<BTreeSet<ObjectId>,
             let Some(id) = entry.as_reference() else {
                 return Err(BLEND_IN_NO_OBJECT);
             };
-            if document
-                .resolve(mode)
+            let mode = document.resolve(mode);
+            let mode = mode
                 .as_name()
-                .is_none_or(|name| name.as_bytes() != b"Normal")
+                .filter(|name| super::sites::BLEND_MODES.contains(&name.as_bytes()))
+                .ok_or(BLEND_UNDEFINED)?;
+            // A pop-up window is drawn from no appearance (§12.5.6.14), so its mode paints nothing.
+            if matches!(mode.as_bytes(), b"Normal" | b"Compatible")
+                || is_of(document, dict, b"Popup")
             {
-                return Err(BLEND_NOT_NORMAL);
+                normal.insert(id);
+                continue;
             }
-            annotations.insert(id);
+            let streams = super::annotation_blends::streams_of(document, dict);
+            // ISO 19005-2 section 6.3.3 asks an appearance of every other annotation without one, which
+            // this conversion constructs, and excepts a link, whose border every reader draws itself.
+            if streams.is_empty() && is_of(document, dict, b"Link") {
+                return Err(BLEND_OF_A_BORDER);
+            }
+            let placed = streams.iter().all(|stream| {
+                document.get(*stream).as_stream().is_some_and(|stream| {
+                    super::annotation_blends::appearance_box(document, &stream.dict).is_some()
+                })
+            });
+            if !placed {
+                return Err(BLEND_NOT_PLACED);
+            }
+            carried.insert(id, mode.clone());
         }
     }
-    if annotations.len() == read {
-        Ok(annotations)
+    if normal.len().saturating_add(carried.len()) == read {
+        Ok((normal, carried))
     } else {
         Err(BLEND_NOT_ALL_LISTED)
     }
 }
 
-/// Why an annotation's `/BM` stays refused where it names a blend mode other than `Normal`.
-const BLEND_NOT_NORMAL: &str = "which names a blend mode other than Normal, and a PDF 1.7 reader, \
-     which reads no blend mode in an annotation, would paint it in Normal (ISO 32000-2 Table 166)";
+/// Whether an annotation is of the subtype `subtype`.
+fn is_of(document: &Document, annotation: &Dictionary, subtype: &[u8]) -> bool {
+    document
+        .get_key(annotation, "Subtype")
+        .as_name()
+        .is_some_and(|name| name.as_bytes() == subtype)
+}
+
+/// Why an annotation's `/BM` stays refused where it names no blend mode.
+const BLEND_UNDEFINED: &str = "which names no blend mode ISO 32000-2 11.3.5 defines, so there is \
+     none to write into the annotation's appearance";
+
+/// Why a link's `/BM` stays refused where the link has no appearance.
+const BLEND_OF_A_BORDER: &str = "which a link states that has no appearance, so its border is drawn \
+     by the reader and no stream of this file can hold the blend mode";
+
+/// Why an annotation's `/BM` stays refused where an appearance's box is not known.
+const BLEND_NOT_PLACED: &str = "which an annotation states whose appearance has no box of some area \
+     that its /BBox and /Matrix give (ISO 32000-2 12.5.5), so a form around it has no place";
 
 /// Why an annotation's `/BM` stays refused where the annotation is not an object of its own.
 const BLEND_IN_NO_OBJECT: &str = "in an annotation written inside its page's Annots array rather \

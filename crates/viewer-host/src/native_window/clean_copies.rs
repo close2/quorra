@@ -5,7 +5,8 @@
 use pdf_syntax::FileBytes;
 
 use super::{NativeWindow, WindowState};
-use crate::clean::{Choosing, CopyTo};
+use crate::answering::{NOT_ANSWERED_YET, NotYet};
+use crate::clean::{Choosing, CopyTo, Copying};
 use crate::locked::Told;
 use crate::message_line::about;
 
@@ -19,21 +20,30 @@ pub(super) fn choosing(state: &WindowState) -> Choosing {
 
 /// What the dialogue of a copy with a password or without one says of the document in front, or the
 /// reasons why this reader's level does not let it be made (ADR 11373).
-pub(super) fn told(state: &WindowState) -> Result<Told, Vec<String>> {
-    Told::of(
+///
+/// # Errors
+///
+/// [`NotYet`] where the viewer has not said whether it does.
+fn told(state: &WindowState) -> Result<Result<Told, Vec<String>>, NotYet> {
+    let allowed = state
+        .viewer
+        .allowed(pdf_model::restriction::Operation::Modify)?;
+    Ok(Told::of(
         crate::clean::is_signed(&state.viewer),
         state.kept.holds(state.documents.focused()),
-        state
-            .viewer
-            .allowed(pdf_model::restriction::Operation::Modify),
-    )
+        allowed,
+    ))
 }
 
 /// [`told`], or nothing where the copy may not be made, which the window has then said.
-pub(super) fn told_or_said(window: &mut (impl NativeWindow + ?Sized)) -> Option<Told> {
+pub(crate) fn told_or_said(window: &mut (impl NativeWindow + ?Sized)) -> Option<Told> {
     match told(window.state()) {
-        Ok(told) => Some(told),
-        Err(why) => {
+        Ok(Ok(told)) => Some(told),
+        Err(NotYet) => {
+            window.say_why_not(NOT_ANSWERED_YET);
+            None
+        }
+        Ok(Err(why)) => {
             for reason in &why {
                 window.say(reason);
             }
@@ -55,6 +65,10 @@ pub(super) fn make(
     let Some(copying) = copy.copying.clone() else {
         return;
     };
+    if copying == Copying::Smaller {
+        super::smaller::begin(window, document, bytes);
+        return;
+    }
     let password = window.state().kept.lend(document);
     let started = bytes.and_then(|bytes| {
         window

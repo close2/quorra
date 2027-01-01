@@ -17,12 +17,16 @@
 # document's decision took it (doc/adr/6973); a site whose answer loses nothing (A1177) passes the
 # first step over with its sentence, and the rewrite is named in the report and in xmpMM:History. The three
 # transfer-function sites keep keep-everything's answer, because a transfer function decides what
-# a screen shows and no shipped profile authorises its removal (doc/adr/1964).
+# a screen shows and no shipped profile authorises its removal (doc/adr/1964); one that can be written into
+# the colours it decides is, and reaches none of them (ADR 11618).
 
 [profile]
 name = "no-data-loss"
 sentence = "No information is lost: it is kept, moved or written out on an appended page; a presentation loss is discarded and stated."
 default = "stop"
+# Not taken here: `later-construct` (doc/adr/11581). A key PDF 2.0 added that nothing restates in PDF 1.7's
+# terms could be kept at PDF/A-2, and a reader of PDF 1.7 may then show less than the source did, with no page to say so.
+# as-shown and at-least-a-scan take it; here the file is refused, and PDF/A-4 holds the key as it is.
 # Six kinds of file give a conversion nothing to draw: one encrypted under a password nobody gave, one encrypted
 # for a certificate whose key nobody gave, one encrypted by a method this program does not know, one that is no
 # PDF, one whose list of pages cannot be read, and one that holds no page. What can be done, by what each costs
@@ -116,6 +120,10 @@ program-redrawn = "append-statement"
 # `picture-incomplete`, ADR 9980). A picture keeps the page's text under it and turns its shapes into
 # pixels, and one that lacks a part this viewer could not draw loses what that part held, which is
 # data: the document stops.
+# Nor is a whole document written as a new file of one picture a page (the loss `document-as-images`, ADR
+# 11577), which keeps the look and the text and loses tags, layers, fields and scripts: a
+# document no answer here brings to its target stops.
+
 [site."embedded-files/embedded-file-is-itself-pdfa"]
 remedy = "preserve"
 placement = "append"
@@ -129,7 +137,8 @@ on-failure = "stop"
 [site."embedded-files/associated-file-media-type"]
 remedy = "supply"
 media-types = { ".xml" = "application/xml", ".csv" = "text/csv", ".pdf" = "application/pdf" }
-unlisted = "stop"
+unlisted = "discard"       # any other type nobody stated is written application/octet-stream, as
+                           # ISO 32000-2 14.13.2 says, losing nothing; "stop" refuses the document (ADR 11616)
 
 [site."annotations/subtype-defined-in-iso-32000-1"]
 remedy = "preserve"
@@ -295,11 +304,17 @@ try = ["append-statement", "discard"]
 # that its producer never wrote one (ADR 3340). The appended page states it under the
 # need-appearances row below. `stand-in-face`, the site's other loss, is named by no step here, so it
 # stops.
+# An annotation that states no appearance and whose kind the standard describes no artwork for (a
+# redaction not applied, a stamp, a caret), or whose own entries do not say what to draw, is drawn as
+# nothing by this viewer. What can be done, by what each costs: refuse; or keep it with an appearance that
+# draws nothing, the loss `undrawn-annotation` (doc/adr/11579), so that its text and its entries stay and
+# only another reader's own mark for it goes. Taking the annotation off its page would lose its text too,
+# and is not built. This profile takes the second: no data goes.
 [site."annotations/appearance-dictionary-present"]
-try = ["discard:field-appearances"]
+try = ["discard:field-appearances", "discard:undrawn-annotation"]
 
 [site."annotations/appearance-dictionary-present-from-base-standard"]
-try = ["discard:field-appearances"]
+try = ["discard:field-appearances", "discard:undrawn-annotation"]
 
 [site."forms/need-appearances-absent-or-false"]
 try = ["append-statement", "discard"]
@@ -434,6 +449,21 @@ remedy = "preserve"
 fresh-packet = true
 original = "attach"
 
+[site."metadata/xmp-packets-use-only-the-rdf-xmp-presents"]
+remedy = "preserve"
+fresh-packet = true
+original = "page"
+
+[site."metadata/xmp-packets-use-only-the-rdf-xmp-presents".target."4f"]
+remedy = "preserve"
+fresh-packet = true
+original = "attach"
+
+[site."metadata/xmp-packets-use-only-the-rdf-xmp-presents".target."4e"]
+remedy = "preserve"
+fresh-packet = true
+original = "attach"
+
 # ISO 19005-4 section 6.1.3: the document information dictionary moves into the packet, each
 # Table 349 key under the property its NOTE names (doc/adr/1269), and a key Table 349 does not
 # define is carried into the packet unchanged under this converter's namespace for a dictionary
@@ -498,6 +528,7 @@ write-mode = "program"
 [site."optional-content/configuration-names"]
 remedy = "supply"
 name-template = "Configuration {n}"
+repeated-name-template = "{name} ({n})"
 
 [site."fonts/cmap-embedded-or-predefined"]
 remedy = "preserve"

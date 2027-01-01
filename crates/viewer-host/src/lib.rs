@@ -175,6 +175,7 @@ pub mod archiving;
 pub mod arrangement;
 pub mod asker;
 pub mod attaching;
+pub mod before_the_document;
 pub mod blackout;
 pub mod c_text;
 pub mod card_keys;
@@ -200,7 +201,6 @@ mod in_hand;
 pub mod in_order;
 pub mod issuers;
 pub mod keeping;
-pub mod kept_edits;
 pub mod kept_settings;
 pub mod keys;
 pub mod left_unsaved;
@@ -256,9 +256,9 @@ pub mod script_timers;
 pub mod settings_dialogue;
 pub mod signature_strip;
 pub mod signed_changes;
+pub mod smaller;
 pub mod sound;
 pub mod spool;
-pub mod stamp;
 pub mod stand_in;
 pub mod start;
 pub mod status;
@@ -283,6 +283,7 @@ pub use clock::{Clock, face, face_target};
 /// The host-side escape and the update check every host applies to a confined worker's words
 /// and bytes (review 2385, ADRs 4039 and 4040).
 pub use confined_transport::untrusted;
+// What a window keeps of a confined document, which the seat keeps for every window (ADR 11572).
 pub use copying::{ContentOrder, Copied, copied};
 pub use cursor::Under;
 pub use documents::{Arrivals, Arriving, Close, Documents, Named};
@@ -357,6 +358,7 @@ pub use status::{
     cannot_open, drew_after_all, no_pages, on_screen, still_drawing, stopped_drawing,
 };
 pub use trace::{Topic, Trace, parse_topics};
+pub use viewer_seat::{kept_edits, stamp};
 pub use wheel::{
     DiscreteWheel, SCROLL_NOTCH, WheelTravel, ZOOM_PIXELS, ZoomTravel, ZoomWheel, magnification,
     placement_receipt,

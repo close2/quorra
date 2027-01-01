@@ -23,6 +23,7 @@ const STATE_EVERY_LOSS: &str = include_str!("../../../../doc/profiles/state-ever
 const NO_DATA_LOSS: &str = include_str!("../../../../doc/profiles/no-data-loss.toml");
 const AS_SHOWN: &str = include_str!("../../../../doc/profiles/as-shown.toml");
 const AS_IF_PRINTED: &str = include_str!("../../../../doc/profiles/at-least-a-scan.toml");
+const REFUSE_ANY_LOSS: &str = include_str!("../../../../doc/profiles/refuse-any-loss.toml");
 const ONLY_METADATA_LOSS: &str = include_str!("../../../../doc/profiles/only-metadata-loss.toml");
 
 const PROFILES: [(&str, &str); 2] = [
@@ -540,43 +541,68 @@ fn a_table_349_value_holding_a_character_xml_excludes_is_answered_by_the_second_
     );
 }
 
-#[test]
-fn an_info_entry_that_is_not_a_dictionary_is_refused_for_what_it_is() {
-    // ISO 19005-4 section 6.1.3's row fails on any value the trailer states under /Info, and ISO
-    // 32000-2 Table 15 makes that value a reference to a dictionary. Here it refers to an integer,
-    // which states no entry the packet could take: the row is refused with that cause, and not
-    // with the sentence for a construction no failed requirement asked for (ADR 8678).
-    let dictionary = b"<< /Title (Annual report) >>";
-    let mut source = a_document_stating_information("/Title (Annual report)");
+/// A document whose trailer's `/Info` names an object holding `value`, padded to the fixture's own.
+fn whose_information_is(value: &[u8]) -> Vec<u8> {
+    let entries = "/Title (A report whose information dictionary is as long as any)";
+    let dictionary = format!("<< {entries} >>").into_bytes();
+    let mut source = a_document_stating_information(entries);
     let at = source
         .windows(dictionary.len())
         .position(|window| window == dictionary)
         .expect("the fixture writes the dictionary");
-    let mut integer = b"42".to_vec();
-    integer.resize(dictionary.len(), b' ');
-    source.splice(at..at + dictionary.len(), integer);
-    let document = Document::open_with_limits(source.clone(), Limits::DEFAULT).expect("it opens");
-    assert_eq!(
-        document.get_key(document.trailer(), "Info"),
-        pdf_syntax::Object::Integer(42)
-    );
-    for (name, profile) in [("as-shown", AS_SHOWN), ("at-least-a-scan", AS_IF_PRINTED)] {
-        let (report, output) = convert_with_plan(&source, &planned(profile));
-        let text = conversion(&report).render();
-        assert!(output.is_none(), "{name}: {text}");
-        let Decision::Refused(because) = decision(&report, NEEDS_PIECE_INFO) else {
-            panic!("{name}: {text}");
-        };
-        let because = format!("{because:?}");
-        assert!(
-            because.contains("the trailer's Info entry is neither a dictionary nor a reference"),
-            "{name}: {because}"
-        );
-        assert!(
-            !text.contains("no requirement this document failed asked for"),
-            "{name}: {text}"
-        );
+    let mut value = value.to_vec();
+    assert!(value.len() <= dictionary.len());
+    value.resize(dictionary.len(), b' ');
+    source.splice(at..at.saturating_add(dictionary.len()), value);
+    source
+}
+
+#[test]
+fn an_info_entry_that_is_not_a_dictionary_is_answered_as_a_value_nothing_can_hold() {
+    // ISO 19005-4 section 6.1.3's row fails on any value the trailer states under /Info, and ISO
+    // 32000-2 Table 15 makes that value a dictionary. An integer or a string states no entry the
+    // packet could take, so the row's answer to a value it cannot carry is this one's too: dropped
+    // and named in the report, or named on the appended page (ADR 11582).
+    for value in [&b"42"[..], b"(A title)", b"[(A title)]"] {
+        let source = whose_information_is(value);
+        for (profile, stated) in [
+            (AS_SHOWN, false),
+            (AS_IF_PRINTED, false),
+            (STATE_EVERY_LOSS, true),
+        ] {
+            let (report, output) = convert_with_plan(&source, &planned(profile));
+            let text = conversion(&report).render();
+            let output = output.unwrap_or_else(|| panic!("{text}"));
+            let held = holds(&output, Target::Four(pdf_archive::Flavour::Plain));
+            assert_eq!(held.verdict(), Verdict::Conforms, "{}", held.render());
+            assert!(conversion(&report).document_as_pictures.is_none(), "{text}");
+            let moved = &conversion(&report).moved_information;
+            let [itself] = moved.as_slice() else {
+                panic!("{moved:?}");
+            };
+            assert_eq!(itself.key, "Info");
+            super::for_verapdf("information-of-another-type.pdf", &output);
+            assert_eq!(itself.removed.is_some(), stated, "{text}");
+        }
+        // A profile that stops at a value the packet has no form for stops here too.
+        for profile in [NO_DATA_LOSS, REFUSE_ANY_LOSS] {
+            let (report, output) = convert_with_plan(&source, &planned(profile));
+            assert!(output.is_none(), "{}", conversion(&report).render());
+        }
     }
+}
+
+#[test]
+fn an_info_entry_that_is_a_stream_states_what_its_dictionary_does() {
+    // ISO 32000-2 §7.3.8.1: a stream is a dictionary followed by bytes. Its title is the title.
+    let source = whose_information_is(b"<< /Title (Kept) /Length 1 >>\nstream\nx\nendstream");
+    let (report, output) = convert_with_plan(&source, &planned(AS_SHOWN));
+    let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+    let packet = document_packet(&output);
+    let xmp = pdf_model::xmp::Xmp::parse(&packet).expect("the packet parses");
+    let title = xmp.value("http://purl.org/dc/elements/1.1/", "title");
+    assert!(format!("{title:?}").contains("Kept"), "{title:?}");
+    assert_eq!(conversion(&report).moved_information.len(), 2);
 }
 
 #[test]

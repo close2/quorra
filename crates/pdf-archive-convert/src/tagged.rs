@@ -176,17 +176,20 @@ pub(super) const MARKS_IN_A_TAGGED_DOCUMENT: &str = "these marks are an annotati
 
 /// Why an attachment's own pages, drawn by this reader, are not appended to a tagged document.
 ///
-/// Not an annotation's appearance, so not what [`marks_may_stand_outside`] answers: the owner's
-/// answer is for the marks a removed annotation drew in the window (`doc/questions/A1011`), and a
-/// file drawn as pages is a second document's content, which no window drew on these pages. The
-/// row's `on-failure` answers it (`doc/adr/2536`, `doc/adr/3509`).
+/// The pages are a second document's content, and no structure type for them is in the file. **What lifts
+/// it is what lifts [`MARKS_IN_A_TAGGED_DOCUMENT`]**: where [`marks_may_stand_outside`] holds, the pages are
+/// appended as artifacts and the loss is named, since a reader who sees the file's pages has more than one
+/// who reads that the file is gone (ADR 11617). Otherwise the row's `on-failure` answers it
+/// (`doc/adr/2536`).
 pub(super) const DRAWN_FILE_IN_A_TAGGED_DOCUMENT: &str = "this attachment's pages would be drawn \
      onto pages appended to a document that describes its content in a structure tree, and \
      naming a structure type for another document's content is what this conversion will not do \
-     (ISO 32000-2 Table 355, ISO 19005-2 clause 6.7.1); the file is answered by the row's \
-     on-failure instead";
+     (ISO 32000-2 Table 355, ISO 19005-2 clause 6.7.1); the loss tagging-of-preserved-marks keeps \
+     the pages outside the tree, as an artifact, at every target but Level A; the file is answered \
+     by the row's on-failure instead";
 
-/// Whether a tagged document's preserved annotation marks may stand outside its structure tree.
+/// Whether the marks a tagged document's appended pages preserve, an annotation's or an attached file's,
+/// may stand outside its structure tree.
 ///
 /// ISO 32000-2 §14.8.2.2.1 divides content into real content and artifacts, and §14.8.2.2.2 closes
 /// the division:

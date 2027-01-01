@@ -522,6 +522,7 @@ impl Host {
             viewer_host::WindowAct::Files(files) => self.ask_for_files(files),
             viewer_host::WindowAct::SaveCopy => self.choose_a_copy(),
             viewer_host::WindowAct::CleanCopy => self.ask_a_list(self.clean_copy_of_the_front()),
+            viewer_host::WindowAct::MakeSmaller => self.make_smaller(),
             viewer_host::WindowAct::LockedCopy => self.ask_for_a_lock(false),
             viewer_host::WindowAct::CopyForPeople => self.ask_for_the_people(),
             viewer_host::WindowAct::UnlockedCopy => self.ask_for_a_lock(true),

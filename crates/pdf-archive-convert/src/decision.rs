@@ -641,8 +641,8 @@ pub enum Loss {
     /// window drew rather than repairing the data; what is lost is the cut group's characters,
     /// and the report names each stream (`doc/adr/3462`).
     AsciiDataAsDecoded,
-    /// ISO 32000-2 §14.8.2.2.2's last sentence: where a tagged document's annotation marks are
-    /// kept on a page this conversion appended, the marks stand outside the document's structure
+    /// ISO 32000-2 §14.8.2.2.2's last sentence: where a tagged document's annotation marks, or the pages
+    /// of a file it attached (ADR 11617), are kept on a page this conversion appended, the marks stand outside the document's structure
     /// tree, enclosed in a marked-content sequence tagged `Artifact`, rather than in an element
     /// whose structure type this conversion would have chosen.
     ///
@@ -730,6 +730,12 @@ pub enum Loss {
     /// reader draws every page the same; what is lost is that reader's reading of the keys — which
     /// attached file is the document's source or data, and the attachment's thumbnail.
     AssociatedFileRelationship,
+    /// A key PDF 2.0 added that no other answer reaches, kept in a file written at PDF/A-2 (ADR 11581).
+    ///
+    /// Every byte is kept, since ISO 32000-1 does not forbid a key it does not define, so this viewer
+    /// and any other PDF 2.0 reader show the file as before; what is lost is a PDF 1.7 reader's
+    /// reading of it, an annotation's blend mode or a page's own output intent among them.
+    LaterConstruct,
     /// An annotation whose appearance dictionary selects no stream, written showing the nothing
     /// this reader draws for it (Q2328 option c, ADR 7093).
     ///
@@ -833,11 +839,27 @@ pub enum Loss {
     /// The window does not show it either. What is lost is what another reader may have drawn
     /// there: it goes with the page's content.
     PictureIncomplete,
+    /// The whole document is written as a new file of one picture a page, because nothing that keeps
+    /// more made a file (ADR 11577): the structure of the source cannot be written again, the output
+    /// did not stand, or a requirement has no other answer.
+    ///
+    /// The pages look as the window shows them and their text lies invisible under the pictures. What
+    /// is lost is everything else a document holds: tags, layers, form fields and
+    /// scripts. Bookmarks, page labels and links are written again for the new pages, but for those
+    /// that led to something the new file does not hold (ADR 11590).
+    DocumentAsImages,
+    /// ISO 32000-2 §12.5.2's Table 166 requires an appearance of an annotation whose subtype's own
+    /// clause states no artwork for it, and the file gives none, so the window draws nothing: it is
+    /// kept with an appearance that draws nothing (ADR 11579).
+    ///
+    /// The page looks as it did and the annotation keeps its text and its entries. What is lost is
+    /// that another reader, which may draw a mark of its own for it, draws none any more.
+    UndrawnAnnotation,
 }
 
 impl Loss {
     /// Every loss this converter knows how to ask about.
-    pub const ALL: [Self; 67] = [
+    pub const ALL: [Self; 70] = [
         Self::ImageSmoothing,
         Self::MetadataProperty,
         Self::MetadataPacket,
@@ -894,6 +916,7 @@ impl Loss {
         Self::PostscriptForPrint,
         Self::UnmappedStructureType,
         Self::AssociatedFileRelationship,
+        Self::LaterConstruct,
         Self::UnselectedAppearance,
         Self::CidToGidMapAsRead,
         Self::UnshownCodesReSplit,
@@ -905,6 +928,8 @@ impl Loss {
         Self::ProgramRedrawn,
         Self::PictureIncomplete,
         Self::StandInOutlines,
+        Self::DocumentAsImages,
+        Self::UndrawnAnnotation,
     ];
 
     /// The word a caller authorises it by.
@@ -967,6 +992,7 @@ impl Loss {
             Self::PostscriptForPrint => "postscript-for-print",
             Self::UnmappedStructureType => "unmapped-structure-type",
             Self::AssociatedFileRelationship => "associated-file-relationship",
+            Self::LaterConstruct => "later-construct",
             Self::UnselectedAppearance => "unselected-appearance",
             Self::CidToGidMapAsRead => "cid-to-gid-map-as-read",
             Self::UnshownCodesReSplit => "unshown-codes-re-split",
@@ -977,6 +1003,8 @@ impl Loss {
             Self::DestinationProfileReplaced => "destination-profile-replaced",
             Self::ProgramRedrawn => "program-redrawn",
             Self::PictureIncomplete => "picture-incomplete",
+            Self::DocumentAsImages => "document-as-images",
+            Self::UndrawnAnnotation => "undrawn-annotation",
             Self::StandInOutlines => "stand-in-outlines",
         }
     }
@@ -1046,7 +1074,8 @@ impl Loss {
                 "an out-of-range bleed, trim or art box entry is removed from the page, and ISO \
                  32000-2 \u{a7}14.11.2.1's default for it, the crop box, names a different region \
                  from the one that entry named; or a crop box under 3 units is widened to them, \
-                 because the limit admits no narrower one. No mark moves and nothing is deleted; what \
+                 because the limit admits no narrower one; or a media box no unit brings inside the \
+                 range is written as the crop box, which is all a window shows of the page. No mark moves and nothing is deleted; what \
                  changes is the region a reader clips to or a production process trims to. The \
                  report names every entry that went, the page it was on, and the rectangle a \
                  conforming reader computed before and after"
@@ -1350,8 +1379,8 @@ impl Loss {
                  padded into bytes, and the report names each stream"
             }
             Self::TaggingOfPreservedMarks => {
-                "an annotation's marks kept on an appended page of a tagged document stand \
-                 outside its structure tree, as an artifact, so a reader that reads the document \
+                "an annotation's marks, or an attached file's pages, kept on an appended page of a \
+                 tagged document stand outside its structure tree, as an artifact, so a reader that reads the document \
                  by its structure passes over them; the page draws what the window drew, and the \
                  report and the file's history name each page"
             }
@@ -1359,7 +1388,9 @@ impl Loss {
                 "a stream whose data decodes only in part is written as the bytes this viewer \
                  decoded from it; the encoded bytes past the damage are gone, which another reader \
                  may have recovered differently, and the report and the file's history name each \
-                 stream"
+                 stream; a text string holding a byte its encoding defines no character for is \
+                 written without it, named in the same places; and an associated file whose \
+                 Subtype is no media type states application/octet-stream instead"
             }
             Self::FontMapsAsRead => {
                 "a font whose ToUnicode is not a stream, whose Encoding or BaseEncoding names no \
@@ -1408,6 +1439,12 @@ impl Loss {
                  a PDF 1.7 header; a PDF 1.7 reader draws every page the same and does not read \
                  which attached file is the document's source or data, nor the attachment's \
                  thumbnail"
+            }
+            Self::LaterConstruct => {
+                "a key PDF 2.0 added that no other answer reaches is kept as it is under a PDF 1.7 \
+                 header; a PDF 2.0 reader shows the file as before, and a PDF 1.7 reader passes over \
+                 the key: it paints an annotation's blend mode as Normal and reads no output intent \
+                 of a page's own"
             }
             Self::UnselectedAppearance => {
                 "an annotation whose appearance dictionary selects no stream - no AS where N is a \
@@ -1488,6 +1525,20 @@ impl Loss {
                  image behind a filter it does not run, a drawing past a bound it sets - and the \
                  picture leaves it out as the window does; what is missing is gone from the page, \
                  and the report and the file's history name it"
+            }
+            Self::DocumentAsImages => {
+                "the document cannot be brought to the target in any way that keeps more, so it is \
+                 written as a new file of one picture a page, drawn with its annotations as this \
+                 viewer draws them; its text lies invisible under the pictures, to be searched and \
+                 copied, and its tags, layers, form fields and scripts are gone, with \
+                 every bookmark and link that led to one of them"
+            }
+            Self::UndrawnAnnotation => {
+                "an annotation that states no appearance, and whose kind the standard describes no \
+                 artwork for - a redaction not applied, a stamp, a caret - is kept with an \
+                 appearance that draws nothing, as this viewer drew it; its text and its other \
+                 entries stay, and another reader that would have drawn a mark of its own for it \
+                 draws none any more"
             }
             Self::StandInOutlines => {
                 "a font whose own program is absent or cannot be read is written from the outlines \
@@ -1725,6 +1776,8 @@ pub struct Authorisations {
     pub unmapped_structure_type_stated: bool,
     /// Whether [`Loss::AssociatedFileRelationship`] was authorised.
     pub associated_file_relationship: bool,
+    /// Whether [`Loss::LaterConstruct`] was authorised.
+    pub later_construct: bool,
     /// Whether [`Loss::UnselectedAppearance`] was authorised.
     pub unselected_appearance: bool,
     /// Whether [`Loss::CidToGidMapAsRead`] was authorised.
@@ -1746,6 +1799,13 @@ pub struct Authorisations {
     /// Whether [`Loss::PictureIncomplete`], where it is taken, is also stated on the appended page
     /// (`[profile] picture-incomplete = "append-statement"`, ADR 9980).
     pub picture_incomplete_stated: bool,
+    /// Whether [`Loss::DocumentAsImages`] was authorised.
+    pub document_as_images: bool,
+    /// Whether [`Loss::DocumentAsImages`], where it is taken, is also stated on the appended page
+    /// (`[profile] document-as-images = "append-statement"`, ADR 11577).
+    pub document_as_images_stated: bool,
+    /// Whether [`Loss::UndrawnAnnotation`] was authorised.
+    pub undrawn_annotation: bool,
     /// Whether [`Loss::ProgramRedrawn`] was authorised.
     pub program_redrawn: bool,
     /// Whether [`Loss::ProgramRedrawn`], where it is taken, is also stated on the appended page
@@ -1817,6 +1877,7 @@ impl Authorisations {
             Loss::PostscriptForPrint => self.postscript_for_print,
             Loss::UnmappedStructureType => self.unmapped_structure_type,
             Loss::AssociatedFileRelationship => self.associated_file_relationship,
+            Loss::LaterConstruct => self.later_construct,
             Loss::UnselectedAppearance => self.unselected_appearance,
             Loss::CidToGidMapAsRead => self.cid_to_gid_map_as_read,
             Loss::UnshownCodesReSplit => self.unshown_codes_re_split,
@@ -1827,6 +1888,8 @@ impl Authorisations {
             Loss::DestinationProfileReplaced => self.destination_profile_replaced,
             Loss::ProgramRedrawn => self.program_redrawn,
             Loss::PictureIncomplete => self.picture_incomplete,
+            Loss::DocumentAsImages => self.document_as_images,
+            Loss::UndrawnAnnotation => self.undrawn_annotation,
             Loss::StandInOutlines => self.stand_in_outlines,
         }
     }
@@ -1913,6 +1976,7 @@ impl Authorisations {
             Loss::PostscriptForPrint => self.postscript_for_print = true,
             Loss::UnmappedStructureType => self.unmapped_structure_type = true,
             Loss::AssociatedFileRelationship => self.associated_file_relationship = true,
+            Loss::LaterConstruct => self.later_construct = true,
             Loss::UnselectedAppearance => self.unselected_appearance = true,
             Loss::CidToGidMapAsRead => self.cid_to_gid_map_as_read = true,
             Loss::UnshownCodesReSplit => self.unshown_codes_re_split = true,
@@ -1923,6 +1987,8 @@ impl Authorisations {
             Loss::DestinationProfileReplaced => self.destination_profile_replaced = true,
             Loss::ProgramRedrawn => self.program_redrawn = true,
             Loss::PictureIncomplete => self.picture_incomplete = true,
+            Loss::DocumentAsImages => self.document_as_images = true,
+            Loss::UndrawnAnnotation => self.undrawn_annotation = true,
             Loss::StandInOutlines => self.stand_in_outlines = true,
         }
     }
@@ -2924,6 +2990,15 @@ pub(super) fn kept_as_a_picture(
     plan: &ArchivePlan,
     prepared: &Prepared,
 ) -> Option<Decision> {
+    // Every page that holds what fails the row only names it, so the names leave and no page is a
+    // picture for it: no mark is lost (ADR 11609).
+    if prepared
+        .unreferenced
+        .as_ref()
+        .is_some_and(|removal| removal.answers.contains(judgement.id))
+    {
+        return Some(Decision::Mechanical(Rewrite::UnreferencedResourceRemoved));
+    }
     // The `DeviceCMYK` row's photographed pages are half of its answer, and its own decision
     // carries them (`colour_and_graphics::cmyk_answer_under_part_four`, `doc/adr/3358`).
     let substitutes = prepared.substitutes.as_ref().ok()?;
@@ -3369,35 +3444,36 @@ fn appearance_answer(
             authorised,
             prepared,
         ),
-        // A toggle written with no mark of its state is a field whose appearance its producer never
-        // wrote left without one in the archive, which is `field-appearances`' own sentence (ADR 3340).
-        Ok(appearances) if !appearances.blank_toggles.is_empty() => {
-            let stood_in = appearances
-                .constructed
-                .iter()
-                .any(|written| written.stood_in.is_some());
-            let losses = Losses::one(Loss::FieldAppearances);
-            let losses = if stood_in {
-                losses.with(Loss::StandInFace)
-            } else {
-                losses
-            };
-            losing(losses, Rewrite::AppearanceDictionary, authorised)
-        }
-        // An appearance set in ADR 0112's stand-in is the window's drawing and not one
-        // the clauses state, so the construction is the loss `stand-in-face` wherever one
-        // was written, as `CONDITIONAL` says (`doc/adr/2858`).
+        // Three appearances are not ones the clauses state, and each is its own loss, as
+        // `CONDITIONAL` says: a toggle written with no mark of its state, whose producer never wrote
+        // one (ADR 3340); a text set in ADR 0112's stand-in, which is the window's drawing
+        // (`doc/adr/2858`); and an annotation nothing says a mark for, written drawing none (ADR
+        // 11579).
         Ok(appearances)
-            if appearances
-                .constructed
-                .iter()
-                .any(|written| written.stood_in.is_some()) =>
+            if !appearances.blank_toggles.is_empty()
+                || appearances
+                    .constructed
+                    .iter()
+                    .any(|written| written.stood_in.is_some() || written.undrawn.is_some()) =>
         {
-            answer_of(
-                Answer::Loses(Loss::StandInFace, Rewrite::AppearanceDictionary),
-                authorised,
-                prepared,
-            )
+            let taken = |loss: Loss, is: bool| is.then_some(loss);
+            let any =
+                |of: fn(&super::WrittenAppearance) -> bool| appearances.constructed.iter().any(of);
+            let losses = [
+                taken(
+                    Loss::FieldAppearances,
+                    !appearances.blank_toggles.is_empty(),
+                ),
+                taken(Loss::StandInFace, any(|written| written.stood_in.is_some())),
+                taken(
+                    Loss::UndrawnAnnotation,
+                    any(|written| written.undrawn.is_some()),
+                ),
+            ]
+            .into_iter()
+            .flatten()
+            .fold(Losses::default(), Losses::with);
+            losing(losses, Rewrite::AppearanceDictionary, authorised)
         }
         _ => prepared.obstacle(Rewrite::AppearanceDictionary).map_or(
             Decision::Stated {
@@ -3642,6 +3718,15 @@ fn answer_of(answer: Answer, authorised: Authorisations, prepared: &Prepared) ->
         // of it. `Prepared::obstacle` is where that question is asked, once.
         Answer::Mechanical(Rewrite::RunWrittenAsDrawn) => {
             content_stream_fences::run_written_as_drawn(authorised, prepared)
+        }
+        // A `/Subtype` that is no media type names nothing a reader can use, so the value for a type
+        // not known is written over it at the loss of the producer's own name (ADR 11589).
+        Answer::Mechanical(Rewrite::AssociatedFileMediaType) if prepared.media_type_replaced() => {
+            answer_of(
+                Answer::Loses(Loss::DamagedDataAsDecoded, Rewrite::AssociatedFileMediaType),
+                authorised,
+                prepared,
+            )
         }
         // A bare `/BM` name is restated as the `Normal` this reader draws (ADR 3643).
         Answer::Stated(_, Rewrite::BlendModeNormal, _) if prepared.bare_blend_modes() => {
@@ -3993,7 +4078,15 @@ fn format_followed(
 fn base_standard_answered(prepared: &Prepared, authorised: Authorisations) -> Decision {
     let losses = match base_standard_losses(prepared) {
         Ok(losses) if losses.is_empty() => {
-            return Decision::Mechanical(Rewrite::WholeFileRewritten);
+            let integers = prepared
+                .base_standard
+                .as_ref()
+                .is_ok_and(|answered| answered.integers_written_out);
+            return Decision::Mechanical(if integers {
+                Rewrite::IntegerWrittenAsReal
+            } else {
+                Rewrite::WholeFileRewritten
+            });
         }
         Ok(losses) => losses,
         Err(because) => return Decision::Refused(because),

@@ -8,7 +8,8 @@
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
-use viewer_core::{Command, DocumentId, Edit, Find, Matching, Viewer};
+use viewer_core::{Command, DocumentId, Edit, Find, Matching};
+use viewer_seat::Seat;
 
 use super::{Change, FindList, NOTHING_ASKED, Row, RowId};
 
@@ -68,7 +69,7 @@ fn document(contents: &[String]) -> Vec<u8> {
 }
 
 struct Window {
-    viewer: Viewer,
+    viewer: Seat,
     list: FindList,
     words: String,
     /// What a window's own list would hold, moved by the changes alone.
@@ -85,6 +86,7 @@ impl Window {
                 password: None,
                 fragment: None,
             })
+            .into_iter()
             .for_each(drop);
         Self {
             viewer,
@@ -115,7 +117,7 @@ impl Window {
     }
 
     fn does(&mut self, command: Command) {
-        self.viewer.handle(command).for_each(drop);
+        self.viewer.handle(command).into_iter().for_each(drop);
         self.look();
     }
 
@@ -300,6 +302,7 @@ fn an_edit_moves_only_its_page() {
     window
         .viewer
         .handle(Command::Select(viewer_core::Selection::All))
+        .into_iter()
         .for_each(drop);
     window
         .viewer
@@ -307,6 +310,7 @@ fn an_edit_moves_only_its_page() {
             kind: pdf_model::view::Markup::Highlight,
             colour: [1.0, 1.0, 0.0],
         }))
+        .into_iter()
         .for_each(drop);
     window.list.attend(&window.viewer, DOCUMENT, "one");
     let mut changes = window.list.take_changes();

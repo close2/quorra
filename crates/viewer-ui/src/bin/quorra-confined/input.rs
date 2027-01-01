@@ -458,6 +458,7 @@ impl Host {
             | WindowAct::FetchRevocation
             | WindowAct::SaveRevocation
             | WindowAct::SaveCopy
+            | WindowAct::MakeSmaller
             | WindowAct::CleanCopy
             | WindowAct::LockedCopy
             | WindowAct::CopyForPeople

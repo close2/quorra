@@ -338,7 +338,7 @@ pub enum Acceptance {
 ///
 /// ETSI EN 319 102-1 clause 5.1.4.3 makes cryptographic constraints an input to validation, and the
 /// owner chose its default (`doc/questions/A1172`, ADR 4011): a signature whose own suite TS 119 312
-/// does not admit at the best signature time ([`applicability::ts_119_312::Issue::withholds`]) is
+/// does not admit at the best signature time ([`applicability::ts_119_312::Assessment::withholding`]) is
 /// not called valid, so MD5, SHA-1 and a short RSA modulus never reach the word. A host may relax
 /// it, once and in the place it supplies every other validation input (`CLAUDE.md` principle 3);
 /// the assessment is said beside the verdict either way, so relaxing it changes the word and never
@@ -491,7 +491,7 @@ pub enum Reservation {
         withheld(.issue)
     )]
     SuiteNotAdmitted {
-        /// The first issue that withholds the word.
+        /// The issue that withholds the word, the gravest where there are several.
         issue: applicability::ts_119_312::Issue,
     },
     /// The path validation answered something this build has no sentence for.
@@ -756,7 +756,7 @@ impl Verdict {
 
     /// The verdict once ETSI TS 119 312 is asked about the signature's suite: under
     /// [`SuiteConstraint::PhasedOutWithheld`] a [`Valid`] whose `assessment` holds an issue that
-    /// withholds becomes [`Reservation::SuiteNotAdmitted`] naming the first one; under
+    /// withholds becomes [`Reservation::SuiteNotAdmitted`] naming the gravest one; under
     /// [`SuiteConstraint::PhasedOutAccepted`], or with no such issue, nothing changes. Like
     /// [`Self::under_policy`] it can withhold the word and never grant it.
     #[must_use]

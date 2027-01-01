@@ -351,6 +351,83 @@ fn the_windows_hearing_is_the_one_the_opening_thread_handed_back() {
     let _ = std::fs::remove_file(&path);
 }
 
+/// A window as it is launched on a document of two pages, which is still being opened, and where the
+/// document is.
+fn launched_on_two_pages(name: &str) -> (App, PathBuf) {
+    let path = temporary(name);
+    std::fs::write(
+        &path,
+        file_of(&[
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>",
+        ]),
+    )
+    .expect("the temporary directory takes a test's document");
+    let opening = viewer_host::Loading::start({
+        let path = path.clone();
+        move || {
+            let (viewer, events) = crate::open_document(
+                &path,
+                None,
+                None,
+                crate::Policies {
+                    restrictions: RestrictionPolicy::uniform(RestrictionLevel::Off),
+                    reader: viewer_host::ReaderWords::default(),
+                    separations: false,
+                    plays_here: false,
+                },
+            );
+            let missing = viewer_host::sound::Hearing::WithoutHelper("not asked".to_owned());
+            (viewer, events, missing)
+        }
+    });
+    let app = launched(
+        &path,
+        viewer_host::ReaderWords::default().trusting(),
+        opening,
+    );
+    (app, path)
+}
+
+/// **A page turned while the document is still being opened is turned once it is there** (ADR 11574).
+#[test]
+fn a_page_turned_before_the_document_is_there_is_turned() {
+    let (mut app, path) = launched_on_two_pages("turned-early.pdf");
+    app.pressed(&Key::Named(NamedKey::PageDown));
+    app.take_the_opening();
+    app.dispatch(Command::Resize {
+        width: 800,
+        height: 1000,
+        scale: 1.0,
+    });
+    // The window of a test has no size to give the document as it is taken in, which is what this is
+    // carried out after.
+    app.move_as_asked_before();
+    let _ = std::fs::remove_file(&path);
+    assert!(matches!(
+        app.viewer.query(Query::CurrentPage),
+        Answer::Page { index: 1, .. }
+    ));
+}
+
+/// **The list of commands asked for while the document is still being opened stays up as it comes, with
+/// what is typed in it** (ADR 11602): its letters would otherwise be the page's own keys.
+#[test]
+fn a_list_of_commands_asked_for_before_the_document_is_there_stays_up() {
+    let (mut app, path) = launched_on_two_pages("searched-early.pdf");
+    app.alt = true;
+    app.pressed(&Key::Character("q"));
+    app.alt = false;
+    app.pressed(&Key::Character("m"));
+    app.take_the_opening();
+    app.pressed(&Key::Character("a"));
+    assert!(app.commands.search.shown);
+    assert_eq!(app.commands.search.typed(), "ma");
+    let _ = std::fs::remove_file(&path);
+}
+
 /// **A reopen of the document in front stops the preparation the join started for it** (ADR
 /// 6845): the core replaces what was open under the identity, so the outline and page tree being
 /// read are of a document nobody will be shown, and the window drops the answer and raises its flag
@@ -608,6 +685,7 @@ fn an_arrow_on_a_multiple_selection_list_keeps_the_selection() {
             field: "pick".into(),
             value: viewer_core::Entered::Chosen(vec![0, 2]),
         }))
+        .into_iter()
         .for_each(drop);
     choosing_pick(&mut app);
     assert!(app.arrow_on_choices(true));
@@ -746,7 +824,7 @@ fn a_bound_policy_s_reference_goes_with_shift_t_to_the_refresh() {
 
     let focused = app.documents.focused();
     assert_eq!(
-        signed_under_a_policy::bind(&mut app.viewer, focused),
+        signed_under_a_policy::bind(|command| app.viewer.handle(command), focused),
         1,
         "the signature publishes its policy"
     );

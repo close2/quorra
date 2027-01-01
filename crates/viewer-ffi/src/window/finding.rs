@@ -266,7 +266,7 @@ impl Window {
 
     /// The two switches of the find bar.
     #[must_use]
-    pub const fn find_switches(&self) -> Matching {
+    pub fn find_switches(&self) -> Matching {
         self.state.viewer.matching()
     }
 

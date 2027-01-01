@@ -647,6 +647,7 @@ fn what_a_setting_would_give_is_what_it_gives() {
         source: 0,
         dots: 200,
         pictures: None,
+        shares_only: false,
     });
     let (report, sinks) = run(&bytes, &weigh).expect("applies");
     assert_eq!(sinks.into_outputs().len(), 0);

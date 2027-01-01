@@ -28,8 +28,9 @@ use std::time::{Duration, Instant};
 use pdf_syntax::ObjectId;
 use viewer_core::{
     Answer, Command, DocumentId, Edit, InFront, Marking, PageGeometry, PointerAction, Printing,
-    Query, RestrictionScope, Viewer,
+    Query, RestrictionScope,
 };
+use viewer_seat::Seat;
 
 use crate::answering::{Answering, NotYet};
 use crate::{Key, Modifiers, WindowAct};
@@ -162,7 +163,7 @@ struct Tab {
 
 impl Tab {
     /// `document` as it stands.
-    fn of(viewer: &Viewer, document: DocumentId) -> Self {
+    fn of(viewer: &Seat, document: DocumentId) -> Self {
         Self {
             document,
             file: viewer.stands_in(document),
@@ -170,7 +171,7 @@ impl Tab {
     }
 
     /// Whether the file is still the one in it.
-    fn stands(&self, viewer: &Viewer) -> bool {
+    fn stands(&self, viewer: &Seat) -> bool {
         self.file.is_none() || self.file == viewer.stands_in(self.document)
     }
 }
@@ -247,7 +248,7 @@ impl Given {
     /// front. `None` is a command that does what it says whichever document it reaches: a view moved, a
     /// setting, an answer that names its own question.
     #[must_use]
-    pub fn to(command: &Command, viewer: &Viewer, chosen: DocumentId) -> Option<Self> {
+    pub fn to(command: &Command, viewer: &Seat, chosen: DocumentId) -> Option<Self> {
         let shown = |on| Some(Self::of_the_shown(viewer, on));
         match command.bare() {
             Command::Edit(edit) => Some(Self::to_an_edit(edit, viewer, chosen)),
@@ -355,7 +356,7 @@ impl Given {
     }
 
     /// What `edit` is given for: the document whose page or whose panels it was made out of.
-    fn to_an_edit(edit: &Edit, viewer: &Viewer, chosen: DocumentId) -> Self {
+    fn to_an_edit(edit: &Edit, viewer: &Seat, chosen: DocumentId) -> Self {
         match edit {
             Edit::Turn { widget, at, .. } => Self::of_the_shown(
                 viewer,
@@ -392,7 +393,7 @@ impl Given {
     }
 
     /// What is meant for `on` in the document whose answers it was made out of.
-    fn of_the_shown(viewer: &Viewer, on: Option<On>) -> Self {
+    fn of_the_shown(viewer: &Seat, on: Option<On>) -> Self {
         Self {
             document: Front::Shown(viewer.in_front()),
             on,
@@ -401,13 +402,13 @@ impl Given {
 
     /// A click at a point of the viewport, which is made into a command out of what stands there.
     #[must_use]
-    pub fn to_a_click(viewer: &Viewer, at: (f32, f32)) -> Self {
+    pub fn to_a_click(viewer: &Seat, at: (f32, f32)) -> Self {
         Self::of_the_shown(viewer, Some(On::place(viewer, at)))
     }
 
     /// A key pressed on the page.
     #[must_use]
-    pub fn to_a_key(viewer: &Viewer, key: Key, held: Modifiers) -> Self {
+    pub fn to_a_key(viewer: &Seat, key: Key, held: Modifiers) -> Self {
         Self::of_the_shown(
             viewer,
             Some(On::Key(key, held, operates(viewer, key, held))),
@@ -416,7 +417,7 @@ impl Given {
 
     /// What is meant for the tab the window has in front.
     #[must_use]
-    pub fn of_the_tab(viewer: &Viewer, chosen: DocumentId) -> Self {
+    pub fn of_the_tab(viewer: &Seat, chosen: DocumentId) -> Self {
         Self {
             document: Front::Chosen(Tab::of(viewer, chosen)),
             on: None,
@@ -426,7 +427,7 @@ impl Given {
     /// Whether what this was given for is still there: the same document in front, over the same file,
     /// with the same thing on its page.
     #[must_use]
-    pub fn stands(&self, viewer: &Viewer) -> Standing {
+    pub fn stands(&self, viewer: &Seat) -> Standing {
         let front = viewer.in_front();
         let same = match &self.document {
             Front::Shown(was) => *was == front,
@@ -502,7 +503,7 @@ pub struct Behind {
 impl Behind {
     /// `command`, given as the viewer stands now to the document `chosen` in the window's front.
     #[must_use]
-    pub fn new(command: Command, viewer: &Viewer, chosen: DocumentId) -> Self {
+    pub fn new(command: Command, viewer: &Seat, chosen: DocumentId) -> Self {
         Self {
             given: Given::to(&command, viewer, chosen),
             what: What::Command(command),
@@ -514,7 +515,7 @@ impl Behind {
     /// `command`, made out of what the window shows of the tab `chosen` and meant for the file in it,
     /// which a waiting `Command::Focus` may still have to bring to the viewer's front.
     #[must_use]
-    pub fn for_the_tab(command: Command, viewer: &Viewer, chosen: DocumentId) -> Self {
+    pub fn for_the_tab(command: Command, viewer: &Seat, chosen: DocumentId) -> Self {
         Self {
             given: Some(Given::of_the_tab(viewer, chosen)),
             what: What::Command(command),
@@ -525,7 +526,7 @@ impl Behind {
 
     /// `command`, which a press at `now` came to whole, so that it is given up as a press is.
     #[must_use]
-    pub fn pressed(command: Command, viewer: &Viewer, chosen: DocumentId, now: Instant) -> Self {
+    pub fn pressed(command: Command, viewer: &Seat, chosen: DocumentId, now: Instant) -> Self {
         Self {
             pressed: Some(now),
             ..Self::new(command, viewer, chosen)
@@ -548,6 +549,17 @@ impl Behind {
             What::Command(_) => None,
             What::Press(press) => Some(press),
         }
+    }
+
+    /// Whether nobody had said what this was meant for and nobody can any longer: something else was
+    /// done since.
+    fn is_never_known(&self) -> bool {
+        self.after
+            && self
+                .given
+                .as_ref()
+                .and_then(|given| given.on.as_ref())
+                .is_some_and(On::is_unknown)
     }
 }
 
@@ -607,13 +619,19 @@ pub fn the_button_waits(behind: &VecDeque<Behind>) -> Option<(f32, f32)> {
 
 /// After a press was carried out: what the next one of `due` is meant for, where that hung on the one
 /// before it.
+///
+/// A viewer behind a pipe has not answered by then, and says it when the next one's turn comes: that is
+/// still the answer after the one before it, where nothing stands between the two.
 pub fn learn(due: &mut VecDeque<Behind>, viewer: &dyn Answering) {
-    let next = due.iter_mut().find(|waiting| waiting.press().is_some());
-    if let Some(on) = next
-        .and_then(|next| next.given.as_mut())
-        .and_then(|given| given.on.as_mut())
+    let next = due
+        .iter_mut()
+        .enumerate()
+        .find(|(_, waiting)| waiting.press().is_some());
+    if let Some((at, next)) = next
+        && let Some(on) = next.given.as_mut().and_then(|given| given.on.as_mut())
     {
         on.learn(viewer);
+        next.after &= at > 0;
     }
 }
 
@@ -653,7 +671,7 @@ pub fn given_up_at(behind: &VecDeque<Behind>) -> Option<Instant> {
 
 /// After a press was given up: moves to `due` what stood behind it and has nothing to wait for without
 /// it ([`crate::loading::waits`]), such as an edit behind a turn alone.
-pub fn free_the_rest(behind: &mut VecDeque<Behind>, due: &mut VecDeque<Behind>, viewer: &Viewer) {
+pub fn free_the_rest(behind: &mut VecDeque<Behind>, due: &mut VecDeque<Behind>, viewer: &Seat) {
     let mut waiting = std::mem::take(behind);
     while let Some(next) = waiting.pop_front() {
         let waits = next
@@ -682,6 +700,9 @@ pub struct Due {
     /// Whether one passed over was a press whose button is still down: what the pointer does until the
     /// release is the rest of a gesture that never began.
     pub button_down: bool,
+    /// Whether the viewer has not said yet whether what the next one was given for is there: it stays
+    /// where it was, at the front of what waits, and is asked about again when an answer has come.
+    pub not_yet: bool,
 }
 
 /// The next of the commands that waited, `due`, whose turn it is.
@@ -696,7 +717,7 @@ pub struct Due {
 #[must_use]
 pub fn next_due(
     due: &mut VecDeque<Behind>,
-    viewer: &Viewer,
+    viewer: &Seat,
     mut behind: Option<&mut VecDeque<Behind>>,
 ) -> Due {
     let (mut gone, mut button_down) = (None, false);
@@ -713,7 +734,6 @@ pub fn next_due(
         }
         if !next.after
             && let Some(on) = next.given.as_mut().and_then(|given| given.on.as_mut())
-            && on.is_unknown()
         {
             on.learn(viewer);
         }
@@ -735,6 +755,18 @@ pub fn next_due(
                 passed_over,
                 gone,
                 button_down,
+                not_yet: false,
+            };
+        }
+        if standing == Standing::NotKnown && !next.is_never_known() {
+            due.push_front(next);
+            return Due {
+                command: None,
+                press: None,
+                passed_over,
+                gone,
+                button_down,
+                not_yet: true,
             };
         }
         match next.what {
@@ -759,6 +791,7 @@ pub fn next_due(
         passed_over,
         gone,
         button_down,
+        not_yet: false,
     }
 }
 
@@ -856,6 +889,9 @@ pub struct Turn {
     pub passed_over: Vec<Press>,
     /// Why something was passed over ([`Due::gone`]).
     pub gone: Option<Standing>,
+    /// Whether what waits goes on waiting for an answer ([`Due::not_yet`]): the window takes all of it
+    /// back and asks again.
+    pub not_yet: bool,
     /// The document whose tab the window brings to its front before it carries the command out.
     pub front: Option<DocumentId>,
 }
@@ -888,7 +924,7 @@ impl Order {
         queue: &mut VecDeque<Command>,
         due: &mut VecDeque<Behind>,
         arrived: &mut VecDeque<Behind>,
-        viewer: &Viewer,
+        viewer: &Seat,
         mut behind: Option<&mut VecDeque<Behind>>,
         window: Window,
     ) -> Turn {
@@ -910,8 +946,7 @@ impl Order {
             first.append(due);
             *due = first;
         }
-        let mut front = None;
-        let mut command = None;
+        let (mut front, mut command, mut not_yet) = (None, None, false);
         while let Some(next) = queue.pop_front() {
             if !self.goes_nowhere(&next) {
                 command = Some(next);
@@ -921,7 +956,7 @@ impl Order {
         if command.is_none() {
             let next = next_due(due, viewer, behind.as_deref_mut());
             self.button_down |= next.button_down;
-            (command, press) = (next.command, next.press);
+            (command, press, not_yet) = (next.command, next.press, next.not_yet);
             gone = gone.or(next.gone);
             passed_over.extend(next.passed_over);
             if let Some(Command::Focus(chosen)) = &command {
@@ -951,6 +986,7 @@ impl Order {
             press,
             passed_over,
             gone,
+            not_yet,
             front,
         }
     }

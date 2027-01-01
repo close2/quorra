@@ -172,7 +172,7 @@ fn a_bound_policy_s_reference_goes_with_shift_t_to_the_refresh() {
         let mut host = host.borrow_mut();
         let focused = host.state.documents.focused();
         assert_eq!(
-            signed_under_a_policy::bind(&mut host.state.viewer, focused),
+            signed_under_a_policy::bind(|command| host.state.viewer.handle(command), focused),
             1,
             "the signature publishes its policy"
         );

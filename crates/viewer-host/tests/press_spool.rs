@@ -15,8 +15,9 @@ use pdf_model::icc::{Profile, Rendering};
 use pdf_model::print_conversion::PrintConversion;
 use pdf_render::Rasterizer as _;
 use render_cpu::CpuRasterizer;
-use viewer_core::{Answer, Command, DocumentId, Event, Printing, Query, Rendered, Viewer};
+use viewer_core::{Answer, Command, DocumentId, Event, Printing, Query, Rendered};
 use viewer_host::spool::spool_granted;
+use viewer_seat::Seat;
 
 const DOCUMENT: DocumentId = DocumentId(2302);
 
@@ -77,7 +78,7 @@ fn document_of(page: &[u8], content: &[u8]) -> Vec<u8> {
 }
 
 /// Answers every render request, so the core settles as a window would.
-fn settle(viewer: &mut Viewer, events: Vec<Event>) {
+fn settle(viewer: &mut Seat, events: Vec<Event>) {
     for event in events {
         let Event::NeedsRender(request) = event else {
             continue;
@@ -85,37 +86,31 @@ fn settle(viewer: &mut Viewer, events: Vec<Event>) {
         let raster = CpuRasterizer::new()
             .rasterize(&request.list, request.target)
             .expect("the small fixture rasterizes");
-        let more: Vec<_> = viewer
-            .handle(Command::RenderReady {
-                token: request.token,
-                rendered: Rendered::Raster(raster),
-            })
-            .collect();
+        let more: Vec<_> = viewer.handle(Command::RenderReady {
+            token: request.token,
+            rendered: Rendered::Raster(raster),
+        });
         settle(viewer, more);
     }
 }
 
 /// The fixture opened and its print granted on a 20 × 10 point sheet at 150 dpi.
-fn granted() -> (Viewer, f32) {
+fn granted() -> (Seat, f32) {
     granted_of(document())
 }
 
 /// `bytes` opened and its print granted as [`granted`] grants the fixture's.
-fn granted_of(bytes: Vec<u8>) -> (Viewer, f32) {
-    let mut viewer = Viewer::new(400, 300, 1.0);
-    let opened: Vec<_> = viewer
-        .handle(Command::Open {
-            id: DOCUMENT,
-            bytes: bytes.into(),
-            password: None,
-            fragment: None,
-        })
-        .collect();
+fn granted_of(bytes: Vec<u8>) -> (Seat, f32) {
+    let mut viewer = Seat::here(400, 300, 1.0);
+    let opened: Vec<_> = viewer.handle(Command::Open {
+        id: DOCUMENT,
+        bytes: bytes.into(),
+        password: None,
+        fragment: None,
+    });
     settle(&mut viewer, opened);
     let sheet = viewer_host::printing::sheet(20.0, 10.0, Some(150.0));
-    let started: Vec<_> = viewer
-        .handle(Command::Print(Printing::Start(sheet)))
-        .collect();
+    let started: Vec<_> = viewer.handle(Command::Print(Printing::Start(sheet)));
     assert!(
         started
             .iter()

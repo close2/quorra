@@ -30,7 +30,7 @@ use std::time::Duration;
 use confined_transport::Canceller;
 use pdf_transform::Sinks;
 use pdf_transform::confined::{
-    Fences, IDENTITY, Reading, WORKER_PATH_VARIABLE, WORKER_PROGRAM, World,
+    Fences, IDENTITY, Reading, Stopped, WORKER_PATH_VARIABLE, WORKER_PROGRAM, World,
 };
 use pdf_transform::pattern::Pattern;
 use pdf_transform::tool::{ToolRequest, ToolResult};
@@ -709,6 +709,8 @@ pub(crate) struct Served {
     pub(crate) stopped: bool,
     /// Whether the worker came to its end, and why not.
     pub(crate) ended: Result<(), String>,
+    /// Whether the worker ended before it answered, as one does that reaches the bound of its memory.
+    pub(crate) died: bool,
     /// The outputs of the pass that committed.
     outputs: Vec<(String, Vec<u8>)>,
     json: Option<String>,
@@ -725,6 +727,11 @@ impl Served {
             .into_iter()
             .find(|(held, _)| held == name)
             .map(|(_, bytes)| bytes)
+    }
+
+    /// What it wrote on its standard output, where that was kept apart ([`Serving::json`]).
+    pub(crate) fn printed(&self) -> &str {
+        self.json.as_deref().unwrap_or_default() // not a repair: a run that was not asked has none.
     }
 }
 
@@ -761,6 +768,7 @@ pub(crate) fn serve(serving: Serving) -> Served {
     }
     // `quorra-transform-worker` applies `Profile::Interpreter` itself on Unix; on Windows the
     // starter lays that profile's layers and ceiling on before it runs (ADRs 5285, 5309).
+    let mut died = false;
     let ended = match confined_transport::Host::start_under(
         &serving.program,
         &IDENTITY,
@@ -794,7 +802,13 @@ pub(crate) fn serve(serving: Serving) -> Served {
                 &serving.arguments,
             )
             .map(|_| ())
-            .map_err(|stopped| stopped.to_string())
+            .map_err(|stopped| {
+                died = matches!(
+                    stopped,
+                    Stopped::Transport(confined_transport::TransportError::WorkerDied { .. })
+                );
+                stopped.to_string()
+            })
         }
         Err(error) => Err(error.to_string()),
     };
@@ -804,6 +818,7 @@ pub(crate) fn serve(serving: Serving) -> Served {
         said: world.said,
         stopped: serving.canceller.is_cancelled(),
         ended,
+        died,
         outputs,
         json: world.json,
     }

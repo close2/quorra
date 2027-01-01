@@ -130,6 +130,9 @@ mod signature_report_tests;
 mod signatures;
 #[cfg(test)]
 mod signatures_tests;
+mod smaller;
+#[cfg(test)]
+mod smaller_tests;
 #[cfg(test)]
 mod trusted_list_tests;
 #[cfg(test)]
@@ -177,6 +180,7 @@ pub use pictures::PictureInfo;
 pub use placement::{WindowExtents, WindowPlacement};
 pub use repainted::Repainted;
 pub use signatures::{Signatures, SignaturesLine, SignaturesLineKind, SignaturesTextKind};
+pub use smaller::{Smaller, SmallerRow, SmallerTextKind};
 pub use wheel::WheelKind;
 
 use crate::keyboard::ActKind;
@@ -1544,6 +1548,7 @@ impl Window {
             WindowAct::Find
             | WindowAct::CleanCopy
             | WindowAct::EarlierStates
+            | WindowAct::MakeSmaller
             | WindowAct::LockedCopy
             | WindowAct::UnlockedCopy
             | WindowAct::Panel
@@ -1609,8 +1614,8 @@ impl Window {
         self.state.preparing = None;
         let mut queue = VecDeque::new();
         let events: Vec<Event> = match prepared {
-            Some(prepared) => self.state.viewer.prepared(prepared).collect(),
-            None => self.state.viewer.report_in_place().collect(),
+            Some(prepared) => self.state.viewer.prepared(prepared),
+            None => self.state.viewer.report_in_place(),
         };
         for event in events {
             self.react(event, &mut queue);
@@ -2202,6 +2207,11 @@ impl NativeWindow for Window {
 
     /// Nothing to push: the bar is the caller's, read from the status line it is owed.
     fn show_the_drawing(&mut self) {}
+
+    /// Owed, and read by the caller: `quorra_window_smaller_read`.
+    fn show_smaller(&mut self) {
+        self.owing.owe(Owed::Smaller);
+    }
 
     fn fit_the_window(&mut self) {
         self.owing.owe(Owed::Place);

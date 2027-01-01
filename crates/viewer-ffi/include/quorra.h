@@ -512,7 +512,8 @@ extern "C" {
 #define QUORRA_ACT_OPEN_RECENT        47u /* the list of the last files put up, by the same call */
 #define QUORRA_ACT_TAKE_OUT           48u /* what goes with the marks and what stays put up, by the same call */
 #define QUORRA_ACT_COPY_FOR_PEOPLE    49u /* whom a copy is for put up, step by step, by the same call */
-#define QUORRA_ACT_COUNT 50u
+#define QUORRA_ACT_MAKE_SMALLER       50u /* the dialogue of *Make Smaller* put up: quorra_window_smaller_open */
+#define QUORRA_ACT_COUNT 51u
 
 /* What quorra_menu_text reads of a row of the menus (ADR 11172). */
 #define QUORRA_MENU_HEADING     0u
@@ -2684,7 +2685,9 @@ typedef struct quorra_owed quorra_owed;
 #define QUORRA_OWED_FINDS 32u /* what the find bar says beside its words is another, or the list of finds has
                               * something else to say: quorra_window_find_standing and, while the list is in
                               * sight, quorra_window_finds_read */
-#define QUORRA_OWED_KIND_COUNT 33u
+#define QUORRA_OWED_SMALLER 33u /* the dialogue of *Make Smaller* came, went or says something else:
+                                * quorra_window_smaller_read, QUORRA_NO_ANSWER for one that is to go */
+#define QUORRA_OWED_KIND_COUNT 34u
 
 /* What a REPAINT record changed since the caller was last told, quorra_owed_repaint's bits
  * (ADR 2168). */
@@ -2733,6 +2736,8 @@ typedef struct quorra_finds quorra_finds;
 typedef struct quorra_find quorra_find;
 /* A dialogue that is a list, quorra_window_list_read's, released with quorra_list_free. */
 typedef struct quorra_list quorra_list;
+/* The dialogue of *Make Smaller*, quorra_window_smaller_read's, released with quorra_smaller_free. */
+typedef struct quorra_smaller quorra_smaller;
 /* What a window without a document shows, quorra_start_read's, freed with quorra_start_free. */
 typedef struct quorra_start quorra_start;
 
@@ -3597,6 +3602,57 @@ int32_t quorra_window_list_other(quorra_window *window, const quorra_list *list,
 int32_t quorra_window_save_copy(quorra_window *window, uint64_t shown, const char *path);
 int32_t quorra_window_copy_name(const quorra_window *window, char *out, size_t cap,
                                 size_t *needed);
+/*
+ * *Make Smaller* (ADR 11588): what takes the room in the document in front, and the ways to take less, each
+ * with the size it comes to. The sizes are worked out by another process, one after another, while the
+ * dialogue is up; quorra_window_tick brings them as the other answers, and QUORRA_OWED_SMALLER says each time
+ * that the dialogue is to be read again.
+ */
+#define QUORRA_SMALLER_TITLE    0u /* the dialogue's title */
+#define QUORRA_SMALLER_ABOUT    1u /* the sentences over the rows, one on a line */
+#define QUORRA_SMALLER_SAYS     2u /* what is said under them, read out as it changes */
+#define QUORRA_SMALLER_GO       3u /* the button for quorra_window_smaller_goes, usable while `good` */
+#define QUORRA_SMALLER_STOP     4u /* the button for quorra_window_smaller_stop, usable while `works` */
+#define QUORRA_SMALLER_CLOSE    5u /* the button for quorra_window_smaller_close, which closing the dialogue is */
+#define QUORRA_SMALLER_ROW      6u /* a row's name, and so on: `row` is read for these */
+#define QUORRA_SMALLER_VALUE    7u /* what it comes to, at its right */
+#define QUORRA_SMALLER_SENTENCE 8u /* the sentence under it */
+#define QUORRA_SMALLER_TYPED    9u /* what stands in its line */
+#define QUORRA_SMALLER_ALOUD   10u /* the row in one line, for a control that says nothing by itself */
+
+/* What a row is, quorra_smaller_row's `kind`. */
+#define QUORRA_SMALLER_KIND_BAR    0u /* a bar of `slices` parts, quorra_smaller_slice */
+#define QUORRA_SMALLER_KIND_PART   1u /* a share, whose press shows its largest or puts them away: `on` */
+#define QUORRA_SMALLER_KIND_REST   2u /* a share with nothing more to show */
+#define QUORRA_SMALLER_KIND_ONE    3u /* one of the largest, under its share */
+#define QUORRA_SMALLER_KIND_CHOICE 4u /* one of the several with this `of`; `on` for the one chosen */
+#define QUORRA_SMALLER_KIND_LINE   5u /* a line to type a size in, quorra_window_smaller_type */
+#define QUORRA_SMALLER_KIND_TICK   6u /* a tick, set where `on` */
+#define QUORRA_SMALLER_KIND_MORE   7u /* what brings the rows after it into sight, and whether they are: `on` */
+#define QUORRA_SMALLER_KIND_WORDS  8u /* the sentence alone */
+
+/* The dialogue put up over the document in front. Where that is not to be made smaller a sentence is owed. */
+int32_t quorra_window_smaller_open(quorra_window *window);
+int32_t quorra_window_smaller_read(const quorra_window *window, quorra_smaller **read);
+void quorra_smaller_free(quorra_smaller *read);
+int32_t quorra_smaller_stands(const quorra_smaller *read, size_t *rows, bool *good, bool *works);
+/* `id` is the same for a row as long as it is there, so that a caller changes the controls it has and leaves
+ * the keyboard where it is. */
+int32_t quorra_smaller_row(const quorra_smaller *read, size_t row, uint32_t *id, uint32_t *kind, bool *on,
+                           uint32_t *of, size_t *slices);
+/* `wide` of a thousand, 0 for a share, whose one part is its colour in the bar; `colour` 0xRRGGBB. */
+int32_t quorra_smaller_slice(const quorra_smaller *read, size_t row, size_t at, uint32_t *wide,
+                             uint32_t *colour);
+int32_t quorra_smaller_text(const quorra_smaller *read, uint32_t part, size_t row, char *out, size_t cap,
+                            size_t *needed);
+/* What a person did, by the row's `id`. QUORRA_NO_ANSWER where no dialogue is up. */
+int32_t quorra_window_smaller_press(quorra_window *window, uint32_t id);
+int32_t quorra_window_smaller_type(quorra_window *window, uint32_t id, const char *typed);
+int32_t quorra_window_smaller_stop(quorra_window *window);
+int32_t quorra_window_smaller_close(quorra_window *window);
+/* The file that is chosen is to be saved: quorra_window_copy_name and quorra_window_save_copy are then about
+ * it. The dialogue goes once it is written. QUORRA_NO_ANSWER while there is none to save. */
+int32_t quorra_window_smaller_goes(quorra_window *window);
 /* The notices this program is distributed under, for QUORRA_ACT_NOTICES. */
 int32_t quorra_notices(char *out, size_t cap, size_t *needed);
 /* The find bar's words as they are typed: the places on the page shown that hold them are marked,

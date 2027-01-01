@@ -5,27 +5,28 @@
 //! [`viewer_host::archiving::Choosing`] unchanged — the six targets and the shipped profiles, each
 //! with the one sentence its file states — which is the list the GTK and Qt dialogues offer too.
 
+use std::ops::Range;
+
+use pdf_font::shaping::Label;
 use pdf_render::DisplayList;
+use viewer_host::archiving::Choosing;
 
 use super::{
     CARD_INK, CARD_PADDING, CARD_PAPER, Chrome, DIMMED, RESTRICTION_CURSOR, Style, TEXT_SIZE,
-    dimmed, rectangle,
+    dimmed, rectangle, rows_in_view, wrap,
 };
 
-/// How wide the card is, in logical pixels: room for the longest profile sentence on one line.
+/// How wide the card is, in logical pixels, in a window that has the room.
 const ARCHIVE_WIDTH: f32 = 640.0;
 
-/// The lines above the targets: the title and the sentence about what a profile is.
-const HEADING_LINES: usize = 2;
-
-/// The keys, said on the card's last line.
+/// The keys, said at the card's foot.
 const KEYS: &str = "← → target   ·   ↑ ↓ profile   ·   Enter to convert   ·   Escape to close";
 
 /// The card, and the choice being made on it.
 #[derive(Debug, Clone, Default)]
 pub struct ArchiveCard {
     /// The choice, while the card is over the page.
-    choosing: Option<viewer_host::archiving::Choosing>,
+    choosing: Option<Choosing>,
 }
 
 /// What a press on the card did.
@@ -45,12 +46,12 @@ impl ArchiveCard {
     }
 
     /// Puts the card up with a choice as it begins.
-    pub fn show(&mut self, choosing: viewer_host::archiving::Choosing) {
+    pub fn show(&mut self, choosing: Choosing) {
         self.choosing = Some(choosing);
     }
 
     /// Takes the card down, with whatever was chosen on it: the person's answer, on Enter.
-    pub fn take(&mut self) -> Option<viewer_host::archiving::Choosing> {
+    pub fn take(&mut self) -> Option<Choosing> {
         self.choosing.take()
     }
 
@@ -68,41 +69,26 @@ impl ArchiveCard {
             .is_some_and(|choosing| choosing.move_profile(by))
     }
 
-    /// A press at `at`, in the window's device pixels: a target's cell or a profile's row becomes
-    /// the one chosen. Choosing to convert stays Enter's, so a stray click converts nothing.
-    pub fn press(&mut self, at: (f32, f32), width: u32, height: u32, scale: f32) -> ArchivePress {
+    /// What a press at `at`, a point of the window in pixels, chose.
+    pub fn press(
+        &mut self,
+        chrome: &Chrome,
+        at: (f32, f32),
+        window: (u32, u32, f32),
+    ) -> ArchivePress {
         let Some(choosing) = self.choosing.as_mut() else {
             return ArchivePress::Nothing;
         };
-        let layout = Layout::of(choosing.profiles().len(), width, height, scale);
-        let (x, y) = at;
-        let inner = x - (layout.left + layout.pad);
-        if inner < 0.0 || inner >= layout.inner() {
-            return ArchivePress::Nothing;
-        }
-        let from_top = y - (layout.top + layout.pad);
-        if from_top < 0.0 {
-            return ArchivePress::Nothing;
-        }
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "a non-negative distance in pixels divided by a line height: a small count"
-        )]
-        let line = (from_top / layout.line) as usize;
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            clippy::cast_precision_loss,
-            reason = "a non-negative offset across the card divided by a sixth of it: 0 to 5"
-        )]
-        let cell = (inner / (layout.inner() / choosing.targets().len() as f32)) as usize;
-        let chose = if line == Layout::TARGETS {
-            choosing.set_target(cell)
-        } else if let Some(row) = line.checked_sub(Layout::PROFILES) {
-            choosing.set_profile(row / 2)
-        } else {
-            false
+        let layout = Layout::of(chrome, choosing, window);
+        let target = (0..choosing.targets().len()).find(|&index| holds(layout.target(index), at));
+        let profile = layout
+            .shown
+            .clone()
+            .find(|&index| holds(layout.profile(index), at));
+        let chose = match (target, profile) {
+            (Some(target), _) => choosing.set_target(target),
+            (None, Some(profile)) => choosing.set_profile(profile),
+            (None, None) => false,
         };
         if chose {
             ArchivePress::Chose
@@ -111,264 +97,341 @@ impl ArchiveCard {
         }
     }
 
-    /// The card, in device pixels of the window.
+    /// The card over a dimmed page, or nothing while it is not shown.
     #[must_use]
-    pub fn draw(
-        &self,
-        chrome: &Chrome,
-        width: u32,
-        height: u32,
-        scale: f32,
-    ) -> Option<DisplayList> {
+    pub fn draw(&self, chrome: &Chrome, window: (u32, u32, f32)) -> Option<DisplayList> {
         let choosing = self.choosing.as_ref()?;
-        let layout = Layout::of(choosing.profiles().len(), width, height, scale);
+        let layout = Layout::of(chrome, choosing, window);
         #[expect(
             clippy::cast_precision_loss,
             reason = "a window's extent in pixels, which is thousands"
         )]
-        let mut list = dimmed(width as f32, height as f32);
-        rectangle(
+        let mut list = dimmed(window.0 as f32, window.1 as f32);
+        rectangle(&mut list, layout.card, CARD_PAPER);
+        layout.lines(
             &mut list,
-            (layout.left, layout.top, layout.wide, layout.tall),
-            CARD_PAPER,
-        );
-        let left = layout.left + layout.pad;
-        chrome.text(
-            &mut list,
-            viewer_host::archiving::CHOOSING_TITLE,
-            (left, layout.baseline(0)),
-            layout.size,
+            chrome,
+            &layout.title,
+            layout.card.1 + layout.pad,
             BOLD,
-            CARD_INK,
         );
-        chrome.text(
-            &mut list,
-            viewer_host::archiving::CHOOSING,
-            (left, layout.baseline(1)),
-            layout.size,
-            Style::default(),
-            DIMMED,
-        );
-        draw_targets(&mut list, chrome, choosing, &layout);
-        draw_profiles(&mut list, chrome, choosing, &layout);
-        chrome.text(
-            &mut list,
-            KEYS,
-            (
-                left,
-                layout.baseline(Layout::keys(choosing.profiles().len())),
-            ),
-            layout.size,
-            Style::default(),
-            DIMMED,
-        );
+        layout.lines(&mut list, chrome, &layout.about, layout.about_top, PLAIN);
+        for (index, target) in choosing.targets().iter().enumerate() {
+            let place = layout.target(index);
+            let on = index == choosing.target_index();
+            if on {
+                rectangle(&mut list, place, RESTRICTION_CURSOR);
+            }
+            chrome.text(
+                &mut list,
+                &target.to_string(),
+                (place.0 + layout.pad / 3.0, layout.baseline(place.1)),
+                layout.size,
+                if on { BOLD.0 } else { Style::default() },
+                CARD_INK,
+            );
+        }
+        for index in layout.shown.clone() {
+            let place = layout.profile(index);
+            if index == choosing.profile_index() {
+                rectangle(&mut list, place, RESTRICTION_CURSOR);
+            }
+            if let Some((name, sentence)) = layout.profiles.get(index) {
+                let beneath = layout.lines(&mut list, chrome, name, place.1, BOLD);
+                layout.lines(&mut list, chrome, sentence, beneath, PLAIN);
+            }
+        }
+        layout.lines(&mut list, chrome, &layout.keys, layout.keys_top, PLAIN);
         Some(list)
     }
 }
 
-/// Bold, for a title, a profile's name and the chosen target.
-const BOLD: Style = Style {
-    bold: true,
-    italic: false,
-};
+/// How a title or a name is written.
+const BOLD: (Style, pdf_render::Color) = (
+    Style {
+        bold: true,
+        italic: false,
+    },
+    CARD_INK,
+);
 
-/// The targets' line: six cells across the card, the chosen one marked.
-fn draw_targets(
-    list: &mut DisplayList,
-    chrome: &Chrome,
-    choosing: &viewer_host::archiving::Choosing,
-    layout: &Layout,
-) {
-    #[expect(clippy::cast_precision_loss, reason = "six targets")]
-    let cell = layout.inner() / choosing.targets().len() as f32;
-    let baseline = layout.baseline(Layout::TARGETS);
-    let mut x = layout.left + layout.pad;
-    for (index, target) in choosing.targets().iter().enumerate() {
-        let on = index == choosing.target_index();
-        if on {
-            rectangle(
-                list,
-                (x, baseline - layout.size, cell, layout.line),
-                RESTRICTION_CURSOR,
-            );
-        }
-        chrome.text(
-            list,
-            &target.to_string(),
-            (x + layout.pad / 3.0, baseline),
-            layout.size,
-            if on { BOLD } else { Style::default() },
-            CARD_INK,
-        );
-        x += cell;
-    }
+/// How the words beneath one are written.
+const PLAIN: (Style, pdf_render::Color) = (
+    Style {
+        bold: false,
+        italic: false,
+    },
+    DIMMED,
+);
+
+/// A place of the window: its left, its top, how wide and how tall it is.
+type Place = (f32, f32, f32, f32);
+
+/// Whether `at` lies in `place`.
+fn holds((left, top, wide, tall): Place, at: (f32, f32)) -> bool {
+    at.0 >= left && at.0 < left + wide && at.1 >= top && at.1 < top + tall
 }
 
-/// The profiles' lines: each name over its sentence, the chosen one marked.
-fn draw_profiles(
-    list: &mut DisplayList,
-    chrome: &Chrome,
-    choosing: &viewer_host::archiving::Choosing,
-    layout: &Layout,
-) {
-    let left = layout.left + layout.pad;
-    for (index, offered) in choosing.profiles().iter().enumerate() {
-        let first = Layout::profile(index);
-        if index == choosing.profile_index() {
-            rectangle(
-                list,
-                (
-                    layout.left,
-                    layout.baseline(first) - layout.size,
-                    layout.wide,
-                    layout.line * 2.0,
-                ),
-                RESTRICTION_CURSOR,
-            );
-        }
-        chrome.text(
-            list,
-            &offered.name,
-            (left, layout.baseline(first)),
-            layout.size,
-            BOLD,
-            CARD_INK,
-        );
-        chrome.text(
-            list,
-            &offered.sentence,
-            (left, layout.baseline(first.saturating_add(1))),
-            layout.size,
-            Style::default(),
-            DIMMED,
-        );
-    }
-}
-
-/// Where the card and its lines are, for a window this size: [`ArchiveCard::draw`] and
-/// [`ArchiveCard::press`] read the one answer, so a row is pressed where it is drawn.
-#[derive(Debug, Clone, Copy)]
+/// Where everything stands, for drawing and for a press alike.
 struct Layout {
-    /// The card's left edge.
-    left: f32,
-    /// The card's top edge.
-    top: f32,
-    /// The card's width.
-    wide: f32,
-    /// The card's height.
-    tall: f32,
-    /// One line's height.
-    line: f32,
-    /// The text's size.
+    card: Place,
     size: f32,
-    /// The card's padding.
     pad: f32,
+    line: f32,
+    title: Vec<Label>,
+    /// What a profile is, where there is room to say it.
+    about: Vec<Label>,
+    about_top: f32,
+    targets_top: f32,
+    /// How many targets stand beside each other, and how wide each one's place is.
+    across: (std::num::NonZeroUsize, f32),
+    /// Each profile's name and its sentence.
+    profiles: Vec<(Vec<Label>, Vec<Label>)>,
+    /// How tall each profile is.
+    heights: Vec<f32>,
+    /// The profiles there is room for, the chosen one among them.
+    shown: Range<usize>,
+    profiles_top: f32,
+    /// What the keys do, where there is room to say it.
+    keys: Vec<Label>,
+    keys_top: f32,
 }
 
 impl Layout {
-    /// The line the targets are on: under the heading and a blank line.
-    const TARGETS: usize = HEADING_LINES + 1;
-
-    /// The first profile's line: under the targets and a blank line. Each profile is two lines,
-    /// its name and its sentence.
-    const PROFILES: usize = Self::TARGETS + 2;
-
-    /// The first line of the profile at `index`.
-    const fn profile(index: usize) -> usize {
-        Self::PROFILES.saturating_add(index.saturating_mul(2))
-    }
-
-    /// The keys' line, under the last profile and a blank line.
-    const fn keys(profiles: usize) -> usize {
-        Self::profile(profiles).saturating_add(1)
-    }
-
-    /// The baseline of the line at `index`.
-    fn baseline(&self, index: usize) -> f32 {
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "a line count on one card, which is tens"
-        )]
-        let index = index as f32;
-        self.top + self.pad + self.size + self.line * index
-    }
-
-    /// The card for `profiles` profiles, centred in a window this size.
-    fn of(profiles: usize, width: u32, height: u32, scale: f32) -> Self {
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "a window's extent in pixels, which is thousands"
-        )]
-        let (window_wide, window_tall) = (width as f32, height as f32);
+    /// The card for `choosing` in a window of that width, height and scale.
+    ///
+    /// Every sentence is broken to the card's width, and the card is no wider than the window. Where the
+    /// window is too low for all of it, what the keys do goes first, then what a profile is, then the
+    /// profiles furthest from the chosen one.
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a window's extent in pixels and the lines of one card, which are thousands"
+    )]
+    fn of(chrome: &Chrome, choosing: &Choosing, window: (u32, u32, f32)) -> Self {
+        let (window_wide, window_tall, scale) = (window.0 as f32, window.1 as f32, window.2);
         let size = TEXT_SIZE * scale;
-        let pad = CARD_PADDING * scale;
         let line = size * 1.5;
-        let wide = ARCHIVE_WIDTH * scale;
-        // The profiles' lines, a blank line, and the keys.
-        let lines = Self::keys(profiles).saturating_add(1);
+        let pad = (CARD_PADDING * scale).min(window_wide / 12.0);
+        let wide = (ARCHIVE_WIDTH * scale).min(window_wide);
+        let inner = (wide - pad * 2.0).max(size);
+        // Bold is wider than what `wrap` measures by, so what is bold has less room.
+        let bold = |words: &str| wrap(chrome, words, size, inner * 0.9);
+        let title = bold(viewer_host::archiving::CHOOSING_TITLE);
+        let mut about = wrap(chrome, viewer_host::archiving::CHOOSING, size, inner);
+        let mut keys = wrap(chrome, KEYS, size, inner);
+        let many = choosing.targets().len();
+        let widest = choosing
+            .targets()
+            .iter()
+            .map(|target| chrome.width(&target.to_string(), size, BOLD.0) + pad * 2.0 / 3.0)
+            .fold(size, f32::max);
         #[expect(
-            clippy::cast_precision_loss,
-            reason = "a line count on one card, which is tens"
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a positive width over a positive width: a small count"
         )]
-        let tall = pad * 2.0 + line * lines as f32;
+        let fitting = ((inner / widest) as usize).min(many);
+        // One stands there whatever the room.
+        let beside = std::num::NonZeroUsize::new(fitting).unwrap_or(std::num::NonZeroUsize::MIN);
+        let across = (beside, inner / beside.get() as f32);
+        let profiles: Vec<_> = choosing
+            .profiles()
+            .iter()
+            .map(|offered| {
+                let sentence = wrap(chrome, &offered.sentence, size, inner);
+                (bold(&offered.name), sentence)
+            })
+            .collect();
+        let heights: Vec<f32> = profiles
+            .iter()
+            .map(|(name, sentence)| line * name.len().saturating_add(sentence.len()) as f32)
+            .collect();
+        let gap = line * 0.5;
+        let targets = line * many.div_ceil(beside.get()) as f32;
+        let at = choosing.profile_index();
+        let least = heights.get(at).copied().unwrap_or(0.0);
+        let room = |about: &[Label], keys: &[Label]| {
+            let words = title
+                .len()
+                .saturating_add(about.len())
+                .saturating_add(keys.len());
+            window_tall - (pad * 2.0 + line * words as f32 + targets + gap * 3.0)
+        };
+        if room(&about, &keys) < least {
+            keys.clear();
+        }
+        if room(&about, &keys) < least {
+            about.clear();
+        }
+        let room = room(&about, &keys).max(0.0);
+        let (shown, taken) = rows_in_view(&heights, at, room);
+        let tall = window_tall - room + taken;
+        let left = (window_wide - wide).max(0.0) / 2.0;
+        let top = (window_tall - tall).max(0.0) / 2.0;
+        let about_top = top + pad + line * title.len() as f32;
+        let targets_top = about_top + line * about.len() as f32 + gap;
+        let profiles_top = targets_top + targets + gap;
         Self {
-            left: (window_wide - wide).max(0.0) / 2.0,
-            top: (window_tall - tall).max(0.0) / 2.0,
-            wide,
-            tall,
-            line,
+            card: (left, top, wide, tall),
             size,
             pad,
+            line,
+            title,
+            about,
+            about_top,
+            targets_top,
+            across,
+            profiles,
+            heights,
+            shown,
+            profiles_top,
+            keys,
+            keys_top: profiles_top + taken + gap,
         }
     }
 
-    /// The width inside the padding.
-    fn inner(&self) -> f32 {
-        (self.wide - self.pad * 2.0).max(0.0)
+    /// Where the words of a line stand whose top is at `top`.
+    fn baseline(&self, top: f32) -> f32 {
+        top + self.size
+    }
+
+    /// Writes `labels` beneath each other from `top`, and answers where the next line begins.
+    fn lines(
+        &self,
+        list: &mut DisplayList,
+        chrome: &Chrome,
+        labels: &[Label],
+        mut top: f32,
+        (style, ink): (Style, pdf_render::Color),
+    ) -> f32 {
+        for label in labels {
+            let at = (self.card.0 + self.pad, self.baseline(top));
+            chrome.label(list, label, at, self.size, style, ink);
+            top += self.line;
+        }
+        top
+    }
+
+    /// The place of the target of this index.
+    #[expect(clippy::cast_precision_loss, reason = "six targets")]
+    fn target(&self, index: usize) -> Place {
+        let (beside, wide) = self.across;
+        let (row, column) = (index / beside, index % beside);
+        (
+            self.card.0 + self.pad + wide * column as f32,
+            self.targets_top + self.line * row as f32,
+            wide,
+            self.line,
+        )
+    }
+
+    /// The place of the profile of this index, which is shown.
+    fn profile(&self, index: usize) -> Place {
+        let tall = |index: usize| self.heights.get(index).copied().unwrap_or(0.0);
+        let above: f32 = (self.shown.start..index).map(tall).sum();
+        (
+            self.card.0,
+            self.profiles_top + above,
+            self.card.2,
+            tall(index),
+        )
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{ArchiveCard, ArchivePress, Layout};
+    use super::*;
 
-    /// A press on a target's cell and on a profile's sentence chooses them, a press on the
-    /// heading chooses nothing, and what is chosen is what Enter takes.
+    fn middle((x, y, wide, tall): Place) -> (f32, f32) {
+        (x + wide / 2.0, y + tall / 2.0)
+    }
+
+    fn laid(chrome: &Chrome, card: &ArchiveCard, window: (u32, u32, f32)) -> Layout {
+        Layout::of(chrome, card.choosing.as_ref().expect("shown"), window)
+    }
+
+    /// A press on a target's place and on a profile's chooses them, a press on the heading chooses
+    /// nothing, and what is chosen is what Enter takes.
     #[test]
     fn a_press_chooses_where_the_card_draws_and_enter_takes_it() {
+        let chrome = Chrome::new().expect("the faces are compiled in");
+        let window = (1000, 800, 1.0);
         let mut card = ArchiveCard::default();
-        card.show(viewer_host::archiving::Choosing::new());
-        let (width, height, scale) = (1000, 800, 1.0);
-        let profiles = viewer_host::archiving::offered().len();
-        let layout = Layout::of(profiles, width, height, scale);
-        let line_at = |index: usize| {
-            #[expect(clippy::cast_precision_loss, reason = "a small line index")]
-            let index = index as f32;
-            layout.top + layout.pad + layout.line * (index + 0.5)
-        };
-        let fourth_cell = layout.left + layout.pad + layout.inner() / 6.0 * 3.5;
-        assert_eq!(
-            card.press((fourth_cell, line_at(0)), width, height, scale),
-            ArchivePress::Nothing,
-            "the heading chooses nothing"
-        );
-        assert_eq!(
-            card.press(
-                (fourth_cell, line_at(Layout::TARGETS)),
-                width,
-                height,
-                scale
-            ),
-            ArchivePress::Chose
-        );
-        let second_sentence = line_at(Layout::PROFILES + 3);
-        assert_eq!(
-            card.press((layout.left + 40.0, second_sentence), width, height, scale),
-            ArchivePress::Chose
-        );
+        card.show(Choosing::new());
+        let layout = laid(&chrome, &card, window);
+        let heading = (layout.card.0 + layout.pad, layout.card.1 + layout.pad);
+        assert_eq!(card.press(&chrome, heading, window), ArchivePress::Nothing);
+        let fourth = middle(layout.target(3));
+        assert_eq!(card.press(&chrome, fourth, window), ArchivePress::Chose);
+        let second = middle(layout.profile(1));
+        assert_eq!(card.press(&chrome, second, window), ArchivePress::Chose);
         let chosen = card.take().expect("shown").chosen();
         assert_eq!(chosen.target.to_string(), "PDF/A-4");
         assert_eq!(chosen.profile, "at-least-a-scan");
         assert!(!card.shown());
+    }
+
+    /// No word runs past the card and the card past no window: as delivered, in a narrow one, and with
+    /// letters twice as large. The chosen profile and every target are in sight in each.
+    #[test]
+    fn every_word_stands_on_the_card_and_the_card_in_the_window() {
+        let chrome = Chrome::new().expect("the faces are compiled in");
+        for window in [
+            (800_u32, 1000_u32, 1.0),
+            (320, 480, 1.0),
+            (800, 1000, 2.0),
+            (1600, 700, 2.0),
+        ] {
+            let mut card = ArchiveCard::default();
+            card.show(Choosing::new());
+            for at in 0..Choosing::new().profiles().len() {
+                let layout = laid(&chrome, &card, window);
+                let (left, top, wide, tall) = layout.card;
+                let edge = |pixels: u32| f32::from(u16::try_from(pixels).expect("small"));
+                assert!(
+                    left >= 0.0 && left + wide <= edge(window.0) + 0.5,
+                    "{window:?}"
+                );
+                assert!(
+                    top >= 0.0 && top + tall <= edge(window.1) + 0.5,
+                    "{window:?}"
+                );
+                let inner = wide - layout.pad * 2.0;
+                let names = layout.profiles.iter().flat_map(|(name, _)| name);
+                for label in layout.title.iter().chain(names) {
+                    let mut unseen = DisplayList::new(pdf_render::Size {
+                        width: 1.0,
+                        height: 1.0,
+                    });
+                    let end = chrome.label(
+                        &mut unseen,
+                        label,
+                        (0.0, 0.0),
+                        layout.size,
+                        BOLD.0,
+                        CARD_INK,
+                    );
+                    assert!(end <= inner, "{window:?}: a bold line of {end} in {inner}");
+                }
+                let sentences = layout.profiles.iter().flat_map(|(_, sentence)| sentence);
+                for label in layout.about.iter().chain(&layout.keys).chain(sentences) {
+                    let mut unseen = DisplayList::new(pdf_render::Size {
+                        width: 1.0,
+                        height: 1.0,
+                    });
+                    let end =
+                        chrome.label(&mut unseen, label, (0.0, 0.0), layout.size, PLAIN.0, DIMMED);
+                    assert!(end <= inner + 0.5, "{window:?}: a line of {end} in {inner}");
+                }
+                for (index, target) in Choosing::new().targets().iter().enumerate() {
+                    let words = chrome.width(&target.to_string(), layout.size, BOLD.0);
+                    assert!(words <= layout.target(index).2, "{window:?}: {target}");
+                }
+                assert!(layout.shown.contains(&at));
+                let chosen = layout.profile(at);
+                assert!(chosen.1 + chosen.3 <= top + tall, "{window:?}: {at}");
+                let _ = card.move_profile(1);
+            }
+        }
     }
 }

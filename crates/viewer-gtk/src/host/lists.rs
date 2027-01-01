@@ -94,7 +94,7 @@ impl Host {
         let me = self.me.clone();
         let sitting = self.state.showing.sitting();
         super::annotating::choose_a_place(
-            self.ui.window.upcast_ref(),
+            self.over_which_window(),
             copying.place_title(),
             copying.begins(&self.state.showing.path),
             move |chosen| {

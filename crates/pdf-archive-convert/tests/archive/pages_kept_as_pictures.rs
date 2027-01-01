@@ -21,7 +21,8 @@ fn inverted_beside(
     beside: &str,
     then: &[u8],
 ) -> Vec<u8> {
-    let resources = "/ExtGState << /G1 7 0 R >>";
+    let resources = "/ColorSpace << /Cal [/CalRGB << /WhitePoint [0.9505 1 1.089] >>] >> \
+                     /ExtGState << /G1 7 0 R >>";
     let first_page = 10_usize;
     let appearance = first_page.saturating_add(pages).saturating_sub(1);
     Conforming {
@@ -52,7 +53,11 @@ fn inverted_beside(
         )],
         contents: Some((
             String::new(),
-            [b"/G1 gs 0 0 1 rg 10 10 50 50 re f ".as_slice(), then].concat(),
+            [
+                b"/G1 gs /Cal cs 0 0 1 sc 10 10 50 50 re f ".as_slice(),
+                then,
+            ]
+            .concat(),
         )),
         ..match target {
             Target::Two(_) => Conforming::part_two(),
@@ -139,6 +144,18 @@ fn a_row_the_picture_of_the_marks_leaves_is_given_the_reason() {
     let source = inverted_beside(target, (1, true), &private, b"");
     let (report, output) = convert_with_plan(&source, &shipped("at-least-a-scan", target));
     let text = conversion(&report).render();
+    // The picture of the marks does not answer the row, and the document as pictures does.
+    assert!(output.is_some(), "{text}");
+    let note = conversion(&report)
+        .document_as_pictures
+        .as_ref()
+        .expect("the document as pictures");
+    assert!(note.because.contains(COLOURANTS), "{text}");
+    // Without that last step the row is refused, with the steps it was tried by.
+    let mut plan = shipped("at-least-a-scan", target);
+    plan.authorised.document_as_images = false;
+    let (report, output) = convert_with_plan(&source, &plan);
+    let text = conversion(&report).render();
     assert!(output.is_none(), "{text}");
     let said: Vec<_> = conversion(&report)
         .tried
@@ -172,9 +189,9 @@ fn a_fault_in_an_object_two_pages_use_makes_both_of_them_pictures() {
 fn the_rows_not_weighed_past_the_bound_on_decisions_are_named() {
     let target = Target::Two(Level::B);
     let resources = "/ExtGState << /G1 8 0 R >> /Properties << /P1 9 0 R >> \
-                     /ColorSpace << /CS1 10 0 R >>";
+                     /ColorSpace << /CS1 10 0 R /Cal [/CalRGB << /WhitePoint [0.9505 1 1.089] >>] >>";
     let contents = format!(
-        "{}/G1 gs /Note /P1 BDC EMC /CS1 cs 0 0 1 rg 10 10 50 50 re f 1 2 zz [99999999999] 0 d {}",
+        "{}/G1 gs /Note /P1 BDC EMC /CS1 cs /Cal cs 0 0 1 sc 10 10 50 50 re f 1 2 zz 99999999999 J {}",
         "q ".repeat(40),
         "Q ".repeat(40)
     );

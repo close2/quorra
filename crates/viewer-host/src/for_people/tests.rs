@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 
 use pdf_transform::protect::Withheld;
 use pdf_transform::protect::people::Person;
-use viewer_core::{Allowed, Command, DocumentId, Viewer};
+use viewer_core::{Allowed, Command, DocumentId};
+use viewer_seat::Seat;
 
 use super::{Choosing, FILES_TITLE, ForPeople, NOBODY_CHECKED, NOBODY_YET, Next, kept};
 use crate::clean::Copying;
@@ -35,7 +36,7 @@ fn told() -> Told {
 }
 
 fn begun(folder: Option<PathBuf>) -> Choosing {
-    Choosing::of(told(), &Viewer::new(100, 100, 1.0), folder)
+    Choosing::of(told(), &Seat::here(100, 100, 1.0), folder)
 }
 
 /// The answer that takes `asked` as it stands.
@@ -238,7 +239,7 @@ fn twins_have_a_number() {
 /// Whoever signed the document in front is in the list, not ticked, or it is said why not.
 #[test]
 fn the_signer_is_offered() {
-    let mut viewer = Viewer::new(100, 100, 1.0);
+    let mut viewer = Seat::here(100, 100, 1.0);
     let signed = include_bytes!(
         "../../../pdf-signature/tests/fixtures/signed/16-valid-then-comment-added.pdf"
     );
@@ -251,7 +252,7 @@ fn the_signer_is_offered() {
         },
         Command::Report,
     ] {
-        let _ = viewer.handle(command).count();
+        let _ = viewer.handle(command).len();
     }
     let signers = viewer.signed().len();
     assert!(signers > 0);

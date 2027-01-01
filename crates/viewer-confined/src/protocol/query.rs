@@ -393,6 +393,59 @@ impl OwnedQuery {
         }
     }
 
+    /// `query`, with what it borrows copied. A frame's is asked by a host that holds nothing.
+    pub(crate) fn of(query: Query<'_>) -> Self {
+        Self::Plain(match query {
+            Query::Find(needle) => return Self::Find(needle.to_owned()),
+            Query::AttachmentPreview(name) => return Self::AttachmentPreview(name.to_owned()),
+            Query::Measure(points) => return Self::Measure(points.to_vec()),
+            Query::Frame => return Self::Frame(FrameHeld::default()),
+            Query::PageCount => PlainQuery::PageCount,
+            Query::CurrentPage => PlainQuery::CurrentPage,
+            Query::View => PlainQuery::View,
+            Query::PageGeometry(index) => PlainQuery::PageGeometry(index),
+            Query::PageLabel(index) => PlainQuery::PageLabel(index),
+            Query::LinkAt(at) => PlainQuery::LinkAt(at),
+            Query::TextAt(at) => PlainQuery::TextAt(at),
+            Query::FieldAt(at) => PlainQuery::FieldAt(at),
+            Query::Caret { at, offset } => PlainQuery::Caret { at, offset },
+            Query::Offset { at, point } => PlainQuery::Offset { at, point },
+            Query::FieldSelection { at, from, to } => PlainQuery::FieldSelection { at, from, to },
+            Query::FreeTextAt { at } => PlainQuery::FreeTextAt { at },
+            Query::Dirty => PlainQuery::Dirty,
+            Query::SaveReadsTypingLanguage => PlainQuery::SaveReadsTypingLanguage,
+            Query::TimerDue => PlainQuery::TimerDue,
+            Query::Selection => PlainQuery::Selection,
+            Query::LogicalSelection => PlainQuery::LogicalSelection,
+            Query::Focus => PlainQuery::Focus,
+            Query::Screen(object) => PlainQuery::Screen(object),
+            Query::Annotation(holding) => PlainQuery::Annotation(holding),
+            Query::Highlight => PlainQuery::Highlight,
+            Query::Reports => PlainQuery::Reports,
+            Query::Readback => PlainQuery::Readback,
+            Query::Text => PlainQuery::Text,
+            Query::TrustedListReferences => PlainQuery::TrustedListReferences,
+            Query::Signatures => PlainQuery::Signatures,
+            Query::RevocationLocations => PlainQuery::RevocationLocations,
+            Query::Outline => PlainQuery::Outline,
+            Query::Layers => PlainQuery::Layers,
+            Query::Attachments => PlainQuery::Attachments,
+            Query::ExternalFiles => PlainQuery::ExternalFiles,
+            Query::Collection => PlainQuery::Collection,
+            Query::Articles => PlainQuery::Articles,
+            Query::Thumbnail(index) => PlainQuery::Thumbnail(index),
+            Query::PrintPage(index) => PlainQuery::PrintPage(index),
+            Query::PrintSize(index) => PlainQuery::PrintSize(index),
+            Query::Properties => PlainQuery::Properties,
+            Query::TitleOnThePage => PlainQuery::TitleOnThePage,
+            Query::Opening => PlainQuery::Opening,
+            Query::Preferences => PlainQuery::Preferences,
+            Query::Popups => PlainQuery::Popups,
+            Query::Fields => PlainQuery::Fields,
+            Query::AccessibilityTree => PlainQuery::AccessibilityTree,
+        })
+    }
+
     /// The question, borrowed for as long as this value lives.
     pub(crate) fn as_query(&self) -> Query<'_> {
         match self {

@@ -1259,6 +1259,37 @@ pub struct PrintPage {
 }
 
 impl PrintPage {
+    /// Page `page` of a print whose pages are interpreted in another process, out of what crossed: its
+    /// marks, the raster they are drawn onto and what was said of them. The side tables and the press are
+    /// empty, for the caller to fill with what crossed of those.
+    ///
+    /// What a program errs in while the sheet is drawn ([`Self::faults_after_drawing`]) is not known of
+    /// such a page: its programs are watched where they were read.
+    #[must_use]
+    pub fn from_elsewhere(
+        page: usize,
+        list: std::sync::Arc<pdf_render::DisplayList>,
+        target: Option<pdf_render::TargetSpec>,
+        reports: Vec<String>,
+    ) -> Self {
+        Self {
+            page,
+            list,
+            glyphs: std::sync::Arc::from([]),
+            images: std::sync::Arc::from([]),
+            tiled_fills: std::sync::Arc::from([]),
+            unmarked_glyphs: pdf_render::UnmarkedGlyphs::default(),
+            colours: std::sync::Arc::from([]),
+            colours_in_srgb: pdf_render::ColoursInSrgb::default(),
+            target,
+            reports,
+            fields: Vec::new(),
+            annotations_lost: Vec::new(),
+            press: None,
+            after_drawing: pdf_model::content::AfterDrawing::default(),
+        }
+    }
+
     /// The sentence [`Self::reports`] carries for a page whose [`Self::target`] is `None`: page
     /// `page_number` (one-based) and the backend's own refusal, which names the budget and what was
     /// asked of it. Public so that a host that draws such a page some other way — `print-windows`

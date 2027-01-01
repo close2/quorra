@@ -21,7 +21,9 @@
 //!
 //! `k` is a power of two, the smallest that brings every box on the page inside the range, so
 //! that each coordinate divided by it is exact in binary arithmetic and the boxes written are the
-//! producer's numbers with the exponent moved.
+//! producer's numbers with the exponent moved. Where a page's sides are so far apart that the
+//! powers of two step over the units between them, `1/k` is the decimal with the fewest digits that
+//! fits (`doc/adr/11611`), since a `cm` and a box are written in decimals.
 //!
 //! # What the bracket does not reach, refused by name
 //!
@@ -49,6 +51,16 @@
 //! it, §14.11.2.1's default; the unit and the content stay as they are, so nothing a reader of
 //! this viewer saw moves (`doc/adr/3142`). Where the box drawn is itself outside the range, the
 //! page keeps [`super::boundaries::THE_MEDIA_BOX_IS_THE_PAGE`].
+//!
+//! # Where no unit does it, the media box is written as what the window shows of the page
+//!
+//! A page whose sides no unit brings inside the range, or one the bracket would leave with a
+//! coordinate in the old units, may still state a crop box that narrows it. §14.11.2.1 clips the
+//! page to that box, so nothing past it is seen in a window or on a print of the page as shown.
+//! The media box is then written as the crop box, the boxes inside it as their intersection with it,
+//! and the content is left alone: every mark stays where it was in units and in inches. What goes
+//! is the statement of a larger sheet, with the margin a process that ignores the crop box would
+//! have reached, which is [`super::Loss::PageBoundary`] (`doc/adr/11611`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -57,6 +69,7 @@ use pdf_model::page::Boundary;
 use pdf_syntax::Document;
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
 
+use super::boundaries::RemovedBoundary;
 use super::decision::Because;
 use super::prepare::Spare;
 use super::preserve;
@@ -70,6 +83,10 @@ const BOXES: [&str; 5] = ["MediaBox", "CropBox", "BleedBox", "TrimBox", "ArtBox"
 /// How far the factor's exponent is searched each way: `2^32` units of one point is past any
 /// sheet, and a box needing more has sides too far apart for any one factor.
 const MOST_DOUBLINGS: i32 = 32;
+/// How far inside the range a side scaled by a decimal is kept, in units.
+const MARGIN: f64 = 0.001;
+/// How many decimal places a scale is searched to, which a real written in a file keeps.
+const MOST_DIGITS: i32 = 9;
 /// How many objects the walk for coordinates in the page's units visits before it stops.
 const MOST_NODES: usize = 4_000_000;
 /// How deep the walk descends into one object's direct arrays and dictionaries.
@@ -118,16 +135,21 @@ pub(super) struct Restated {
     pub(super) written: Vec<(ObjectId, Object)>,
     /// What changed, per page, for the report.
     pub(super) done: Vec<RestatedPage>,
+    /// The boxes of each page whose media box is written as what the window shows of it.
+    pub(super) shown: Vec<RemovedBoundary>,
+    /// The one stream that closes a prepended `q` after a content leaving nothing open.
+    closing_balanced: Option<ObjectId>,
 }
 
-/// The power of two that brings every side inside section 6.1.13's range, or `None` where none
-/// does.
+/// What every coordinate of a page is multiplied by so that each side comes inside section 6.1.13's
+/// range, or `None` where nothing does: a power of two where one fits.
 ///
 /// The smallest change of unit is taken: a page too large is counted in units 2, 4, 8 … times the
-/// old, a page too small in units ½, ¼ … of it, and the first that fits every side is the answer.
-/// A side of no length, or sides further apart than the range's own ratio of 4 800, fit none.
+/// old, a page too small in units ½, ¼ … of it, and the first that fits every side is the answer;
+/// where none of those fits, [`decimal_scale`]'s. A side of no length, or sides further apart than
+/// the range's own ratio of 4 800, fit none.
 #[must_use]
-pub(super) fn factor(sides: &[f64]) -> Option<f64> {
+pub(super) fn scale(sides: &[f64]) -> Option<f64> {
     let largest = sides.iter().copied().fold(0.0_f64, f64::max);
     let smallest = sides.iter().copied().fold(f64::INFINITY, f64::min);
     if !(smallest > 0.0 && largest.is_finite()) {
@@ -139,17 +161,44 @@ pub(super) fn factor(sides: &[f64]) -> Option<f64> {
     let mut k = 1.0_f64;
     for _ in 0..MOST_DOUBLINGS {
         if fits(k) {
-            return Some(k);
+            return Some(k.recip());
         }
         if (step > 1.0 && largest / k <= LARGEST) || (step < 1.0 && smallest / k >= SMALLEST) {
-            return None;
+            return decimal_scale(largest, smallest);
         }
         k *= step;
     }
-    fits(k).then_some(k)
+    fits(k).then(|| k.recip())
+}
+
+/// The decimal with the fewest digits that, multiplied into every side between `smallest` and
+/// `largest`, brings it inside section 6.1.13's range: the one nearest 1 where several have as
+/// many digits.
+///
+/// Each side is kept [`MARGIN`] inside the range, so that a side judged as the difference of two
+/// numbers written in decimals does not come out past it.
+fn decimal_scale(largest: f64, smallest: f64) -> Option<f64> {
+    let least = (SMALLEST + MARGIN) / smallest;
+    let most = (LARGEST - MARGIN) / largest;
+    let mut digits = 1.0_f64;
+    for _ in 0..MOST_DIGITS {
+        digits *= 10.0;
+        let scale = if most < 1.0 {
+            (most * digits).floor() / digits
+        } else {
+            (least * digits).ceil() / digits
+        };
+        if scale > 0.0 && (least..=most).contains(&scale) {
+            return Some(scale);
+        }
+    }
+    None
 }
 
 /// The pages (zero-based) that failed at their media box, restated, or why they cannot be.
+///
+/// Each page is restated in other units where that is possible, which loses nothing, and otherwise
+/// written with the media box its window shows ([`as_the_window_shows`]).
 pub(super) fn restate(
     document: &Document,
     failing: &BTreeSet<usize>,
@@ -158,8 +207,11 @@ pub(super) fn restate(
     spare: &mut Spare,
 ) -> Result<Restated, Because> {
     let mut out = Restated::default();
-    let mut ids: BTreeSet<ObjectId> = BTreeSet::new();
-    let mut closing_balanced: Option<ObjectId> = None;
+    let ids: BTreeSet<ObjectId> = failing
+        .iter()
+        .filter_map(|index| pages.get(*index)?.as_ref()?.id)
+        .collect();
+    let elsewhere = coordinates_in_page_units(document, &ids);
     for index in failing {
         let page = pages
             .get(*index)
@@ -170,94 +222,197 @@ pub(super) fn restate(
             .iter()
             .filter_map(|key| stated_rectangle(document, page, key).map(|rect| (*key, rect)))
             .collect();
-        if stated
-            .iter()
-            .any(|(key, rect)| *key == "MediaBox" && !has_area(*rect))
-        {
-            let drawn = as_drawn(page, &stated)?;
-            out.at.insert(
-                id,
-                Restatement {
-                    boxes: drawn.iter().map(|(key, _, now)| (*key, *now)).collect(),
-                    user_unit: None,
-                    prepend: None,
-                    closing: None,
-                    closing_balanced: None,
-                },
-            );
-            let user_unit = stated_user_unit(document, page)?;
-            out.done.push(RestatedPage {
-                page: index.saturating_add(1),
-                factor: 1.0,
-                user_unit_was: user_unit,
-                user_unit_now: user_unit,
-                boxes: drawn,
-            });
-            continue;
-        }
-        let sides: Vec<f64> = stated
-            .iter()
-            .flat_map(|(_, rect)| [(rect[2] - rect[0]).abs(), (rect[3] - rect[1]).abs()])
-            .collect();
-        let k = factor(&sides).ok_or(Because::TheFence(
-            super::boundaries::THE_MEDIA_BOX_IS_THE_PAGE,
-        ))?;
-        placed_on_the_page(document, page)?;
-        let user_unit_was = stated_user_unit(document, page)?;
-        let (prepend, closing) = match page.dict.get("Contents") {
-            None | Some(Object::Null) => (None, None),
-            Some(Object::Reference(_) | Object::Array(_)) => {
-                let content = preserve::content_as_written(document, page, written)
-                    .ok_or(Because::NotBuiltYet(CONTENT_DID_NOT_DECODE))?;
-                let depths = preserve::bracket_depths(document, &content, &page.resources)?;
-                let prepend_at = spare.take(document).ok_or(Because::NotBuiltYet(NO_SPARE))?;
-                let closing_at = spare.take(document).ok_or(Because::NotBuiltYet(NO_SPARE))?;
-                let scale = operand(1.0 / k)?;
-                let prepend = format!("q\n{scale} 0 0 {scale} 0 0 cm\n");
-                out.written.push((prepend_at, stream(prepend.as_bytes())?));
-                out.written.push((
-                    closing_at,
-                    stream("Q\n".repeat(depths.open.saturating_add(1)).as_bytes())?,
-                ));
-                (Some(prepend_at), Some(closing_at))
-            }
-            Some(_) => return Err(Because::NotBuiltYet(preserve::CONTENTS_NOT_REFERENCED)),
-        };
-        if prepend.is_some() && closing_balanced.is_none() {
-            let at = spare.take(document).ok_or(Because::NotBuiltYet(NO_SPARE))?;
-            out.written.push((at, stream(b"Q\n")?));
-            closing_balanced = Some(at);
-        }
-        let boxes: Vec<(&'static str, [f64; 4], [f64; 4])> = stated
-            .iter()
-            .map(|(key, rect)| (*key, *rect, rect.map(|side| side / k)))
-            .collect();
-        out.at.insert(
-            id,
-            Restatement {
-                boxes: boxes.iter().map(|(key, _, now)| (*key, *now)).collect(),
-                user_unit: Some(user_unit_was * k),
-                prepend,
-                closing,
-                closing_balanced: prepend.and(closing_balanced),
-            },
-        );
-        out.done.push(RestatedPage {
-            page: index.saturating_add(1),
-            factor: k,
-            user_unit_was,
-            user_unit_now: user_unit_was * k,
-            boxes,
-        });
-        ids.insert(id);
-    }
-    if let Some(reason) = coordinates_in_page_units(document, &ids) {
-        return Err(Because::NotBuiltYet(reason));
+        let number = index.saturating_add(1);
+        let (restatement, restated) =
+            match in_other_units(document, page, &stated, elsewhere, written, &mut out, spare) {
+                Ok((restatement, mut restated)) => {
+                    restated.page = number;
+                    (restatement, Some(restated))
+                }
+                Err(because) => {
+                    let (restatement, shown) =
+                        as_the_window_shows(page, &stated, number).ok_or(because)?;
+                    out.shown.extend(shown);
+                    (restatement, None)
+                }
+            };
+        out.at.insert(id, restatement);
+        out.done.extend(restated);
     }
     Ok(out)
 }
 
+/// One failing page restated without a mark of it moving: as the box this reader draws it on where
+/// its media box has a side of no length, and in other units where it has an area.
+///
+/// `elsewhere` is what [`coordinates_in_page_units`] found, which only a change of unit is stopped
+/// by. The page's number is the caller's to write.
+fn in_other_units(
+    document: &Document,
+    page: &Page,
+    stated: &[(&'static str, [f64; 4])],
+    elsewhere: Option<&'static str>,
+    written: Option<&super::as_drawn::Drawn>,
+    out: &mut Restated,
+    spare: &mut Spare,
+) -> Result<(Restatement, RestatedPage), Because> {
+    if stated
+        .iter()
+        .any(|(key, rect)| *key == "MediaBox" && !has_area(*rect))
+    {
+        let drawn = as_drawn(page, stated)?;
+        let user_unit = stated_user_unit(document, page)?;
+        return Ok((
+            Restatement::of_boxes(drawn.iter().map(|(key, _, now)| (*key, *now)).collect()),
+            RestatedPage {
+                page: 0,
+                factor: 1.0,
+                user_unit_was: user_unit,
+                user_unit_now: user_unit,
+                boxes: drawn,
+            },
+        ));
+    }
+    let sides: Vec<f64> = stated
+        .iter()
+        .flat_map(|(_, rect)| [(rect[2] - rect[0]).abs(), (rect[3] - rect[1]).abs()])
+        .collect();
+    let scale = scale(&sides).ok_or(Because::TheFence(
+        super::boundaries::THE_MEDIA_BOX_IS_THE_PAGE,
+    ))?;
+    placed_on_the_page(document, page)?;
+    if let Some(reason) = elsewhere {
+        return Err(Because::NotBuiltYet(reason));
+    }
+    let user_unit_was = stated_user_unit(document, page)?;
+    let bracket = match page.dict.get("Contents") {
+        None | Some(Object::Null) => None,
+        Some(Object::Reference(_) | Object::Array(_)) => {
+            let content = preserve::content_as_written(document, page, written)
+                .ok_or(Because::NotBuiltYet(CONTENT_DID_NOT_DECODE))?;
+            let depths = preserve::bracket_depths(document, &content, &page.resources)?;
+            let scale = operand(scale)?;
+            let mut add = |data: &[u8]| -> Result<ObjectId, Because> {
+                let at = spare.take(document).ok_or(Because::NotBuiltYet(NO_SPARE))?;
+                out.written.push((at, stream(data)?));
+                Ok(at)
+            };
+            let prepend = add(format!("q\n{scale} 0 0 {scale} 0 0 cm\n").as_bytes())?;
+            let closing = add("Q\n".repeat(depths.open.saturating_add(1)).as_bytes())?;
+            let closing_balanced = match out.closing_balanced {
+                Some(at) => at,
+                None => add(b"Q\n")?,
+            };
+            out.closing_balanced = Some(closing_balanced);
+            Some((prepend, closing, closing_balanced))
+        }
+        Some(_) => return Err(Because::NotBuiltYet(preserve::CONTENTS_NOT_REFERENCED)),
+    };
+    let boxes: Vec<BoxBeforeAndAfter> = stated
+        .iter()
+        .map(|(key, rect)| (*key, *rect, rect.map(|side| side * scale)))
+        .collect();
+    Ok((
+        Restatement {
+            boxes: boxes.iter().map(|(key, _, now)| (*key, *now)).collect(),
+            user_unit: Some(user_unit_was / scale),
+            prepend: bracket.map(|(prepend, _, _)| prepend),
+            closing: bracket.map(|(_, closing, _)| closing),
+            closing_balanced: bracket.map(|(_, _, balanced)| balanced),
+        },
+        RestatedPage {
+            page: 0,
+            factor: scale.recip(),
+            user_unit_was,
+            user_unit_now: user_unit_was / scale,
+            boxes,
+        },
+    ))
+}
+
+/// A page whose media box is written as its crop box, with each box whose rectangle a reader
+/// computes changed by it; `None` where the crop box does not narrow the page or is itself past the
+/// range.
+///
+/// A box the page states inside the crop box is written as its intersection with it, §14.11.2.1's
+/// own effect of a media box on the other four, and one with nothing left inside the range as the
+/// crop box, that clause's default. A crop box under 3 units is widened to them as
+/// `super::boundaries` widens one.
+fn as_the_window_shows(
+    page: &Page,
+    stated: &[(&'static str, [f64; 4])],
+    number: usize,
+) -> Option<(Restatement, Vec<RemovedBoundary>)> {
+    let window = super::boundaries::within_the_limit(page.crop_box, page.media_box);
+    let narrower = window
+        .iter()
+        .zip(page.media_box)
+        .any(|(ours, theirs)| (ours - theirs).abs() > 0.0);
+    if !narrower || !in_range(window.map(f64::from)) {
+        return None;
+    }
+    let mut boxes = Vec::new();
+    let mut shown = Vec::new();
+    for (key, boundary) in [
+        ("MediaBox", Boundary::Media),
+        ("CropBox", Boundary::Crop),
+        ("BleedBox", Boundary::Bleed),
+        ("TrimBox", Boundary::Trim),
+        ("ArtBox", Boundary::Art),
+    ] {
+        let was = page.boundary(boundary);
+        let inside = [
+            was[0].max(window[0]),
+            was[1].max(window[1]),
+            was[2].min(window[2]),
+            was[3].min(window[3]),
+        ];
+        let now =
+            if inside[2] > inside[0] && inside[3] > inside[1] && in_range(inside.map(f64::from)) {
+                inside
+            } else {
+                window
+            };
+        let written = stated.iter().any(|(name, _)| *name == key);
+        if written {
+            boxes.push((key, now.map(f64::from)));
+        }
+        if was
+            .iter()
+            .zip(now)
+            .any(|(was, now)| (was - now).abs() > 0.0)
+        {
+            shown.push(RemovedBoundary {
+                page: number,
+                entry: key,
+                removed: written,
+                was,
+                now,
+            });
+        }
+    }
+    Some((Restatement::of_boxes(boxes), shown))
+}
+
+/// Whether both sides of a rectangle are inside section 6.1.13's range.
+fn in_range(rect: [f64; 4]) -> bool {
+    [rect[2] - rect[0], rect[3] - rect[1]]
+        .iter()
+        .all(|side| (SMALLEST..=LARGEST).contains(side))
+}
+
 impl Restatement {
+    /// A page whose boxes alone are written, its unit and its content as they are.
+    const fn of_boxes(boxes: Vec<(&'static str, [f64; 4])>) -> Self {
+        Self {
+            boxes,
+            user_unit: None,
+            prepend: None,
+            closing: None,
+            closing_balanced: None,
+        }
+    }
+
     /// The page's dictionary in the new units: its boxes, its `/UserUnit`, and its `/Contents`
     /// bracketed. `balanced` says the content is one this conversion wrote to leave nothing open: a
     /// photograph's, or one marks were relocated onto.
@@ -339,11 +494,10 @@ fn as_drawn(
         };
         drawn.push((*key, *rect, now));
     }
-    let sides: Vec<f64> = drawn
-        .iter()
-        .flat_map(|(_, _, rect)| [(rect[2] - rect[0]).abs(), (rect[3] - rect[1]).abs()])
-        .collect();
-    if sides.iter().all(|side| (SMALLEST..=LARGEST).contains(side)) {
+    // Corners in either order are a rectangle (§7.9.5), so the sides are measured without a sign.
+    if drawn.iter().all(|(_, _, [x0, y0, x1, y1])| {
+        in_range([x0.min(*x1), y0.min(*y1), x0.max(*x1), y0.max(*y1)])
+    }) {
         Ok(drawn)
     } else {
         Err(Because::TheFence(
@@ -549,15 +703,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_factor_is_the_smallest_power_of_two_that_fits() {
+    fn a_page_is_scaled_by_the_smallest_power_of_two_that_fits() {
         // ISO 19005-2 section 6.1.13: every side between 3 and 14 400 units.
-        assert_eq!(factor(&[12_608.0, 16_806.0]), Some(2.0));
-        assert_eq!(factor(&[100.0, 57_601.0]), Some(8.0));
-        assert_eq!(factor(&[2.0, 100.0]), Some(0.5));
-        assert_eq!(factor(&[612.0, 792.0]), Some(1.0));
+        assert_eq!(scale(&[12_608.0, 16_806.0]), Some(0.5));
+        assert_eq!(scale(&[100.0, 57_601.0]), Some(0.125));
+        assert_eq!(scale(&[2.0, 100.0]), Some(2.0));
+        assert_eq!(scale(&[612.0, 792.0]), Some(1.0));
         // A side of no length has no unit that measures it at three.
-        assert_eq!(factor(&[0.0, 600.0]), None);
+        assert_eq!(scale(&[0.0, 600.0]), None);
         // 20 000 needs a factor of 2 and 4 then falls under 3: sides further apart than 4 800 to 1.
-        assert_eq!(factor(&[20_000.0, 4.0]), None);
+        assert_eq!(scale(&[20_000.0, 4.0]), None);
+        // 14 402 over 4 is inside that ratio: 2 leaves 4 under 3, and nine tenths leaves it 3.6.
+        assert_eq!(scale(&[14_402.0, 4.0]), Some(0.9));
+        // A side under 3 beside one that doubling takes past the limit: 1.3 is 3.25 beside 13 000.
+        assert_eq!(scale(&[10_000.0, 2.5]), Some(1.3));
     }
 }

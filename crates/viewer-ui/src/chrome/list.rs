@@ -17,7 +17,7 @@ use winit::keyboard::{Key, NamedKey};
 
 use super::{
     CARD_INK, CARD_PADDING, CARD_PAPER, Chrome, DIMMED, RESTRICTION_CURSOR, Style, TEXT_SIZE,
-    dimmed, rectangle, wrap,
+    dimmed, rectangle, rows_in_view, wrap,
 };
 
 /// How wide the card is, in logical pixels, where the window is wider.
@@ -570,7 +570,12 @@ fn draw_picture(
 }
 
 /// A box with a tick in it, or without: its middle on the letters' middle.
-fn draw_tick(list: &mut DisplayList, (left, baseline): (f32, f32), size: f32, ticked: bool) {
+pub(super) fn draw_tick(
+    list: &mut DisplayList,
+    (left, baseline): (f32, f32),
+    size: f32,
+    ticked: bool,
+) {
     let place = (left, baseline - size * 0.8, size * 0.9, size * 0.9);
     framed(list, place, size / 12.0);
     if ticked {
@@ -585,7 +590,7 @@ fn draw_tick(list: &mut DisplayList, (left, baseline): (f32, f32), size: f32, ti
 }
 
 /// A frame of `thick` about a place.
-fn framed(list: &mut DisplayList, (x, y, wide, tall): (f32, f32, f32, f32), thick: f32) {
+pub(super) fn framed(list: &mut DisplayList, (x, y, wide, tall): (f32, f32, f32, f32), thick: f32) {
     let thick = thick.max(1.0);
     for side in [
         (x, y, wide, thick),
@@ -672,9 +677,12 @@ impl Layout {
             + gap * 2.0
             + button
             + line * 0.4;
-        let tall_of = |row: &(Vec<Label>, Mark)| tall_of(row, line, picture.1);
+        let heights: Vec<f32> = rows
+            .iter()
+            .map(|row| tall_of(row, line, picture.1))
+            .collect();
         let room = (window_tall - fixed).max(0.0);
-        let (shown, taken) = Self::in_view(&rows, at, room, tall_of);
+        let (shown, taken) = rows_in_view(&heights, at, room);
         let tall = fixed + taken;
         let card = (
             (window_wide - wide).max(0.0) / 2.0,
@@ -751,31 +759,6 @@ impl Layout {
         up.rows().iter().enumerate().map(of).unzip()
     }
 
-    /// The rows that `room` holds, and how tall they are together.
-    fn in_view(
-        rows: &[(Vec<Label>, Mark)],
-        at: usize,
-        room: f32,
-        tall_of: impl Fn(&(Vec<Label>, Mark)) -> f32,
-    ) -> (Range<usize>, f32) {
-        // The row the keys are on, then as many before it as there is room for, then after it.
-        let mut shown = at..at.saturating_add(1).min(rows.len());
-        let mut taken = rows.get(at).map_or(0.0, &tall_of);
-        while let Some(row) = shown.start.checked_sub(1).and_then(|row| rows.get(row))
-            && taken + tall_of(row) <= room
-        {
-            taken += tall_of(row);
-            shown.start = shown.start.saturating_sub(1);
-        }
-        while let Some(row) = rows.get(shown.end)
-            && taken + tall_of(row) <= room
-        {
-            taken += tall_of(row);
-            shown.end = shown.end.saturating_add(1);
-        }
-        (shown, taken)
-    }
-
     fn titles(&self, row: usize) -> usize {
         self.titles.get(row).copied().unwrap_or(0)
     }
@@ -814,7 +797,7 @@ fn tall_of((lines, mark): &(Vec<Label>, Mark), line: f32, high: f32) -> f32 {
 }
 
 /// The end of `words`, as much of it as `wide` holds: where one types is in sight.
-fn last_of(chrome: &Chrome, words: &str, size: f32, wide: f32) -> Label {
+pub(super) fn last_of(chrome: &Chrome, words: &str, size: f32, wide: f32) -> Label {
     let mut from = words;
     while chrome.width(from, size, Style::default()) > wide {
         let mut letters = from.chars();

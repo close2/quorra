@@ -11,6 +11,9 @@
 //!   key repeated, an `endobj` missing, a number spelled with an exponent in a dictionary — is
 //!   answered by the whole-file rewrite: the output is the repaired reading written in the
 //!   serializer's own syntax, so the departure is not in it.
+//! - **A text string holding a byte its encoding leaves undefined** is written as the characters this
+//!   reader reads in it: at no loss where only zero bytes at its end go, and otherwise at
+//!   [`super::Loss::DamagedDataAsDecoded`] ([`text_strings`], ADR 11584).
 //! - **A repair of a page object's or page tree node's own entries** — a `/Rotate` of 45, a
 //!   `/MediaBox` that is a name, a `/Resources` the page's ancestry never states — is left to the
 //!   rewrites that already restate such a page (a box with no width written as the box this viewer
@@ -38,7 +41,8 @@
 //!   takes, it is refused by name before anything is written (ADR 3551). Any other role's stream
 //!   another rewrite may still drop — a metadata packet written afresh, a font program
 //!   substituted — so it is left to the output's own check, whose refusal names each class the
-//!   output's log still holds (ADR 3521).
+//!   output's log still holds (ADR 3521), and the ones it still holds are then what the pages to be
+//!   kept as pictures are chosen by ([`undecodable_still_held`], ADR 11609).
 //!
 //! The log places stream damage at the whole file, because the decoder is handed data without its
 //! object, so the streams are found here by decoding each one the output carries again, by the
@@ -57,6 +61,7 @@ use super::decision::{Because, Loss, Losses};
 use super::rewrite::{Cut, reencoded_through_flate, written_through_flate};
 
 pub(crate) mod descriptor_extents;
+pub(super) mod text_strings;
 
 /// One stream written as the bytes this reader decoded, as the report names it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,16 +103,23 @@ pub(super) struct Answered {
     content: Vec<(&'static RepairClass, Option<ObjectId>)>,
     /// The streams the output would carry byte for byte that section 5.1 cannot admit and no
     /// rewrite here answers, each with the sentence that refuses it; [`settled`] refuses the
-    /// first one no photograph takes off its page (ADR 3551).
+    /// first one the output still holds beside its pictures (ADR 3551, ADR 11609).
     refused: Vec<(ObjectId, Because)>,
     /// Whether an operator this reader repaired was written out of its stream where the page
     /// draws the same without it, or a number in exponential form respelled, so that the row
     /// costs `content-as-drawn` (`doc/adr/3558`, `doc/adr/3677`).
     pub(super) operators_written_out: bool,
+    /// Whether an integer too wide for 64 bits is written as the real of its value in a content
+    /// stream, which loses nothing and which at a part bounding no value no other row asks for (ADR
+    /// 11612).
+    pub(super) integers_written_out: bool,
     /// Each font descriptor whose extent departs from ISO 32000-2 Table 120, with the entries the
     /// whole-file rewrite writes into it as the font states them, which loses nothing
     /// ([`descriptor_extents`], ADR 6494).
     pub(super) descriptors: descriptor_extents::Restated,
+    /// The text strings written without the bytes their encoding defines no character for
+    /// ([`text_strings`], ADR 11584).
+    pub(super) strings: text_strings::Restated,
     /// Whether the log's damaged streams include a font program no page shows text with, which
     /// leaves the output at the loss `unshown-damaged-program` (`super::unshown_programs`, ADR
     /// 9815).
@@ -115,6 +127,22 @@ pub(super) struct Answered {
 }
 
 impl Answered {
+    /// The streams whose data section 5.1 does not admit and nothing here writes, which leave the
+    /// file only with what draws them.
+    pub(super) fn refused_streams(&self) -> BTreeSet<ObjectId> {
+        self.refused.iter().map(|(id, _)| *id).collect()
+    }
+
+    /// Refuses each stream of `held`, which no filter decodes and which a file written from this
+    /// document still carried: the row stays refused while the output holds one beside its pictures.
+    pub(super) fn refuse_undecodable(&mut self, held: &BTreeSet<ObjectId>) {
+        let known = self.refused_streams();
+        self.refused.extend(
+            held.difference(&known)
+                .map(|id| (*id, Because::TheFence(UNDECODABLE_STREAM))),
+        );
+    }
+
     /// Whether the rewrite alone answers the row, so that nothing is lost.
     pub(super) fn costs_nothing(&self) -> bool {
         self.at.is_empty()
@@ -132,7 +160,7 @@ impl Answered {
     /// no page shows text with (ADR 9815).
     pub(super) fn losses(&self) -> Losses {
         let mut losses = Losses::default();
-        if !self.costs_nothing() {
+        if !self.costs_nothing() || self.strings.lossy {
             losses = losses.with(Loss::DamagedDataAsDecoded);
         }
         if self.operators_written_out {
@@ -144,17 +172,16 @@ impl Answered {
         losses
     }
 
-    /// The `xmpMM:History` parameters naming every stream restated, the report's sentences
+    /// The `xmpMM:History` parameters naming every stream and text string restated, the report's sentences
     /// joined; `None` where none is (ADR 3494's rule, for this loss).
     pub(super) fn history(&self) -> Option<String> {
-        (!self.streams.is_empty()).then(|| {
-            let sentences: Vec<String> = self
-                .streams
-                .iter()
-                .map(DamagedDataRestated::sentence)
-                .collect();
-            sentences.join("; ")
-        })
+        let sentences: Vec<String> = self
+            .streams
+            .iter()
+            .map(DamagedDataRestated::sentence)
+            .chain(self.strings.sentences())
+            .collect();
+        (!sentences.is_empty()).then(|| sentences.join("; "))
     }
 }
 
@@ -184,6 +211,7 @@ pub(super) fn answer(
     let mut undecodable = false;
     let mut content = Vec::new();
     let mut extents = false;
+    let mut strings = false;
     for logged in document.repairs() {
         if !pdf_archive::repairs::breaches_row(logged.class.name, BASE_STANDARD) {
             continue;
@@ -192,6 +220,7 @@ pub(super) fn answer(
             content.push((logged.class, holder));
             continue;
         }
+        strings |= logged.class.name == repair::TEXT_STRING_UNDECODABLE.name;
         extents |= EXTENT_DEPARTURES.contains(&logged.class.name);
         damaged |= logged.class.name == repair::STREAM_DATA_DAMAGED.name;
         unpaired |= logged.class.name == repair::DECODE_PARMS_MISMATCHED.name;
@@ -203,6 +232,9 @@ pub(super) fn answer(
         Answered::default()
     };
     answered.content = content;
+    if strings {
+        answered.strings = text_strings::Restated::of(document);
+    }
     if extents {
         answered.descriptors = descriptor_extents::restated(document);
     }
@@ -225,7 +257,9 @@ const EXTENT_DEPARTURES: [&str; 2] = [
 /// else (ADR 3521). The output's own check is what holds a rewrite to having written every one.
 ///
 /// A damaged stream only photographed pages named (`taken_off`) is not written, so it is not
-/// restated either, and nothing is lost on its account.
+/// restated either, and nothing is lost on its account. `held` says whether the output holds an
+/// object of the source once the pictures and the entries left out beside them are written: a
+/// refused stream, or a content stream with a repair in it, that it does not hold is answered.
 pub(super) fn settled(
     answered: Result<Answered, Because>,
     document: &Document,
@@ -236,12 +270,13 @@ pub(super) fn settled(
         bool,
     ),
     (photographed, taken_off): (&BTreeSet<ObjectId>, &BTreeSet<ObjectId>),
+    held: &dyn Fn(ObjectId) -> bool,
 ) -> Result<Answered, Because> {
     let mut answered = answered?;
     if let Some((_, because)) = answered
         .refused
         .iter()
-        .find(|(id, _)| !taken_off.contains(id))
+        .find(|(id, _)| !taken_off.contains(id) && held(*id))
     {
         return Err(because.clone());
     }
@@ -250,6 +285,7 @@ pub(super) fn settled(
         .streams
         .retain(|stream| !taken_off.contains(&ObjectId::new(stream.object, stream.generation)));
     let mut operators_written_out = false;
+    let mut integers_written_out = false;
     let photographs = super::fenced::Photographs::of(document, photographed);
     for (class, holder) in &answered.content {
         let rewritten = holder.is_some_and(|id| {
@@ -279,6 +315,12 @@ pub(super) fn settled(
                 operators_written_out = true;
                 return true;
             }
+            if class.name == WRITTEN_OUT_AS_REALS
+                && reals.is_some_and(|reals| written_by(&reals.at))
+            {
+                integers_written_out = true;
+                return true;
+            }
             // A `BDC` naming a property list nothing defines, where ADR 2684's rewrite defines
             // the name as a membership dictionary naming no group, which hides nothing, as the
             // reader drew it (`doc/adr/3631`).
@@ -288,14 +330,13 @@ pub(super) fn settled(
                 || (class.name == RESTATED_BY_THE_BLEND_MODE_REWRITE && blend_modes_restated)
                 || (WRITTEN_OUT_BY_THE_RUN_REWRITE.contains(&class.name)
                     && drawn.is_some_and(|drawn| written_by(&drawn.at)))
-                || (class.name == WRITTEN_OUT_AS_REALS
-                    && reals.is_some_and(|reals| written_by(&reals.at)))
         });
-        if !rewritten {
+        if !rewritten && holder.is_none_or(held) {
             return Err(Because::TheFence(in_content(class)));
         }
     }
     answered.operators_written_out = operators_written_out;
+    answered.integers_written_out = integers_written_out;
     Ok(answered)
 }
 
@@ -320,6 +361,17 @@ const RESTATED_BY_THE_BLEND_MODE_REWRITE: &str = "model/blend-mode-unknown";
 /// The class the empty-resource rewrite answers by defining the name a `BDC` gives its property
 /// list (`doc/adr/2684`, `doc/adr/3631`); the output's own check holds it to having defined each.
 const DEFINED_BY_THE_RESOURCE_REWRITE: &str = "model/property-list-unresolved";
+
+/// Whether the input failed section 5.1 on an integer of a content stream too wide for 64 bits,
+/// which `super::integer_reals` writes as the real of its value.
+pub(super) fn integers_repaired(document: &Document, input: &pdf_archive::Report) -> bool {
+    input
+        .failures()
+        .any(|judgement| judgement.id == BASE_STANDARD)
+        && document.repairs().iter().any(|logged| {
+            matches!(logged.at, Site::Content(Some(_))) && logged.class.name == WRITTEN_OUT_AS_REALS
+        })
+}
 
 /// Whether the input failed section 5.1 on an operator this reader repaired inside a content
 /// stream, of a class `super::as_drawn` writes out where the page draws the same
@@ -420,9 +472,12 @@ fn restated(
         };
         let (stage, damage, written) = match found {
             Found::Decoded(stage, damage) => {
-                let written =
+                let Some(written) =
                     reencoded_through_flate(document, stream, &stream.dict, Cut::DamageAdmitted)
-                        .ok_or(Because::NotBuiltYet(NOT_REENCODED))?;
+                else {
+                    out.refused.push((id, Because::NotBuiltYet(NOT_REENCODED)));
+                    continue;
+                };
                 (stage, damage, written)
             }
             // The whole decode refuses the data, so what is written is the prefix the window drew,
@@ -526,6 +581,46 @@ fn refused_as_corrupt(document: &Document, stream: &Stream) -> bool {
             ..
         })
     )
+}
+
+/// The streams of `source` whose data its filter refuses and that `output`, written from it, still
+/// holds, by the source's numbers.
+///
+/// Such a stream crosses byte for byte, so it is known again by its bytes. Every rewrite that drops
+/// or replaces one has had its turn, which is what the source alone cannot say: a font program
+/// that does not decode is substituted, and one that no route took is here.
+pub(super) fn undecodable_still_held(source: &Document, output: &Document) -> BTreeSet<ObjectId> {
+    let logged = |document: &Document| {
+        document
+            .repairs()
+            .iter()
+            .any(|logged| logged.class.name == repair::STREAM_DATA_UNDECODABLE.name)
+    };
+    if !logged(output) || !logged(source) {
+        return BTreeSet::new();
+    }
+    let undecodable = |document: &Document| -> Vec<(ObjectId, std::sync::Arc<Stream>)> {
+        document
+            .xref()
+            .object_numbers()
+            .filter_map(|number| {
+                let id = document.defined_id(number);
+                match document.get(id) {
+                    Object::Stream(stream) if refused_as_corrupt(document, &stream) => {
+                        Some((id, stream))
+                    }
+                    _ => None,
+                }
+            })
+            .collect()
+    };
+    let held = undecodable(output);
+    let held: BTreeSet<&[u8]> = held.iter().map(|(_, stream)| &*stream.data).collect();
+    undecodable(source)
+        .into_iter()
+        .filter(|(_, stream)| held.contains(&*stream.data))
+        .map(|(id, _)| id)
+        .collect()
 }
 
 /// Every stream a font descriptor names as its program (ISO 32000-2 §9.9's Table 124 keys).
@@ -958,6 +1053,13 @@ const NOT_REENCODED: &str = "a stream of this file decodes only in part \
      (syntax/stream-data-damaged, ISO 32000-2 §7.4), which ISO 19005 section 5.1 does not admit, \
      and it cannot be written as the bytes this reader decoded: its decode parameters name another \
      object, or a stage this reader does not decode stands in front of its image codec (ADR 3521)";
+
+/// Why a stream whose data its filter refuses, and that the output would carry, stops the conversion
+/// where no picture takes what draws with it.
+const UNDECODABLE_STREAM: &str = "a stream of this file states a filter that cannot decode its data \
+     (syntax/stream-data-undecodable, ISO 32000-2 §7.4), which ISO 19005 section 5.1 does not admit, \
+     and nothing says what the data was: only a picture of what draws with it keeps what this reader \
+     showed (ADR 11609)";
 
 /// Why a content stream only its window decodes, and that in part, stops the conversion where the
 /// prefix its window drew cannot be written and no photograph takes it off its page.

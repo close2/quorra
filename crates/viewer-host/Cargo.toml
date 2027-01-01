@@ -10,6 +10,8 @@ repository.workspace = true
 [dependencies]
 # The boundary these mappings consume. Nothing else in this manifest is a host's.
 viewer-core.workspace = true
+# The viewer a window holds, wherever that viewer lives (ADR 11565).
+viewer-seat.workspace = true
 # ADR 4337 point 5's one decision over a print job's losses, `job::decide`, which every dialogue
 # route asks through `printing::hold` exactly as the windowless printer asks it (ADR 4797).
 print-job.workspace = true

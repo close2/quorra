@@ -95,12 +95,13 @@ pub(super) fn bearing(rewrite: Rewrite, photographed: bool) -> Option<Unshown> {
         Rewrite::OutputIntentsFromPages => None,
         // `/BM /Normal` taken off an annotation, which is painted in `Normal` without it (ADR
         // 6870).
-        Rewrite::NormalBlendModeRemoved => None,
+        Rewrite::NormalBlendModeRemoved | Rewrite::BlendModeIntoAppearance => None,
         // A go-to action's `/SD` beside a `/D` naming the same page and view, a graphics state's
         // `/UseBlackPtComp /Default` and an intent's profile reference beside its embedded profile:
         // each taken off where a reader does without it what it did with it (ADRs 6893, 6894,
         // 6896).
         Rewrite::StructureDestinationRemoved
+        | Rewrite::StructureDestinationAsPage
         | Rewrite::DefaultCompensationRemoved
         | Rewrite::ProfileReferenceBesideEmbeddedRemoved => None,
         // The file's syntax and its streams' encodings: every object and every decoded byte a

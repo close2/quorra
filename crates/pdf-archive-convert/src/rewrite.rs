@@ -1466,8 +1466,8 @@ pub enum Rewrite {
     /// ISO 19005-2 section 6.9 and ISO 19005-4 section 6.10 require each configuration to carry
     /// a `/Name` unique within the file; §8.11.4.3's Table 99 makes it a label for a user
     /// interface. A `supply`, because no name exists in the file to be found: the text is the
-    /// operator's, the report and `xmpMM:History` say so, and a configuration that states a name
-    /// another one also states keeps its refusal (`doc/adr/1952`).
+    /// operator's, and the report and `xmpMM:History` say so (`doc/adr/1952`). One that repeats an
+    /// earlier one's name keeps it with a number, and one listed twice is listed once (ADR 11580).
     ConfigurationNamed,
     /// Every graphics state stating `/TR /Identity` loses the entry, where no graphics state in
     /// the file states any other transfer function.
@@ -1582,6 +1582,12 @@ pub enum Rewrite {
     /// ISO 32000-2 Table 166's `/BM` is PDF 2.0's, and the same row paints an annotation stating
     /// none in the `Normal` blend mode, so an annotation stating `Normal` is drawn as before.
     NormalBlendModeRemoved,
+    /// An annotation's `/BM`, which a PDF 2.0 source states and a PDF 1.7 reader does not know, goes
+    /// into its appearance (`super::annotation_blends`, ADR 11613).
+    ///
+    /// The appearance written sets the blend mode in a graphics state and paints the producer's as
+    /// one group, which ISO 32000-1 section 12.5.5 composites with the same backdrop to the same colours.
+    BlendModeIntoAppearance,
     /// A go-to action's `/SD`, which a PDF 2.0 source states, is taken off where the `/D` beside
     /// it names the same page and view (ADR 6893).
     ///
@@ -1589,6 +1595,10 @@ pub enum Rewrite {
     /// behave as a destination on the page its element identifies, so a PDF 2.0 reader and a PDF
     /// 1.7 reader go to the same place.
     StructureDestinationRemoved,
+    /// A destination naming a structure element names the page that element identifies (ADR 11583).
+    ///
+    /// ISO 32000-2 §12.3.2.3 has the two behave identically, and ISO 32000-1 knows only the second.
+    StructureDestinationAsPage,
     /// A graphics state's `/UseBlackPtComp /Default`, which a PDF 2.0 source states, is taken off
     /// (ADR 6894).
     ///
@@ -1740,7 +1750,7 @@ impl Rewrite {
                  ISO 32000-2 Table 43 gives as the entry's own default"
             }
             Self::AssociatedFileMediaType => {
-                "an associated file's stream that stated no media type states \
+                "an associated file's stream that stated no media type, or a name that is none, states \
                  application/octet-stream, the value ISO 32000-2 \u{a7}14.13.2 names for a type \
                  that is not known"
             }
@@ -2298,8 +2308,9 @@ impl Rewrite {
                  cross-reference stream not written"
             }
             Self::ConfigurationNamed => {
-                "an optional content configuration stating no Name is given the one the \
-                 operator's name-template makes, numbered past every name the file already uses"
+                "an optional content configuration stating no Name, or the Name of an earlier one, \
+                 is given the one the operator's wording makes, numbered past every name the file \
+                 already uses, and one listed twice is listed once"
             }
             Self::IdentityTransferFunctionRemoved => {
                 "a graphics state's TR entry naming the identity is removed and a TR2 naming it \
@@ -2352,6 +2363,15 @@ impl Rewrite {
             Self::NormalBlendModeRemoved => {
                 "an annotation's /BM /Normal is taken off, since an annotation stating none is \
                  painted in the Normal blend mode, so it is drawn as before"
+            }
+            Self::BlendModeIntoAppearance => {
+                "an annotation's /BM is written into its appearance, a form that sets that blend mode \
+                 and paints the producer's appearance as one group, so every reader blends it with the \
+                 page as a PDF 2.0 reader did"
+            }
+            Self::StructureDestinationAsPage => {
+                "a destination naming a structure element names the page that element identifies, so \
+                 every reader goes where a PDF 2.0 reader went"
             }
             Self::StructureDestinationRemoved => {
                 "a go-to action's /SD is taken off where the D beside it names the same page and \
@@ -2577,7 +2597,9 @@ impl Rewrite {
             Self::RoleMapFromNamespaces => "role-map-from-namespaces",
             Self::OutputIntentsFromPages => "output-intents-from-pages",
             Self::NormalBlendModeRemoved => "normal-blend-mode-removed",
+            Self::BlendModeIntoAppearance => "blend-mode-into-appearance",
             Self::StructureDestinationRemoved => "structure-destination-removed",
+            Self::StructureDestinationAsPage => "structure-destination-as-page",
             Self::DefaultCompensationRemoved => "default-compensation-removed",
             Self::ProfileReferenceBesideEmbeddedRemoved => {
                 "profile-reference-beside-embedded-removed"
@@ -2959,6 +2981,7 @@ impl<'a> Rewriter<'a> {
             actual_texts: prepared.actual_texts.as_ref().ok(),
             ascii_data: prepared.ascii_data.as_ref().ok(),
             damaged_data: prepared.base_standard.as_ref().ok(),
+            blended: prepared.blended.as_ref().ok(),
             unshown_programs: &prepared.owed.unshown_programs,
             unreferenced: prepared.unreferenced.as_ref(),
             type3_widths: prepared.type3_widths.as_ref().ok(),
@@ -3589,15 +3612,18 @@ pub(super) struct DefaultSites {
     /// stream", and A028 leaves a form without one no default at all. Where the content names
     /// nothing, the empty dictionary is that entry exactly, and no name in the form resolves
     /// differently: a form that names a resource still looks it up on the page (§7.8.3's
-    /// earlier-versions rule), so it is not given one.
+    /// earlier-versions rule), so it is not given one. A tiling pattern or a Type 3 font of [`Self::lent`] that is given a
+    /// dictionary stands here beside the forms.
     ///
     /// The value is that dictionary. It is empty but for the default colour spaces of the page
     /// the form is drawn on, which the form was drawn through and which a dictionary of its own
     /// would otherwise hide ([`Self::keep_the_pages_defaults`], ADR 10509).
     unresourced: BTreeMap<ObjectId, Dictionary>,
-    /// Whether a pattern or a Type 3 font that states no `/Resources` was met, which no default is
-    /// written for.
-    unwritten: bool,
+    /// The tiling patterns and Type 3 fonts stating no `/Resources`, each with the streams that are
+    /// drawn with it. One whose streams reference no resource is given a dictionary as a form of
+    /// [`Self::unresourced`] is (ADR 11610): §9.6.4 and §7.8.3 read them against the page's
+    /// resources, whose default A028 does not let answer for them.
+    lent: BTreeMap<ObjectId, Vec<ObjectId>>,
     /// How many objects the walk visited.
     pub(super) visited: usize,
     /// Whether [`MAX_RESOURCE_SITES`] stopped it.
@@ -3696,13 +3722,14 @@ impl DefaultSites {
     /// form that states no resources is drawn through the page's, unless this conversion
     /// `gives_resources` that would stand before them.
     pub(super) fn reach_every_stream(&self, gives_resources: bool) -> bool {
-        !self.cut && !self.unwritten && (self.unresourced.is_empty() || !gives_resources)
+        !self.cut && self.lent.is_empty() && (self.unresourced.is_empty() || !gives_resources)
     }
 
-    /// Gives each form that states no `/Resources` and references none a dictionary holding the
-    /// default colour spaces it is drawn through (`super::page_colours`).
+    /// Gives each form, tiling pattern and Type 3 font that states no `/Resources`, and whose streams
+    /// reference none, a dictionary holding the default colour spaces it is drawn through
+    /// (`super::page_colours`).
     ///
-    /// Where one dictionary would recolour the form on some page, it is given none, and the
+    /// Where one dictionary would recolour it on some page, it is given none, and the
     /// requirement stays failed rather than a page being recoloured in silence (ADR 10509).
     fn keep_the_pages_defaults(&mut self, document: &Document, colours: Option<&PageColours>) {
         let read;
@@ -3725,6 +3752,24 @@ impl DefaultSites {
             }
             self.unresourced.insert(form, own);
             self.direct.insert(form);
+        }
+        for (holder, streams) in &self.lent {
+            if streams.is_empty()
+                || !streams
+                    .iter()
+                    .all(|stream| names_no_resource(document, *stream))
+            {
+                continue;
+            }
+            let Some(stated) = colours.colours_of_all(streams) else {
+                continue;
+            };
+            let mut own = Dictionary::new();
+            if !stated.is_empty() {
+                own.insert(Name::new(&b"ColorSpace"[..]), Object::Dictionary(stated));
+            }
+            self.unresourced.insert(*holder, own);
+            self.direct.insert(*holder);
         }
     }
 
@@ -3760,7 +3805,7 @@ impl DefaultSites {
                 } else if Wanted::Form.matches(document, &Object::Reference(id)) {
                     self.unresourced.insert(id, Dictionary::new());
                 } else {
-                    self.unwritten = true;
+                    self.lent.insert(id, streams_drawn_with(document, id, dict));
                 }
             }
         }
@@ -3871,6 +3916,20 @@ impl DefaultSites {
         }
         self.pages.insert(id, resources);
     }
+}
+
+/// The content streams a tiling pattern or a Type 3 font at `id` is drawn with: the pattern itself, or
+/// the font's glyph procedures; none where one of those is no object of its own.
+fn streams_drawn_with(document: &Document, id: ObjectId, dict: &Dictionary) -> Vec<ObjectId> {
+    let procedures = document.get_key(dict, "CharProcs");
+    let Some(procedures) = procedures.as_dict() else {
+        return vec![id];
+    };
+    procedures
+        .iter()
+        .map(|(_, procedure)| procedure.as_reference())
+        .collect::<Option<_>>()
+        .unwrap_or_default()
 }
 
 /// Which kind of content-stream holder a resource entry has to be to matter.
@@ -4244,6 +4303,9 @@ struct Rewriter<'a> {
     /// The streams written as the bytes this reader decoded from their damaged data
     /// (`super::base_standard`).
     damaged_data: Option<&'a super::base_standard::Answered>,
+    /// The appearances that paint an annotation in the blend mode it states
+    /// (`super::annotation_blends`).
+    blended: Option<&'a super::annotation_blends::Blended>,
     /// The damaged font programs no page shows text with, which leave their descriptors
     /// (`super::unshown_programs`).
     unshown_programs: &'a super::unshown_programs::Unshown,
@@ -4297,8 +4359,38 @@ impl Rewriter<'_> {
         if named.is_some() {
             count(applied, Rewrite::InkRenamed);
         }
+        let named = self
+            .destinations_as_pages(id, named.as_ref().unwrap_or(value), applied)
+            .or(named);
+        // Part of section 5.1's whole-file rewrite, as a descriptor's extent is.
+        let named = self
+            .damaged_data
+            .and_then(|answered| {
+                answered
+                    .strings
+                    .written(id, named.as_ref().unwrap_or(value))
+            })
+            .or(named);
         self.within_the_limits(id, named.as_ref().unwrap_or(value), applied)
             .or(named)
+    }
+
+    /// `value` with each structure destination as the page destination it behaves as
+    /// (`super::structure_destinations`); `None` where it holds none.
+    fn destinations_as_pages(
+        &self,
+        id: ObjectId,
+        value: &Object,
+        applied: &mut BTreeMap<Rewrite, usize>,
+    ) -> Option<Object> {
+        if !self.wants(Rewrite::StructureDestinationAsPage) {
+            return None;
+        }
+        let written = super::lowering::of(self.document)
+            .destinations()?
+            .written(id, value)?;
+        count(applied, Rewrite::StructureDestinationAsPage);
+        Some(written)
     }
 
     /// `value` with every name, string and number past a bound written so that the part admits it, last
@@ -4651,9 +4743,12 @@ impl Rewriter<'_> {
         }
         if self.wants(Rewrite::AssociatedFileMediaType)
             && self.media_types.is_some_and(|sites| sites.at.contains(&id))
-            && out.get("Subtype").is_none()
+            && !out
+                .get("Subtype")
+                .is_some_and(|stated| sites::states_a_media_type(&self.document.resolve(stated)))
         {
-            // §14.13.2's value for a type the writer does not know, where the producer stated none.
+            // §14.13.2's value for a type the writer does not know, where the producer stated none
+            // or a name that is none.
             out.insert(
                 Name::new(&b"Subtype"[..]),
                 Object::Name(Name::new(super::attach::MEDIA_TYPE.as_bytes())),
@@ -4706,6 +4801,15 @@ impl Rewriter<'_> {
             changed = true;
         }
         changed |= self.last_steps(id, &mut out, applied);
+        // After every edit of an appearance dictionary, whose streams the forms paint.
+        if self.wants(Rewrite::BlendModeIntoAppearance)
+            && self
+                .blended
+                .is_some_and(|blended| blended.write(self.document, id, &mut out))
+        {
+            count(applied, Rewrite::BlendModeIntoAppearance);
+            changed = true;
+        }
         changed.then_some(out)
     }
 

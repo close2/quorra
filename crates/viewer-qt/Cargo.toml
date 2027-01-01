@@ -49,6 +49,8 @@ thiserror.workspace = true
 cxx-qt-build.workspace = true
 
 [dev-dependencies]
+# A viewer that has not answered yet, for the tests of this window's waiting (ADR 11567).
+viewer-seat = { workspace = true, features = ["unheard"] }
 # `tests/launch_path.rs` prints each launch figure beside its band and the distance to its nearer
 # edge, in the shape every other band in this tree prints (ADR 2125).
 gate-ratchet.workspace = true

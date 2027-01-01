@@ -233,6 +233,98 @@ fn a_media_box_with_no_width_is_written_as_the_box_this_viewer_draws() {
 }
 
 #[test]
+fn a_page_the_powers_of_two_step_over_is_restated_by_a_short_decimal() {
+    // A media box 14 402 units wide beside a crop box of 4: halving the count leaves the crop box
+    // 2 units, under ISO 19005-2 section 6.1.13's 3. Nine tenths of a unit's count fits both, and
+    // ISO 32000-2 §7.7.3.3's Table 31 lets `/UserUnit` be any positive number.
+    let source = a_page_with_a_media_box("[0 0 14402 9]", "/CropBox [0 0 4 9]");
+    let target = Target::Two(Level::B);
+    let (report, output) = convert(&source, target, Authorisations::default());
+    assert_eq!(
+        decision(&report, BOUNDARIES),
+        Decision::Mechanical(Rewrite::PageBoundaryRemoved),
+        "nothing is lost by counting in other units"
+    );
+    let output = written(&report, output);
+    let held = holds(&output, target);
+    assert_eq!(held.verdict(), Verdict::Conforms, "{}", held.render());
+    let (document, page) = first_page(&output);
+    let unit = document
+        .get_key(&page.dict, "UserUnit")
+        .as_number()
+        .expect("a unit");
+    for (key, side) in [("MediaBox", 14_402.0), ("CropBox", 4.0)] {
+        let now = numbers(&document, &page, key);
+        assert!((now[2] * unit - side).abs() < 1e-6, "{key}: {now:?}");
+    }
+    let (content, _) = page.content_with_report(&document);
+    assert!(String::from_utf8_lossy(&content).starts_with("q\n0.9 0 0 0.9 0 0 cm\n"));
+}
+
+#[test]
+fn a_media_box_no_unit_brings_inside_the_range_is_written_as_what_the_window_shows() {
+    // Two pages no `/UserUnit` answers: sides further apart than the range's own ratio of 4 800,
+    // and a sheet with an annotation, whose rectangle would keep counting the old units. ISO
+    // 32000-2 §14.11.2.1 clips each to its crop box, so the crop box is the page the window shows,
+    // and the sheet around it is a loss the shipped profiles name (`doc/adr/11611`).
+    let annotated = "/CropBox [10 0 110 9] /TrimBox [0 0 60 9] \
+                     /Annots [<< /Type /Annot /Subtype /Link /Rect [10 1 40 8] /F 4 >>]";
+    let target = Target::Two(Level::B);
+    for (media, entries, crop, trim) in [
+        (
+            "[0 0 20000 9]",
+            "/CropBox [10 0 14 9]",
+            [10.0, 0.0, 14.0, 9.0],
+            None,
+        ),
+        (
+            "[0 0 16000 9]",
+            annotated,
+            [10.0, 0.0, 110.0, 9.0],
+            Some([10.0, 0.0, 60.0, 9.0]),
+        ),
+    ] {
+        let source = a_page_with_a_media_box(media, entries);
+        let (report, _) = convert(&source, target, Authorisations::default());
+        assert!(
+            matches!(decision(&report, BOUNDARIES), Decision::Unauthorised { .. }),
+            "{media}: a loss nobody named is not taken"
+        );
+        let (_, before) = first_page(&source);
+        let (report, output) = convert(&source, target, authorised_by("at-least-a-scan", target));
+        let output = written(&report, output);
+        let held = holds(&output, target);
+        assert_eq!(
+            held.verdict(),
+            Verdict::Conforms,
+            "{media}: {}",
+            held.render()
+        );
+        let (document, page) = first_page(&output);
+        assert_eq!(numbers(&document, &page, "MediaBox"), crop, "{media}");
+        assert_eq!(
+            page.crop_box, before.crop_box,
+            "{media}: the window moves nothing"
+        );
+        if let Some(trim) = trim {
+            assert_eq!(numbers(&document, &page, "TrimBox"), trim);
+        }
+        let (content, _) = page.content_with_report(&document);
+        assert_eq!(
+            String::from_utf8_lossy(&content).trim(),
+            "q 0 0 1 rg 10 1 100 2 re f Q",
+            "{media}: the producer's content, unbracketed"
+        );
+        let named: Vec<_> = conversion(&report)
+            .removed_boundaries
+            .iter()
+            .map(|row| (row.page, row.entry))
+            .collect();
+        assert!(named.contains(&(1, "MediaBox")), "{media}: {named:?}");
+    }
+}
+
+#[test]
 fn a_page_with_annotations_past_the_range_stays_refused() {
     // An annotation's `/Rect` (§12.5.2) counts the page's default units, which the bracket's `cm`
     // does not reach.
@@ -340,12 +432,17 @@ fn an_actual_text_inside_a_content_stream_is_not_removed_here() {
 /// A page whose one graphics state inverts its grey through `/TR`.
 pub(super) fn an_inverting_transfer_function() -> Vec<u8> {
     Conforming {
-        resources: "/ExtGState << /G1 6 0 R >>".to_owned(),
+        resources: "/ColorSpace << /Cal [/CalRGB << /WhitePoint [0.9505 1 1.089] >>] >> \
+             /ExtGState << /G1 6 0 R >>"
+            .to_owned(),
         objects: vec![
             "<< /Type /ExtGState /TR 7 0 R >>".to_owned(),
             "<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] /N 1 >>".to_owned(),
         ],
-        contents: Some((String::new(), b"/G1 gs 0 0 1 rg 10 10 50 50 re f".to_vec())),
+        contents: Some((
+            String::new(),
+            b"/G1 gs /Cal cs 0 0 1 sc 10 10 50 50 re f".to_vec(),
+        )),
         ..Conforming::default()
     }
     .build()
@@ -408,12 +505,17 @@ fn a_second_transfer_function(value: &str, part_two: bool) -> Vec<u8> {
         Conforming::default()
     };
     Conforming {
-        resources: "/ExtGState << /G1 6 0 R >>".to_owned(),
+        resources: "/ColorSpace << /Cal [/CalRGB << /WhitePoint [0.9505 1 1.089] >>] >> \
+             /ExtGState << /G1 6 0 R >>"
+            .to_owned(),
         objects: vec![
             format!("<< /Type /ExtGState /TR2 {value} >>"),
             "<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] /N 1 >>".to_owned(),
         ],
-        contents: Some((String::new(), b"/G1 gs 0 0 1 rg 10 10 50 50 re f".to_vec())),
+        contents: Some((
+            String::new(),
+            b"/G1 gs /Cal cs 0 0 1 sc 10 10 50 50 re f".to_vec(),
+        )),
         ..base
     }
     .build()

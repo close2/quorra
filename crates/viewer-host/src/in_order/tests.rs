@@ -3,7 +3,8 @@
 use std::cell::{Cell, RefCell};
 use std::fmt::Write as _;
 
-use viewer_core::{Answer, Command, DocumentId, Query, Viewer, Zoom};
+use viewer_core::{Answer, Command, DocumentId, Query, Zoom};
+use viewer_seat::Seat;
 
 use super::{On, Standing, operates, standing_at};
 use crate::answering::{Answering, NotYet};
@@ -38,7 +39,7 @@ fn a_key_whose_control_was_not_known_does_not_stand_as_the_page_s() {
 
 /// A viewer that keeps count of the pages whose place is asked.
 struct Counting {
-    viewer: Viewer,
+    viewer: Seat,
     asked: RefCell<Vec<usize>>,
 }
 
@@ -86,7 +87,7 @@ fn a_column(pages: usize) -> Vec<u8> {
 /// the document they are, and is the page a walk of the whole document finds.
 #[test]
 fn what_stands_under_a_point_is_asked_of_the_pages_shown() {
-    let mut viewer = Viewer::new(400, 700, 1.0);
+    let mut viewer = Seat::here(400, 700, 1.0);
     for command in [
         Command::Open {
             id: DocumentId(1),
@@ -100,7 +101,7 @@ fn what_stands_under_a_point_is_asked_of_the_pages_shown() {
         },
         Command::GoTo(viewer_core::PageTarget::Index(40)),
     ] {
-        viewer.handle(command).for_each(drop);
+        viewer.handle(command).into_iter().for_each(drop);
     }
     let shown: Vec<usize> = (0..60)
         .filter(|&page| matches!(viewer.query(Query::PageGeometry(page)), Answer::Geometry(_)))

@@ -12,7 +12,6 @@ use std::time::{Duration, Instant};
 use pdf_signature::revocation::wanted::Wanted;
 use viewer_core::{
     Answer, Command, DocumentId, Event, FocusMove, PageTarget, Printing, Query, Selected, Sheet,
-    Viewer,
 };
 use viewer_host::answering::{Answering, NOT_ANSWERED_YET, NotYet};
 use viewer_host::attaching::detachable;
@@ -25,6 +24,7 @@ use viewer_host::revocation_fetch::revocation_locations;
 use viewer_host::script_timers::Ticker;
 use viewer_host::trusted_list_fetch::referenced_lists;
 use viewer_host::{Decided, Key, Keyboard, Mode, Modifiers, System, Waiting, decide};
+use viewer_seat::Seat;
 
 /// The identity the one document is opened under.
 const DOCUMENT: DocumentId = DocumentId(1);
@@ -62,7 +62,7 @@ fn a_check_box() -> Vec<u8> {
 
 /// A viewer whose answers cross a pipe: until they are heard there are none.
 struct Piped {
-    viewer: Viewer,
+    viewer: Seat,
     heard: Cell<bool>,
     /// The fields are not among what was heard: the larger answer comes last.
     without_the_fields: Cell<bool>,
@@ -71,7 +71,7 @@ struct Piped {
 impl Piped {
     /// [`a_check_box`] open, with nothing heard of it.
     fn opened() -> Self {
-        let mut viewer = Viewer::new(600, 400, 1.0);
+        let mut viewer = Seat::here(600, 400, 1.0);
         viewer
             .handle(Command::Open {
                 id: DOCUMENT,
@@ -79,6 +79,7 @@ impl Piped {
                 password: None,
                 fragment: None,
             })
+            .into_iter()
             .for_each(drop);
         Self {
             viewer,
@@ -93,6 +94,7 @@ impl Piped {
         piped
             .viewer
             .handle(Command::Focused(FocusMove::Next))
+            .into_iter()
             .for_each(drop);
         assert!(
             matches!(piped.viewer.query(Query::Focus), Answer::Focus { .. }),
@@ -112,6 +114,7 @@ impl Piped {
         let granted = piped
             .viewer
             .handle(Command::Print(Printing::Start(sheet)))
+            .into_iter()
             .any(|event| matches!(event, Event::Printing { .. }));
         assert!(granted, "the print is the document's to give");
         piped

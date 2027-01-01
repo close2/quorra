@@ -52,11 +52,11 @@ impl App {
     /// at once too (ADR 8365).
     fn turn(&mut self, command: Command) -> Vec<Event> {
         let Some(window) = self.window_now() else {
-            return self.viewer.handle(command).collect();
+            return self.viewer.handle(command);
         };
         let uncovering = viewer_host::loading::uncovers(&command);
         let certain = viewer_host::loading::turns_whatever_it_meets(&command);
-        let mut events: Vec<Event> = self.viewer.handle_unread(command).collect();
+        let mut events: Vec<Event> = self.viewer.handle_unread(command);
         let turned = certain || viewer_host::loading::turned(&events);
         // A read put off for one round of the loop's other work stays put off while that work is done,
         // of which this is some, unless it brought on a page nobody has seen (ADR 10192).
@@ -353,8 +353,8 @@ impl App {
         let outline = preparing.reads_the_outline();
         self.preparing = None;
         let events: Vec<Event> = match prepared {
-            Some(prepared) => self.viewer.prepared(prepared).collect(),
-            None => self.viewer.report_in_place().collect(),
+            Some(prepared) => self.viewer.prepared(prepared),
+            None => self.viewer.report_in_place(),
         };
         let mut queue = VecDeque::new();
         for event in events {
@@ -420,6 +420,10 @@ impl App {
     ) {
         let mut due = VecDeque::new();
         while let Some(command) = self.next_command(&mut queue, &mut due, &mut arrived) {
+            let opening = self.opening.is_some();
+            let Some(command) = self.before_the_document.keep(command, opening) else {
+                continue;
+            };
             // **A second turn waits for the first turn's read, and every command after it**, in
             // order (ADR 2344), and a scroll, zoom or resize does not (ADR 10139), nor an edit behind
             // a view that waits (ADR 10181):
@@ -502,7 +506,7 @@ impl App {
                 if !out && !again && viewer_host::loading::may_turn(&command) {
                     self.turn(command)
                 } else {
-                    self.viewer.handle(command).collect()
+                    self.viewer.handle(command)
                 };
             self.came_of_it(recorded.as_ref(), &mut events);
             self.prepare_what_waits();
@@ -2724,15 +2728,13 @@ impl App {
         at: (f32, f32),
         element: winit::event::ElementState,
     ) {
-        let Some((width, height, scale)) = self.window() else {
+        let (Some(window), Some(chrome)) = (self.window(), self.chrome.as_ref()) else {
             return;
         };
         if element != winit::event::ElementState::Pressed {
             return;
         }
-        if self.archive_card.press(at, width, height, scale)
-            == viewer_ui::chrome::ArchivePress::Chose
-        {
+        if self.archive_card.press(chrome, at, window) == viewer_ui::chrome::ArchivePress::Chose {
             self.redraw();
         }
     }

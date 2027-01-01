@@ -602,6 +602,9 @@ pub enum Supplied {
     MediaTypes {
         /// Extension (with its full stop) to media type, in the order the file wrote them.
         by_extension: Vec<(String, String)>,
+        /// Whether a file the table names no type for takes the clause's value for a type nobody knows,
+        /// `application/octet-stream`; the requirement stays refused for it otherwise (ADR 11616).
+        unlisted_general: bool,
     },
     /// `graphics/separations-of-one-name-agree`: which definition of an ink the archive means.
     ///
@@ -638,6 +641,10 @@ pub enum Supplied {
     ConfigurationNames {
         /// The operator's wording, holding `{n}` exactly where the number goes.
         template: String,
+        /// The wording for a configuration that repeats an earlier one's name, holding `{name}`
+        /// for the producer's name and `{n}` for the number (ADR 11580). Without it such a file
+        /// keeps its refusal.
+        repeated: Option<String>,
     },
     /// `graphics/icc-profiles-carry-the-tags-a-permitted-edition-requires`, and its part 4
     /// counterpart `…-their-version-requires`: the text a profile's missing description or
@@ -1122,15 +1129,16 @@ const PRESERVABLE_BY_PAGE: [&str; 7] = [
 
 /// The requirements a built `preserve` answers by replacing the packet and keeping the original.
 ///
-/// ISO 19005-2 section 6.6.2.1 and ISO 19005-4 section 6.7.2.1, the three rows whose packet this
+/// ISO 19005-2 section 6.6.2.1 and ISO 19005-4 section 6.7.2.1, the four rows whose packet this
 /// tree cannot edit. They are separate from [`PRESERVABLE_BY_PAGE`] because the keys are
 /// different — `original` and `fresh-packet` rather than `placement`, which is
 /// `doc/pdf-a-mitigations.md` section 9's own vocabulary — and because the page keeps what the
 /// *replacement* displaced rather than what a removal took out. `doc/adr/1245`.
-const PRESERVABLE_PACKETS: [&str; 3] = [
+const PRESERVABLE_PACKETS: [&str; 4] = [
     "metadata/xmp-packets-well-formed",
     "metadata/xmp-packets-state-one-rdf-element",
     "metadata/xmp-packets-meet-the-xmp-data-model",
+    "metadata/xmp-packets-use-only-the-rdf-xmp-presents",
 ];
 
 /// The one requirement a built `preserve` answers by describing what the packet already holds.
@@ -1651,11 +1659,11 @@ const ONLY_STOP_WHEN_A_PAGE_CANNOT_BE_COMPOSED: &str = "the only on-failure this
      back to `discard` would quietly lose the very content the remedy was named to keep, which is \
      the one outcome an operator choosing `preserve` has ruled out";
 
-/// Why `unlisted` at a built `supply` site takes only `stop` this version.
-const ONLY_STOP_UNLISTED: &str = "the only unlisted this version carries out is `stop`: an \
-     attachment whose extension your table does not name leaves its requirement refused, which is \
-     what `stop` is. Naming its extension is the answer, and guessing the type would be the one \
-     thing `supply` exists to avoid";
+/// Why `unlisted` at a built `supply` site takes no other word.
+const ONLY_STOP_UNLISTED: &str = "a subject your table does not name takes `stop`, which leaves its \
+     requirement refused, and at embedded-files/associated-file-media-type also `discard`, which \
+     writes ISO 32000-2 \u{a7}14.13.2's application/octet-stream for a type nobody knows. Any other \
+     value would be a guess, the one thing `supply` exists to avoid";
 
 /// The requirements a built `supply` may name.
 ///
@@ -1764,12 +1772,20 @@ pub struct Configuration {
     /// picture of what it draws, the loss [`Loss::PictureIncomplete`] (ADR 9980). No site's key,
     /// because one picture answers whichever row asked for it.
     picture_incomplete: StructureLoss,
+    /// `[profile] document-as-images` — whether a document nothing else brings to its target may be
+    /// written as a new file of one picture a page, the loss [`Loss::DocumentAsImages`] (ADR 11577).
+    /// No site's key, because it is asked where every site's answers together made no file.
+    document_as_images: StructureLoss,
     /// `[profile] associated-file-relationship` — whether a PDF 2.0 source written at PDF/A-2 may
     /// keep its associated files' `/AF`, `/AFRelationship` and `/Thumb` under the loss
     /// [`Loss::AssociatedFileRelationship`] (Q2332, ADR 7029). No site's key, for
     /// `unmapped-structure-type`'s reason: the loss is the header rewrite's. `discard` takes it,
     /// named in the report and the file's history, which is all the owner's answer asks.
     associated_file_relationship: bool,
+    /// `[profile] later-construct` — whether a PDF 2.0 source written at PDF/A-2 may keep a key
+    /// ISO 32000-1 does not define and no other answer reaches, under the loss
+    /// [`Loss::LaterConstruct`] (ADR 11581). `discard` takes it; no appended page states it.
+    later_construct: bool,
     /// `[profile] base`, and the sites read from it (`doc/rfc/0014` section 6).
     inherited: Option<Inherited>,
 }
@@ -1928,6 +1944,8 @@ struct Row {
     write_mode: Option<WriteModeSource>,
     /// `name-template` — the label an optional content configuration stating none is given.
     name_template: Option<String>,
+    /// `repeated-name-template` — the label one repeating another's name is given.
+    repeated_name_template: Option<String>,
     /// `description` and `copyright` — the text an ICC profile's missing tag states.
     profile_text: (Option<String>, Option<String>),
     /// `role-map` — the standard structure type each non-standard one is mapped to.
@@ -2117,7 +2135,8 @@ impl Configuration {
                         .and_then(Value::as_text)
                         .map(str::to_owned);
                     losses = ProfileLosses::read(tbl);
-                    losses.associated_file_relationship = associated_file_key(tbl)?;
+                    losses.associated_file_relationship = kept_key(tbl, ASSOCIATED_FILE)?;
+                    losses.later_construct = kept_key(tbl, LATER_CONSTRUCT)?;
                     check_profile_default(tbl)?;
                     press = press_key(tbl)?.map(|path| (path, tbl.line));
                     fallback = fallback_key(tbl)?.filter(|second| *second != target);
@@ -2189,7 +2208,9 @@ impl Configuration {
             unmapped_structure_type: losses.unmapped_structure_type,
             program_redrawn: losses.program_redrawn,
             picture_incomplete: losses.picture_incomplete,
+            document_as_images: losses.document_as_images,
             associated_file_relationship: losses.associated_file_relationship,
+            later_construct: losses.later_construct,
             inherited,
         };
         press_is_assumed(&read, press.map(|(_, line)| line), target)?;
@@ -2337,11 +2358,19 @@ impl Configuration {
             authorised.authorise(Loss::PictureIncomplete);
             authorised.picture_incomplete_stated = self.picture_incomplete == StructureLoss::Stated;
         }
+        // The last step of them all (ADR 11577).
+        if self.document_as_images != StructureLoss::Refused {
+            authorised.authorise(Loss::DocumentAsImages);
+            authorised.document_as_images_stated = self.document_as_images == StructureLoss::Stated;
+        }
         if self.program_redrawn != StructureLoss::Refused {
             authorised.authorise(Loss::ProgramRedrawn);
             authorised.program_redrawn_stated = self.program_redrawn == StructureLoss::Stated;
         }
         // A fifth, the header rewrite's too, at every level of part 2 (ADR 7029).
+        if self.later_construct {
+            authorised.authorise(Loss::LaterConstruct);
+        }
         if self.associated_file_relationship {
             authorised.authorise(Loss::AssociatedFileRelationship);
         }
@@ -2594,7 +2623,11 @@ impl Configuration {
                 // `dynamic = "stop"` is the default and the shipped profiles' word; any other
                 // remedy word at that key is the operator saying the removal happens anyway,
                 // which is `doc/adr/1257`'s second answer.
-                "forms/no-xfa-key" => answers.remove_dynamic_xfa = row.dynamic != Kind::Stop,
+                // `preserve` removes it and sets the form's data on a page (ADR 11619).
+                "forms/no-xfa-key" => {
+                    answers.remove_dynamic_xfa = row.dynamic != Kind::Stop;
+                    answers.dynamic_data_as_pages = row.dynamic == Kind::Preserve;
+                }
                 _ => {}
             }
         }
@@ -2921,9 +2954,9 @@ fn check_rows(
         // operator's table does not name. The separation site supplies no table — it supplies a
         // choice among the document's own definitions — so it has no unlisted subject.
         if row.remedy == Kind::Supply
-            && (row.site == "embedded-files/associated-file-media-type"
-                || row.site == super::roles::SITE)
-            && row.unlisted != Kind::Stop
+            && ((row.site == super::roles::SITE && row.unlisted != Kind::Stop)
+                || (row.site == super::sites::MEDIA_TYPE_ROW
+                    && !matches!(row.unlisted, Kind::Stop | Kind::Discard)))
         {
             return Err(ConfigError::NotBuiltThatWay {
                 line: row.line,
@@ -3203,7 +3236,9 @@ fn row(tbl: &toml::Table, site: String, remedy: Kind) -> Result<Row, ConfigError
     let (keep_transfer, transfer_evidence) = transfer_keys(tbl, &site, remedy)?;
     let keep_halftones = halftone_keep(tbl, &site)?;
     let write_mode = write_mode_key(tbl, &site)?;
-    let name_template = name_template_key(tbl, &site)?;
+    let name_template = wording_key(tbl, &site, ("name-template", &["{n}"]))?;
+    let repeated_name_template =
+        wording_key(tbl, &site, ("repeated-name-template", &["{name}", "{n}"]))?;
     let profile_text = (
         profile_text_key(tbl, &site, "description")?,
         profile_text_key(tbl, &site, "copyright")?,
@@ -3263,6 +3298,7 @@ fn row(tbl: &toml::Table, site: String, remedy: Kind) -> Result<Row, ConfigError
         shipped_cmaps,
         write_mode,
         name_template,
+        repeated_name_template,
         profile_text,
         role_map,
         role_map_preset,
@@ -3412,8 +3448,14 @@ struct ProfileLosses {
     program_redrawn: StructureLoss,
     /// `picture-incomplete`.
     picture_incomplete: StructureLoss,
-    /// `associated-file-relationship`, read by [`associated_file_key`] since it has no statement.
+    /// `document-as-images`.
+    document_as_images: StructureLoss,
+    /// `associated-file-relationship`, read by [`kept_key`] since it has no statement.
     associated_file_relationship: bool,
+    /// `[profile] later-construct` — whether a PDF 2.0 source written at PDF/A-2 may keep a key
+    /// ISO 32000-1 does not define and no other answer reaches, under the loss
+    /// [`Loss::LaterConstruct`] (ADR 11581). `discard` takes it; no appended page states it.
+    later_construct: bool,
 }
 
 impl ProfileLosses {
@@ -3426,31 +3468,38 @@ impl ProfileLosses {
             unmapped_structure_type: structure_loss_key(tbl, UNMAPPED_STRUCTURE_KEY),
             program_redrawn: structure_loss_key(tbl, "program-redrawn"),
             picture_incomplete: structure_loss_key(tbl, "picture-incomplete"),
+            document_as_images: structure_loss_key(tbl, "document-as-images"),
             associated_file_relationship: false,
+            later_construct: false,
         }
     }
 }
 
-/// The `[profile]` key naming the loss `associated-file-relationship` (ADR 7029).
-const ASSOCIATED_FILE_KEY: &str = "associated-file-relationship";
+/// The `[profile]` key naming the loss `associated-file-relationship` (ADR 7029), and why
+/// `append-statement` is refused there.
+const ASSOCIATED_FILE: (&str, &str) = (
+    "associated-file-relationship",
+    "the string \"discard\", since no appended page states an associated file (doc/adr/7029)",
+);
 
-/// `[profile] associated-file-relationship`: `discard` takes the loss, and any other word leaves
-/// the refusal in place, as [`structure_loss_key`] reads its keys — except `append-statement`,
-/// which is refused out loud: no appended page states an associated file, and a profile asking
-/// for one would otherwise get a loss it asked to see stated taken silently (ADR 7029).
-fn associated_file_key(tbl: &toml::Table) -> Result<bool, ConfigError> {
-    match tbl
-        .get(ASSOCIATED_FILE_KEY)
-        .and_then(Value::as_text)
-        .and_then(remedy_word)
-    {
+/// The `[profile]` key naming the loss `later-construct` (ADR 11581), and the same.
+const LATER_CONSTRUCT: (&str, &str) = (
+    "later-construct",
+    "the string \"discard\", since no appended page states a key that is kept (doc/adr/11581)",
+);
+
+/// A `[profile]` key whose loss keeps what it names: `discard` takes the loss, and any other word
+/// leaves the refusal in place, as [`structure_loss_key`] reads its keys — except
+/// `append-statement`, which is refused out loud: no appended page states the loss, and a profile
+/// asking for one would otherwise get a loss it asked to see stated taken silently (ADR 7029).
+fn kept_key(tbl: &toml::Table, (key, wanted): (&str, &'static str)) -> Result<bool, ConfigError> {
+    match tbl.get(key).and_then(Value::as_text).and_then(remedy_word) {
         Some((Kind::Discard, false)) => Ok(true),
         Some((Kind::Discard, true)) => Err(ConfigError::WrongValue {
             line: tbl.line,
             site: "profile".to_owned(),
-            key: ASSOCIATED_FILE_KEY.to_owned(),
-            wanted: "the string \"discard\", since no appended page states an associated file \
-                     (doc/adr/7029)",
+            key: key.to_owned(),
+            wanted,
             found: "the string \"append-statement\"",
         }),
         _ => Ok(false),
@@ -3624,28 +3673,37 @@ fn profile_text_key(
     }
 }
 
-/// `name-template`, which holds `{n}` once: the number is what makes every name unique, so a
-/// wording without it would name two configurations alike and answer nothing.
-fn name_template_key(tbl: &toml::Table, site: &str) -> Result<Option<String>, ConfigError> {
-    let Some(value) = tbl.get("name-template") else {
+/// A wording that holds each of `places` exactly once: `name-template` holds `{n}`, since without a
+/// number two configurations would be named alike, and `repeated-name-template` holds `{name}` as
+/// well, since the producer's name is what it keeps.
+fn wording_key(
+    tbl: &toml::Table,
+    site: &str,
+    (key, places): (&str, &[&str]),
+) -> Result<Option<String>, ConfigError> {
+    let Some(value) = tbl.get(key) else {
         return Ok(None);
     };
+    let wrong = |wanted, found| ConfigError::WrongValue {
+        line: tbl.line,
+        site: site.to_owned(),
+        key: key.to_owned(),
+        wanted,
+        found,
+    };
     match value.as_text() {
-        Some(text) if text.matches("{n}").count() == 1 => Ok(Some(text.to_owned())),
-        Some(_) => Err(ConfigError::WrongValue {
-            line: tbl.line,
-            site: site.to_owned(),
-            key: "name-template".to_owned(),
-            wanted: "a string holding {n} exactly once",
-            found: "a string without it, or with it twice",
-        }),
-        None => Err(ConfigError::WrongValue {
-            line: tbl.line,
-            site: site.to_owned(),
-            key: "name-template".to_owned(),
-            wanted: "a string",
-            found: value.kind(),
-        }),
+        Some(text) if places.iter().all(|place| text.matches(place).count() == 1) => {
+            Ok(Some(text.to_owned()))
+        }
+        Some(_) if places.len() == 1 => Err(wrong(
+            "a string holding {n} exactly once",
+            "a string without it, or with it twice",
+        )),
+        Some(_) => Err(wrong(
+            "a string holding {name} and {n}, each exactly once",
+            "a string without one of them, or with one twice",
+        )),
+        None => Err(wrong("a string", value.kind())),
     }
 }
 
@@ -3935,6 +3993,7 @@ fn supplied(row: &Row) -> Option<Supply> {
         "fonts/embedded-cmap-states-its-own-write-mode" => Supplied::WriteMode(row.write_mode?),
         "optional-content/configuration-names" => Supplied::ConfigurationNames {
             template: row.name_template.clone()?,
+            repeated: row.repeated_name_template.clone(),
         },
         super::languages::CATALOG_SITE | super::languages::MARKED_SITE => Supplied::Language {
             tag: row.language.clone()?,
@@ -3963,6 +4022,7 @@ fn supplied(row: &Row) -> Option<Supply> {
         _ if row.media_types.is_empty() => return None,
         _ => Supplied::MediaTypes {
             by_extension: row.media_types.clone(),
+            unlisted_general: row.unlisted == Kind::Discard,
         },
     };
     Some(Supply {
@@ -5691,9 +5751,19 @@ output-limit = \"1MiB\"
                 site: "optional-content/configuration-names".to_owned(),
                 fact: Supplied::ConfigurationNames {
                     template: "Variant {n}".to_owned(),
+                    repeated: None,
                 },
             }]
         );
+        let both = |repeated: &str| {
+            format!(
+                "{}repeated-name-template = \"{repeated}\"\n",
+                row("Variant {n}")
+            )
+        };
+        assert!(Configuration::read(&both("{name}, {n}"), target).is_ok());
+        assert!(Configuration::read(&both("{name}"), target).is_err());
+        assert!(Configuration::read(&both("Again {n}"), target).is_err());
         assert!(Configuration::read(&row("Variant"), target).is_err());
         assert!(Configuration::read(&row("{n} of {n}"), target).is_err());
     }

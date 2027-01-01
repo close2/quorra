@@ -530,5 +530,5 @@ const CONFIGURATION_NAME_NOT_WRITTEN: &str = "an optional content configuration 
      this converter filling in an absence on its own authority. A configuration that answers \
      this site with remedy = \"supply\" and a name-template writes the operator's own label, \
      numbered past every name the file uses, into each configuration that states none \
-     (doc/adr/1952); a name two configurations share stays refused, because choosing which one \
-     keeps it would be renaming the producer's text";
+     (doc/adr/1952), and a repeated-name-template beside it words the name of one that repeats \
+     an earlier one's (doc/adr/11580)";

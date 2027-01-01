@@ -763,6 +763,8 @@ tools/drive-windows.sh [--out DIR] [--window NAME]... [--step FUNCTION]... [--bi
   # for before the first frame, and is no file before a yes (ADR 11402).
   # `--step finds_counted` reads the find bar's number off the accessibility bus, turns *Whole words*
   # on and off, opens the list of finds and goes to its last row (ADRs 11479 to 11481).
+  # `--step made_smaller` asks for a smaller copy by the keys: its size, the copy beside the file, which
+  # opens, and no program left at work where it is stopped and where it is closed over (ADR 11587).
   # **Release binaries first, the helper programs among them, and `pikepdf` for the fixtures** — the
   # script's header names all of them and its first lines say which are missing (ADR 11120),
   # its verdict line into `results.tsv` (a `seconds` column, which `tools/state.sh drive` reads for

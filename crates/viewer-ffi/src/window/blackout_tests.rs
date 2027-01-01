@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use viewer_core::{Command, Selection};
 use viewer_host::menu::Task;
 use viewer_host::native_window::NativeWindow as _;
+use viewer_seat::unheard::Asked;
 
 use super::{ActKind, ListTextKind, Window};
 use crate::{OwedKind, Status, menu};
@@ -118,6 +119,24 @@ fn a_word_is_taken_out_into_a_new_file_that_is_opened_from_the_line() {
         press(&mut window, "Nothing is removed yet", "Take Them Out…"),
         ActKind::TakeOut
     );
+    // Whether the document may be changed, or what is marked in it, is not known yet: that is said, and not
+    // that nothing is marked (ADR 11566).
+    for unknown in [
+        |asked: Asked<'_>| matches!(asked, Asked::Allowed),
+        |asked: Asked<'_>| matches!(asked, Asked::MarkedPages),
+    ] {
+        let _silence = viewer_seat::unheard::for_the_next(1, unknown);
+        assert_eq!(
+            window.list_of(ActKind::TakeOut).err(),
+            Some(Status::NoAnswer)
+        );
+        assert!(
+            window
+                .messages()
+                .iter()
+                .any(|line| line.saying.sentence == viewer_host::answering::NOT_ANSWERED_YET)
+        );
+    }
     let list = window.list_of(ActKind::TakeOut).expect("the words");
     assert!(list.is_empty(), "there is nothing to choose");
     let about = list.text(ListTextKind::About, 0).expect("words");

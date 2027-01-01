@@ -112,7 +112,7 @@ A is Acrobat, F Foxit, X PDF-XChange, N Nitro, W PDFelement, T Power PDF, S Suma
 | Two documents side by side | – | y | y | – | y | – | y | missing | | 10981 |
 | Find in one document | y | y | y | y | y | y | y | there | whole words, same capitals, the number, and the list `crates/viewer-host/src/find_list.rs`; no pattern | 10982, 11479 to 11482 |
 | Find in a folder | – | y | y | – | – | y | y | missing | | 10982 |
-| Recover unsaved work | – | y | y | – | – | – | – | partly | after a worker's death only, `crates/viewer-host/src/kept_edits.rs:1` | 10983 |
+| Recover unsaved work | – | y | y | – | – | – | – | partly | after a worker's death only, `crates/viewer-seat/src/kept_edits.rs:1` | 10983 |
 | Cloud stores | y | y | y | y | y | y | – | missing | | 10984 |
 | Phones and tablets | y | p | – | p | y | – | – | missing | | 10985 |
 | Plug-ins | y | y | y | – | – | y | – | missing | a C interface exists, `crates/viewer-ffi/` (3462) | 10986 |

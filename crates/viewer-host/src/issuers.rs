@@ -12,7 +12,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use viewer_core::{Command, DocumentId, Viewer};
+use viewer_core::{Command, DocumentId};
+use viewer_seat::Seat;
 
 use crate::message_line::{Messages, Subject, about};
 use crate::remembered::{Files, LONGEST_ANSWER, Remember};
@@ -115,7 +116,7 @@ impl Issuers {
     #[must_use]
     pub fn keep(
         &mut self,
-        viewer: &Viewer,
+        viewer: &Seat,
         document: DocumentId,
         files: &mut Files,
         remember: Remember,
@@ -151,7 +152,7 @@ impl Issuers {
     #[must_use]
     pub fn recall(
         &mut self,
-        viewer: &Viewer,
+        viewer: &Seat,
         document: DocumentId,
         files: &Files,
         remember: Remember,
@@ -196,7 +197,7 @@ impl Issuers {
 pub fn say(
     messages: &mut Messages,
     changes: &SignedChanges,
-    viewer: &Viewer,
+    viewer: &Seat,
     document: DocumentId,
     name: &str,
     reached: Reached,
@@ -215,7 +216,7 @@ pub fn say(
 pub fn signatures_anew(
     messages: &mut Messages,
     changes: &SignedChanges,
-    viewer: &Viewer,
+    viewer: &Seat,
     document: DocumentId,
     name: &str,
 ) {
@@ -230,7 +231,7 @@ pub fn signatures_anew(
 pub fn signatures_better(
     messages: &mut Messages,
     changes: &SignedChanges,
-    viewer: &Viewer,
+    viewer: &Seat,
     document: DocumentId,
     name: &str,
 ) {

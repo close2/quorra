@@ -178,7 +178,7 @@ pub(crate) fn showing(
 /// with which name it starts. A document shown as it once was is saved as exactly that (ADR 11506).
 #[must_use]
 pub fn copy_asks(
-    viewer: &viewer_core::Viewer,
+    viewer: &viewer_seat::Seat,
     document: DocumentId,
     path: &std::path::Path,
 ) -> (&'static str, (Option<PathBuf>, String)) {
@@ -195,14 +195,7 @@ pub fn copy_asks(
 /// and not the document itself, so that a person who only agrees does not aim at it.
 #[must_use]
 pub fn copy_begins(path: &std::path::Path) -> (Option<PathBuf>, String) {
-    let directory = path
-        .parent()
-        .filter(|directory| !directory.as_os_str().is_empty())
-        .map(std::path::Path::to_owned);
-    (
-        directory,
-        crate::saving::named_after(path, ".edited.pdf").unwrap_or_default(),
-    )
+    crate::saving::folder_and_name(path, ".edited.pdf")
 }
 
 /// The title of that dialogue over a document as it once was.

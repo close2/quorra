@@ -115,6 +115,9 @@ pub(super) fn clause(finding: Finding, who: &str) -> String {
         Finding::OldMethod => {
             "the signature is made with a method that is not held to be safe any more".to_owned()
         }
+        Finding::MethodRanOut => {
+            "nothing proves that it was signed before its method ran out".to_owned()
+        }
         Finding::PolicyBroken => "a rule the signature was made under is broken".to_owned(),
         Finding::WithdrawalNotAsked => {
             format!("it was not asked whether the certificate of {who} was withdrawn")
@@ -215,6 +218,10 @@ const fn means(finding: Finding) -> &'static str {
         }
         Finding::NotInForce => "A certificate speaks for its holder only between two days.",
         Finding::OldMethod => "Somebody with enough means might be able to forge such a signature.",
+        Finding::MethodRanOut => {
+            "A method to sign with counts only until a set day, and the day of this one is past. That is \
+             no sign that somebody broke it. A time stamp from before that day could have proved it."
+        }
         Finding::PolicyBroken => {
             "The signer bound the signature to rules, and one of them was not kept."
         }

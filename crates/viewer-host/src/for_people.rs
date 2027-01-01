@@ -28,7 +28,7 @@ use std::time::SystemTime;
 
 use pdf_transform::protect::Withheld;
 use pdf_transform::protect::people::{Allowed, People, Person};
-use viewer_core::Viewer;
+use viewer_seat::Seat;
 
 use crate::clean::Copying;
 use crate::list_dialogue::{Judged, ListAnswer, ListAsked, ListRow, Role};
@@ -150,7 +150,7 @@ impl Choosing {
     /// The dialogue for the document in front, as `told` says of it. The people kept in `folder` are read
     /// now and at no other time.
     #[must_use]
-    pub fn of(told: Told, viewer: &Viewer, folder: Option<PathBuf>) -> Self {
+    pub fn of(told: Told, viewer: &Seat, folder: Option<PathBuf>) -> Self {
         let kept = folder.as_deref().map_or_default(kept::read);
         let handed_over = viewer
             .own_certificate()

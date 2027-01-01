@@ -227,9 +227,20 @@ impl Host {
             reason = "a display's scale factor is a small ratio"
         )]
         let scale = window.scale_factor() as f32;
-        self.settings
-            .draw(chrome, (extent.width, extent.height, scale))
+        // Why there is no page, beneath whatever else is up.
+        let mut empty = viewer_ui::chrome::Refusal::default();
+        if let Some(stopped) = &self.stopped
+            && !self.screen.shows_a_page()
+        {
+            empty.say(stopped.clone());
+        }
+        empty
+            .draw(chrome, extent.width, extent.height, scale)
             .into_iter()
+            .chain(
+                self.settings
+                    .draw(chrome, (extent.width, extent.height, scale)),
+            )
             .chain(
                 self.commands
                     .search

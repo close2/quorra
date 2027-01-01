@@ -1,0 +1,708 @@
+//! The card of *Make Smaller…* (ADR 11587): `viewer_host::smaller`'s rows, drawn by this window, with one
+//! row the keys are on and three buttons.
+//!
+//! What each row is, says and does is the caller's. The rows change while the card is up, as sizes come;
+//! the keys stay on the row they were on as long as there is one.
+
+use std::ops::Range;
+
+use pdf_font::shaping::Label;
+use pdf_render::DisplayList;
+use viewer_accessibility::{Asked, Part};
+use viewer_host::smaller::{CLOSE, Choice, Did, GO, Id, Kind, Row, STOP, Shown};
+use winit::keyboard::{Key, NamedKey};
+
+use super::list::{draw_tick, framed, last_of};
+use super::{
+    CARD_INK, CARD_PADDING, CARD_PAPER, Chrome, DIMMED, RESTRICTION_CURSOR, Style, TEXT_SIZE,
+    dimmed, outline_of, rectangle, rows_in_view, wrap,
+};
+
+/// How wide the card is, in logical pixels, where the window is wider.
+const WIDTH: f32 = 600.0;
+
+/// How far one line is from the next, in letters' sizes.
+const STEP: f32 = 1.4;
+
+const BOLD: Style = Style {
+    bold: true,
+    italic: false,
+};
+
+/// The keys as they are said on the card's last line.
+const KEYS: &str = "↑ ↓ row   ·   Space chooses, ticks or opens   ·   Enter goes on   ·   S stops   ·   \
+     Escape closes";
+
+/// What a key or a press did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SmallerPress {
+    /// Nothing there is to draw anew.
+    Nothing,
+    /// The card is to be drawn anew.
+    Moved,
+    /// A person did this, which the caller takes in and shows what it became.
+    Did(Did),
+    /// The file that is chosen is to be saved.
+    Goes,
+    /// The card is to go.
+    Closed,
+}
+
+/// The card.
+#[derive(Debug, Clone, Default)]
+pub struct SmallerCard {
+    up: Option<Up>,
+}
+
+#[derive(Debug, Clone)]
+struct Up {
+    shown: Shown,
+    /// The row the keys are on.
+    at: Id,
+}
+
+impl Up {
+    /// Where the row the keys are on stands.
+    fn place(&self) -> usize {
+        let on = |row: &Row| row.id == self.at;
+        self.shown.rows.iter().position(on).unwrap_or(0) // the first, where that row went.
+    }
+
+    fn row(&self) -> Option<&Row> {
+        self.shown.rows.get(self.place())
+    }
+}
+
+impl SmallerCard {
+    /// Whether the card is over the page.
+    #[must_use]
+    pub const fn shown(&self) -> bool {
+        self.up.is_some()
+    }
+
+    /// Shows this from now on: a card that is not up is put up, with the keys on the first of the ways.
+    pub fn show(&mut self, shown: Shown) {
+        let at = self
+            .up
+            .as_ref()
+            .map_or(Id::Choice(Choice::Nothing), |up| up.at);
+        self.up = Some(Up { shown, at });
+    }
+
+    /// Takes the card down.
+    pub fn close(&mut self) {
+        self.up = None;
+    }
+
+    /// A key while the card is up. Every key is the card's, which is modal.
+    pub fn key(&mut self, key: &Key<&str>) -> SmallerPress {
+        let Some(up) = &mut self.up else {
+            return SmallerPress::Nothing;
+        };
+        // A size takes what is in a number; any other letter means what it means on every row.
+        if let Some(Row {
+            id,
+            kind: Kind::Line(typed),
+            ..
+        }) = up.row()
+        {
+            let mut typed = typed.clone();
+            let changed = match key {
+                Key::Character(text) => {
+                    let of_a_number = |letter: &char| matches!(letter, '0'..='9' | '.' | ',');
+                    let before = typed.len();
+                    typed.extend(text.chars().filter(of_a_number));
+                    typed.len() > before
+                }
+                Key::Named(NamedKey::Backspace) => typed.pop().is_some(),
+                _ => false,
+            };
+            if changed {
+                return SmallerPress::Did(Did::Typed(*id, typed));
+            }
+        }
+        let (at, last) = (up.place(), up.shown.rows.len().saturating_sub(1));
+        let to = match key {
+            Key::Named(NamedKey::Escape) => return SmallerPress::Closed,
+            Key::Named(NamedKey::Enter) if up.shown.good => return SmallerPress::Goes,
+            Key::Character("s" | "S") if up.shown.works => return SmallerPress::Did(Did::Stopped),
+            Key::Named(NamedKey::Space) | Key::Character(" ") => return pressed(up.row()),
+            Key::Named(NamedKey::ArrowUp) => at.saturating_sub(1),
+            Key::Named(NamedKey::ArrowDown) => at.saturating_add(1).min(last),
+            Key::Named(NamedKey::Tab) if at >= last => 0,
+            Key::Named(NamedKey::Tab) => at.saturating_add(1),
+            Key::Named(NamedKey::Home) => 0,
+            Key::Named(NamedKey::End) => last,
+            _ => return SmallerPress::Nothing,
+        };
+        up.on(to)
+    }
+
+    /// A press at `at`, in the window's device pixels.
+    pub fn press(
+        &mut self,
+        chrome: &Chrome,
+        (x, y): (f32, f32),
+        window: (u32, u32, f32),
+    ) -> SmallerPress {
+        let Some(up) = &mut self.up else {
+            return SmallerPress::Nothing;
+        };
+        let layout = Layout::of(chrome, up, window);
+        let inside = |(left, top, wide, tall): (f32, f32, f32, f32)| {
+            (left..left + wide).contains(&x) && (top..top + tall).contains(&y)
+        };
+        let [go, stop, close] = layout.buttons;
+        if inside(go) && up.shown.good {
+            return SmallerPress::Goes;
+        }
+        if inside(stop) && up.shown.works {
+            return SmallerPress::Did(Did::Stopped);
+        }
+        if inside(close) {
+            return SmallerPress::Closed;
+        }
+        let Some(row) = layout.shown.clone().find(|row| inside(layout.row(*row))) else {
+            return SmallerPress::Nothing;
+        };
+        let moved = up.on(row);
+        match pressed(up.row()) {
+            SmallerPress::Nothing => moved,
+            did => did,
+        }
+    }
+
+    /// The card in words, where it is up.
+    #[must_use]
+    pub fn aloud(&self) -> Option<Asked> {
+        let up = self.up.as_ref()?;
+        let at = up.place();
+        let mut parts: Vec<Part> = up.shown.about.iter().cloned().map(Part::Words).collect();
+        parts.extend(
+            up.shown
+                .rows
+                .iter()
+                .enumerate()
+                .map(|(index, row)| Part::Row {
+                    words: row.aloud(),
+                    chosen: index == at,
+                }),
+        );
+        parts.push(Part::Status(up.shown.says.clone()));
+        parts.push(Part::Words(KEYS.to_owned()));
+        Some(Asked {
+            title: up.shown.title.to_owned(),
+            parts,
+        })
+    }
+
+    /// The card, in device pixels of the window.
+    #[must_use]
+    pub fn draw(&self, chrome: &Chrome, window: (u32, u32, f32)) -> Option<DisplayList> {
+        let up = self.up.as_ref()?;
+        let layout = Layout::of(chrome, up, window);
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "a window's extent in pixels, which is thousands"
+        )]
+        let mut list = dimmed(window.0 as f32, window.1 as f32);
+        rectangle(&mut list, layout.card, CARD_PAPER);
+        let (left, size, line) = (layout.card.0 + layout.pad, layout.size, layout.line);
+        let plain = Style::default();
+        let mut baseline = layout.card.1 + layout.pad + size;
+        for (index, label) in layout.above.iter().enumerate() {
+            let style = if index < layout.titles { BOLD } else { plain };
+            chrome.label(&mut list, label, (left, baseline), size, style, CARD_INK);
+            baseline += line;
+        }
+        let at = up.place();
+        for index in layout.shown.clone() {
+            if index == at {
+                rectangle(&mut list, layout.row(index), RESTRICTION_CURSOR);
+            }
+            if let Some((row, words)) = up.shown.rows.get(index).zip(layout.rows.get(index)) {
+                draw_row(chrome, &mut list, &layout, layout.row(index), (row, words));
+            }
+        }
+        for (index, label) in layout.says.iter().enumerate() {
+            #[expect(clippy::cast_precision_loss, reason = "a few lines")]
+            let up = layout.says.len().saturating_sub(index) as f32 * line;
+            let at = (left, layout.buttons[0].1 - up + size * 0.6);
+            chrome.label(&mut list, label, at, size, plain, CARD_INK);
+        }
+        let ink = |there: bool| if there { CARD_INK } else { DIMMED };
+        let inks = [ink(up.shown.good), ink(up.shown.works), CARD_INK];
+        for ((place, says), ink) in layout.buttons.into_iter().zip(BUTTONS).zip(inks) {
+            framed(&mut list, place, size / 12.0);
+            let at = (place.0 + size, place.1 + size * 1.35);
+            chrome.text(&mut list, says, at, size, plain, ink);
+        }
+        for (index, label) in layout.keys.iter().enumerate() {
+            #[expect(clippy::cast_precision_loss, reason = "a few lines")]
+            let down = index as f32 * line;
+            let lowest = layout.buttons[2];
+            let at = (left, lowest.1 + lowest.3 + line + down);
+            chrome.label(&mut list, label, at, size, plain, DIMMED);
+        }
+        Some(list)
+    }
+}
+
+impl Up {
+    /// The keys on row `row`.
+    fn on(&mut self, row: usize) -> SmallerPress {
+        match self.shown.rows.get(row) {
+            Some(row) if row.id != self.at => {
+                self.at = row.id;
+                SmallerPress::Moved
+            }
+            _ => SmallerPress::Nothing,
+        }
+    }
+}
+
+/// The buttons, in the order they stand in.
+const BUTTONS: [&str; 3] = [GO, STOP, CLOSE];
+
+/// What a press on `row` does: nothing for one that only says something.
+fn pressed(row: Option<&Row>) -> SmallerPress {
+    match row {
+        Some(Row {
+            id,
+            kind: Kind::Part { .. } | Kind::Choice { .. } | Kind::Tick(_) | Kind::More(_),
+            ..
+        }) => SmallerPress::Did(Did::Pressed(*id)),
+        _ => SmallerPress::Nothing,
+    }
+}
+
+/// One row in its place.
+fn draw_row(
+    chrome: &Chrome,
+    list: &mut DisplayList,
+    layout: &Layout,
+    place: (f32, f32, f32, f32),
+    (row, words): (&Row, &Words),
+) {
+    let (size, line, plain) = (layout.size, layout.line, Style::default());
+    let left = layout.card.0 + layout.pad;
+    let right = layout.card.0 + layout.card.2 - layout.pad;
+    let mut baseline = place.1 + size * 1.2;
+    draw_mark(chrome, list, (left, baseline), size, &row.kind);
+    let from = left + words.indent;
+    let style = style_of(&row.kind);
+    for label in &words.title {
+        chrome.label(list, label, (from, baseline), size, style, CARD_INK);
+        baseline += line;
+    }
+    if let Some((value, wide)) = &words.value {
+        // Beside the name, or under it where the two do not stand on one line.
+        let at = if words.beside {
+            (right - wide, place.1 + size * 1.2)
+        } else {
+            baseline += line;
+            (from, baseline - line)
+        };
+        chrome.label(list, value, at, size, plain, CARD_INK);
+    }
+    match &row.kind {
+        Kind::Bar(slices) => {
+            let mut across = left;
+            for slice in slices {
+                let wide = (right - left) * f32::from(slice.wide) / 1000.0;
+                let bar = (across, baseline - size * 0.9, wide, size);
+                rectangle(list, bar, colour(slice.shade));
+                across += wide;
+            }
+            baseline += line;
+        }
+        Kind::Line(_) => {
+            let box_of_it = (from, baseline - size * 1.05, size * 9.0, line);
+            framed(list, box_of_it, size / 12.0);
+            if let Some(typed) = &words.typed {
+                let at = (from + size * 0.4, baseline);
+                chrome.label(list, typed, at, size, plain, CARD_INK);
+            }
+            baseline += line;
+        }
+        _ => {}
+    }
+    for label in &words.sentence {
+        chrome.label(list, label, (from, baseline), size, plain, DIMMED);
+        baseline += line;
+    }
+}
+
+const fn style_of(kind: &Kind) -> Style {
+    match kind {
+        Kind::Bar(_) | Kind::Choice { .. } | Kind::Tick(_) => BOLD,
+        _ => Style {
+            bold: false,
+            italic: false,
+        },
+    }
+}
+
+fn colour((red, green, blue): (u8, u8, u8)) -> pdf_render::Color {
+    let part = |of: u8| f32::from(of) / 255.0;
+    pdf_render::Color {
+        r: part(red),
+        g: part(green),
+        b: part(blue),
+        ..CARD_INK
+    }
+}
+
+/// What stands before a row's words, whose first line is on `at`'s height.
+fn draw_mark(chrome: &Chrome, list: &mut DisplayList, at: (f32, f32), size: f32, kind: &Kind) {
+    let plain = Style::default();
+    let arrow = |open: bool| if open { "▾" } else { "▸" };
+    match kind {
+        Kind::Part { open, shade } => {
+            chrome.text(list, arrow(*open), at, size, plain, CARD_INK);
+            swatch(list, (at.0 + size * 1.6, at.1), size, *shade);
+        }
+        Kind::Rest { shade } => swatch(list, (at.0 + size * 1.6, at.1), size, *shade),
+        Kind::More(open) => {
+            chrome.text(list, arrow(*open), at, size, plain, CARD_INK);
+        }
+        Kind::Tick(on) => draw_tick(list, at, size, *on),
+        // A diamond and not a box: one of several, and not one by itself.
+        Kind::Choice { on, .. } => {
+            let middle = (at.0 + size * 0.45, at.1 - size * 0.35);
+            diamond(list, middle, size * 0.55, DIMMED);
+            diamond(
+                list,
+                middle,
+                size * 0.55 - (size / 9.0).max(1.0),
+                CARD_PAPER,
+            );
+            if *on {
+                diamond(list, middle, size * 0.3, CARD_INK);
+            }
+        }
+        Kind::Bar(_) | Kind::One | Kind::Line(_) | Kind::Words => {}
+    }
+}
+
+fn swatch(list: &mut DisplayList, (left, baseline): (f32, f32), size: f32, shade: (u8, u8, u8)) {
+    let place = (left, baseline - size * 0.75, size * 0.8, size * 0.8);
+    rectangle(list, place, colour(shade));
+}
+
+fn diamond(list: &mut DisplayList, (x, y): (f32, f32), reach: f32, ink: pdf_render::Color) {
+    let corners = [
+        (x, y - reach),
+        (x + reach, y),
+        (x, y + reach),
+        (x - reach, y),
+    ];
+    outline_of(list, &corners, ink);
+}
+
+/// A row's words in the lines they are written in.
+struct Words {
+    /// How far they stand in from the card's left.
+    indent: f32,
+    title: Vec<Label>,
+    /// The value and how wide it is.
+    value: Option<(Label, f32)>,
+    /// Whether it stands on the name's own line, at the right.
+    beside: bool,
+    typed: Option<Label>,
+    sentence: Vec<Label>,
+    tall: f32,
+}
+
+/// Where everything stands, for drawing and for a press alike.
+struct Layout {
+    card: (f32, f32, f32, f32),
+    size: f32,
+    pad: f32,
+    line: f32,
+    above: Vec<Label>,
+    /// How many of those are the card's title.
+    titles: usize,
+    rows: Vec<Words>,
+    /// The rows there is room for.
+    shown: Range<usize>,
+    /// Where the first of them begins.
+    top: f32,
+    says: Vec<Label>,
+    keys: Vec<Label>,
+    /// [`BUTTONS`]' places.
+    buttons: [(f32, f32, f32, f32); 3],
+}
+
+impl Layout {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a window's extent in pixels and the lines of one card, which are thousands"
+    )]
+    fn of(chrome: &Chrome, up: &Up, window: (u32, u32, f32)) -> Self {
+        let (window_wide, window_tall, scale) = (window.0 as f32, window.1 as f32, window.2);
+        let size = TEXT_SIZE * scale;
+        let line = size * STEP;
+        let pad = (CARD_PADDING * scale).min(window_wide / 12.0);
+        let wide = (WIDTH * scale).min(window_wide - pad);
+        let inner = (wide - pad * 2.0).max(size);
+        let title = wrap(chrome, up.shown.title, size, inner * 0.9);
+        let titles = title.len();
+        let rows: Vec<Words> = (up.shown.rows.iter())
+            .map(|row| Self::words(chrome, row, (size, inner), row.id == up.at))
+            .collect();
+        let heights: Vec<f32> = rows.iter().map(|row| row.tall).collect();
+        let at = up.place();
+        let own = heights.get(at).copied().unwrap_or_default(); // no row, no height.
+        let says = wrap(chrome, &up.shown.says, size, inner);
+        let mut keys = wrap(chrome, KEYS, size, inner);
+        let (gap, button) = (line * 0.5, size * 2.0);
+        let mut places = buttons(chrome, size, inner);
+        let lowest = places.iter().map(|place| place.1).fold(0.0, f32::max);
+        let foot = |keys: &[Label]| {
+            let words = line * says.len().saturating_add(keys.len()) as f32;
+            pad * 2.0 + gap * 2.0 + words + lowest + button + line * 0.4
+        };
+        // The row of the keys, what is said of it and the buttons are in the window before anything else:
+        // where there is no room the words about the keys go, and then those over the rows.
+        let mut above = title;
+        let sentences = up.shown.about.iter();
+        above.extend(sentences.flat_map(|sentence| wrap(chrome, sentence, size, inner)));
+        let over = |above: &[Label]| line * above.len() as f32;
+        if foot(&keys) + over(&above) + own > window_tall {
+            keys.clear();
+        }
+        if foot(&keys) + over(&above) + own > window_tall {
+            above.truncate(titles);
+        }
+        let fixed = foot(&keys) + over(&above);
+        let (shown, taken) = rows_in_view(&heights, at, (window_tall - fixed).max(0.0));
+        let tall = fixed + taken;
+        let card = (
+            (window_wide - wide).max(0.0) / 2.0,
+            (window_tall - tall).max(0.0) / 2.0,
+            wide,
+            tall,
+        );
+        let top = card.1 + pad + over(&above) + gap;
+        let under = top + taken + gap + line * says.len() as f32;
+        for place in &mut places {
+            place.0 += card.0 + pad;
+            place.1 += under;
+        }
+        Self {
+            card,
+            size,
+            pad,
+            line,
+            above,
+            titles,
+            rows,
+            shown,
+            top,
+            says,
+            keys,
+            buttons: places,
+        }
+    }
+
+    #[expect(clippy::cast_precision_loss, reason = "the lines of one row")]
+    fn words(chrome: &Chrome, row: &Row, (size, inner): (f32, f32), on: bool) -> Words {
+        let indent = size
+            * match row.kind {
+                Kind::Bar(_) | Kind::Words => 0.0,
+                Kind::Part { .. } | Kind::Rest { .. } => 2.9,
+                Kind::One => 4.0,
+                _ => 1.6,
+            };
+        let room = (inner - indent).max(size);
+        let style = style_of(&row.kind);
+        let value = (!row.value.is_empty()).then(|| {
+            let wide = chrome.width(&row.value, size, Style::default());
+            (Label::new(&row.value), wide)
+        });
+        let beside = value.as_ref().is_some_and(|(_, wide)| {
+            // A name in a document can be long, and then its size has a line of its own.
+            chrome.width(&row.title, size, style) + size + wide <= room
+        });
+        // Bold is wider than what `wrap` measures by, so a name has less room.
+        let title = if row.title.is_empty() {
+            Vec::new()
+        } else {
+            wrap(chrome, &row.title, size, room * 0.9)
+        };
+        let sentence = if row.sentence.is_empty() {
+            Vec::new()
+        } else {
+            wrap(chrome, &row.sentence, size, room)
+        };
+        let typed = matches!(row.kind, Kind::Line(_)).then(|| {
+            let caret = if on { "|" } else { "" };
+            last_of(
+                chrome,
+                &format!("{}{caret}", row.kind.typed()),
+                size,
+                size * 8.0,
+            )
+        });
+        let further = usize::from(value.is_some() && !beside)
+            .saturating_add(usize::from(matches!(
+                row.kind,
+                Kind::Bar(_) | Kind::Line(_)
+            )))
+            .saturating_add(title.len())
+            .saturating_add(sentence.len());
+        Words {
+            indent,
+            title,
+            value,
+            beside,
+            typed,
+            sentence,
+            tall: size * STEP * (further as f32 + 0.5),
+        }
+    }
+
+    /// The place of a row that is shown.
+    fn row(&self, row: usize) -> (f32, f32, f32, f32) {
+        let tall = |row: usize| self.rows.get(row).map_or(0.0, |row| row.tall);
+        let above: f32 = (self.shown.start..row).map(tall).sum();
+        (self.card.0, self.top + above, self.card.2, tall(row))
+    }
+}
+
+/// The places of [`BUTTONS`] from the first one's own, on as many lines as `inner` makes of them.
+fn buttons(chrome: &Chrome, size: f32, inner: f32) -> [(f32, f32, f32, f32); 3] {
+    let (mut left, mut top) = (0.0, 0.0);
+    BUTTONS.map(|says| {
+        let wide = chrome.width(says, size, Style::default()) + size * 2.0;
+        if left > 0.0 && left + wide > inner {
+            left = 0.0;
+            top += size * 2.5;
+        }
+        let place = (left, top, wide, size * 2.0);
+        left += wide + size;
+        place
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use viewer_host::smaller::Slice;
+
+    fn row(id: Id, kind: Kind) -> Row {
+        Row {
+            id,
+            kind,
+            title: "A name that is not short".to_owned(),
+            value: "12.3 MB, 45 %".to_owned(),
+            sentence: "What it does, in a sentence that a narrow window breaks.".to_owned(),
+        }
+    }
+
+    fn shown(good: bool) -> Shown {
+        let bar = Slice {
+            wide: 500,
+            shade: (1, 2, 3),
+        };
+        let mut rows = vec![row(Id::Bar, Kind::Bar(vec![bar, bar]))];
+        rows.extend(Choice::ALL.map(|of| row(Id::Choice(of), Kind::Choice { on: false, of: 0 })));
+        rows.push(row(Id::Size, Kind::Line("1".to_owned())));
+        rows.push(row(Id::Draw, Kind::Tick(false)));
+        rows.push(row(Id::More, Kind::More(false)));
+        Shown {
+            title: "Make Smaller",
+            about: vec!["A smaller copy is saved where you say.".to_owned()],
+            rows,
+            says: "12 MB becomes 3 MB.".to_owned(),
+            good,
+            works: !good,
+        }
+    }
+
+    fn middle((x, y, wide, tall): (f32, f32, f32, f32)) -> (f32, f32) {
+        (x + wide / 2.0, y + tall / 2.0)
+    }
+
+    /// In the smallest window and with large text the row of the keys and all three buttons are in the
+    /// window and inside the card, whichever row it is.
+    #[test]
+    fn the_row_of_the_keys_and_the_buttons_are_in_sight() {
+        let chrome = Chrome::new().expect("the faces are compiled in");
+        for window in [(320_u32, 480_u32, 1.0), (640, 960, 2.0), (1200, 900, 1.0)] {
+            let mut card = SmallerCard::default();
+            card.show(shown(true));
+            let _ = card.key(&Key::Named(NamedKey::Home));
+            for at in 0..8 {
+                let layout = Layout::of(&chrome, card.up.as_ref().expect("up"), window);
+                let bottom = f32::from(u16::try_from(window.1).expect("small"));
+                let place = layout.row(at);
+                assert!(layout.shown.contains(&at));
+                assert!(
+                    place.1 >= 0.0 && place.1 + place.3 <= bottom,
+                    "{window:?} {at} {place:?}"
+                );
+                for button in layout.buttons {
+                    assert!(button.1 + button.3 <= bottom, "{window:?} {button:?}");
+                    assert!(button.0 + button.2 <= layout.card.0 + layout.card.2);
+                }
+                assert!(card.draw(&chrome, window).is_some());
+                let _ = card.key(&Key::Named(NamedKey::ArrowDown));
+            }
+        }
+    }
+
+    /// A press means the row and the button it is on, and Space the row the keys are on.
+    #[test]
+    fn a_press_is_where_it_is_drawn() {
+        let chrome = Chrome::new().expect("the faces are compiled in");
+        let window = (900, 1100, 1.0);
+        let mut card = SmallerCard::default();
+        card.show(shown(false));
+        let layout = Layout::of(&chrome, card.up.as_ref().expect("up"), window);
+        let second = SmallerPress::Did(Did::Pressed(Id::Choice(Choice::Good)));
+        assert_eq!(
+            card.press(&chrome, middle(layout.row(2)), window),
+            second.clone()
+        );
+        assert_eq!(card.key(&Key::Named(NamedKey::Space)), second);
+        let [go, stop, close] = layout.buttons.map(middle);
+        assert_eq!(card.press(&chrome, go, window), SmallerPress::Nothing);
+        assert_eq!(
+            card.key(&Key::Named(NamedKey::Enter)),
+            SmallerPress::Nothing
+        );
+        let stopped = SmallerPress::Did(Did::Stopped);
+        assert_eq!(card.press(&chrome, stop, window), stopped.clone());
+        assert_eq!(card.key(&Key::Character("s")), stopped);
+        assert_eq!(card.press(&chrome, close, window), SmallerPress::Closed);
+        card.show(shown(true));
+        assert_eq!(card.press(&chrome, go, window), SmallerPress::Goes);
+        assert_eq!(card.key(&Key::Named(NamedKey::Enter)), SmallerPress::Goes);
+        assert_eq!(card.press(&chrome, stop, window), SmallerPress::Nothing);
+    }
+
+    /// The line takes a number and nothing else, and what it holds is the caller's.
+    #[test]
+    fn a_size_is_typed() {
+        let mut card = SmallerCard::default();
+        card.show(shown(false));
+        for _ in 0..4 {
+            let _ = card.key(&Key::Named(NamedKey::ArrowDown));
+        }
+        let typed = |typed: &str| SmallerPress::Did(Did::Typed(Id::Size, typed.to_owned()));
+        assert_eq!(card.key(&Key::Character("9")), typed("19"));
+        assert_eq!(card.key(&Key::Character("x")), SmallerPress::Nothing);
+        assert_eq!(card.key(&Key::Named(NamedKey::Backspace)), typed(""));
+        assert_eq!(
+            card.key(&Key::Character("s")),
+            SmallerPress::Did(Did::Stopped)
+        );
+        let aloud = card.aloud().expect("up");
+        assert!(aloud.parts.iter().any(|part| matches!(
+            part,
+            Part::Row { words, chosen: true } if words.contains(". 1. ")
+        )));
+    }
+}

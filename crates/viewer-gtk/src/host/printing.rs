@@ -961,7 +961,7 @@ pub(crate) fn pages_to_print(operation: &gtk4::PrintOperation, pages: usize) -> 
 /// as it does for [`answered_now`]'s question, for the same reason: the first page is drawn as soon as
 /// `begin-print` returns. The window's loop turns meanwhile, which is what brings the answer, and the
 /// print stands, because the pages are answered for inside it alone (ADR 10459). Escape ends the wait.
-fn held_once_counted(
+pub(super) fn held_once_counted(
     me: &std::rc::Weak<RefCell<Host>>,
     pages: Vec<usize>,
 ) -> Option<viewer_host::printing::Held> {

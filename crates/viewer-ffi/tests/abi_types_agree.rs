@@ -77,6 +77,7 @@ const TYPEDEFS: &[(&str, &str)] = &[
     ("quorra_list", "AskedList"),
     ("quorra_start", "Starting"),
     ("quorra_notice_list", "Notices"),
+    ("quorra_smaller", "Smaller"),
 ];
 
 /// The text of `src/abi.rs` and of every module under `src/abi/`, where the entry points are.

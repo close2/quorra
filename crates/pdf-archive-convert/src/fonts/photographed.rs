@@ -121,10 +121,12 @@ mod kept;
 mod pictures;
 mod pieces;
 mod text_layer;
+mod whole;
 
 use kept::Asked;
 pub(in super::super) use kept::Pictures;
 use pictures::{Picture, Resolution};
+pub(in super::super) use whole::every_page;
 
 /// The resolution a page is photographed at, in dots per inch, unless the document's pictures
 /// together would make no file anybody could use (ADR 9979).
@@ -1697,7 +1699,7 @@ fn placement(page: &Seen, picture: &Picture, part: &pictures::Part) -> Result<Tr
 const MOST_TEXTS_RECORDED: usize = 32;
 
 /// Every photographed page, as the file's `xmpMM:History` states it.
-pub(super) fn recorded(pages: &[PhotographedPage]) -> String {
+pub(in super::super) fn recorded(pages: &[PhotographedPage]) -> String {
     // Pages of which the same is said, one after another, are one entry: a book of them is named in
     // a line.
     let mut entries: Vec<(usize, usize, String)> = Vec::new();

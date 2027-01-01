@@ -8,10 +8,11 @@ use std::time::Duration;
 
 use gtk4::glib;
 use gtk4::prelude::*;
+use viewer_core::{Answer, Query};
 use viewer_host::native_window::NativeWindow as _;
 
 use super::Host;
-use super::chrome_tests::{a_window_on, turn_until};
+use super::chrome_tests::{a_window_on, a_window_opening, turn_until};
 use super::print_losses_tests::written;
 
 /// A document of `pages` empty pages on the disk.
@@ -235,9 +236,7 @@ fn the_switches_the_number_and_the_list_are_of_the_same_finds() {
             .as_ref()
             .is_some_and(|panel| panel.has_the_keyboard_on(3))
     });
-    let viewer_core::Answer::View(view) =
-        host.borrow().state.viewer.query(viewer_core::Query::View)
-    else {
+    let Answer::View(view) = host.borrow().state.viewer.query(Query::View) else {
         panic!("a document is in front");
     };
     assert_eq!(view.page, 2, "the page went with the keyboard");
@@ -257,4 +256,21 @@ fn enter_looks_for_what_stands_in_the_bar() {
     entry.emit_activate();
     settle();
     assert_eq!(host.borrow().state.needle, "words");
+}
+
+/// **A page turned while the document is still being opened is turned once it is there** (ADR 11574). The
+/// document is taken in with the window's first size, so the key comes before it at any speed.
+#[gtk4::test]
+fn a_page_turned_before_the_document_is_there_is_turned() {
+    let document = a_document("turned-early", 3);
+    let host = a_window_opening(&document);
+    host.borrow_mut()
+        .key(gtk4::gdk::Key::Page_Down, viewer_host::Modifiers::NONE);
+    host.borrow_mut().resized(400, 400);
+    turn_until(&host, "turned to the second page", |host| {
+        matches!(
+            host.state.viewer.query(Query::CurrentPage),
+            Answer::Page { index: 1, .. }
+        )
+    });
 }

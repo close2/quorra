@@ -2,7 +2,8 @@
 
 use std::collections::BTreeSet;
 
-use viewer_core::{DocumentId, Sheet, Viewer};
+use viewer_core::{DocumentId, Sheet};
+use viewer_seat::Seat;
 
 use crate::message_line::{Saying, on_paper};
 
@@ -17,7 +18,7 @@ pub struct OnPaper {
 
 impl OnPaper {
     /// The question a print of `document` waits for; nothing where it goes on at once.
-    pub fn asks(&mut self, viewer: &Viewer, document: DocumentId, sheet: Sheet) -> Option<Saying> {
+    pub fn asks(&mut self, viewer: &Seat, document: DocumentId, sheet: Sheet) -> Option<Saying> {
         if self.as_they_are.contains(&document) {
             return None;
         }

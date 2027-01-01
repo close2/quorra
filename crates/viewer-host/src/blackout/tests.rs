@@ -4,7 +4,8 @@ use std::fmt::Write as _;
 use std::time::Duration;
 
 use pdf_model::view::MarkFill;
-use viewer_core::{Command, DocumentId, Edit, Event, Marking, Matching, Viewer};
+use viewer_core::{Command, DocumentId, Edit, Event, Marking, Matching};
+use viewer_seat::Seat;
 
 use super::{BlackOut, Here, the_word};
 use crate::clean::CopyTo;
@@ -68,12 +69,12 @@ fn file() -> Vec<u8> {
     file.into_bytes()
 }
 
-fn does(viewer: &mut Viewer, command: Command) -> Vec<Event> {
-    viewer.handle(command).collect()
+fn does(viewer: &mut Seat, command: Command) -> Vec<Event> {
+    viewer.handle(command)
 }
 
 /// A viewer with the document open, and what a window keeps beside it.
-fn opened() -> (Viewer, Messages, BlackOut) {
+fn opened() -> (Seat, Messages, BlackOut) {
     let mut viewer = crate::loading::viewer((400, 400));
     does(
         &mut viewer,
@@ -89,7 +90,7 @@ fn opened() -> (Viewer, Messages, BlackOut) {
     (viewer, messages, BlackOut::default())
 }
 
-fn here<'a>(viewer: &'a mut Viewer, messages: &'a mut Messages) -> Here<'a> {
+fn here<'a>(viewer: &'a mut Seat, messages: &'a mut Messages) -> Here<'a> {
     Here {
         viewer,
         messages,
@@ -119,7 +120,7 @@ fn said(messages: &Messages) -> Vec<String> {
 }
 
 /// The search looked at until it is through.
-fn looked(black_out: &mut BlackOut, viewer: &mut Viewer, messages: &mut Messages) {
+fn looked(black_out: &mut BlackOut, viewer: &mut Seat, messages: &mut Messages) {
     for _ in 0..500 {
         if !black_out.is_looking() {
             return;

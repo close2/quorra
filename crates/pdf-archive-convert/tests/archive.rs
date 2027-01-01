@@ -841,7 +841,8 @@ fn a_pdf_two_source_holding_a_construct_past_iso_32000_1_is_refused_naming_it() 
     };
     assert!(
         sentence.starts_with(
-            "this document states PDF 2.0 and holds constructs ISO 32000-1 does not define"
+            "this document states PDF 2.0 or later and holds constructs ISO 32000-1 does not \
+             define"
         ),
         "{sentence}"
     );
@@ -968,9 +969,9 @@ fn an_output_intent_every_page_states_is_written_on_a_catalog_that_states_none()
 }
 
 #[test]
-fn a_page_output_intent_over_a_catalog_stating_its_own_stays_refused_naming_why() {
+fn a_page_output_intent_over_a_catalog_stating_its_own_asks_the_loss_of_keeping_it() {
     // §14.11.5 reads the page under its own array in place of the catalog's, so taking the page's
-    // off would put the page under the catalog's: the key stays refused, and says so.
+    // off would put the page under the catalog's: the key is kept at the loss `later-construct` (ADR 11581).
     let source = a_page_stating_an_output_intent(
         "GTS_PDFX",
         "/OutputIntents [<< /Type /OutputIntent /S /GTS_PDFX /OutputConditionIdentifier (Other) \
@@ -983,8 +984,7 @@ fn a_page_output_intent_over_a_catalog_stating_its_own_stays_refused_naming_why(
         [
             "the key /OutputIntents in a PageObject, which the catalog's own OutputIntents array \
              would replace for that page if it were taken off it, since a page's array is used \
-             for its page in place of the catalog's (ISO 32000-2 14.11.5) (1): no restatement \
-             reaches it"
+             for its page in place of the catalog's (ISO 32000-2 14.11.5) (1): kept as it is, since ISO 32000-1 does not forbid a key it does not define; what it says is read by a PDF 2.0 reader and not by a PDF 1.7 one (the loss later-construct)"
         ]
     );
 }
@@ -1011,11 +1011,16 @@ fn an_annotation_blending_in(mode: &str) -> Vec<u8> {
     .build()
 }
 
+/// A link whose border this reader draws in Multiply, with no appearance to hold that mode.
+const A_LINK_BLENDING_ITS_BORDER: &str = "<< /Type /Annot /Subtype /Link /Rect [20 30 60 70] /F 4 \
+                                          /Border [0 0 2] /BM /Multiply >>";
+
 #[test]
-fn an_annotation_s_normal_blend_mode_is_taken_off_and_any_other_stays_refused() {
+fn an_annotation_s_normal_blend_mode_is_taken_off_and_any_other_asks_the_loss_of_keeping_it() {
     // ISO 32000-2 Table 166's `/BM` is "(PDF 2.0)", and the row paints an annotation stating none
     // in the Normal blend mode: `/Normal` taken off is drawn alike, and the file is written as 1.7
-    // (doc/adr/6870). `/Multiply` is one a PDF 1.7 reader would paint as Normal, and stays refused.
+    // (doc/adr/6870). A link with no appearance has its border drawn by the reader, in Normal by a
+    // PDF 1.7 one, and no stream of the file could hold `/Multiply` for it.
     let target = Target::Two(Level::B);
     let (report, output) = convert(
         &an_annotation_blending_in("Normal"),
@@ -1057,18 +1062,20 @@ fn an_annotation_s_normal_blend_mode_is_taken_off_and_any_other_stays_refused() 
         "the file's history names the removal"
     );
 
-    let (report, output) = convert(
-        &an_annotation_blending_in("Multiply"),
-        target,
-        Authorisations::default(),
-    );
+    let bordered = Conforming {
+        header: Some("%PDF-2.0"),
+        page: "/Annots [6 0 R]".to_owned(),
+        objects: vec![A_LINK_BLENDING_ITS_BORDER.to_owned()],
+        ..Conforming::part_two()
+    }
+    .build();
+    let (report, output) = convert(&bordered, target, Authorisations::default());
     assert!(output.is_none(), "no file is written");
     assert_eq!(
         conversion(&report).past_iso_32000_1,
         [
-            "the key /BM in a AnnotSquare, which names a blend mode other than Normal, and a PDF \
-             1.7 reader, which reads no blend mode in an annotation, would paint it in Normal \
-             (ISO 32000-2 Table 166) (1): no restatement reaches it"
+            "the key /BM in a AnnotLink, which a link states that has no appearance, so its border is \
+             drawn by the reader and no stream of this file can hold the blend mode (1): kept as it is, since ISO 32000-1 does not forbid a key it does not define; what it says is read by a PDF 2.0 reader and not by a PDF 1.7 one (the loss later-construct)"
         ]
     );
 }
@@ -1139,10 +1146,10 @@ fn a_structure_destination_beside_the_same_page_destination_is_taken_off() {
 }
 
 #[test]
-fn a_structure_destination_elsewhere_or_alone_stays_refused_naming_why() {
+fn a_structure_destination_elsewhere_is_kept_at_a_loss_and_one_alone_is_its_page_s() {
     // Where `/D` names another view, a PDF 2.0 reader, which Table 202 has prefer `/SD`, and a PDF
     // 1.7 reader would go to different places; where a destination's own first element is the
-    // structure element, nothing says where a PDF 1.7 reader goes (doc/adr/6893).
+    // structure element, its page is where a PDF 2.0 reader goes (doc/adr/6893, ADR 11583).
     let target = Target::Two(Level::B);
     let elsewhere = a_structure_element_on_the_page(
         "/OpenAction 6 0 R",
@@ -1156,8 +1163,7 @@ fn a_structure_destination_elsewhere_or_alone_stays_refused_naming_why() {
         [
             "the key /SD in a ActionGoTo, whose structure destination this reader does not read \
              as the page and view the D beside it names, and a PDF 2.0 reader should go to the \
-             structure destination (ISO 32000-2 Table 202) where a PDF 1.7 reader goes to D (1): \
-             no restatement reaches it"
+             structure destination (ISO 32000-2 Table 202) where a PDF 1.7 reader goes to D (1): kept as it is, since ISO 32000-1 does not forbid a key it does not define; what it says is read by a PDF 2.0 reader and not by a PDF 1.7 one (the loss later-construct)"
         ]
     );
     let alone = a_structure_element_on_the_page(
@@ -1166,15 +1172,12 @@ fn a_structure_destination_elsewhere_or_alone_stays_refused_naming_why() {
         "<< /Type /Annot /Subtype /Link /Rect [0 0 10 10] /F 4 /Dest [8 0 R /Fit] >>",
     );
     let (report, output) = convert(&alone, target, Authorisations::default());
-    assert!(output.is_none(), "no file is written");
-    assert_eq!(
-        conversion(&report).past_iso_32000_1,
-        [
-            "a Dest0StructArray, reached through a AnnotLink's /Dest, a structure destination \
-             with no page destination beside it: a PDF 1.7 reader reads a destination's first \
-             element as a page object (ISO 32000-1 12.3.2.2), and this one names a structure \
-             element (1): no restatement reaches it"
-        ]
+    assert!(output.is_some(), "{}", conversion(&report).render());
+    let said = &conversion(&report).past_iso_32000_1;
+    assert!(
+        said.iter()
+            .any(|line| line.contains("(ISO 32000-2 12.3.2.3)")),
+        "{said:?}"
     );
 }
 
@@ -1190,7 +1193,7 @@ fn a_graphics_state_stating(entries: &str) -> Vec<u8> {
 }
 
 #[test]
-fn a_default_black_point_compensation_is_taken_off_and_a_stated_one_stays_refused() {
+fn a_default_black_point_compensation_is_taken_off_and_a_stated_one_asks_the_loss_of_keeping_it() {
     // ISO 32000-2 Table 57's `/UseBlackPtComp` is "(PDF 2.0)"; Table 51 makes `Default` its
     // initial value, and §8.6.5.9 leaves `Default` to the processor, as a PDF 1.7 reader leaves
     // it. `ON` asks for ISO 18619's compensation, which a PDF 1.7 reader decides for itself
@@ -1237,8 +1240,7 @@ fn a_default_black_point_compensation_is_taken_off_and_a_stated_one_stays_refuse
         [
             "the key /UseBlackPtComp in a GraphicsStateParameter, which states ON or OFF, \
              deciding whether a CIE-based colour conversion compensates for black point, which a \
-             PDF 1.7 reader decides for itself (ISO 32000-2 8.6.5.9) (1): no restatement reaches \
-             it"
+             PDF 1.7 reader decides for itself (ISO 32000-2 8.6.5.9) (1): kept as it is, since ISO 32000-1 does not forbid a key it does not define; what it says is read by a PDF 2.0 reader and not by a PDF 1.7 one (the loss later-construct)"
         ]
     );
 }
@@ -1844,36 +1846,39 @@ fn a_source_later_than_the_standard_is_written_as_part_four_with_its_header_kept
 }
 
 #[test]
-fn a_source_later_than_the_standard_is_refused_at_part_two_by_a_sentence_true_of_part_two() {
-    // ISO 19005-2 section 6.1.2 requires `%PDF-1.n`, and a source stating 3.1 states at least what
-    // PDF 2.0 added and whatever a later standard adds, which no survey over ISO 32000-2's model
-    // can rule out; the sentence names the part it is true of and the part that admits the header
-    // (`doc/adr/2692`).
+fn a_source_later_than_the_standard_is_answered_at_part_two_by_what_it_holds() {
+    // ISO 19005-2 section 5.1 has the version number decide nothing about conformance, so a 3.1
+    // over a file that holds nothing past ISO 32000-1 is written `%PDF-1.7` with its line kept; one
+    // holding a PDF 2.0 key no other answer reaches asks the loss `later-construct`, as a 2.0
+    // source does (ADR 11581). Annex I's *should* is answered by the record.
+    let target = Target::Two(Level::B);
     for header in ["%PDF-3.1", "%PDF-4.0"] {
         let source = Conforming {
             header: Some(header),
             ..Conforming::part_two()
         }
         .build();
-        let (report, output) = convert(&source, Target::Two(Level::B), Authorisations::default());
-        assert!(output.is_none(), "{header}: no file is written");
-        let Decision::Refused(Because::NotThisTarget(sentence)) =
-            decision(&report, "file-structure/file-header")
-        else {
-            panic!("{header}: the header is refused as not this target's");
-        };
-        assert!(
-            sentence.starts_with(
-                "this document states a version later than PDF 2.0 and PDF/A-2 requires a \
-                 %PDF-1.n header (ISO 19005-2 section 6.1.2)"
-            ),
-            "{sentence}"
-        );
-        assert!(
-            sentence.ends_with("PDF/A-4 admits its header"),
-            "{sentence}"
-        );
-        assert!(conversion(&report).recorded.is_none(), "{header}");
+        let (report, output) = convert(&source, target, Authorisations::default());
+        let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+        assert!(output.starts_with(b"%PDF-1.7\n"));
+        assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+        let recorded = conversion(&report).recorded.as_deref().expect("recorded");
+        for said in ["a version later than any ISO 32000-2", header] {
+            assert!(recorded.contains(said), "{recorded}");
+        }
+        let source = Conforming {
+            header: Some(header),
+            page: "/Annots [6 0 R]".to_owned(),
+            objects: vec![A_LINK_BLENDING_ITS_BORDER.to_owned()],
+            ..Conforming::part_two()
+        }
+        .build();
+        let (report, output) = convert(&source, target, Authorisations::default());
+        assert!(output.is_none(), "{header}");
+        assert!(matches!(
+            decision(&report, "file-structure/file-header"),
+            Decision::Unauthorised { losses, .. } if losses == Losses::one(Loss::LaterConstruct)
+        ));
     }
 }
 
@@ -2446,6 +2451,7 @@ fn a_property_its_own_schema_does_not_define_is_removed_only_with_authorisation(
     );
 
     let authorised = Authorisations {
+        later_construct: false,
         image_smoothing: false,
         metadata_property: true,
         annotation_printing: false,
@@ -2516,6 +2522,9 @@ fn a_property_its_own_schema_does_not_define_is_removed_only_with_authorisation(
         destination_profile_replaced: false,
         picture_incomplete: false,
         picture_incomplete_stated: false,
+        document_as_images: false,
+        document_as_images_stated: false,
+        undrawn_annotation: false,
         program_redrawn: false,
         program_redrawn_stated: false,
         stand_in_outlines: false,
@@ -9562,79 +9571,8 @@ fn a_file_marking_no_specification_best_keeps_the_one_a_jp2_reader_uses() {
     ]);
     let target = Target::Four(Flavour::Plain);
     let authorised = Authorisations {
-        image_smoothing: false,
-        metadata_property: false,
-        annotation_printing: false,
         jpeg2000_colour_fallback: true,
-        signature_assertion: false,
-        forbidden_annotation: false,
-        interactive_behaviour: false,
-        encryption: false,
-        page_boundary: false,
-        hidden_annotation: false,
-        appearance_states: false,
-        automatic_states: false,
-        metadata_packet: false,
-        field_appearances: false,
-        xfa_form: false,
-        embedded_file: false,
-        transfer_function: false,
-        halftone_name: false,
-        halftone: false,
-        overprint_mode: false,
-        language_identifier: false,
-        machine_face: false,
-        substitute_stretch: false,
-        glyphs_from_to_unicode: false,
-        unknown_character: false,
-        counted_character: false,
-        name_renamed: false,
-        name_cut: false,
-        string_moved: false,
-        string_cut: false,
-        number_clamped: false,
-        ink_renamed: false,
-        press_assumed: false,
-        recovered_structure: false,
-        text_as_image: false,
-        page_as_image: false,
-        tagging_of_photographed_pages: false,
-        optional_content_of_photographed_pages: false,
-        page_not_held: false,
-        page_not_held_stated: false,
-        recovered_structure_stated: false,
-        layout_from_this_viewer: false,
-        content_as_drawn: false,
-        undecodable_stream: false,
-        unreadable_program: false,
-        stand_in_face: false,
-        actual_text_private_use: false,
-        type3_width_as_drawn: false,
-        ascii_data_as_decoded: false,
-        tagging_of_preserved_marks: false,
-        tagging_of_preserved_marks_stated: false,
-        damaged_data_as_decoded: false,
-        font_maps_as_read: false,
-        cmyk_by_formula: false,
-        grey_as_the_press_black: false,
-        printed_rendition: false,
-        postscript_for_print: false,
-        unmapped_structure_type: false,
-        unmapped_structure_type_stated: false,
-        associated_file_relationship: false,
-        unselected_appearance: false,
-        cid_to_gid_map_as_read: false,
-        unshown_codes_re_split: false,
-        refused_map_as_drawn: false,
-        counter_control_hint: false,
-        unheld_cmap_entries: false,
-        unshown_damaged_program: false,
-        destination_profile_replaced: false,
-        picture_incomplete: false,
-        picture_incomplete_stated: false,
-        program_redrawn: false,
-        program_redrawn_stated: false,
-        stand_in_outlines: false,
+        ..Authorisations::default()
     };
     let (report, output) = convert(&source, target, authorised);
     assert_eq!(
@@ -9668,6 +9606,7 @@ fn two_specifications_marked_best_that_this_viewer_draws_neither_of_stay_refused
         jp2_colour(4, 1, b"another vendor colour method"),
     ]);
     let authorised = Authorisations {
+        later_construct: false,
         image_smoothing: false,
         metadata_property: false,
         annotation_printing: false,
@@ -9738,6 +9677,9 @@ fn two_specifications_marked_best_that_this_viewer_draws_neither_of_stay_refused
         destination_profile_replaced: false,
         picture_incomplete: false,
         picture_incomplete_stated: false,
+        document_as_images: false,
+        document_as_images_stated: false,
+        undrawn_annotation: false,
         program_redrawn: false,
         program_redrawn_stated: false,
         stand_in_outlines: false,
@@ -9763,6 +9705,7 @@ fn one_specification_with_a_method_the_part_forbids_stays_refused() {
     // methods in its place — which states a colour space the box did not.
     let source = a_jpx_image_with(&[jp2_colour(4, 1, b"a vendor colour method")]);
     let authorised = Authorisations {
+        later_construct: false,
         image_smoothing: false,
         metadata_property: false,
         annotation_printing: false,
@@ -9833,6 +9776,9 @@ fn one_specification_with_a_method_the_part_forbids_stays_refused() {
         destination_profile_replaced: false,
         picture_incomplete: false,
         picture_incomplete_stated: false,
+        document_as_images: false,
+        document_as_images_stated: false,
+        undrawn_annotation: false,
         program_redrawn: false,
         program_redrawn_stated: false,
         stand_in_outlines: false,
@@ -11773,25 +11719,6 @@ fn an_associated_file_stating_no_media_type_states_the_one_the_clause_names_for_
 }
 
 #[test]
-fn an_associated_file_stating_a_subtype_that_is_no_media_type_keeps_the_requirement_refused() {
-    // The producer wrote something there, and §14.13.2's value is for a type nobody stated:
-    // writing it over `/Subtype /csv` would decide that what the producer wrote meant nothing.
-    let target = Target::Four(Flavour::F);
-    let source = a_part_four_document_with_an_attachment(Some("csv"));
-    let (report, output) = convert(&source, target, Authorisations::default());
-    assert!(output.is_none(), "no file is written");
-    assert!(
-        matches!(
-            decision(&report, "embedded-files/associated-file-media-type"),
-            Decision::Refused(Because::NotBuiltYet(why))
-                if why.contains("meant nothing")
-        ),
-        "{:?}",
-        decision(&report, "embedded-files/associated-file-media-type")
-    );
-}
-
-#[test]
 fn a_tool_that_fails_leaves_the_requirement_refused_and_the_report_says_what_happened() {
     // `doc/rfc/0007` section 4.1's third exit class, and section 4.2's net: what comes back is not
     // trusted, so a program that could not be run answers nothing and the file is not written.
@@ -13600,6 +13527,7 @@ fn an_annotation_of_a_forbidden_subtype_goes_only_with_authorisation() {
     );
 
     let authorised = Authorisations {
+        later_construct: false,
         image_smoothing: false,
         metadata_property: false,
         annotation_printing: false,
@@ -13670,6 +13598,9 @@ fn an_annotation_of_a_forbidden_subtype_goes_only_with_authorisation() {
         destination_profile_replaced: false,
         picture_incomplete: false,
         picture_incomplete_stated: false,
+        document_as_images: false,
+        document_as_images_stated: false,
+        undrawn_annotation: false,
         program_redrawn: false,
         program_redrawn_stated: false,
         stand_in_outlines: false,
@@ -14038,6 +13969,7 @@ fn an_annotation_drawn_from_its_movie_refuses_a_preserve_by_name() {
 /// Everything this conversion may lose, for a test whose subject is not which loss.
 fn every_loss() -> Authorisations {
     Authorisations {
+        later_construct: false,
         image_smoothing: true,
         metadata_property: true,
         annotation_printing: true,
@@ -14108,6 +14040,9 @@ fn every_loss() -> Authorisations {
         destination_profile_replaced: false,
         picture_incomplete: false,
         picture_incomplete_stated: false,
+        document_as_images: false,
+        document_as_images_stated: false,
+        undrawn_annotation: false,
         program_redrawn: false,
         program_redrawn_stated: false,
         stand_in_outlines: false,
@@ -16611,7 +16546,9 @@ fn an_identity_transfer_function_goes_where_the_file_states_no_other() {
 /// A page with two graphics states, one stating `/TR /Identity` and one an inverting function.
 fn a_real_transfer_function() -> Vec<u8> {
     Conforming {
-        resources: "/ExtGState << /G0 6 0 R /G1 7 0 R >>".to_owned(),
+        resources: "/ColorSpace << /Cal [/CalRGB << /WhitePoint [0.9505 1 1.089] >>] >> \
+             /ExtGState << /G0 6 0 R /G1 7 0 R >>"
+            .to_owned(),
         objects: vec![
             "<< /Type /ExtGState /TR /Identity >>".to_owned(),
             "<< /Type /ExtGState /TR 8 0 R >>".to_owned(),
@@ -16619,7 +16556,7 @@ fn a_real_transfer_function() -> Vec<u8> {
         ],
         contents: Some((
             String::new(),
-            b"/G1 gs 0 0 1 rg 10 10 50 50 re f /G0 gs".to_vec(),
+            b"/G1 gs /Cal cs 0 0 1 sc 10 10 50 50 re f /G0 gs".to_vec(),
         )),
         ..Conforming::default()
     }
@@ -16705,7 +16642,9 @@ fn an_authorised_transfer_function_goes_and_what_it_said_stays_in_the_history() 
 /// §7.11.4.1's Table 45 has an embedded file stream carry.
 fn a_real_transfer_function_with_a_date() -> Vec<u8> {
     Conforming {
-        resources: "/ExtGState << /G0 6 0 R /G1 7 0 R >>".to_owned(),
+        resources: "/ColorSpace << /Cal [/CalRGB << /WhitePoint [0.9505 1 1.089] >>] >> \
+             /ExtGState << /G0 6 0 R /G1 7 0 R >>"
+            .to_owned(),
         objects: vec![
             "<< /Type /ExtGState /TR /Identity >>".to_owned(),
             "<< /Type /ExtGState /TR 8 0 R >>".to_owned(),
@@ -16713,7 +16652,7 @@ fn a_real_transfer_function_with_a_date() -> Vec<u8> {
         ],
         contents: Some((
             String::new(),
-            b"/G1 gs 0 0 1 rg 10 10 50 50 re f /G0 gs".to_vec(),
+            b"/G1 gs /Cal cs 0 0 1 sc 10 10 50 50 re f /G0 gs".to_vec(),
         )),
         info: Some("/ModDate (D:20260101000000Z)".to_owned()),
         ..Conforming::default()
@@ -16848,12 +16787,17 @@ fn an_identity_transfer_function_is_still_a_statement_where_the_function_would_b
 /// A page whose one graphics state states `/TR2` as `tr2`.
 fn a_second_transfer_function(tr2: &str) -> Vec<u8> {
     Conforming {
-        resources: "/ExtGState << /G0 6 0 R >>".to_owned(),
+        resources: "/ColorSpace << /Cal [/CalRGB << /WhitePoint [0.9505 1 1.089] >>] >> \
+             /ExtGState << /G0 6 0 R >>"
+            .to_owned(),
         objects: vec![
             format!("<< /Type /ExtGState /TR2 {tr2} >>"),
             "<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] /N 1 >>".to_owned(),
         ],
-        contents: Some((String::new(), b"/G0 gs 0 0 1 rg 10 10 50 50 re f".to_vec())),
+        contents: Some((
+            String::new(),
+            b"/G0 gs /Cal cs 0 0 1 sc 10 10 50 50 re f".to_vec(),
+        )),
         ..Conforming::default()
     }
     .build()
@@ -17918,26 +17862,82 @@ fn the_profiles_wording_names_each_configuration_uniquely_and_the_output_validat
     assert_eq!(supplied.len(), 2, "{supplied:?}");
 }
 
+/// The names of `document`'s configurations: `/D`, then `/Configs`.
+fn configuration_names_of(output: &[u8]) -> Vec<String> {
+    let document = Document::open(output.to_vec()).expect("it opens");
+    let catalog = document.catalog().expect("a catalog");
+    let properties = document.get_key(&catalog, "OCProperties");
+    let properties = properties.as_dict().expect("the properties are kept");
+    let configs = document.get_key(properties, "Configs");
+    std::iter::once(document.get_key(properties, "D"))
+        .chain(configs.as_array().unwrap_or_default().iter().cloned())
+        .map(|configuration| {
+            let configuration = document.resolve(&configuration);
+            let name = document.get_key(configuration.as_dict().expect("a dictionary"), "Name");
+            pdf_syntax::text_string(name.as_string().expect("a name"))
+        })
+        .collect()
+}
+
 #[test]
-fn two_configurations_of_one_name_keep_their_refusal_under_a_wording() {
-    // Renaming either of the producer's two labels would be rewriting text they did write.
-    let source = Conforming {
-        catalog: "/OCProperties << /OCGs [6 0 R] /D << /Name (Same) >> \
-                   /Configs [<< /Name (Same) >>] >>"
-            .to_owned(),
-        objects: vec!["<< /Type /OCG /Name (Layer) >>".to_owned()],
-        ..Conforming::default()
+fn a_configuration_repeating_a_name_keeps_it_with_a_number_and_one_listed_twice_is_listed_once() {
+    // ISO 19005-2 section 6.9 and ISO 19005-4 section 6.10: each states a Name no other does. The
+    // first keeps the producer's word, the later ones keep it with a number no name already uses,
+    // and the entry naming object 7 a second time is the same configuration (ADR 11580). The
+    // array is an object of its own and holds one configuration directly.
+    let source = |target: Target| {
+        Conforming {
+            catalog: "/OCProperties << /OCGs [6 0 R] /D 7 0 R /Configs 8 0 R >>".to_owned(),
+            objects: vec![
+                "<< /Type /OCG /Name (Layer) >>".to_owned(),
+                "<< /Name (Same {n}) /Order [] >>".to_owned(),
+                "[7 0 R << /Name (Same {n}) /Order [] >> 9 0 R << /Name 4 /Order [6 0 R] >> \
+                 9 0 R]"
+                    .to_owned(),
+                "<< /Name (Same {n}) /Order [6 0 R] >>".to_owned(),
+            ],
+            ..match target.part() {
+                pdf_archive::Part::Two => Conforming::part_two(),
+                pdf_archive::Part::Four => Conforming::default(),
+            }
+        }
+        .build()
+    };
+    let row = "[site.\"optional-content/configuration-names\"]\nremedy = \"supply\"\n\
+               name-template = \"Configuration {n}\"\n";
+    let both = format!("{row}repeated-name-template = \"{{name}} ({{n}})\"\n");
+    for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
+        let source = source(target);
+        let (report, output) = convert_with_plan(&source, &plan_from(&both, target));
+        let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+        let held = holds(&output, target);
+        assert_eq!(held.verdict(), Verdict::Conforms, "{}", held.render());
+        assert_eq!(
+            configuration_names_of(&output),
+            [
+                "Same {n}",
+                "Same {n} (2)",
+                "Same {n} (3)",
+                "Configuration 1"
+            ],
+            "{target}"
+        );
+        for_verapdf(
+            &format!(
+                "repeated-names-{}.pdf",
+                target.to_string().replace('/', "-")
+            ),
+            &output,
+        );
+        assert_eq!(conversion(&report).supplied.len(), 4);
+        // Without the second wording the profile has not said what a repeat is called.
+        let (report, output) = convert_with_plan(&source, &plan_from(row, target));
+        assert!(output.is_none());
+        assert!(matches!(
+            decision(&report, "optional-content/configuration-names"),
+            Decision::Refused(_)
+        ));
     }
-    .build();
-    let text = "[site.\"optional-content/configuration-names\"]\nremedy = \"supply\"\n\
-                name-template = \"Configuration {n}\"\n";
-    let plan = plan_from(text, Target::Four(Flavour::Plain));
-    let (report, output) = convert_with_plan(&source, &plan);
-    assert!(matches!(
-        decision(&report, "optional-content/configuration-names"),
-        Decision::Refused(_)
-    ));
-    assert!(output.is_none());
 }
 
 #[test]
@@ -21762,6 +21762,8 @@ mod the_picture_is_always_had;
 
 #[path = "archive/an_answer_at_its_own_site.rs"]
 mod an_answer_at_its_own_site;
+#[path = "archive/annotation_blends.rs"]
+mod annotation_blends;
 #[path = "archive/annotation_flags.rs"]
 mod annotation_flags;
 #[path = "archive/counted_characters.rs"]
@@ -21806,6 +21808,8 @@ mod linked_popups;
 
 #[path = "archive/default_rgb_page_intent.rs"]
 mod default_rgb_page_intent;
+#[path = "archive/defaults_of_lent_resources.rs"]
+mod defaults_of_lent_resources;
 
 #[path = "archive/attachments_as_pages.rs"]
 mod attachments_as_pages;
@@ -21890,6 +21894,8 @@ mod characters_of_a_given_encoding;
 mod constructed_appearance_fonts;
 #[path = "archive/named_rewrites.rs"]
 mod named_rewrites;
+#[path = "archive/only_the_pages_that_need_it.rs"]
+mod only_the_pages_that_need_it;
 #[path = "archive/overprint_beside_a_default.rs"]
 mod overprint_beside_a_default;
 #[path = "archive/press_assumed.rs"]
@@ -22729,16 +22735,24 @@ fn the_report_names_the_writings_its_licence_did_not_judge() {
         conversion(&report).render()
     );
 }
+#[path = "archive/a_document_as_pictures.rs"]
+mod a_document_as_pictures;
+#[path = "archive/a_folder_of_files.rs"]
+mod a_folder_of_files;
 #[path = "archive/amendment_claims.rs"]
 mod amendment_claims;
 #[path = "archive/associated_files.rs"]
 mod associated_files;
+#[path = "archive/carried_transfer_functions.rs"]
+mod carried_transfer_functions;
 #[path = "archive/deep_field_trees.rs"]
 mod deep_field_trees;
 #[path = "archive/every_place_failed.rs"]
 mod every_place_failed;
 #[path = "archive/hidden_marks.rs"]
 mod hidden_marks;
+#[path = "archive/later_constructs.rs"]
+mod later_constructs;
 #[path = "archive/marks_no_page_carries.rs"]
 mod marks_no_page_carries;
 #[path = "archive/named_value_types.rs"]
@@ -22759,10 +22773,14 @@ mod refusal_sentences;
 mod relocated_by_default;
 #[path = "archive/reset_of_no_form.rs"]
 mod reset_of_no_form;
+#[path = "archive/smaller_answers.rs"]
+mod smaller_answers;
 #[path = "archive/states_drawn_as_normal.rs"]
 mod states_drawn_as_normal;
 #[path = "archive/text_kept_before_a_photograph.rs"]
 mod text_kept_before_a_photograph;
+#[path = "archive/the_data_of_an_xfa_form.rs"]
+mod the_data_of_an_xfa_form;
 #[path = "archive/the_last_writer.rs"]
 mod the_last_writer;
 #[path = "archive/the_report_names.rs"]
@@ -22771,5 +22789,9 @@ mod the_report_names;
 mod toggle_streams;
 #[path = "archive/triggers_that_never_fire.rs"]
 mod triggers_that_never_fire;
+#[path = "archive/undrawn_annotations.rs"]
+mod undrawn_annotations;
+#[path = "archive/unstated_media_types.rs"]
+mod unstated_media_types;
 #[path = "archive/what_a_profile_answers.rs"]
 mod what_a_profile_answers;

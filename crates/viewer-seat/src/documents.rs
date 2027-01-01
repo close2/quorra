@@ -1,0 +1,150 @@
+//! Which document is in front, where it stands, and the file it is of.
+
+use pdf_syntax::FileBytes;
+#[cfg(doc)]
+use viewer_core::Viewer;
+use viewer_core::{DocumentId, InFront, Listed, PlaceInTheFile, ReadbackCache};
+
+use crate::Seat;
+
+impl Seat {
+    /// The document in front and the file it is of ([`Viewer::in_front`]).
+    #[must_use]
+    pub fn in_front(&self) -> Option<InFront> {
+        match self {
+            Self::Here(viewer) => viewer.in_front(),
+            Self::Confined(across) => across.in_front(),
+        }
+    }
+
+    /// `document` and the file that stands under its name now ([`Viewer::stands_in`]).
+    #[must_use]
+    pub fn stands_in(&self, document: DocumentId) -> Option<InFront> {
+        match self {
+            Self::Here(viewer) => viewer.stands_in(document),
+            Self::Confined(across) => across.stands_in(document),
+        }
+    }
+
+    /// The document that was in front as the last one to open took its place ([`Viewer::opened_over`]).
+    #[must_use]
+    pub fn opened_over(&self) -> Option<DocumentId> {
+        match self {
+            Self::Here(viewer) => viewer.opened_over(),
+            Self::Confined(across) => across.opened_over(),
+        }
+    }
+
+    /// The page of `document` that shows, from zero, and how many it has ([`Viewer::page_of`]).
+    #[must_use]
+    pub fn page_of(&self, document: DocumentId) -> Option<(usize, usize)> {
+        match self {
+            Self::Here(viewer) => viewer.page_of(document),
+            Self::Confined(across) => across.page_of(document),
+        }
+    }
+
+    /// The pages of the document in front that are on the screen ([`Viewer::pages_in_sight`]).
+    #[must_use]
+    pub fn pages_in_sight(&self) -> Vec<usize> {
+        match self {
+            Self::Here(viewer) => viewer.pages_in_sight(),
+            Self::Confined(across) => across.pages_in_sight(),
+        }
+    }
+
+    /// The corners of `place` in device pixels of the viewport, where its page is on the screen
+    /// ([`Viewer::shown_at`]).
+    #[must_use]
+    pub fn shown_at(&self, place: PlaceInTheFile) -> Option<[f32; 8]> {
+        match self {
+            Self::Here(viewer) => viewer.shown_at(place),
+            Self::Confined(_) => None,
+        }
+    }
+
+    /// How many things the pages on the screen are drawn without, and on how many of them
+    /// ([`Viewer::undrawn`]).
+    #[must_use]
+    pub fn undrawn(&self) -> (usize, usize) {
+        match self {
+            Self::Here(viewer) => viewer.undrawn(),
+            Self::Confined(_) => (0, 0),
+        }
+    }
+
+    /// The file `document` was opened from ([`Viewer::file_of`]).
+    #[must_use]
+    pub fn file_of(&self, document: DocumentId) -> Option<FileBytes> {
+        match self {
+            Self::Here(viewer) => viewer.file_of(document),
+            Self::Confined(across) => across.file_of(document),
+        }
+    }
+
+    /// The two strings of `document`'s file identifier, ISO 32000-2 §14.4 ([`Viewer::identifier_of`]).
+    #[must_use]
+    pub fn identifier_of(&self, document: DocumentId) -> Option<[Vec<u8>; 2]> {
+        match self {
+            Self::Here(viewer) => viewer.identifier_of(document),
+            Self::Confined(_) => None,
+        }
+    }
+
+    /// The bytes of `document` where it is shown as it once was ([`Viewer::as_it_was`]).
+    #[must_use]
+    pub fn as_it_was(&self, document: DocumentId) -> Option<FileBytes> {
+        match self {
+            Self::Here(viewer) => viewer.as_it_was(document),
+            Self::Confined(across) => across
+                .file_of(document)
+                .filter(|_| across.looks_as_signed()),
+        }
+    }
+
+    /// The file `document` was opened from, where it is to be compared with what was signed
+    /// ([`Viewer::file_to_compare`]).
+    #[must_use]
+    pub fn file_to_compare(&self, document: DocumentId) -> Option<FileBytes> {
+        match self {
+            Self::Here(viewer) => viewer.file_to_compare(document),
+            Self::Confined(_) => None,
+        }
+    }
+
+    /// Whether the document in front is shown as somebody signed it ([`Viewer::looks_as_signed`]).
+    #[must_use]
+    pub fn looks_as_signed(&self) -> bool {
+        match self {
+            Self::Here(viewer) => viewer.looks_as_signed(),
+            Self::Confined(across) => across.looks_as_signed(),
+        }
+    }
+
+    /// In how many states the file of `document` was saved ([`Viewer::states_of`]).
+    #[must_use]
+    pub fn states_of(&self, document: DocumentId) -> usize {
+        match self {
+            Self::Here(viewer) => viewer.states_of(document),
+            Self::Confined(_) => 0,
+        }
+    }
+
+    /// Those states and what each save did ([`Viewer::earlier_states`]).
+    #[must_use]
+    pub fn earlier_states(&self, document: DocumentId) -> Listed {
+        match self {
+            Self::Here(viewer) => viewer.earlier_states(document),
+            Self::Confined(_) => Listed::default(),
+        }
+    }
+
+    /// What `document`'s readback cache is holding ([`Viewer::readback_cache`]).
+    #[must_use]
+    pub fn readback_cache(&self, document: DocumentId) -> Option<ReadbackCache> {
+        match self {
+            Self::Here(viewer) => viewer.readback_cache(document),
+            Self::Confined(_) => None,
+        }
+    }
+}

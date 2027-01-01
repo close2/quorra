@@ -9,8 +9,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use pdf_render::TargetSpec;
-use viewer_core::{Answer, Command, Query, Viewer};
+use viewer_core::{Answer, Command, Query};
 use viewer_host::native_window::GivesBack;
+use viewer_seat::Seat;
 use viewer_ui::chrome::{About, Chrome, FindBar, Sidebar};
 
 use crate::arguments::Backend;
@@ -422,6 +423,10 @@ pub(crate) struct App {
     pub(crate) cleaner: viewer_host::clean::Cleaner,
     /// The card with a list on it, and what its answer is for.
     pub(crate) list_card: viewer_ui::chrome::ListCard,
+    /// *Make Smaller…* while it is up, and its card, which makes room for the line the place is typed in.
+    pub(crate) smaller: Option<viewer_host::smaller::Making>,
+    /// Its card.
+    pub(crate) smaller_card: viewer_ui::chrome::SmallerCard,
     /// What [`Self::list_card`] asks, of which document.
     pub(crate) list_asks: Option<(viewer_core::DocumentId, viewer_host::list_dialogue::ListOf)>,
     /// Where lists of unsaved changes are kept; `None` in a window that keeps none (ADR 11291).
@@ -454,7 +459,7 @@ pub(crate) struct App {
     /// the event loop is only in scope where a window event arrives (ADR 1264).
     pub(crate) leaving: bool,
     /// Everything about documents, pages and clicks.
-    pub(crate) viewer: Viewer,
+    pub(crate) viewer: Seat,
     /// The file's name, for the title bar.
     pub(crate) title: String,
     /// The file itself, kept because §7.6.4.1's prompt has to open it again with a password.
@@ -1057,7 +1062,7 @@ pub(crate) struct App {
     /// `None` from the moment it is joined — in `resumed`, for a document ready inside
     /// `viewer_host::drawing::WARN`, or on the [`viewer_host::loading::TICK`] that finds it ready
     /// for one that is not (ADR 1811). So every later event, command and query sees an ordinary
-    /// `Viewer`, and what this file knows of the thread is the bar [`Self::loading`] carries.
+    /// `Seat`, and what this file knows of the thread is the bar [`Self::loading`] carries.
     pub(crate) opening: Option<viewer_host::Loading<crate::Opened>>,
     /// Page one drawn while it is read, on the opening thread at the target the window's size
     /// foretells (ADR 1855): told the window's size, shown while the document opens, and handed to
@@ -1078,6 +1083,8 @@ pub(crate) struct App {
     /// scrolls, until the loop takes it in (`doc/questions/A1203`, ADRs 4227 and 10246):
     /// `App::read_ahead`.
     pub(crate) reading_ahead: Option<viewer_host::loading::ReadingAhead>,
+    /// The moves of the view a person asked for before the document was there (ADR 11574).
+    pub(crate) before_the_document: viewer_host::before_the_document::BeforeTheDocument,
     /// The commands that came behind a turn whose read is out — a second turn, and every command
     /// after it — handed on in order once the read is in (ADR 2344).
     pub(crate) behind_the_turn: std::collections::VecDeque<viewer_host::in_order::Behind>,
@@ -1269,6 +1276,8 @@ impl App {
             copy_to: None,
             cleaner: viewer_host::clean::Cleaner::default(),
             list_card: viewer_ui::chrome::ListCard::default(),
+            smaller: None,
+            smaller_card: viewer_ui::chrome::SmallerCard::default(),
             list_asks: None,
             lists_due: false,
             changes: crate::sidebar::Changes::default(),
@@ -1426,6 +1435,7 @@ impl App {
             moved_beside_the_read: false,
             keyboard: crate::typing::Keyboard::default(),
             reading_ahead: None,
+            before_the_document: viewer_host::before_the_document::BeforeTheDocument::default(),
             behind_the_turn: std::collections::VecDeque::new(),
             presses: crate::typing::Keeping::default(),
             drawn_on: None,
@@ -1579,7 +1589,7 @@ impl App {
     /// number does. The items themselves are printed, in the core's own words. **Asked rather than
     /// counted from the event**, since Table 29's arrangements were obeyed: the events arrive one
     /// page at a time as each is interpreted, so a title written from the last of them would say
-    /// what one page of a column of four could not draw. `Viewer::undrawn` answers for every page
+    /// what one page of a column of four could not draw. `Seat::undrawn` answers for every page
     /// on the screen, and leaves out the repairs, which took nothing off a page (ADR 11118).
     pub(crate) fn retitle(&self) {
         if let Some(state) = self.state.as_ref() {

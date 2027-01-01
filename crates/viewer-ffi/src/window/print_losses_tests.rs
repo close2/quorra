@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use viewer_core::{Command, Printing, Sheet};
+use viewer_core::{Command, Printing, Query, Sheet};
 use viewer_host::native_window::NativeWindow as _;
 use viewer_host::policy::{Level, Policy};
 use viewer_host::printing::{PRINT_LOSSES_TITLE, PrintLosses};
@@ -318,4 +318,61 @@ fn a_print_of_what_is_not_what_was_signed_waits_for_a_word_and_is_asked_about_on
     drop(window.take_owed());
     print(&mut window);
     assert!(printed(&owed(&mut window)), "asked once");
+}
+
+/// Every question a job's pages are counted by.
+fn of_a_printed_page(asked: viewer_seat::unheard::Asked<'_>) -> bool {
+    matches!(
+        asked,
+        viewer_seat::unheard::Asked::Query(Query::PrintSize(_) | Query::PrintPage(_))
+    )
+}
+
+/// While the viewer has not answered for a page the caller is owed no `PRINT` and the wait is said once;
+/// the window asks to be ticked for it, and the tick after the answer puts the question. A print ended
+/// meanwhile owes nothing later (ADRs 10459, 11567).
+#[test]
+fn a_print_waits_for_a_tick_until_its_pages_are_answered_for() {
+    let waits = |records: &[(OwedKind, String)]| {
+        records
+            .iter()
+            .filter(|(_, text)| text == viewer_host::printing::NOT_COUNTED_YET)
+            .count()
+    };
+    let asked = |records: &[(OwedKind, String)]| {
+        records.iter().any(|(kind, _)| *kind == OwedKind::Question)
+    };
+    let (mut window, path) = opened("waits", STAMPED, Some(Level::Ask));
+    let silence = viewer_seat::unheard::for_the_next(3, of_a_printed_page);
+    print(&mut window);
+    let records = owed(&mut window);
+    assert_eq!(waits(&records), 1, "{records:?}");
+    assert!(!printed(&records) && !asked(&records), "{records:?}");
+    assert!(
+        window
+            .interval()
+            .is_some_and(|interval| u128::from(interval) <= viewer_host::printing::POLL.as_millis()),
+        "the caller is told to come back"
+    );
+    window.tick();
+    window.tick();
+    let records = owed(&mut window);
+    assert_eq!(waits(&records), 0, "said once: {records:?}");
+    assert!(!printed(&records) && !asked(&records), "{records:?}");
+    assert_eq!(silence.left(), 0);
+    window.tick();
+    let records = owed(&mut window);
+    assert!(asked(&records) && !printed(&records), "{records:?}");
+    drop(silence);
+    let _ = std::fs::remove_file(path);
+
+    let (mut window, path) = opened("ended", STAMPED, Some(Level::Ask));
+    let silence = viewer_seat::unheard::for_the_next(usize::MAX, of_a_printed_page);
+    print(&mut window);
+    window.print_finish().expect("the print ends");
+    drop(silence);
+    window.tick();
+    let records = owed(&mut window);
+    assert!(!printed(&records) && !asked(&records), "{records:?}");
+    let _ = std::fs::remove_file(path);
 }

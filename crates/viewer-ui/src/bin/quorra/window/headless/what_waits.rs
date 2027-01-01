@@ -4,9 +4,9 @@
 
 use std::path::PathBuf;
 
-use viewer_core::{Command, DocumentId, Printing};
+use viewer_core::{Command, DocumentId, Printing, Query};
 use viewer_host::ReaderWords;
-use viewer_host::print_route::Route;
+use viewer_host::print_route::{PressRoute, Route};
 use viewer_host::print_submission::{Accepts, Printer};
 use winit::keyboard::{Key, NamedKey};
 
@@ -50,6 +50,20 @@ fn prints(app: &mut App) {
         viewer_host::printing::unknown_sheet(None),
     )));
     assert!(app.printing, "control: the grant stands");
+}
+
+/// The press's route to a queue at an address nothing answers.
+fn a_press_route() -> PressRoute {
+    let printer = Printer::at("ipp://127.0.0.1:9/printers/test").expect("an ipp address");
+    let accepts = Accepts {
+        formats: vec!["application/pdf".to_owned()],
+        colour: Some(true),
+        ..Accepts::default()
+    };
+    Route::of("test", printer, Ok(accepts))
+        .press()
+        .cloned()
+        .expect("the press's route")
 }
 
 /// The one document's name.
@@ -189,16 +203,7 @@ fn a_job_of_two_page_sizes_asks_before_it_is_sent() {
     let mut app = window_on(&path, ReaderWords::default());
     let _ = std::fs::remove_file(&path);
     prints(&mut app);
-    let printer = Printer::at("ipp://127.0.0.1:9/printers/test").expect("an ipp address");
-    let accepts = Accepts {
-        formats: vec!["application/pdf".to_owned()],
-        colour: Some(true),
-        ..Accepts::default()
-    };
-    let route = Route::of("test", printer, Ok(accepts))
-        .press()
-        .cloned()
-        .expect("the press's route");
+    let route = a_press_route();
     let asks = |app: &App| {
         app.print_panel.as_ref().is_some_and(|panel| {
             panel
@@ -222,4 +227,45 @@ fn a_job_of_two_page_sizes_asks_before_it_is_sent() {
     app.pressed(&Key::Named(NamedKey::Enter));
     let print = app.press_print.as_mut().expect("a yes starts the job");
     print.stop();
+}
+
+/// While the viewer has not answered for a page the panel keeps the printer's route and hands it out
+/// again at each look, for which the window's loop comes round; the answer starts the job, and Escape
+/// takes the panel down with nothing sent (ADRs 10459, 11567).
+#[test]
+fn a_print_waits_in_its_panel_until_its_pages_are_answered_for() {
+    let of_a_printed_page = |asked: viewer_seat::unheard::Asked<'_>| {
+        matches!(
+            asked,
+            viewer_seat::unheard::Asked::Query(Query::PrintSize(_) | Query::PrintPage(_))
+        )
+    };
+    let waits = |app: &App| {
+        app.print_panel
+            .as_ref()
+            .is_some_and(viewer_host::print_route::panel::Panel::is_uncounted)
+    };
+    let mut app = window("waits-for-its-count.pdf");
+    prints(&mut app);
+    let silence = viewer_seat::unheard::for_the_next(3, of_a_printed_page);
+    app.hold_the_press_job(a_press_route());
+    assert!(waits(&app), "{:?}", app.print_panel);
+    assert!(app.look_at_the_printing(), "the loop comes round again");
+    assert!(app.look_at_the_printing(), "and again");
+    assert!(app.press_print.is_none(), "with nothing sent");
+    assert_eq!(silence.left(), 0);
+    let _ = app.look_at_the_printing();
+    assert!(!waits(&app), "the answer ends the wait");
+    let print = app.press_print.as_mut().expect("and starts the job");
+    print.stop();
+    drop(silence);
+
+    let mut app = window("gives-its-count-up.pdf");
+    prints(&mut app);
+    let _silence = viewer_seat::unheard::for_the_next(usize::MAX, of_a_printed_page);
+    app.hold_the_press_job(a_press_route());
+    app.pressed(&Key::Named(NamedKey::Escape));
+    assert!(app.print_panel.is_none(), "Escape takes the panel down");
+    assert!(!app.look_at_the_printing(), "and nothing is asked again");
+    assert!(app.press_print.is_none(), "with nothing sent");
 }
