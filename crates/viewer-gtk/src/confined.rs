@@ -1371,6 +1371,7 @@ impl ConfinedWindow {
             WindowAct::Preferences => self.put_up_the_settings(),
             WindowAct::Restrictions
             | WindowAct::ShowChanges
+            | WindowAct::MakeSmaller
             | WindowAct::CleanCopy
             | WindowAct::LockedCopy
             | WindowAct::CopyForPeople

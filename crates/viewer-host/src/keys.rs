@@ -718,6 +718,9 @@ pub enum WindowAct {
     /// The dialogue of *Save a Clean Copy…* ([`crate::clean::Choosing`]), and then the one for its place.
     /// No key states it; the *File* menu does (ADR 11330).
     CleanCopy,
+    /// The dialogue of *Make Smaller…* ([`crate::smaller::Making`]), and then the one for its place. No key
+    /// states it; the *Document* menu does (ADR 11586).
+    MakeSmaller,
     /// The dialogue of *Save a Copy with a Password…* ([`crate::locked::Told::asked`]), and then the one
     /// for its place. No key states it; the *File* menu does (ADR 11375).
     LockedCopy,

@@ -398,6 +398,7 @@ fn weighed(bytes: &[u8]) -> Weighing {
             source: 0,
             dots: DOTS,
             pictures: None,
+            shares_only: false,
         }),
         &[Source::new(bytes.to_vec())],
         &sinks,

@@ -218,7 +218,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 |---|---|---|---|---|---|---|
 | Combine… |  |  | missing in every window; beneath it is there | missing |  | ADR 10967, 11058 |
 | Split… |  |  | missing in every window; beneath it is there | missing |  | ADR 11057 |
-| Make Smaller… |  |  | missing in every window; beneath it is there | missing |  | ADR 11056 |
+| Make Smaller… |  |  | there | dimmed with its reason |  | ADR 11056, 11586, 11587 |
 | Recognise Text… |  |  | missing beneath | missing |  | ADR 10952 |
 | Make an Archive Copy… |  | Shift+A | there elsewhere: by its key only, *Choose the Archive Kind…* beside it, until the choice stands in its dialogue | by its key | Shift+A; Ctrl+Shift+A | ADR 11053 |
 | Stop the Conversion |  | Shift+Esc | there elsewhere: by its key only | by its key | Shift+Esc |  |

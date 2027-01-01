@@ -423,6 +423,10 @@ pub(crate) struct App {
     pub(crate) cleaner: viewer_host::clean::Cleaner,
     /// The card with a list on it, and what its answer is for.
     pub(crate) list_card: viewer_ui::chrome::ListCard,
+    /// *Make Smaller…* while it is up, and its card, which makes room for the line the place is typed in.
+    pub(crate) smaller: Option<viewer_host::smaller::Making>,
+    /// Its card.
+    pub(crate) smaller_card: viewer_ui::chrome::SmallerCard,
     /// What [`Self::list_card`] asks, of which document.
     pub(crate) list_asks: Option<(viewer_core::DocumentId, viewer_host::list_dialogue::ListOf)>,
     /// Where lists of unsaved changes are kept; `None` in a window that keeps none (ADR 11291).
@@ -1272,6 +1276,8 @@ impl App {
             copy_to: None,
             cleaner: viewer_host::clean::Cleaner::default(),
             list_card: viewer_ui::chrome::ListCard::default(),
+            smaller: None,
+            smaller_card: viewer_ui::chrome::SmallerCard::default(),
             list_asks: None,
             lists_due: false,
             changes: crate::sidebar::Changes::default(),

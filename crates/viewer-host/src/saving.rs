@@ -148,6 +148,20 @@ pub fn named_after(document: &Path, ending: &str) -> Option<String> {
     Some(fitted(&stem, ending))
 }
 
+/// Where the dialogue for the place of a copy begins: the directory of `document`, where its path has
+/// one, and its name with `ending`.
+#[must_use]
+pub fn folder_and_name(document: &Path, ending: &str) -> (Option<PathBuf>, String) {
+    let directory = document
+        .parent()
+        .filter(|directory| !directory.as_os_str().is_empty())
+        .map(Path::to_owned);
+    (
+        directory,
+        named_after(document, ending).unwrap_or_default(), // not a repair: an empty name is typed over.
+    )
+}
+
 /// Whether a component is a drive letter and its colon alone.
 fn is_a_drive(component: &str) -> bool {
     let mut characters = component.chars();

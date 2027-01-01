@@ -38,6 +38,7 @@
 #include "message_line.h"
 #include "ribbon.h"
 #include "settings.h"
+#include "smaller.h"
 #include "viewer-qt/src/bridge.cxx.h"
 
 class QTextDocument;
@@ -707,6 +708,8 @@ private:
     void placeTextBox();
     /// Takes the editor away and gives the page the keyboard.
     void endTextBox();
+    /// The dialogue of *Make Smaller…* as the host says it is: put up, changed or gone (ADR 11587).
+    void showTheSmaller();
     /// The dialogue of settings at the page at `page`, or the one of what the document in front may do
     /// (ADR 11346).
     void openSettings(bool document, std::size_t page);
@@ -1060,6 +1063,8 @@ private:
     QAction* levels_ = nullptr;
     /// The dialogue of settings while it is up, and what watches their folder.
     QPointer<SettingsDialog> settings_;
+    /// The dialogue of *Make Smaller…* while it is up.
+    QPointer<SmallerDialog> smaller_;
     QFileSystemWatcher* watch_ = nullptr;
     /// The command menus, in `viewer_host::menu::Heading::ALL`'s order.
     std::vector<QMenu*> commands_;

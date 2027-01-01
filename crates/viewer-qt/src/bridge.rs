@@ -926,6 +926,8 @@ pub mod ffi {
         /// `free_text` is what it says now and where it stands, and every change goes to
         /// `set_free_text` at once (ADR 11313).
         free_text: bool,
+        /// The dialogue of *Make Smaller…* is to be as `smaller` says it is: put up, changed or gone.
+        smaller: bool,
         /// The dialogue of settings should be put up: `settings_dialogue` is what it holds, and each
         /// change goes to `setting_done` as it is made. A flag for `choose_document`'s reason
         /// (ADR 11346).
@@ -1126,6 +1128,56 @@ pub mod ffi {
         width: f32,
         /// How tall.
         height: f32,
+    }
+
+    /// The dialogue of *Make Smaller…*: `viewer_host::smaller::Shown`, with the words of its buttons.
+    #[derive(Debug, Clone)]
+    struct QtSmaller {
+        /// Whether it is up at all; the rest is empty where it is not.
+        up: bool,
+        /// Its title.
+        title: String,
+        /// The sentences over the rows.
+        about: Vec<String>,
+        /// The rows.
+        rows: Vec<QtSmallerRow>,
+        /// What is said under them.
+        says: String,
+        /// Whether there is a file to save.
+        good: bool,
+        /// Whether something is being worked out.
+        works: bool,
+        /// The button that goes on to the place.
+        go: String,
+        /// The one that ends the work.
+        stop: String,
+        /// The one that puts the dialogue away.
+        close: String,
+    }
+
+    /// One row of it.
+    #[derive(Debug, Clone)]
+    struct QtSmallerRow {
+        /// Which: `viewer_host::smaller::Id::number`.
+        id: u32,
+        /// What it is: `viewer_host::smaller::Kind::number`.
+        kind: u8,
+        /// Whether it is open, chosen or ticked.
+        on: bool,
+        /// Which several a choice is of.
+        of: u8,
+        /// How wide each part of the bar is, of a thousand.
+        wide: Vec<u16>,
+        /// The colour of each, `0xRRGGBB`; for a share its one.
+        shades: Vec<u32>,
+        /// What stands in a line.
+        typed: String,
+        /// Its name.
+        title: String,
+        /// What it comes to.
+        value: String,
+        /// The sentence under it.
+        sentence: String,
     }
 
     /// The dialogue of settings: `viewer_host::settings_dialogue`'s pages, with the words of its buttons.
@@ -1699,6 +1751,18 @@ pub mod ffi {
         /// question, in milliseconds; nought is a question withdrawn, its dialogue to close
         /// (ADRs 1643, 11124).
         fn poll_script_question(self: &mut Host) -> u32;
+        /// The dialogue of *Make Smaller…* as it is now (ADR 11587).
+        fn smaller(self: &Host) -> QtSmaller;
+        /// A person pressed its row `id`, or set it.
+        fn smaller_pressed(self: &mut Host, id: u32);
+        /// `typed` stands in its row `id`.
+        fn smaller_typed(self: &mut Host, id: u32, typed: &str);
+        /// What it works out is not wanted.
+        fn smaller_stopped(self: &mut Host);
+        /// It was closed.
+        fn smaller_closed(self: &mut Host);
+        /// The file that is chosen is to be saved: the place is asked for next.
+        fn smaller_goes(self: &mut Host);
         /// The dialogue of settings as it stands now: the document's in front, or every document's
         /// (ADR 11346).
         fn settings_dialogue(self: &mut Host, document: bool) -> QtSettings;

@@ -533,6 +533,7 @@ fn a_weighing_says_what_shortening_would_give() {
             source: 0,
             dots: 72,
             pictures: None,
+            shares_only: false,
         }),
         &[Source::new(source.clone())],
         &sinks,

@@ -30,6 +30,7 @@ pub mod at_most;
 mod digits;
 pub mod dots;
 mod eye;
+pub mod facts;
 mod page;
 mod painting;
 mod picture;
@@ -339,6 +340,18 @@ impl<'a> Losses<'a> {
         self.album
             .get_or_init(|| dots::Album::of(document, streams))
     }
+}
+
+/// Whether a page may be heavy: whether its painting takes as much as [`HEAVY`] as it is stored. None
+/// has to be read for it.
+pub(crate) fn may_be_heavy(document: &Document, budget: &Budget) -> bool {
+    let desk = page::Desk::new(document, DOTS, Streams::DEFAULT, budget, BTreeMap::new());
+    let pages = Pages::new(document);
+    let every = pages.every();
+    every
+        .iter()
+        .flatten()
+        .any(|page| desk.as_stored(page) >= HEAVY)
 }
 
 /// What drawing a document's heavy pages comes to.

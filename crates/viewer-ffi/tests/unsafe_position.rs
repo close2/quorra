@@ -204,7 +204,7 @@ fn every_unsafe_token_in_this_crate_is_in_one_file_and_is_one_of_three_forms() {
     // for the list of finds and the switches of the find bar, ADR 11520 one for the third answer to a question,
     // ADR 11535 three for the small pictures beside what was changed, and ADR 11536 one for those of the last
     // files.
-    assert_eq!(no_mangle, 663, "one `#[unsafe(no_mangle)]` per entry point");
+    assert_eq!(no_mangle, 675, "one `#[unsafe(no_mangle)]` per entry point");
     assert_eq!(
         signatures, 648,
         "640 `unsafe` entry points and eight helpers"

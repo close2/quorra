@@ -137,11 +137,13 @@ pub enum OwedKind {
     /// The finds have something else to say, the number beside the words among them:
     /// `quorra_window_find_standing` and `quorra_window_finds_read` (ADR 11513).
     Finds = 32,
+    /// The dialogue of *Make Smaller…* came, went or says something else (ADR 11588).
+    Smaller = 33,
 }
 
 impl OwedKind {
     /// How many kinds this build defines: `QUORRA_OWED_KIND_COUNT`.
-    pub const COUNT: u32 = 33;
+    pub const COUNT: u32 = 34;
 
     /// The number the header declares, as C sees it.
     #[must_use]
@@ -186,6 +188,7 @@ impl OwedKind {
             30 => Self::FileForgotten,
             31 => Self::Signatures,
             32 => Self::Finds,
+            33 => Self::Smaller,
             _ => return None,
         })
     }
@@ -225,6 +228,7 @@ impl OwedKind {
             Self::MarkedBar => "marked bar\0",
             Self::Comments => "comments\0",
             Self::Finds => "finds\0",
+            Self::Smaller => "smaller\0",
             Self::FileOpened => "file opened\0",
             Self::FileForgotten => "file forgotten\0",
         }
@@ -340,6 +344,8 @@ pub(crate) enum Owed {
     Comments,
     /// The finds read again.
     Finds,
+    /// The dialogue of *Make Smaller…* is another.
+    Smaller,
     /// A file for the list the caller's system keeps.
     FileOpened(String),
     /// A file to be gone from it.
@@ -382,6 +388,7 @@ impl Owed {
             Self::MarkedBar(_) => OwedKind::MarkedBar,
             Self::Comments => OwedKind::Comments,
             Self::Finds => OwedKind::Finds,
+            Self::Smaller => OwedKind::Smaller,
             Self::FileOpened(_) => OwedKind::FileOpened,
             Self::FileForgotten(_) => OwedKind::FileForgotten,
         }
@@ -423,7 +430,8 @@ impl Owed {
             | Self::Signatures
             | Self::MarkedBar(_)
             | Self::Comments
-            | Self::Finds => None,
+            | Self::Finds
+            | Self::Smaller => None,
         }
     }
 }
@@ -491,6 +499,7 @@ impl Owing {
             | Owed::Signatures
             | Owed::Comments
             | Owed::Finds
+            | Owed::Smaller
                 if self.records.contains(&owed) => {}
             Owed::Title(title) => {
                 match self
@@ -847,6 +856,7 @@ mod tests {
             OwedKind::MarkedBar => Owed::MarkedBar(super::super::noting::BarKind::Comes),
             OwedKind::Comments => Owed::Comments,
             OwedKind::Finds => Owed::Finds,
+            OwedKind::Smaller => Owed::Smaller,
             OwedKind::FileOpened => Owed::FileOpened(words()),
             OwedKind::FileForgotten => Owed::FileForgotten(words()),
         }

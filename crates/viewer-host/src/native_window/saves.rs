@@ -195,14 +195,7 @@ pub fn copy_asks(
 /// and not the document itself, so that a person who only agrees does not aim at it.
 #[must_use]
 pub fn copy_begins(path: &std::path::Path) -> (Option<PathBuf>, String) {
-    let directory = path
-        .parent()
-        .filter(|directory| !directory.as_os_str().is_empty())
-        .map(std::path::Path::to_owned);
-    (
-        directory,
-        crate::saving::named_after(path, ".edited.pdf").unwrap_or_default(),
-    )
+    crate::saving::folder_and_name(path, ".edited.pdf")
 }
 
 /// The title of that dialogue over a document as it once was.

@@ -226,7 +226,11 @@ fn words_of(copying: &Copying) -> Option<Vec<String>> {
         }
         Copying::Unlocked => Some(vec!["protect".to_owned(), "--none".to_owned()]),
         // The files their certificates came in are not known any more.
-        Copying::For(_) | Copying::Clean(_) | Copying::Unsigned | Copying::BlackedOut => None,
+        Copying::For(_)
+        | Copying::Clean(_)
+        | Copying::Unsigned
+        | Copying::BlackedOut
+        | Copying::Smaller => None,
     }
 }
 
@@ -261,6 +265,8 @@ fn command_line(copying: &Copying, password: bool) -> Vec<String> {
         Copying::Unsigned => cleaning(Without::default()),
         Copying::Unlocked => vec!["protect".to_owned(), "--none".to_owned()],
         Copying::BlackedOut => blacking_out(password),
+        // Made in its own dialogue (`crate::smaller`); this is the way of it that loses nothing.
+        Copying::Smaller => vec!["optimize".to_owned()],
     };
     if password {
         arguments.push("--password-fd".to_owned());
@@ -370,7 +376,11 @@ fn made(
             .map(|password| (FIRST_DESCRIPTOR, crate::password::copy(password)))
             .into_iter()
             .collect(),
-        Copying::Clean(_) | Copying::For(_) | Copying::Unlocked | Copying::Unsigned => Vec::new(),
+        Copying::Clean(_)
+        | Copying::For(_)
+        | Copying::Unlocked
+        | Copying::Unsigned
+        | Copying::Smaller => Vec::new(),
     };
     let files = match copying {
         Copying::For(people) => certificates(people),
@@ -422,7 +432,8 @@ fn made(
         | Copying::Locked(_)
         | Copying::For(_)
         | Copying::Unlocked
-        | Copying::Unsigned => Account::default(),
+        | Copying::Unsigned
+        | Copying::Smaller => Account::default(),
     };
     let Some(bytes) = copy else {
         let why = match &served.ended {

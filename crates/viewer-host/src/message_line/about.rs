@@ -678,6 +678,7 @@ const fn called(copying: &Copying) -> &'static str {
         Copying::For(_) => "copy for the people you chose",
         Copying::Unsigned => "copy without signatures",
         Copying::BlackedOut => "file without what is marked",
+        Copying::Smaller => "smaller copy",
     }
 }
 
@@ -773,6 +774,7 @@ pub fn copy_made(
                 crate::for_people::NOBODY_CHECKED,
             ),
         ),
+        Copying::Smaller => smaller(name, made.before, made.bytes.len(), ""),
         Copying::Unsigned => {
             let mut saying = done(
                 "The copy without signatures is written. You can change it as you like.",
@@ -861,6 +863,33 @@ fn clean_copy(name: &str, made: &crate::clean::Made) -> Saying {
         ),
         [Some(Act::notices("What Is Left")), None],
     )
+}
+
+/// The smaller copy is on the disk as `name`: how large the document is and how large it, and what it has
+/// `lost` (ADR 11586).
+#[must_use]
+pub fn smaller(name: &str, before: usize, after: usize, lost: &str) -> Saying {
+    let size = pdf_transform::smaller::size;
+    saying(
+        Subject::CleanCopy,
+        Kind::Done,
+        format!(
+            "The smaller copy is written: {} became {}.",
+            size(before),
+            size(after)
+        ),
+        format!(
+            "It is called {}. {lost} This document is as it was.",
+            said(name, NAME_BYTES)
+        ),
+        [None, None],
+    )
+}
+
+/// No smaller copy was made or written, and `why` (ADR 11586).
+#[must_use]
+pub fn not_smaller(why: &str) -> Saying {
+    no_copy(&Copying::Smaller, why)
 }
 
 /// No copy was made, and `why` (ADR 11330).

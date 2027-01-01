@@ -257,6 +257,7 @@ pub mod script_timers;
 pub mod settings_dialogue;
 pub mod signature_strip;
 pub mod signed_changes;
+pub mod smaller;
 pub mod sound;
 pub mod spool;
 pub mod stamp;

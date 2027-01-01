@@ -168,13 +168,8 @@ impl<'a> Desk<'a> {
     /// Weighs one page and draws it where that is worth it; `None` for a page that is not heavy.
     pub(super) fn page(&mut self, page: &Page) -> Option<Done> {
         let streams = streams_of(self.document, page);
-        let stored: usize = streams
-            .iter()
-            .chain(self.forms_named(page).iter())
-            .map(|id| stored(self.document, *id))
-            .fold(0, usize::saturating_add);
         // Packing again only takes away, so a page that takes less as it is stored is not heavy.
-        if stored < HEAVY {
+        if self.as_stored(page) < HEAVY {
             return None;
         }
         let (content, issues) = page.content_with_report(self.document);
@@ -850,6 +845,15 @@ impl<'a> Desk<'a> {
             .map_or(stream.data.len(), |content| {
                 self.packed(&content).min(stream.data.len())
             })
+    }
+
+    /// How many bytes a page's painting takes as it is stored, with that of the forms it may place.
+    pub(super) fn as_stored(&self, page: &Page) -> usize {
+        streams_of(self.document, page)
+            .iter()
+            .chain(self.forms_named(page).iter())
+            .map(|id| stored(self.document, *id))
+            .fold(0, usize::saturating_add)
     }
 
     /// The forms a page's resources name.

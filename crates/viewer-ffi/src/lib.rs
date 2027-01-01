@@ -192,6 +192,6 @@ pub use window::{
     CommentTextKind, Comments, CommentsTextKind, FindBarTextKind, FindTextKind, Finds,
     FindsTextKind, FoundRow, ListTextKind, Listed, ListedKind, MessageKind, MessageTextKind,
     NoteBox, NoticeTextKind, Notices, OwedKind, Owing, PictureInfo, Repainted, Run, Said,
-    Signatures, SignaturesLine, SignaturesLineKind, SignaturesTextKind, WheelKind, Window,
-    WindowChrome, WindowExtents, WindowPlacement,
+    Signatures, SignaturesLine, SignaturesLineKind, SignaturesTextKind, Smaller, SmallerRow,
+    SmallerTextKind, WheelKind, Window, WindowChrome, WindowExtents, WindowPlacement,
 };

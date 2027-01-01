@@ -62,6 +62,7 @@ mod react;
 mod ribbon;
 mod settings;
 mod signature_strip;
+mod smaller;
 mod stand_in;
 mod tabs;
 #[cfg(test)]
@@ -401,6 +402,7 @@ fn nothing_changed() -> QtUpdate {
         copy: false,
         list: false,
         free_text: false,
+        smaller: false,
         settings: false,
         settings_moved: false,
         hears_settings: false,
@@ -757,6 +759,10 @@ impl NativeWindow for Host {
     /// Nothing to push: the C++ side reads the bar from `Host::loading_permille` whenever it
     /// reads the status line, and a draw that has ended has no share to show (ADR 1825).
     fn show_the_drawing(&mut self) {}
+
+    fn show_smaller(&mut self) {
+        self.update.smaller = true;
+    }
 
     /// A flag: the window asks `place_window` with its own extents, which Rust does not know, and
     /// obeys `/CenterWindow` there too (ADR 1429).

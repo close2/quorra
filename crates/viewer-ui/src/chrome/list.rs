@@ -570,7 +570,12 @@ fn draw_picture(
 }
 
 /// A box with a tick in it, or without: its middle on the letters' middle.
-fn draw_tick(list: &mut DisplayList, (left, baseline): (f32, f32), size: f32, ticked: bool) {
+pub(super) fn draw_tick(
+    list: &mut DisplayList,
+    (left, baseline): (f32, f32),
+    size: f32,
+    ticked: bool,
+) {
     let place = (left, baseline - size * 0.8, size * 0.9, size * 0.9);
     framed(list, place, size / 12.0);
     if ticked {
@@ -585,7 +590,7 @@ fn draw_tick(list: &mut DisplayList, (left, baseline): (f32, f32), size: f32, ti
 }
 
 /// A frame of `thick` about a place.
-fn framed(list: &mut DisplayList, (x, y, wide, tall): (f32, f32, f32, f32), thick: f32) {
+pub(super) fn framed(list: &mut DisplayList, (x, y, wide, tall): (f32, f32, f32, f32), thick: f32) {
     let thick = thick.max(1.0);
     for side in [
         (x, y, wide, thick),
@@ -792,7 +797,7 @@ fn tall_of((lines, mark): &(Vec<Label>, Mark), line: f32, high: f32) -> f32 {
 }
 
 /// The end of `words`, as much of it as `wide` holds: where one types is in sight.
-fn last_of(chrome: &Chrome, words: &str, size: f32, wide: f32) -> Label {
+pub(super) fn last_of(chrome: &Chrome, words: &str, size: f32, wide: f32) -> Label {
     let mut from = words;
     while chrome.width(from, size, Style::default()) > wide {
         let mut letters = from.chars();

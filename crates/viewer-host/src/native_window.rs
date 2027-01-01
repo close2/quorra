@@ -52,6 +52,7 @@ mod remembering;
 mod requests;
 pub mod saves;
 mod settings;
+mod smaller;
 mod unsaved_changes;
 
 pub use launch::{FirstSize, Joining, Launch, Refusals, Sizing};
@@ -389,6 +390,8 @@ pub struct WindowState {
     pub copy_to: Option<crate::clean::CopyTo>,
     /// The clean copy being made (ADR 11330).
     pub cleaner: crate::clean::Cleaner,
+    /// The dialogue of *Make Smaller…*, while it is open.
+    pub smaller: Option<crate::smaller::Making>,
     /// Where lists of unsaved changes are kept; `None` in a window that keeps none (ADR 11291).
     pub shelf: Option<crate::left_unsaved::Shelf>,
     /// The files a person opened, where they are remembered (ADR 11402).
@@ -813,6 +816,7 @@ impl WindowState {
             fresh_copy_for: None,
             copy_to: None,
             cleaner: crate::clean::Cleaner::default(),
+            smaller: None,
             shelf: None,
             files: crate::remembered::Files::default(),
             save_held_for: None,
@@ -1164,6 +1168,10 @@ impl WindowState {
             .interval()
             .or(self.converter.interval())
             .or(self.cleaner.interval())
+            .or(self
+                .smaller
+                .as_ref()
+                .and_then(crate::smaller::Making::interval))
             .or(self.refresher.interval())
             .or(self.portal_calls.interval())
             .or(self.sounds.interval());
@@ -1844,6 +1852,25 @@ pub trait NativeWindow {
     /// place, and has it made there.
     fn choose_where(&mut self, copying: crate::clean::Copying);
 
+    /// Shows the dialogue of *Make Smaller…* as [`WindowState::smaller`] has it now: puts it up where it is
+    /// not, changes it where it is, and takes it down where there is none any more (ADR 11587).
+    fn show_smaller(&mut self);
+
+    /// *Make Smaller…* of the document in front (ADR 11586).
+    fn make_smaller(&mut self) {
+        smaller::ask(self);
+    }
+
+    /// What the person did in its dialogue.
+    fn smaller_did(&mut self, did: crate::smaller::Did) {
+        smaller::did(self, did);
+    }
+
+    /// The person put its dialogue away: what is being worked out is stopped, and nothing is kept.
+    fn close_smaller(&mut self) {
+        self.state_mut().smaller = None;
+    }
+
     /// What the person answered to the question of `document`'s script that
     /// [`Self::ask_for_a_script`] put, sent to the script; another document's script's question,
     /// which waited for the one dialogue, goes up next (ADR 9741).
@@ -2048,6 +2075,7 @@ pub trait NativeWindow {
                 let mut question = crate::saving::fresh_copy_question(&refusal, carried);
                 if let Some(copy) = &self.state().copy_to
                     && copy.document == document
+                    && copy.has_a_place()
                 {
                     question = question.at_the_place_chosen(&copy.place);
                 }
@@ -3506,6 +3534,10 @@ pub trait NativeWindow {
             ));
             return;
         }
+        if copying == Some(crate::clean::Copying::Smaller) {
+            smaller::save(self, &place);
+            return;
+        }
         // Nothing is made anew for a document as it once was: its bytes are the file (ADR 11506).
         if copying.is_none()
             && let Some(bytes) = self.state().viewer.as_it_was(front)
@@ -4600,6 +4632,7 @@ pub trait NativeWindow {
         self.take_the_sounds();
         self.take_the_conversions();
         clean_copies::look(self);
+        smaller::look(self);
         changes_since::look(self);
         unsaved_changes::look(self);
         crate::blackout::in_a_window::look(self.state_mut());

@@ -91,6 +91,7 @@ use pdf_transform::redact::{BlackOutPlan, OnRefusal, RedactPlan};
 use pdf_transform::render::{ImageFormat, RenderPlan, Sizing, parse_boundary};
 use pdf_transform::repair::{COMPARE_FOR, RepairPlan};
 use pdf_transform::smaller::dots::{FewerDots, PicturePlan};
+use pdf_transform::smaller::facts::Fact;
 use pdf_transform::smaller::{self, PictureLoss, dots};
 use pdf_transform::split::{Pieces, SplitPlan};
 use pdf_transform::update::{INFORMATION_KEYS, InfoEntry};
@@ -371,6 +372,7 @@ const KNOWN: &[&str] = &[
     "--min-pixels",
     "--list",
     "--what",
+    "--shares-only",
     "--check",
     "--anyway",
     "--without-notes",
@@ -547,6 +549,7 @@ fn options_of(verb: &str) -> Option<&'static [&'static str]> {
             "--paths",
             "--draw-heavy",
             "--what",
+            "--shares-only",
         ],
         "redact" => &["--black-out", "--image-samples", "--partial-output"],
         "repair" => &["--check", "--anyway"],
@@ -826,6 +829,14 @@ pub(crate) fn program(io: &mut dyn World, given: Vec<String>) -> u8 {
                 let report = Report::failure_to_json(failure.exit(), &said, unopened);
                 out!(io, "{}", report.render());
             }
+            if parsed
+                .as_ref()
+                .is_some_and(|arguments| arguments.value(&["--report"]) == Some("facts"))
+                && let Failure::Refused(refusal) = &failure
+                && let Some(fact) = Fact::of_a_refusal(refusal)
+            {
+                outln!(io, "{}", fact.line());
+            }
             // Usage above the message wherever the status is 1 — the seam's own usage refusals
             // (a pattern that cannot name the outputs) included.
             if failure.exit() == Exit::Usage && !matches!(failure, Failure::Configuration(_)) {
@@ -865,6 +876,37 @@ fn said(failure: &Failure, arguments: Option<&Arguments>) -> String {
     }
 }
 
+/// How the report is written on standard output.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Told {
+    InWords,
+    Json,
+    /// For this program's own windows, one thing a line (ADR 11585).
+    Facts,
+}
+
+/// What `--report` asks for, which cannot share standard output with the file itself.
+fn told_as(arguments: &Arguments, to_stdout: bool) -> Result<Told, Failure> {
+    let Some(stated) = arguments.value(&["--report"]) else {
+        return Ok(Told::InWords);
+    };
+    let told = match stated {
+        "json" => Told::Json,
+        "facts" if arguments.verb == "optimize" => Told::Facts,
+        other => {
+            return Err(Failure::Usage(format!(
+                "--report takes json, and for optimize facts, not {other:?}"
+            )));
+        }
+    };
+    if to_stdout {
+        return Err(Failure::Usage(format!(
+            "--report={stated} and -o - both want stdout"
+        )));
+    }
+    Ok(told)
+}
+
 /// Reads the arguments, builds the plan, applies it, prints the report.
 fn run(io: &mut dyn World, given: Vec<String>) -> Result<Exit, Failure> {
     let arguments = Arguments::parse(given)?;
@@ -881,20 +923,7 @@ fn run(io: &mut dyn World, given: Vec<String>) -> Result<Exit, Failure> {
     }
     let output = arguments.value(&["-o", "--output"]);
     let to_stdout = output == Some("-");
-    let json = match arguments.value(&["--report"]) {
-        None => false,
-        Some("json") => true,
-        Some(other) => {
-            return Err(Failure::Usage(format!(
-                "--report takes json, not {other:?}"
-            )));
-        }
-    };
-    if json && to_stdout {
-        return Err(Failure::Usage(
-            "--report=json and -o - both want stdout".to_owned(),
-        ));
-    }
+    let told = told_as(&arguments, to_stdout)?;
     // A partial redaction is told apart by its NOT-FULLY-REDACTED name (ADR 3961), which standard
     // output does not carry, so the two are not asked for together (2387-Y17).
     if to_stdout && arguments.switch("--partial-output") {
@@ -969,12 +998,15 @@ fn run(io: &mut dyn World, given: Vec<String>) -> Result<Exit, Failure> {
     if let Some(conversion) = &done.conversion {
         err!(io, "{}", conversion.render());
     }
-    if json {
-        out!(io, "{}", done.to_json().render());
-    } else if !to_stdout {
-        print_listing(io, report);
-    } else {
-        say_the_repair(io, report);
+    match told {
+        Told::Json => out!(io, "{}", done.to_json().render()),
+        Told::Facts => {
+            for fact in Fact::of(report) {
+                outln!(io, "{}", fact.line());
+            }
+        }
+        Told::InWords if to_stdout => say_the_repair(io, report),
+        Told::InWords => print_listing(io, report),
     }
     Ok(report.exit(
         arguments.switch("--strict"),
@@ -2809,6 +2841,12 @@ fn optimize_job(
     output: Option<&str>,
     names: impl Fn() -> Result<Pattern, Failure>,
 ) -> Result<Plan, Failure> {
+    let shares_only = arguments.switch("--shares-only");
+    if shares_only && !arguments.switch("--what") {
+        return Err(Failure::Usage(
+            "--shares-only is a shorter --what, and goes beside it".to_owned(),
+        ));
+    }
     if arguments.switch("--what") {
         if output.is_some() {
             return Err(Failure::Usage(
@@ -2833,6 +2871,7 @@ fn optimize_job(
             source: 0,
             dots: heavy_dots(arguments)?.unwrap_or(smaller::DOTS),
             pictures: picture_plan(arguments)?,
+            shares_only,
         }));
     }
     let rewrite = optimize_plan(arguments, names()?)?;
@@ -3958,7 +3997,6 @@ verbs:
                --remove <name> -o out.pdf   the file taken out of the name tree by the same
                                             update; its objects are marked free, never erased
 
-
 render:
   --pages <selection>   which pages (default: all)
   --dpi <n>             dots per inch, 72 units to the inch (default 150)
@@ -4096,6 +4134,8 @@ optimize:
                              pictures, the fonts, the painting, the attached files and the
                              rest, the ten largest of each with their page, and what four
                              settings of --images, --paths shorten and --draw-heavy would give
+  --shares-only              with --what: the shares and the ten largest alone, which is quick,
+                             since no page's painting is read for it
   --draw-heavy[=<dots>]      a loss, off unless asked for: where the lines and areas of a page
                              take more than 200 kB, they are drawn as a picture at so many dots
                              an inch (default 200), if that takes less than half and the page
@@ -4403,9 +4443,10 @@ attachments --attach:
   --lang <tag>          the language the description (or the file's name) is written in,
                         a BCP 47 tag such as en-US, stated on the annotation's element
 
-
 options for every verb:
   --report=json         the report on stdout (not with -o -)
+  --report=facts        optimize only: what the window of this program draws, one thing a line
+                        with tabs between its words (not with -o -)
   --strict              exit 2 rather than 3 on a warning
   --quiet-warnings      exit 0 rather than 3 on a warning
   --password-fd <n>     read the password, one line, from descriptor n;

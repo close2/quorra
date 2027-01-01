@@ -51,6 +51,9 @@ pub enum Copying {
     Unsigned,
     /// One without what is under the marks ([`crate::blackout`]).
     BlackedOut,
+    /// One that takes less room ([`crate::smaller`]). The save that comes first has no place yet: its bytes
+    /// open the dialogue, in which the file is made, and the place is asked for that file.
+    Smaller,
 }
 
 impl Copying {
@@ -64,6 +67,7 @@ impl Copying {
             Self::For(_) => "Save this document for the people you chose",
             Self::Unsigned => "Save this document without its signatures",
             Self::BlackedOut => "Save a new file without what is marked",
+            Self::Smaller => crate::smaller::PLACE_TITLE,
         }
     }
 
@@ -71,10 +75,6 @@ impl Copying {
     /// `path`, and never the document's own.
     #[must_use]
     pub fn begins(&self, path: &Path) -> (Option<PathBuf>, String) {
-        let directory = path
-            .parent()
-            .filter(|directory| !directory.as_os_str().is_empty())
-            .map(Path::to_owned);
         let ending = match self {
             Self::Clean(_) => ".clean.pdf",
             Self::Locked(_) => ".with-password.pdf",
@@ -82,9 +82,9 @@ impl Copying {
             Self::For(_) => ".for-certain-people.pdf",
             Self::Unsigned => "-unsigned.pdf",
             Self::BlackedOut => ".blacked-out.pdf",
+            Self::Smaller => ".smaller.pdf",
         };
-        let name = crate::saving::named_after(path, ending).unwrap_or_default();
-        (directory, name)
+        crate::saving::folder_and_name(path, ending)
     }
 }
 
@@ -93,10 +93,18 @@ impl Copying {
 pub struct CopyTo {
     /// The document it is of.
     pub document: DocumentId,
-    /// The place the person chose.
+    /// The place the person chose; empty where [`Self::has_a_place`] says so.
     pub place: PathBuf,
     /// What the worker makes of it; `None` for a copy that is the document as a save writes it.
     pub copying: Option<Copying>,
+}
+
+impl CopyTo {
+    /// Whether the place is chosen, as it is for every copy but [`Copying::Smaller`].
+    #[must_use]
+    pub fn has_a_place(&self) -> bool {
+        self.copying != Some(Copying::Smaller)
+    }
 }
 
 /// One tick of the dialogue.
