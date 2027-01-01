@@ -1,5 +1,5 @@
-// The window while it has no document: Open… large, a place to drop a file, and beneath them the last files,
-// where the person wants them remembered (ADRs 11405 and 11443). What is listed, its words and what each press
+// The window while it has no document: Open… large, a place to drop a file, a tile for each errand (Errands.cs),
+// and beneath them the last files, where the person wants them remembered (ADRs 11405 and 11443). What is listed, its words and what each press
 // means are the library's; a file chosen here opens in this window.
 using System;
 using System.Collections.Generic;
@@ -155,7 +155,15 @@ internal sealed class StartPage
     private readonly Action openOne;
     private readonly Action<Func<QuorraWindow?>> open;
     private readonly Action<string> forgotten;
+    private readonly Func<ErrandTiles> errands;
+    private readonly Action stop;
     private Button? large;
+    private ErrandTiles? tiles;
+    // The tile pressed last, which has the keyboard again when what it led to is over; -1 for none.
+    private int pressed = -1;
+    // What is said while an archive copy is made, and whether one is.
+    private StackPanel? working;
+    private bool works;
     private Starting? starting;
     // The rooms of the small pictures, by the file's row; others after a search.
     private List<Border> rooms = new();
@@ -163,8 +171,11 @@ internal sealed class StartPage
     /// <param name="openOne">Open…, with the system's dialogue.</param>
     /// <param name="open">Takes the window a press here opened; null where it could not be.</param>
     /// <param name="forgotten">Something was forgotten: the sentence that says so.</param>
+    /// <param name="errands">Makes the tiles.</param>
+    /// <param name="stop">What an errand is making is not wanted.</param>
     internal StartPage(Grid room, PageArea area, Func<string, Style> look, Func<QuorraSettings?> settings,
-        Action<string, Action> guard, Action openOne, Action<Func<QuorraWindow?>> open, Action<string> forgotten)
+        Action<string, Action> guard, Action openOne, Action<Func<QuorraWindow?>> open, Action<string> forgotten,
+        Func<ErrandTiles> errands, Action stop)
     {
         this.room = room;
         this.area = area;
@@ -174,6 +185,8 @@ internal sealed class StartPage
         this.openOne = openOne;
         this.open = open;
         this.forgotten = forgotten;
+        this.errands = errands;
+        this.stop = stop;
     }
 
     /// <summary>Whether it is what the window shows.</summary>
@@ -187,6 +200,8 @@ internal sealed class StartPage
         room.Children.Clear();
         rooms = new();
         large = null;
+        tiles = null;
+        working = null;
         if (starting is not Starting shown)
         {
             return;
@@ -200,13 +215,22 @@ internal sealed class StartPage
             Padding = new Thickness(32, 12, 32, 12),
             HorizontalAlignment = HorizontalAlignment.Center,
         };
-        large.Click += (_, _) => openOne();
+        large.Click += (_, _) =>
+        {
+            pressed = -1;
+            openOne();
+        };
         column.Children.Add(large);
         column.Children.Add(Sentence(shown.Words(Native.QUORRA_START_DROP_HERE), HorizontalAlignment.Center));
         if (shown.Words(Native.QUORRA_START_SAYS) is { Length: > 0 } itself)
         {
             column.Children.Add(Sentence(itself, HorizontalAlignment.Center));
         }
+        column.Children.Add(Heading(ErrandTable.Words(Native.QUORRA_ERRAND_HEADING)));
+        tiles = errands();
+        column.Children.Add(tiles.Element);
+        working = Working();
+        column.Children.Add(working);
         if (shown.Words(Native.QUORRA_START_LAST_FILES) is { Length: > 0 } heading)
         {
             Listed(shown, column, heading);
@@ -270,15 +294,34 @@ internal sealed class StartPage
         room.Visibility = Visibility.Collapsed;
         room.Children.Clear();
         large = null;
+        tiles = null;
+        working = null;
         area.IsTabStop = true;
         starting?.Dispose();
         starting = null;
     }
 
-    /// <summary>The keyboard on Open….</summary>
+    /// <summary>The errand at <paramref name="place"/> was asked for by its tile.</summary>
+    internal void Pressed(int place) => pressed = place;
+
+    /// <summary>Whether an archive copy is being made, which is said beneath the tiles.</summary>
+    internal void Works(bool now)
+    {
+        if (now != works)
+        {
+            works = now;
+            if (working is StackPanel line)
+            {
+                line.Visibility = works ? Visibility.Visible : Visibility.Collapsed;
+            }
+        }
+    }
+
+    /// <summary>The keyboard on the tile pressed last, or on Open….</summary>
     internal bool TakeKeyboard(FocusState how)
     {
-        if (large is not Button open)
+        Button? first = pressed >= 0 ? tiles?.At(pressed) : large;
+        if (first is not Button open)
         {
             return false;
         }
@@ -288,15 +331,7 @@ internal sealed class StartPage
 
     private void Listed(Starting shown, StackPanel column, string heading)
     {
-        var over = new TextBlock
-        {
-            Text = heading,
-            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-            FontSize = 16,
-            Margin = new Thickness(0, 24, 0, 0),
-        };
-        AutomationProperties.SetHeadingLevel(over, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level2);
-        column.Children.Add(over);
+        column.Children.Add(Heading(heading));
         if (shown.Words(Native.QUORRA_START_LAST_TIME) is { Length: > 0 } lastTime)
         {
             var again = new Button { Content = lastTime };
@@ -399,10 +434,38 @@ internal sealed class StartPage
     private void Forgets(string what, Func<string> forgets) => guard(what, () =>
     {
         string said = forgets();
+        pressed = -1;
         Show();
         TakeKeyboard(FocusState.Programmatic);
         forgotten(said);
     });
+
+    // The sentence beside the button that ends what is being made.
+    private StackPanel Working()
+    {
+        var line = new StackPanel { Spacing = 4, Visibility = works ? Visibility.Visible : Visibility.Collapsed };
+        TextBlock says = Sentence(ErrandTable.Words(Native.QUORRA_ERRAND_WORKS), HorizontalAlignment.Left);
+        AutomationProperties.SetLiveSetting(says, AutomationLiveSetting.Polite);
+        line.Children.Add(says);
+        var ends = new Button { Content = ErrandTable.Words(Native.QUORRA_ERRAND_STOP) };
+        ends.Click += (_, _) => stop();
+        line.Children.Add(ends);
+        return line;
+    }
+
+    private static TextBlock Heading(string text)
+    {
+        var over = new TextBlock
+        {
+            Text = text,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            FontSize = 16,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 24, 0, 0),
+        };
+        AutomationProperties.SetHeadingLevel(over, AutomationHeadingLevel.Level2);
+        return over;
+    }
 
     private TextBlock Sentence(string text, HorizontalAlignment at) =>
         new() { Text = text, Style = look("SettingSentence"), HorizontalAlignment = at };

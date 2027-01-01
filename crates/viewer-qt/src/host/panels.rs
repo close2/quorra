@@ -437,6 +437,8 @@ impl Host {
         }
         let in_sight = self.the_changes_are_in_sight();
         self.state.owe_the_changes(in_sight);
+        let files = self.panel_shown && self.panel_tab == Tab::Files.index();
+        self.look_for_every_file(files);
         let owed = self.state.take_the_panels_owed();
         self.build_the_panels(&owed);
     }

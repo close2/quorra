@@ -81,6 +81,21 @@ QLabel* faint(const QString& words, QWidget* parent)
     return label;
 }
 
+/// A button whose words break where they are longer than the page is wide, which Qt's own do not.
+QPushButton* button(const QString& words, QWidget* parent)
+{
+    auto* made = new QPushButton(parent);
+    made->setAccessibleName(words);
+    made->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
+    auto* within = new QHBoxLayout(made);
+    within->setContentsMargins(10, 6, 10, 6);
+    QLabel* label = wrapped(words, made);
+    label->setAlignment(Qt::AlignCenter);
+    label->setAttribute(Qt::WA_TransparentForMouseEvents);
+    within->addWidget(label);
+    return made;
+}
+
 /// A `QDialog` for what a dialogue does with keys: Enter presses the button that has them, Escape
 /// closes.
 class StartWindow : public QDialog
@@ -117,9 +132,15 @@ public:
         QFont large = open->font();
         large.setPointSizeF(large.pointSizeF() * 1.3);
         open->setFont(large);
-        open->setMinimumSize(240, 56);
+        open->setMinimumHeight(56);
         open->setDefault(true);
-        down->addWidget(open, 0, Qt::AlignHCenter);
+        // As wide as it is made for, or as the window is where that is less.
+        open->setMaximumWidth(std::max(240, open->sizeHint().width()));
+        auto* middle = new QHBoxLayout;
+        middle->addStretch(1);
+        middle->addWidget(open, 1000);
+        middle->addStretch(1);
+        down->addLayout(middle);
         connect(open, &QPushButton::clicked, this, [this] { chooseAFile(); });
         auto* drop = faint(word(kDrop), column);
         drop->setAlignment(Qt::AlignHCenter);
@@ -245,7 +266,7 @@ private:
         }
         down->addSpacing(8);
         if (start_.has_a_last_time()) {
-            auto* again = new QPushButton(word(kLastTime), listed_);
+            auto* again = button(word(kLastTime), listed_);
             connect(again, &QPushButton::clicked, this, [this] {
                 start_.open_last_time();
                 close();
@@ -253,7 +274,7 @@ private:
             down->addWidget(again);
         }
         if (start_.has_a_list()) {
-            auto* all = new QPushButton(word(kForgetAll), listed_);
+            auto* all = button(word(kForgetAll), listed_);
             all->setFlat(true);
             connect(all, &QPushButton::clicked, this, [this] {
                 say(text(start_.forget_all()));
@@ -262,7 +283,7 @@ private:
             down->addWidget(all);
         }
         if (start_.may_stop_remembering()) {
-            auto* stop = new QPushButton(word(kDoNotRemember), listed_);
+            auto* stop = button(word(kDoNotRemember), listed_);
             stop->setFlat(true);
             connect(stop, &QPushButton::clicked, this, [this] {
                 say(text(start_.do_not_remember()));

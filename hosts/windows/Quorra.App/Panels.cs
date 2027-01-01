@@ -43,6 +43,7 @@ internal sealed class WindowPanels
     // The list the rows are of, and whether the library knows the one of the changes to be in sight.
     private int listed = -1;
     private bool changesInSight;
+    private bool filesInSight;
     // The same of the list of comments and the list of finds.
     private bool commentsInSight;
     // Until the small pictures beside the lines of What I Changed are looked at again (ADR 11535).
@@ -258,6 +259,15 @@ internal sealed class WindowPanels
             list.DispatcherQueue.TryEnqueue(() => commit("the finds in sight", open =>
             {
                 if (seen == findsInSight) open.FindsInSight(seen);
+            }));
+        }
+        if (filesInSight != (navigation.IsPaneOpen && Lists(Native.QUORRA_TAB_FILES)) && window() is not null)
+        {
+            filesInSight = !filesInSight;
+            bool seen = filesInSight;
+            list.DispatcherQueue.TryEnqueue(() => commit("the files in sight", open =>
+            {
+                if (seen == filesInSight) open.FilesInSight(seen);
             }));
         }
         bool now = navigation.IsPaneOpen && Lists(Native.QUORRA_TAB_DOCUMENT);

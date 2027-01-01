@@ -179,6 +179,26 @@ pub unsafe extern "C" fn quorra_window_changes_in_sight(
     Status::Ok.code()
 }
 
+/// The list of the document's files is on the screen and turned to, or is no longer. While it is, every
+/// file the document carries is looked for, its other pages' and its structure's among them, and
+/// `QUORRA_OWED_PANELS` names the list again when they are found. A window whose caller never says so
+/// lists the document's own files and those of the page in view.
+///
+/// # Safety
+///
+/// See the module documentation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_window_files_in_sight(
+    window: *mut Window,
+    in_sight: bool,
+) -> c_int {
+    let Some(window) = window.as_mut() else {
+        return Status::NullArgument.code();
+    };
+    window.files_in_sight(in_sight);
+    Status::Ok.code()
+}
+
 /// A row of the list was acted on: `kind` its `QUORRA_ROW_*`, one of the four of this list, and `edits`
 /// and `acts` what it is about.
 ///

@@ -14,7 +14,8 @@
 # 11444) are asked about in every look, in windows whose place for settings and lists is a folder of the check's own. So
 # is taking a word out of a document (ADR 11495), and the new file is opened and searched for it. What an
 # organisation fixes (ADR 11537) is asked about with values of its own in the registry, which needs an administrator.
-# A smaller copy (ADR 11591) is asked for in every look, and once saved, stopped and closed over.
+# A smaller copy (ADR 11591) is asked for in every look, and once saved, stopped and closed over. So are the
+# tiles of a window without a document (ADR 11685), and once an errand is done from each of its beginnings.
 #
 #   pwsh tools/check-winui-window.ps1 -Window <Quorra.App.exe> -Document <file.pdf> -Shots <directory>
 #
@@ -463,6 +464,13 @@ function Get-Button([int]$process, [string]$called, [int]$seconds = 12) {
 }
 function Get-Text([int]$process, [string]$called, [int]$seconds = 12) {
   Wait-For $process { $_.Name -like $called -and $_.Kind -eq 'Text' } $seconds
+}
+# What the line above the page offers: a button of its own, or in a narrow window one in the list behind it.
+function Get-Offer([int]$process, [string]$called) {
+  $beside = Get-Button $process $called 3
+  if ($beside) { return $beside }
+  Press (Get-Button $process 'What to Do')
+  Get-Button $process $called
 }
 # A command by its words, from the list of all of them.
 function Run-Command([int]$process, [string]$words) {
@@ -2143,7 +2151,7 @@ function Show-Smaller([string]$look, [switch]$Whole) {
         Type-Keys '{ENTER}'
         $asked = Give-Place $copy "$look-smaller-place"
         Verdict ($asked.There -and $asked.Typed -eq $copy) 'Enter goes on, and the system asks for the place' "proposed '$($asked.Proposed)'"
-        $said = Get-Text $id 'The smaller copy is written*' 30
+        $said = Get-Text $id 'Written: quorra-smaller-copy*' 30
         $gone = $null -eq (Get-Says $id '*' 1)
         Verdict ($null -ne $said -and $gone) 'the dialogue goes, and the line says what it came to' "'$($said.Name)'"
         $before, $after = (Get-Item $drawing).Length, $(if (Test-Path $copy) { (Get-Item $copy).Length } else { 0 })
@@ -2202,6 +2210,127 @@ function Show-Smaller([string]$look, [switch]$Whole) {
   }
 }
 Show-Smaller 'light' -Whole
+
+# One thing with a file (ADRs 11657 to 11659 and 11685): the tiles of a window without a document, an errand done
+# there without a page, and what is offered at its end. With `-Whole` once: the file is opened, one is begun on the
+# command line in each of its three ways, and a word that names none.
+function Show-Errands([string]$look, [switch]$Whole) {
+  $copy = Join-Path ([IO.Path]::GetTempPath()) 'quorra-errand-copy.pdf'
+  Remove-Item $copy -ErrorAction SilentlyContinue
+  $names = "Make Smaller$dots", "Make an Archive Copy$dots", "Black Out$dots"
+  $tiles = { @(Read-Elements $id | Where-Object { $_.Kind -eq 'Button' -and $_.Element.Current.AutomationId -like 'errand-*' }) }
+  $script:began = @()
+  try {
+    $one = Start-Window @()
+    $script:began += $one
+    $id = $one.Id
+    Step "the tiles in $look" {
+      $first = Wait-For $id { $_.Kind -eq 'Button' -and $_.Element.Current.AutomationId -eq 'errand-smaller' } 120
+      Set-Size $id $wide 760
+      Come-Forward $id
+      $has = & $tiles
+      Verdict ((($has | ForEach-Object Name) -join '|') -eq ($names -join '|') -and -not ($has | Where-Object { -not $_.Help })) `
+        'a window without a document has a tile for each errand, each with its sentence' (($has | ForEach-Object { "$($_.Name) $($_.Help)" }) -join ' | ')
+      $inside = Test-Inside $id
+      Verdict $inside.Whole 'the tiles end inside the window' $inside.Found
+      (Get-Button $id "Open$dots").Element.SetFocus()
+      $went = foreach ($key in '{TAB}', '{RIGHT}', '{RIGHT}', '{LEFT}', '{TAB}') { Type-Keys $key; Get-Focus }
+      $wanted = "Button '$($names[0])'", "Button '$($names[1])'", "Button '$($names[2])'", "Button '$($names[1])'"
+      Verdict ((($went | Select-Object -First 4) -join '|') -eq ($wanted -join '|') -and $went[4] -notin $wanted) `
+        'the tiles are one stop of Tab, with the arrows between them' ($went -join ', then ')
+      Shoot "$look-errands"
+      Set-Size $id 400 700
+      $has = & $tiles
+      $inside = Test-Inside $id
+      $tops = @($has | ForEach-Object { $_.Element.Current.BoundingRectangle.Top } | Select-Object -Unique)
+      Verdict ($inside.Whole -and $tops.Count -eq 3) 'in a narrow window they stand beneath each other' "$($inside.Found); tops at $($tops -join ', ')"
+      Shoot "$look-errands-narrow"
+      Set-Size $id $wide 760
+    }
+    Step "a smaller copy without a document in $look" {
+      (& $tiles)[0].Element.SetFocus()
+      Type-Keys '{ENTER}'
+      $asked = Give-Place $drawing "$look-errands-which"
+      Verdict ($asked.There -and $asked.Typed -eq $drawing) 'a tile pressed with the keyboard asks for its file' "'$($asked.Typed)'"
+      $way = Get-Way $id 'Lose nothing*' 60
+      $title = (Get-Window $id).Name
+      Verdict ($null -ne $way -and $title -eq 'quorra') 'the dialogue comes over this window, which shows no document' "'$($way.Name)', the title '$title'"
+      Shoot "$look-errands-smaller"
+      if (-not $Whole) {
+        $null = Close-Dialogue $id
+        $focus = Get-Focus
+        Verdict ($focus -eq "Button '$($names[0])'") 'once it is closed the keyboard is on its tile again' "the keyboard at $focus"
+        return
+      }
+      (Get-Pattern (Get-Way $id 'Good for the screen*') $selection).Select()
+      $null = Get-Says $id '* becomes *' 90
+      (Get-Way $id 'Good for the screen*').Element.SetFocus()
+      Type-Keys '{ENTER}'
+      $asked = Give-Place $copy "$look-errands-place"
+      $said = Get-Text $id '*quorra-errand-copy*' 60
+      $focus = Get-Focus
+      $offers = @('Open', 'Show in Folder', "Next$dots" | ForEach-Object { Get-Offer $id $_ })
+      $sends = Get-Button $id "Send$dots" 1
+      Verdict ((Test-Path $copy) -and $null -ne $said -and $offers.Count -eq 3) 'at its end a line says what was written and what can be done with it' "'$($said.Name)'; $(($offers | ForEach-Object Name) -join ', ')"
+      Write-Host "Send$dots is there: $($null -ne $sends)"
+      Verdict ($focus -eq "Button '$($names[0])'") 'and the keyboard is on its tile again' "the keyboard at $focus"
+      $under = (& $tiles)[0].Element.Current.BoundingRectangle.Top -gt $said.Element.Current.BoundingRectangle.Bottom
+      Verdict $under 'the line covers none of the tiles' "above them: $under"
+      Shoot "$look-errands-done"
+    }
+    if (-not $Whole) { return }
+    Step 'what is next with the new file' {
+      Press (Get-Offer $id "Next$dots")
+      $title = Get-Text $id 'What Next?'
+      $rows = @(Read-Elements $id | Where-Object { $_.Name -in $names -and $_.Kind -in 'RadioButton', 'ListItem' } | ForEach-Object Name)
+      Verdict ($null -ne $title -and $rows -contains $names[1] -and $rows -notcontains $names[0]) 'Next offers the others and not the one just done' ($rows -join ', ')
+      Shoot "$look-errands-next"
+      $null = Close-Dialogue $id
+      Press (Get-Offer $id 'Open')
+      $title = Get-Title $id '*quorra-errand-copy*' 30
+      Wait-Paper $id
+      $page = Read-Page $id
+      Verdict ($title -like '*quorra-errand-copy*' -and $page.Words -eq '1') 'Open shows the new file in this window' "'$title', page '$($page.Words)'"
+      Come-Forward $id
+      Shoot "$look-errands-opened"
+      Push-Paper $id
+      Run-Command $id 'next document'
+      $still = Get-Title $id '*quorra-errand-copy*'
+      Verdict ($still -like '*quorra-errand-copy*') 'and the file it was made of is no tab beside it' "'$still'"
+    }
+    Step 'an errand begun on the command line' {
+      $one = Start-Window '--errand', 'smaller', "`"$drawing`""
+      $script:began += $one
+      $id = $one.Id
+      $way = Get-Way $id 'Lose nothing*' 120
+      Verdict ($null -ne $way) '--errand smaller begins with the dialogue' "'$($way.Name)'"
+      Close-Dialogue $id | Out-Null
+      $one = Start-Window '--errand', 'archive', "`"$drawing`""
+      $script:began += $one
+      $id = $one.Id
+      $asks = Wait-For $id { $_.Kind -eq 'Button' -and $_.Element.Current.AutomationId -eq 'PrimaryButton' } 120
+      Verdict ($null -ne $asks) '--errand archive begins with the choice of an archive file' "'$($asks.Name)'"
+      Come-Forward $id
+      Shoot "$look-errands-archive"
+      $one = Start-Window '--errand', 'black-out', "`"$drawing`""
+      $script:began += $one
+      $id = $one.Id
+      $says = Get-Text $id 'Drag over words*' 120
+      Verdict ($null -ne $says) '--errand black-out opens the document with the tool in the hand' "'$($says.Name)'"
+      Come-Forward $id
+      Shoot "$look-errands-black-out"
+      $one = Start-Window '--errand', 'fold', "`"$drawing`""
+      $script:began += $one
+      $says = Get-Text $one.Id '--errand is followed by*' 120
+      Verdict ($says.Name -like '*smaller, archive, black-out') 'a word that names none is answered with those that do' "'$($says.Name)'"
+    }
+  } finally {
+    $script:began | Where-Object { $_ -and -not $_.HasExited } | ForEach-Object { Stop-Process -Id $_.Id -Force }
+    $script:began = @()
+    Remove-Item $copy -ErrorAction SilentlyContinue
+  }
+}
+Show-Errands 'light' -Whole
 
 Show-Papers 'light'
 Show-People 'light' -Whole
@@ -2956,10 +3085,10 @@ function Show-BlackOut([string]$look) {
       $came = $false
       for ($press = 0; $press -lt 8 -and -not $came; $press++) {
         Type-Keys '{F6}'
-        $came = (Get-Focus) -eq "Button 'Open'"
+        $came = (Get-Focus) -in "Button 'What Was Taken Out'", "Button 'What to Do'"
       }
       Verdict $came 'F6 comes to the line and its first button' "the keyboard at $(Get-Focus)"
-      if ($came) { Type-Keys '{ENTER}' } else { Press (Get-Button $id 'Open') }
+      Press (Get-Offer $id 'Open')
       $title = Get-Title $id '*quorra-to-give-away.pdf*page*'
       Verdict ($title -like '*quorra-to-give-away.pdf*page*') 'which opens the new file beside the first' "'$title'"
       Push $id 600 40
@@ -3226,6 +3355,7 @@ function Show-Look([string]$look) {
   Show-Papers $look
   Show-People $look
   Show-Smaller $look
+  Show-Errands $look
   Show-Comments $look
   Show-LastFiles $look
   Show-Signatures $look

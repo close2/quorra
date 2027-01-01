@@ -105,3 +105,34 @@ fn an_outline_read_beside_page_one_is_judged_when_it_is_there() {
     }
     assert_ne!(host.panel_empty(place), "");
 }
+
+#[path = "../../../../../tools/conformance/test-support/files_everywhere.rs"]
+mod files_everywhere;
+
+/// Every file the document carries is listed once the list of files is in sight, and the document is not
+/// gone through before (ADR 11687).
+#[test]
+fn every_file_is_listed_once_the_list_of_files_is_in_sight() {
+    let path =
+        std::env::temp_dir().join(format!("viewer-qt-every-file-{}.pdf", std::process::id()));
+    std::fs::write(&path, files_everywhere::bytes()).expect("the document is written");
+    let mut host = opened(&path);
+    let _ = std::fs::remove_file(&path);
+    super::drawn(&mut host);
+    host.painted(0, 0);
+    super::drawn(&mut host);
+    assert!(!host.state.viewer.wants_a_preparation());
+    assert_eq!(listed(&host), 1, "nobody saw the list");
+    host.show_panel(Tab::Files);
+    host.panel_turned_to(Tab::Files.index());
+    super::drawn(&mut host);
+    assert_eq!(listed(&host), files_everywhere::EVERY_NAME.len());
+}
+
+/// How many files the document in front is said to carry.
+fn listed(host: &Host) -> usize {
+    match host.state.viewer.query(viewer_core::Query::Attachments) {
+        viewer_core::Answer::Attachments(files) => files.len(),
+        _ => 0,
+    }
+}

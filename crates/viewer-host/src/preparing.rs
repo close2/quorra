@@ -3,7 +3,8 @@
 //!
 //! [`viewer_core::Preparation`] is the work — §12.3.3's outline and §7.7.3's page tree, placed —
 //! and every window runs it on a thread once its document has opened (ADRs 1543, 1553).
-//! A signed document's report is made the same way once the window asks for it (ADR 10232).
+//! A signed document's report is made the same way once the window asks for it (ADR 10232), and
+//! every file of a document is found so once the list of them is in sight (ADR 11687).
 //! [`Preparing`] is that thread as a window holds it: the answer it waits for and the flag that
 //! stops it. **The answer is wanted for as long as the window holds this**, so dropping it raises
 //! the flag: a window that closes, and a window whose document is closed or replaced before the
@@ -26,8 +27,8 @@ pub struct Preparing {
     answer: Receiver<Prepared>,
     /// The preparation's flag, raised when this is dropped.
     stop: PreparationStop,
-    /// Whether it makes a signed document's report, and so reads no outline.
-    report: bool,
+    /// Whether it reads the outline.
+    outline: bool,
 }
 
 impl Preparing {
@@ -37,7 +38,7 @@ impl Preparing {
     pub fn start(preparation: Preparation, answered: impl FnOnce() + Send + 'static) -> Self {
         let document = preparation.document();
         let stop = preparation.stopper();
-        let report = preparation.makes_a_report();
+        let outline = preparation.reads_the_outline();
         let (send, answer) = channel();
         std::thread::spawn(move || {
             // A window that has dropped this has nobody to give the answer to, and nothing to wake.
@@ -49,15 +50,15 @@ impl Preparing {
             document,
             answer,
             stop,
-            report,
+            outline,
         }
     }
 
     /// Whether the outline is what is being read, which a window's contents wait for; a report
-    /// being made (ADR 10232) holds up nothing.
+    /// being made (ADR 10232) and files being looked for (ADR 11687) hold up nothing.
     #[must_use]
     pub const fn reads_the_outline(&self) -> bool {
-        !self.report
+        self.outline
     }
 
     /// The answer, if the thread has sent it: [`TryRecvError::Empty`] while it reads, and

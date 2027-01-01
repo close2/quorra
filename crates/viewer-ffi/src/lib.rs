@@ -195,5 +195,5 @@ pub use window::{
     ListedKind, MessageKind, MessageTextKind, NoteBox, NoticeTextKind, Notices, OwedKind, Owing,
     PictureInfo, Repainted, Run, Said, Signatures, SignaturesLine, SignaturesLineKind,
     SignaturesTextKind, Smaller, SmallerRow, SmallerTextKind, WheelKind, Window, WindowChrome,
-    WindowExtents, WindowPlacement,
+    WindowExtents, WindowPlacement, WorkKind,
 };

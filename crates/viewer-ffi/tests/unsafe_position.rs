@@ -204,11 +204,12 @@ fn every_unsafe_token_in_this_crate_is_in_one_file_and_is_one_of_three_forms() {
     // for the list of finds and the switches of the find bar, ADR 11520 one for the third answer to a question,
     // ADR 11535 three for the small pictures beside what was changed, and ADR 11536 one for those of the last
     // files. ADR 11588 adds twelve for *Make Smaller…*,
-    // ADR 11634 nine for what an assistive technology is told of the pages, and ADR 11659 six for the errands.
-    assert_eq!(no_mangle, 690, "one `#[unsafe(no_mangle)]` per entry point");
+    // ADR 11634 nine for what an assistive technology is told of the pages, ADR 11659 six for the errands
+    // and ADR 11685 one for what a window is making.
+    assert_eq!(no_mangle, 692, "one `#[unsafe(no_mangle)]` per entry point");
     assert_eq!(
-        signatures, 674,
-        "666 `unsafe` entry points and eight helpers"
+        signatures, 676,
+        "668 `unsafe` entry points and eight helpers"
     );
 }
 

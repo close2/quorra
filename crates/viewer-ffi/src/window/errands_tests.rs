@@ -7,7 +7,9 @@ use std::time::{Duration, Instant};
 use viewer_host::errand::Errand;
 use viewer_host::smaller::{Choice, Id};
 
-use super::errands::{ErrandTextKind, HAND_GOES_ON, HAND_SENDS, HAND_SHOWS, at, menu_row};
+use super::errands::{
+    ErrandTextKind, HAND_GOES_ON, HAND_SENDS, HAND_SHOWS, WorkKind, at, menu_row,
+};
 use super::message_line::MessageTextKind;
 use super::{Owing, Window};
 use crate::keyboard::ActKind;
@@ -105,6 +107,19 @@ fn an_errand_is_done_without_a_page() {
     assert_eq!(record.text(index), Ok(place));
     assert_eq!(record.errand(index).and_then(at), Ok(Errand::BlackOut));
     assert_eq!(window.frame_count(), 0);
+    // Nothing is being made, by which a caller knows that another errand may take its place.
+    assert_eq!(window.work(), WorkKind::Nothing);
+
+    // *Open* has the new file beside the one it was made of, which nobody asked to see: the caller closes
+    // that one, and the window has its size then.
+    press(&mut window, "Open");
+    assert_eq!(window.document_count(), 2);
+    window.choose_document(0).expect("the first");
+    assert!(!window.close_document());
+    assert_eq!(window.document_count(), 1);
+    window.resize(600, 600, 1.0).expect("a size");
+    until(&mut window, "the page", |window| window.frame_count() > 0);
+    assert!(window.title().contains("copy.pdf"), "{}", window.title());
     std::fs::remove_dir_all(directory).expect("removed");
 }
 

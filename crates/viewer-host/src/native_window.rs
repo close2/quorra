@@ -1959,6 +1959,23 @@ pub trait NativeWindow {
         }
     }
 
+    /// Has every file of the document in front looked for, its list of files being `in_sight`: asked
+    /// after each command and when the list is turned to, and begun once, on the thread of
+    /// [`Self::prepare`] and never before the document's first page is on the screen (ADR 11687). The
+    /// list is owed again by the answer's `Event::AttachmentsChanged`.
+    ///
+    /// A document read by a confined worker keeps the shorter list: no message asks the worker.
+    fn look_for_every_file(&mut self, in_sight: bool) {
+        let state = self.state_mut();
+        if !in_sight || state.waits_for_its_document() || !state.presented {
+            return;
+        }
+        if let Seat::Here(viewer) = &mut state.viewer {
+            viewer.look_at_every_file();
+            self.prepare_what_waits();
+        }
+    }
+
     /// Puts how far page one has got on the status line, while the document is still opening.
     fn show_the_opening(&mut self);
 

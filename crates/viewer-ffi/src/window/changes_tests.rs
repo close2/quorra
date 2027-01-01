@@ -234,3 +234,35 @@ fn a_window_that_keeps_nothing_keeps_no_list() {
     assert!(none.state.shelf.is_none());
     let _ = std::fs::remove_dir_all(directory);
 }
+
+#[path = "../../../../tools/conformance/test-support/files_everywhere.rs"]
+mod files_everywhere;
+
+/// Every file the document carries is listed once the caller says that the list of files is in sight, the
+/// caller is told, and the document is not gone through before (ADR 11687).
+#[test]
+fn every_file_is_listed_once_the_list_of_files_is_in_sight() {
+    let directory = std::env::temp_dir().join(format!("quorra-ffi-files-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).expect("a directory");
+    let document = directory.join("files.pdf");
+    std::fs::write(&document, files_everywhere::bytes()).expect("the document is written");
+    let mut window = opened(&document, &Stated::default());
+    let listed = |window: &Window| window.reads().attachments().expect("the files").len();
+    assert_eq!(listed(&window), 1, "nobody sees the list");
+    window.files_in_sight(true);
+    let mut told = false;
+    for _ in 0..2_000 {
+        window.tick();
+        let owing = window.take_owed();
+        told |= (0..owing.len()).any(|record| {
+            owing.panel_remade(record, crate::tabs::number(viewer_host::Tab::Files)) == Ok(true)
+        });
+        if told {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(told, "the caller is told of the longer list");
+    assert_eq!(listed(&window), files_everywhere::EVERY_NAME.len());
+    let _ = std::fs::remove_dir_all(&directory);
+}

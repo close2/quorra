@@ -204,7 +204,7 @@ fn every_entry_point_is_declared_once_in_the_header_and_nowhere_else() {
     let exported = exported_names();
     assert_eq!(
         exported.len(),
-        690,
+        692,
         "the count `unsafe_position.rs` also states"
     );
     let missing: Vec<&String> = exported.difference(&declared).collect();
@@ -1236,12 +1236,18 @@ fn the_smaller(expected: &mut BTreeMap<String, i64>) {
 
 /// What is read of an errand, and what the caller's program can do with a written file (ADR 11659).
 fn the_errands(expected: &mut BTreeMap<String, i64>) {
-    use viewer_ffi::{ErrandTextKind, HAND_GOES_ON, HAND_SENDS, HAND_SHOWS, OwedKind};
+    use viewer_ffi::{ErrandTextKind, HAND_GOES_ON, HAND_SENDS, HAND_SHOWS, OwedKind, WorkKind};
     for (name, value) in [
         ("ERRAND_SENTENCE", ErrandTextKind::Sentence as i64),
         ("ERRAND_ASKS_FOR", ErrandTextKind::AsksFor as i64),
         ("ERRAND_WORD", ErrandTextKind::Word as i64),
         ("ERRAND_HEADING", ErrandTextKind::Heading as i64),
+        ("ERRAND_WORKS", ErrandTextKind::Works as i64),
+        ("ERRAND_STOP", ErrandTextKind::Stop as i64),
+        ("ERRAND_ONE_AT_A_TIME", ErrandTextKind::OneAtATime as i64),
+        ("WORK_NOTHING", WorkKind::Nothing as i64),
+        ("WORK_ARCHIVE", WorkKind::Archive as i64),
+        ("WORK_COPY", WorkKind::Copy as i64),
         ("HAND_SHOWS", i64::from(HAND_SHOWS)),
         ("HAND_SENDS", i64::from(HAND_SENDS)),
         ("HAND_GOES_ON", i64::from(HAND_GOES_ON)),

@@ -8,6 +8,7 @@
 use std::path::Path;
 
 use viewer_core::{Answer, Query};
+use viewer_host::errand::desk::{ARCHIVING, ONE_AT_A_TIME, STOP};
 use viewer_host::errand::ending::Endings;
 use viewer_host::errand::hands::Hands;
 use viewer_host::errand::{Errand, HEADING};
@@ -28,6 +29,12 @@ pub enum ErrandTextKind {
     Word = 2,
     /// What stands over all of them, whichever is asked about.
     Heading = 3,
+    /// What is said while an archive copy is made.
+    Works = 4,
+    /// What the button says that ends what is being made.
+    Stop = 5,
+    /// What is said of another errand begun meanwhile.
+    OneAtATime = 6,
 }
 
 impl ErrandTextKind {
@@ -39,6 +46,9 @@ impl ErrandTextKind {
             1 => Self::AsksFor,
             2 => Self::Word,
             3 => Self::Heading,
+            4 => Self::Works,
+            5 => Self::Stop,
+            6 => Self::OneAtATime,
             _ => return None,
         })
     }
@@ -51,6 +61,9 @@ impl ErrandTextKind {
             Self::AsksFor => errand.asks_for(),
             Self::Word => errand.word(),
             Self::Heading => HEADING,
+            Self::Works => ARCHIVING,
+            Self::Stop => STOP,
+            Self::OneAtATime => ONE_AT_A_TIME,
         }
     }
 }
@@ -61,6 +74,18 @@ pub const HAND_SHOWS: u32 = 1;
 pub const HAND_SENDS: u32 = 2;
 /// `QUORRA_HAND_GOES_ON`: it begins an errand with a file in another window.
 pub const HAND_GOES_ON: u32 = 4;
+
+/// What a window is making: `QUORRA_WORK_*`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub enum WorkKind {
+    /// Nothing.
+    Nothing = 0,
+    /// An archive copy, which no line above the page speaks of.
+    Archive = 1,
+    /// Another copy, whose line has a button that stops it.
+    Copy = 2,
+}
 
 /// The errand at `place`.
 ///
@@ -130,6 +155,18 @@ impl Window {
         let _ = self.sized(0, 0, 1.0, SIZING);
         self.settle();
         Ok(())
+    }
+
+    /// What is being made, which ends with the window.
+    #[must_use]
+    pub fn work(&self) -> WorkKind {
+        if self.state.converter.is_running() {
+            WorkKind::Archive
+        } else if self.state.cleaner.is_running() {
+            WorkKind::Copy
+        } else {
+            WorkKind::Nothing
+        }
     }
 
     /// The errand without a page begins once its document is there.

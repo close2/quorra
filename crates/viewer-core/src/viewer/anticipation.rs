@@ -26,14 +26,14 @@ impl Viewer {
     /// [`Self::prepared`]; the core spawns nothing and blocks on nothing (rule 4). `None` where
     /// there is nothing to read: no document, or both already read.
     ///
-    /// The document in front, or one behind it that waits for its report
+    /// The document in front, or one behind it that waits for its report or for its files
     /// ([`Self::wants_a_preparation`]).
     #[must_use]
     pub fn preparation(&self) -> Option<crate::Preparation> {
         let of = |id: DocumentId| self.documents.get(&id)?.preparation(id, &self.trust);
         self.focused.and_then(of).or_else(|| {
             let waits =
-                |(id, open): (&DocumentId, &Open)| open.wants_its_report_made().then_some(*id);
+                |(id, open): (&DocumentId, &Open)| open.waits_for_a_preparation().then_some(*id);
             self.documents.iter().find_map(waits).and_then(of)
         })
     }
@@ -61,11 +61,29 @@ impl Viewer {
     }
 
     /// Whether a person waits for a document's report and nothing is making it: a document opened
-    /// after the first, or one whose report was made under a trust policy that has changed since.
+    /// after the first, or one whose report was made under a trust policy that has changed since. Or
+    /// for every file of a document ([`Self::look_at_every_file`]).
     /// A host asks after every command, and runs a [`Self::preparation`] where none of its own is out.
     #[must_use]
     pub fn wants_a_preparation(&self) -> bool {
-        self.documents.values().any(Open::wants_its_report_made)
+        self.documents.values().any(Open::waits_for_a_preparation)
+    }
+
+    /// A person sees the list of the front document's files: [`crate::Query::Attachments`] is to answer every file it
+    /// carries, the ones its other pages, their content and its structure elements name among them
+    /// (ISO 32000-2 §14.13), and not only the document's own and those of the page in view.
+    ///
+    /// That enters every page, so it is a [`Self::preparation`], never begun before the document's
+    /// first page was shown, and its answer raises [`Event::AttachmentsChanged`] where it lengthens
+    /// the list. Said again it does nothing, so a host says it after every command while the list is
+    /// in sight. A document opened from a collection lists the collection's files (ADR 11687).
+    pub fn look_at_every_file(&mut self) {
+        if let Some(open) = self.focused_mut()
+            && open.presented
+            && super::answers::collection_frame(open).is_none()
+        {
+            open.want_every_file();
+        }
     }
 
     /// Whether the front document's report was asked for and is still to be said: what a host that
@@ -109,11 +127,22 @@ impl Viewer {
     pub fn prepared(&mut self, prepared: crate::Prepared) -> impl Iterator<Item = Event> + use<> {
         let mut events = Vec::new();
         let id = prepared.id;
+        let of_the_files = prepared.every_file.is_some();
+        let cut = prepared.every_file.as_ref().and_then(|every| every.cut);
         let taken = self
             .documents
             .get_mut(&id)
             .is_some_and(|open| open.prepared(prepared));
-        if taken
+        if taken && of_the_files {
+            events.push(Event::AttachmentsChanged { document: id });
+            if let Some(cut) = cut {
+                events.push(Event::Reported {
+                    document: id,
+                    page: None,
+                    notes: vec![cut.said()],
+                });
+            }
+        } else if taken
             && self.focused == Some(id)
             && let Some(open) = self.documents.get(&id)
             && open.section_at(open.page_index, false).is_some()

@@ -6,9 +6,11 @@
 //! going to the object. [`PageFiles`] does that for a page, and [`of_the_structure`] for §14.7's
 //! tree.
 //!
-//! **This is the whole document's reading and no window's.** It enters every page and every
+//! **This is the whole document's reading and never the launch's.** It enters every page and every
 //! structure element, which the launch path may not (`CLAUDE.md` principle 2), so its caller is
-//! one that was asked to go through the document: `quorra-transform attachments` (ADR 11625).
+//! one that was asked to go through the document: `quorra-transform attachments` (ADR 11625), and
+//! a window whose list of attached files a person opened (ADR 11687). Both ask
+//! [`super::everywhere`].
 //!
 //! # A file is read where its object is stated, whether or not anything draws it
 //!

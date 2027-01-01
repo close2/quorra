@@ -90,6 +90,20 @@ pub unsafe extern "C" fn quorra_window_begin(window: *mut Window, errand: usize)
     begun.err().unwrap_or(Status::Ok).code()
 }
 
+/// What the window is making, as a `QUORRA_WORK_*`.
+///
+/// # Safety
+///
+/// See the module documentation. `work` is writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_window_work(window: *const Window, work: *mut u32) -> c_int {
+    let (Some(window), Some(work)) = (window.as_ref(), work.as_mut()) else {
+        return Status::NullArgument.code();
+    };
+    *work = window.work() as u32;
+    Status::Ok.code()
+}
+
 /// Which errand a `BEGIN_ERRAND` record begins.
 ///
 /// # Safety

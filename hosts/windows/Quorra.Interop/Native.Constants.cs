@@ -670,6 +670,12 @@ internal static partial class Native
     internal const uint QUORRA_ERRAND_ASKS_FOR = 1;
     internal const uint QUORRA_ERRAND_WORD = 2;
     internal const uint QUORRA_ERRAND_HEADING = 3;
+    internal const uint QUORRA_ERRAND_WORKS = 4;
+    internal const uint QUORRA_ERRAND_STOP = 5;
+    internal const uint QUORRA_ERRAND_ONE_AT_A_TIME = 6;
+    internal const uint QUORRA_WORK_NOTHING = 0;
+    internal const uint QUORRA_WORK_ARCHIVE = 1;
+    internal const uint QUORRA_WORK_COPY = 2;
     internal const uint QUORRA_HAND_SHOWS = 1;
     internal const uint QUORRA_HAND_SENDS = 2;
     internal const uint QUORRA_HAND_GOES_ON = 4;

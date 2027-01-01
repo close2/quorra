@@ -173,7 +173,7 @@ pub use commenting::{
     Comment, CommentAct, CommentActKind, CommentTextKind, Comments, CommentsTextKind, Run,
 };
 pub use context_menu::AskedKind;
-pub use errands::{ErrandTextKind, HAND_GOES_ON, HAND_SENDS, HAND_SHOWS};
+pub use errands::{ErrandTextKind, HAND_GOES_ON, HAND_SENDS, HAND_SHOWS, WorkKind};
 pub use finding::{FindBarTextKind, FindTextKind, Finds, FindsTextKind, FoundRow};
 pub(crate) use lists::HoldsSettings;
 pub use lists::{AskedList, ListTextKind, Listed, ListedKind};

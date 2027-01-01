@@ -6,6 +6,7 @@
 //! own (ADRs 1044, 1543, 1855, 9351).
 
 use std::collections::BTreeMap;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, OnceLock};
 
 use pdf_model::Pages;
@@ -131,6 +132,33 @@ impl Open {
         self.report.waits() && self.about.get().is_none() && !self.a_report_is_coming()
     }
 
+    /// Whether every file is to be looked for and no [`Preparation`] has taken that yet.
+    pub(crate) fn wants_its_files_found(&self) -> bool {
+        self.every_file.as_ref().is_some_and(|every| {
+            Arc::ptr_eq(&every.of, &self.document) && !every.taken.load(Ordering::Relaxed)
+        })
+    }
+
+    /// Whether a person waits for anything a [`Preparation`] makes and none is making.
+    pub(crate) fn waits_for_a_preparation(&self) -> bool {
+        self.wants_its_report_made() || self.wants_its_files_found()
+    }
+
+    /// Asks for every file the document carries, unless that was asked of it as it stands.
+    pub(crate) fn want_every_file(&mut self) {
+        if self
+            .every_file
+            .as_ref()
+            .is_none_or(|every| !Arc::ptr_eq(&every.of, &self.document))
+        {
+            self.every_file = Some(super::EveryFile {
+                of: Arc::clone(&self.document),
+                taken: false.into(),
+                found: Vec::new(),
+            });
+        }
+    }
+
     /// §12.4.2's label of page `index`, where the document states one.
     ///
     /// The opening page's is the one read at the open, by a descent; any other page's reads the
@@ -150,8 +178,8 @@ impl Open {
 
     /// The work [`Preparation`] carries, where it is still to do.
     ///
-    /// The outline and what is read with it first, and then the report, each a preparation of its
-    /// own, so that no title waits for a digest.
+    /// The outline and what is read with it first, then the report, then the files a person asked the
+    /// whole document for, each a preparation of its own, so that no title waits for a digest.
     pub(crate) fn preparation(
         &self,
         id: crate::DocumentId,
@@ -160,10 +188,15 @@ impl Open {
         let unread = self.outline.get().is_none()
             || self.page_indices.get().is_none()
             || self.labels.get().is_none();
-        (unread || self.wants_its_report_made()).then(|| Preparation {
+        let report = !unread && self.wants_its_report_made();
+        let files = !unread && !report && self.wants_its_files_found();
+        if files && let Some(every) = &self.every_file {
+            every.taken.store(true, Ordering::Relaxed);
+        }
+        (unread || report || files).then(|| Preparation {
             id,
             document: Arc::clone(&self.document),
-            judging: (!unread).then(|| super::Judging {
+            judging: report.then(|| super::Judging {
                 opened: Arc::clone(&self.opened),
                 earlier: Arc::clone(&self.earlier),
                 trust: Arc::clone(trust),
@@ -172,6 +205,7 @@ impl Open {
                 judged: self.judged,
                 coming: Arc::clone(&self.reporting),
             }),
+            files,
             stop: super::PreparationStop::default(),
         })
     }
@@ -192,8 +226,12 @@ impl Open {
             sections,
             labels,
             report,
+            every_file,
             ..
         } = prepared;
+        if let (Some(found), Some(every)) = (every_file, self.every_file.as_mut()) {
+            every.found = found.files;
+        }
         // One judged under a policy or by material that has changed since says nothing about this
         // one: it is dropped, and made again where a person waits for it.
         if let Some(report) = report.filter(|report| report.judged == self.judged) {

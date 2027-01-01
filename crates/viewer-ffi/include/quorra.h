@@ -3141,6 +3141,11 @@ int32_t quorra_window_properties_read(const quorra_window *window, quorra_panel 
  * when no longer; while it is not, nothing of the list is built. A list that moved is a QUORRA_OWED_PANELS
  * record as any panel is (ADR 11322). */
 int32_t quorra_window_changes_in_sight(quorra_window *window, bool in_sight);
+/* The list of files is on the screen and turned to, or is no longer. Until a caller says so,
+ * quorra_window_attachments_read lists the document's own files and those of the page in view. From then on
+ * every file the document carries is looked for beside the caller's thread, and a QUORRA_OWED_PANELS record
+ * names the list again once they are found (ADR 11687). */
+int32_t quorra_window_files_in_sight(quorra_window *window, bool in_sight);
 /* Whether the document has what a line says; one that was taken back is shown pale, one that was taken
  * out struck through. */
 #define QUORRA_STANDS_DONE       0u
@@ -4321,6 +4326,9 @@ int32_t quorra_start_read(quorra_settings *settings, quorra_start **start);
 #define QUORRA_ERRAND_ASKS_FOR 1u /* the title of the chooser for its file */
 #define QUORRA_ERRAND_WORD     2u /* after --errand on a command line */
 #define QUORRA_ERRAND_HEADING  3u /* over all of them */
+#define QUORRA_ERRAND_WORKS    4u /* said while an archive copy is made */
+#define QUORRA_ERRAND_STOP     5u /* the button that ends it */
+#define QUORRA_ERRAND_ONE_AT_A_TIME 6u /* said of another that is begun meanwhile */
 size_t quorra_errand_count(void);
 int32_t quorra_errand_read(size_t errand, size_t *row, bool *on_the_pages);
 int32_t quorra_errand_text(size_t errand, uint32_t part, char *out, size_t cap, size_t *needed);
@@ -4337,6 +4345,11 @@ int32_t quorra_window_begin(quorra_window *window, size_t errand);
 #define QUORRA_HAND_SENDS   2u /* gives it to the program for mail: QUORRA_OWED_SEND_FILE */
 #define QUORRA_HAND_GOES_ON 4u /* begins an errand with it: QUORRA_OWED_BEGIN_ERRAND */
 int32_t quorra_window_hands(quorra_window *window, uint32_t hands);
+/* What `window` is making, which ends with it. Escape with Shift, by quorra_window_press, stops it. */
+#define QUORRA_WORK_NOTHING 0u
+#define QUORRA_WORK_ARCHIVE 1u /* an archive copy: no line above the page speaks of it while it is made */
+#define QUORRA_WORK_COPY    2u /* another copy, whose line has a button that stops it */
+int32_t quorra_window_work(const quorra_window *window, uint32_t *work);
 int32_t quorra_owed_errand(const quorra_owed *owed, size_t index, size_t *errand);
 void quorra_start_free(quorra_start *start);
 size_t quorra_start_len(const quorra_start *start);

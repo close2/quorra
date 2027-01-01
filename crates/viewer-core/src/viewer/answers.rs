@@ -2,7 +2,7 @@
 //! assembles from the open documents. Nothing here changes the state.
 
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
 use pdf_model::optional_content::{ListMode, OptionalContent, Presented};
@@ -609,7 +609,9 @@ fn build_layers(
 /// > objects"). The relationship that the associated files have to the page is supplied by the
 /// > AFRelationship key in each file specification dictionary.
 ///
-/// **The page in view rather than every page, and that is principle 2 rather than a shortcut.**
+/// **The page in view rather than every page, until a person opens the list** — then
+/// [`carried_elsewhere`] adds the rest, read on a thread the host chooses (ADR 11687). Before that
+/// it is principle 2:
 /// A panel listing every page's associated files has to walk the whole page tree, which is what
 /// `CLAUDE.md` forbids on the launch path and what every host would pay for, since each of them
 /// asks [`Query::Attachments`] when a document opens — the same measurement ADR 0295 took for
@@ -648,16 +650,55 @@ pub(super) fn attachments_in_view(open: &Open) -> Vec<pdf_model::attachment::Att
     let Some(page) = open.page(open.page_index) else {
         return distinct_keys(out);
     };
-    for file in carried_by_the_page(open, &page) {
-        if out
-            .iter()
-            .any(|seen| Arc::ptr_eq(&seen.stream, &file.stream))
-        {
-            continue;
+    let mut seen: HashSet<*const pdf_syntax::Stream> =
+        out.iter().map(|file| Arc::as_ptr(&file.stream)).collect();
+    let on_the_page = carried_by_the_page(open, &page);
+    for file in on_the_page.into_iter().chain(carried_elsewhere(open)) {
+        if seen.insert(Arc::as_ptr(&file.stream)) {
+            out.push(file);
         }
-        out.push(file);
     }
     distinct_keys(out)
+}
+
+/// What the whole document carries beyond the catalog, once a person opened the list
+/// ([`crate::Viewer::look_at_every_file`]); nothing before.
+///
+/// The catalog's own are left to `ViewState::attachments`, which knows the ones a person detached,
+/// and the files of an annotation a person deleted are left out as [`carried_by_the_page`] leaves
+/// them.
+fn carried_elsewhere(open: &Open) -> Vec<pdf_model::attachment::Attachment> {
+    use pdf_model::attachment::everywhere::Home;
+    use pdf_model::attachment::linked::Carrier;
+
+    let Some(every) = open
+        .every_file
+        .as_ref()
+        .filter(|every| Arc::ptr_eq(&every.of, &open.document))
+    else {
+        return Vec::new();
+    };
+    let deleted: Vec<_> = open
+        .view
+        .removed()
+        .filter_map(|(annotation, _)| {
+            let annotation = open.document.get(annotation);
+            Some(carried_by(open, annotation.as_dict()?))
+        })
+        .flatten()
+        .collect();
+    every
+        .found
+        .iter()
+        .filter(|found| match found.home {
+            Home::Document => false,
+            Home::FileAttachment | Home::On(Carrier::Annotation) => !deleted
+                .iter()
+                .any(|file| Arc::ptr_eq(&file.stream, &found.attachment.stream)),
+            Home::On(_) | Home::StructureElement => true,
+        })
+        .map(|found| found.attachment.clone())
+        .collect()
 }
 
 /// The embedded files a page carries: §14.13.4's `/AF` of the page itself, then what each of its

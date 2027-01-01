@@ -6,7 +6,7 @@ use crate::scratch_dir::ScratchFile;
 use gtk4::prelude::*;
 use viewer_host::panel::Tab;
 
-use super::chrome_tests::a_window_on;
+use super::chrome_tests::{a_window_on, turn_until};
 use super::panels::notebook_page;
 use super::print_losses_tests::written;
 
@@ -194,7 +194,7 @@ fn an_empty_list_is_dimmed_and_its_tip_says_why() {
     let document = a_document("dimmed", " /PageMode /UseOutlines");
     let host = a_window_on(&document);
     let _ = std::fs::remove_file(&document);
-    super::chrome_tests::turn_until(&host, "listed the outline", |host| {
+    turn_until(&host, "listed the outline", |host| {
         said_of(host, Tab::Contents).is_none()
     });
     let host = host.borrow();
@@ -213,4 +213,36 @@ fn said_of(host: &super::Host, tab: Tab) -> Option<String> {
     let tip = name.tooltip_text().map(String::from);
     assert_eq!(name.has_css_class("dim-label"), tip.is_some());
     tip
+}
+
+#[path = "../../../../tools/conformance/test-support/files_everywhere.rs"]
+mod files_everywhere;
+
+/// Every file the document carries is listed once the list of files is in sight, and the document is not
+/// gone through before (ADR 11687).
+#[gtk4::test]
+fn every_file_is_listed_once_the_list_of_files_is_in_sight() {
+    let document = ScratchFile::holding(
+        "viewer-gtk-opening-panel",
+        "every-file.pdf",
+        files_everywhere::bytes(),
+    );
+    let host = a_window_on(&document);
+    turn_until(&host, "showed the first page", |host| {
+        host.state.presented && host.state.preparing.is_none()
+    });
+    assert_eq!(listed(&host.borrow()), 1, "nobody saw the list");
+    host.borrow_mut()
+        .window_act(viewer_host::WindowAct::ShowPanel(Tab::Files));
+    turn_until(&host, "found every file", |host| {
+        listed(host) == files_everywhere::EVERY_NAME.len()
+    });
+}
+
+/// How many files the document in front is said to carry.
+fn listed(host: &super::Host) -> usize {
+    match host.state.viewer.query(viewer_core::Query::Attachments) {
+        viewer_core::Answer::Attachments(files) => files.len(),
+        _ => 0,
+    }
 }

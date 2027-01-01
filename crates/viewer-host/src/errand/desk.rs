@@ -41,10 +41,10 @@ const MOST_LINES: usize = 12;
 const READING: &str = "The file is being read.";
 
 /// What is said while the archive copy is made.
-const ARCHIVING: &str = "The archive copy is being made.";
+pub const ARCHIVING: &str = "The archive copy is being made.";
 
-/// What is said of a second errand begun while an archive copy is being made.
-const ONE_AT_A_TIME: &str = "An archive copy is being made still. Stop it first, or wait for it.";
+/// What is said of a second errand begun while a copy is being made.
+pub const ONE_AT_A_TIME: &str = "A copy is being made still. Stop it first, or wait for it.";
 
 /// What is said of a file that only certain people can open.
 const FOR_A_KEY: &str = "Only certain people can open this file, each with a key of their own, so nothing was \
