@@ -8,6 +8,7 @@
 //! Keeping it is refused by name, and `discard` or `append-statement` is the answer for that case.
 
 use super::*;
+use crate::shared::shown;
 use pdf_archive_convert::profiles::named;
 use pdf_archive_convert::{Configuration, RemedyKind};
 
@@ -106,11 +107,25 @@ fn assert_kept_and_named(source: &[u8], plan: &ArchivePlan, target: Target, labe
     );
     // Object 6's marks went back onto the producer's page (`doc/adr/1123`): no page is appended
     // and the report names them as preserved.
-    let held = Document::open_with_limits(output, Limits::DEFAULT).expect("it opens");
+    let held = Document::open(output.clone()).expect("it opens");
     assert_eq!(
         pdf_model::Pages::new(&held).len(),
         1,
         "{label}: no page appended"
+    );
+    // The square object 6's appearance fills, 40 by 40 units at (20, 30), is black on the page still.
+    let samples = shown(&output);
+    let width = 4 * pdf_model::Pages::new(&held)
+        .get(0)
+        .expect("a page")
+        .media_box[2] as usize;
+    let height = samples.len() / width;
+    let at = |x: usize, y: usize| &samples[(height - 1 - y) * width + 4 * x..][..3];
+    assert_eq!(at(40, 50), [0, 0, 0], "{label}: the marks are drawn");
+    assert_eq!(
+        at(10, 50),
+        [255, 255, 255],
+        "{label}: and nothing beside them"
     );
     let preserved = &conversion(&report).preserved;
     assert_eq!(preserved.len(), 1, "{label}: {preserved:?}");

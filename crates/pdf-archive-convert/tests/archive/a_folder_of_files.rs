@@ -21,6 +21,26 @@ pub(super) fn shipped(name: &str, target: Target) -> ArchivePlan {
     }
 }
 
+/// The profile `name` with the key taken out that converts an attached PDF and keeps it a file, so that
+/// every attached PDF is laid out as pages.
+fn laying_out(name: &str, target: Target) -> ArchivePlan {
+    let text = pdf_archive_convert::profiles::named(name)
+        .expect("a shipped profile")
+        .text;
+    let without: String = text
+        .lines()
+        .filter(|line| !line.starts_with("attached-pdf"))
+        .flat_map(|line| [line, "\n"])
+        .collect();
+    assert!(without.len() < text.len(), "{name} states the key");
+    let config = pdf_archive_convert::Configuration::read(&without, target).expect("it reads");
+    ArchivePlan {
+        authorised: config.everywhere(),
+        stopped: config.stopped(target),
+        ..plan_from(&without, target)
+    }
+}
+
 /// [`stream`] stating the length of `data` beside `entries`.
 pub(super) fn sized(entries: &str, data: &[u8]) -> Vec<u8> {
     stream(&format!("{entries} /Length {}", data.len()), data)
@@ -114,7 +134,7 @@ fn a_folder_whose_files_all_leave_opens_as_its_pages_and_is_named() {
     ];
     for (name, tagged) in [("untagged", ""), ("tagged", TAGGED)] {
         let source = folder(TWO_B, tagged, &files);
-        let (report, output) = convert_with_plan(&source, &shipped("at-least-a-scan", TWO_B));
+        let (report, output) = convert_with_plan(&source, &laying_out("at-least-a-scan", TWO_B));
         let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
         assert_eq!(holds(&output, TWO_B).verdict(), Verdict::Conforms);
         for_verapdf(&format!("folder-{name}-2b.pdf"), &output);
@@ -146,7 +166,7 @@ fn a_folder_whose_files_all_leave_opens_as_its_pages_and_is_named() {
 #[test]
 fn a_file_s_pages_outside_the_tree_are_stated_on_the_page_of_losses() {
     let source = folder(TWO_B, TAGGED, &[("offer.pdf", plain_pdf())]);
-    let (report, output) = convert_with_plan(&source, &shipped("state-every-loss", TWO_B));
+    let (report, output) = convert_with_plan(&source, &laying_out("state-every-loss", TWO_B));
     let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
     assert_eq!(holds(&output, TWO_B).verdict(), Verdict::Conforms);
     for_verapdf("folder-tagged-stated-2b.pdf", &output);
@@ -159,7 +179,7 @@ fn a_file_s_pages_outside_the_tree_are_stated_on_the_page_of_losses() {
 #[test]
 fn a_profile_that_keeps_every_tag_still_stops_at_a_file_of_a_tagged_folder() {
     let source = folder(TWO_B, TAGGED, &[("offer.pdf", plain_pdf())]);
-    let (_, output) = convert_with_plan(&source, &shipped("no-data-loss", TWO_B));
+    let (_, output) = convert_with_plan(&source, &laying_out("no-data-loss", TWO_B));
     assert!(output.is_none());
 }
 
@@ -174,7 +194,7 @@ fn a_folder_that_keeps_a_file_stays_a_folder() {
         &[("archive.pdf", held), ("offer.pdf", plain_pdf())],
     );
     for_verapdf("source-folder.pdf", &source);
-    let (report, output) = convert_with_plan(&source, &shipped("at-least-a-scan", TWO_B));
+    let (report, output) = convert_with_plan(&source, &laying_out("at-least-a-scan", TWO_B));
     let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
     assert_eq!(holds(&output, TWO_B).verdict(), Verdict::Conforms);
     for_verapdf("folder-with-one-file-2b.pdf", &output);
@@ -196,4 +216,30 @@ fn a_folder_that_keeps_a_file_stays_a_folder() {
     assert!(is_a_folder(&output));
     let said = conversion(&report).collection.clone().expect("it is named");
     assert!(said.contains("1 stay files in it"), "{said}");
+}
+
+#[test]
+fn a_folder_of_pdfs_stays_a_folder_of_them_under_every_profile_that_lays_files_out() {
+    // ADR 11651: each PDF is converted and stays in the folder, a tagged one's included, so nothing is
+    // outside the tree and the profile that gives up no data converts it too.
+    for name in [
+        "as-shown",
+        "at-least-a-scan",
+        "state-every-loss",
+        "no-data-loss",
+    ] {
+        for (tags, tagged) in [("untagged", ""), ("tagged", TAGGED)] {
+            let source = folder(TWO_B, tagged, &[("offer.pdf", plain_pdf())]);
+            let (report, output) = convert_with_plan(&source, &shipped(name, TWO_B));
+            let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+            assert_eq!(holds(&output, TWO_B).verdict(), Verdict::Conforms);
+            for_verapdf(&format!("folder-of-pdfs-{name}-{tags}-2b.pdf"), &output);
+            assert!(is_a_folder(&output), "{name}, {tags}");
+            let said = conversion(&report).collection.clone().expect("it is named");
+            assert!(
+                said.contains("1 stay files in it"),
+                "{name}, {tags}: {said}"
+            );
+        }
+    }
 }

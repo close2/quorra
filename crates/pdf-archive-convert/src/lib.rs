@@ -311,7 +311,9 @@ pub use report::{
     UnmappedType, Unstated,
 };
 pub use rewrite::Rewrite;
-pub use signatures::{Reached, SignatureAt, SourceSignature};
+pub use signatures::{
+    Reached, SignatureAt, SourceSignature, StatedByTheValue, StatedCertificate, StatedTime,
+};
 pub use site_answers::SiteAnswers;
 use to_unicode::unknown::UnknownByRow;
 pub use to_unicode::unknown::UnknownCharacters;

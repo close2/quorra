@@ -119,14 +119,25 @@ fn a_resource_a_form_stating_no_resources_names_is_kept() {
         ..Conforming::default()
     }
     .build();
-    let (report, output) = to_part_four(&source);
+    let authorised = Authorisations {
+        image_smoothing: true,
+        ..Authorisations::default()
+    };
+    let (report, output) = convert(&source, Target::Four(Flavour::Plain), authorised);
     assert_eq!(
         conversion(&report).removed_unreferenced_resources,
         Vec::<String>::new()
     );
-    if let Some(output) = output {
-        assert!(String::from_utf8_lossy(&output).contains("/Im0"));
-    }
+    let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+    let document = Document::open(output).expect("it opens");
+    let page = pdf_model::Pages::new(&document).get(0).expect("a page");
+    let objects = document.get_key(&page.resources, "XObject");
+    let image = document.get_key(objects.as_dict().expect("the page's objects"), "Im0");
+    let image = image.as_stream().expect("the image the form names is kept");
+    assert_eq!(
+        document.decoded_stream_data(image).as_deref(),
+        Some(&b"\x00"[..])
+    );
 }
 
 /// A page that strokes a line and names no font, whose `/Font` resource holds `font` as `/F2`:

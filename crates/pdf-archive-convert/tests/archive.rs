@@ -21878,6 +21878,8 @@ mod parent_tree;
 mod state_fonts;
 #[path = "archive/unreferenced_resources.rs"]
 mod unreferenced_resources;
+#[path = "archive/what_a_signature_stated.rs"]
+mod what_a_signature_stated;
 
 #[path = "archive/content_stream_photographs.rs"]
 mod content_stream_photographs;

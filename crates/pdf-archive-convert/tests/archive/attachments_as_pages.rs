@@ -97,6 +97,10 @@ fn two_attachments_take_two_answers_and_each_is_named() {
         panic!("the text file is laid out as pages: {note:?}");
     };
     assert_eq!(pages, &vec![1], "on the page after the document's own one");
+    assert!(
+        statement::text_of_page(&output, 1).contains("Kept as a page of this document."),
+        "the page holds the file's words"
+    );
     assert_eq!(note.loss(), Some("attachment-as-pages"));
     let blob = outcomes
         .iter()
@@ -487,4 +491,30 @@ fn an_annotation_naming_a_file_keeps_naming_it_without_the_file_where_no_page_an
         );
         assert!(specification.get("F").is_some(), "the file is still named");
     }
+}
+
+#[test]
+fn a_tab_is_set_as_a_space_and_a_form_feed_begins_a_page() {
+    // 3168-R10. The bytes are text by this reader's own test, so a page carries them; no face has a
+    // glyph for either character (ADR 11652).
+    let target = Target::Two(Level::B);
+    let source = a_document_holding(&[(
+        "table.txt",
+        b"name\tsum\n\x0c\nsecond page\x0c\x0cthird page\n",
+    )]);
+    let (report, output) = convert_with_plan(&source, &plan_from(&appended("stop"), target));
+    let output = output.unwrap_or_else(|| panic!("{:?}", conversion(&report).decided));
+    assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+    let answers: Vec<_> = conversion(&report)
+        .attachments
+        .iter()
+        .map(|outcome| outcome.answer.clone())
+        .collect();
+    assert_eq!(answers, [AttachmentAnswer::AppendedAsPages(vec![1, 2, 3])]);
+    let pages: Vec<String> = (0..4)
+        .map(|page| statement::text_of_page(&output, page))
+        .collect();
+    assert!(pages[1].contains("name sum"), "{pages:?}");
+    assert!(pages[2].contains("second page"), "{pages:?}");
+    assert!(pages[3].contains("third page"), "{pages:?}");
 }

@@ -9,6 +9,7 @@
 //! shows them, which is what both parts have a reader render.
 
 use super::*;
+use crate::shared::annotation_subtypes;
 
 /// The row the action fails at part 2.
 const PART_TWO: &str = "actions/no-optional-content-or-view-action";
@@ -103,5 +104,32 @@ fn a_set_ocg_state_action_is_discarded_at_part_four_and_kept_at_4e() {
             .failures()
             .all(|failed| failed.id != PART_FOUR),
         "4e admits the action"
+    );
+    let (report, output) = convert(&source, engineering, Authorisations::default());
+    let output = output.unwrap_or_else(|| panic!("{:?}", decision(&report, PART_FOUR)));
+    assert_eq!(holds(&output, engineering).verdict(), Verdict::Conforms);
+    assert_eq!(annotation_subtypes(&output), ["Link"]);
+    let document = Document::open(output).expect("it opens");
+    let page = pdf_model::Pages::new(&document).get(0).expect("a page");
+    let listed = pdf_model::page_annots(&document, &page.dict);
+    let link = document.resolve(&listed.as_array().expect("an array")[0]);
+    let action = document.get_key(link.as_dict().expect("the link"), "A");
+    let action = action.as_dict().expect("the action is kept");
+    assert_eq!(
+        document
+            .get_key(action, "S")
+            .as_name()
+            .and_then(|name| name.as_str()),
+        Some("SetOCGState")
+    );
+    let state = document.get_key(action, "State");
+    let layer = document.resolve(&state.as_array().expect("its state")[1]);
+    assert_eq!(
+        document
+            .get_key(layer.as_dict().expect("a group"), "Type")
+            .as_name()
+            .and_then(|name| name.as_str()),
+        Some("OCG"),
+        "and it names the layer it named"
     );
 }

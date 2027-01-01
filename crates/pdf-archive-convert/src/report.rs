@@ -4344,6 +4344,9 @@ pub(super) fn describe_signature(signature: &SourceSignature) -> String {
     if let Some(reason) = &signature.reason {
         let _ = write!(out, ", stating the reason {reason:?}");
     }
+    for (what, said) in signature.stated.each() {
+        let _ = write!(out, "; {}, not verified here: {said}", what.to_lowercase());
+    }
     if let Some(permitted) = &signature.permitted {
         let _ = write!(
             out,
@@ -4559,6 +4562,17 @@ fn signature_to_json(signature: &SourceSignature) -> Value {
                 .map_or(Value::Null, |reason| Value::text(reason.clone())),
         ),
         ("timestamp".to_owned(), Value::Bool(signature.timestamp)),
+        (
+            "stated_and_not_verified".to_owned(),
+            Value::Object(
+                signature
+                    .stated
+                    .each()
+                    .into_iter()
+                    .map(|(what, said)| (what.to_owned(), Value::text(said)))
+                    .collect(),
+            ),
+        ),
         (
             "permitted".to_owned(),
             signature

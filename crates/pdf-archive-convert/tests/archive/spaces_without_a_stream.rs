@@ -7,6 +7,7 @@
 //! that has them, so that space states the page as it was shown.
 
 use super::*;
+use crate::shared::shown;
 
 const ROW: &str = "graphics/icc-profiles-carry-the-tags-a-permitted-edition-requires";
 const ROW_FOUR: &str = "graphics/icc-profiles-carry-the-tags-their-version-requires";
@@ -20,20 +21,6 @@ fn page(resources: &str, content: &str, more: &[&str]) -> Vec<u8> {
         ..Conforming::part_two()
     }
     .build()
-}
-
-/// The one page as this reader draws it, in the eight bits of a channel a window shows. The output
-/// states an intent the source did not, and a colour through it may end a rounding apart.
-pub(super) fn shown(bytes: &[u8]) -> Vec<u8> {
-    use pdf_render::Rasterizer as _;
-    let document = Document::open(bytes).expect("it opens");
-    let page = pdf_model::Pages::new(&document).get(0).expect("a page");
-    let list = pdf_model::interpret(&document, &page).display_list;
-    let target = pdf_render::TargetSpec::for_page(&list, 1.0, 16 << 20).expect("a target");
-    render_cpu::CpuRasterizer::new()
-        .rasterize(&list, target)
-        .expect("a raster")
-        .data
 }
 
 /// The output of `source` at PDF/A-2b, which holds to it, draws as the source does and names no

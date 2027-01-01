@@ -8,7 +8,7 @@
 use super::*;
 use crate::attachments_as_pages::{BLOB, NOTE, a_document_holding, pages_of};
 use crate::drawn_attachments::a_plain_pdf;
-use crate::spaces_without_a_stream::shown;
+use crate::shared::shown;
 use pdf_archive_convert::{AttachmentAnswer, AttachmentOutcome};
 
 /// The row, with the key and the step for a file no page carries.
