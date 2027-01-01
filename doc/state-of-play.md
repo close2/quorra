@@ -513,8 +513,8 @@ Layers hidden now stay in it, and so do attached files. Behind the C interface i
 
 ***Make Smaller…* shows what takes the room and what each way to take less comes to** (ADRs 11056, 11586): a bar with the shares, the largest ten of each with their page,
 three ways and *At most … MB*, each with the size of a file that is made already and is the one that is saved. A page whose painting is heavy is offered to be drawn as a picture, with what is
-lost, and is never drawn unasked. `quorra-transform-worker` makes them one after another while the dialogue is up, and stops with it. `viewer_host::smaller`; in GTK, Qt and `quorra`, and behind
-the C interface without a window yet. No window shows a page old and new beside each other.
+lost, and is never drawn unasked. `quorra-transform-worker` makes them one after another while the dialogue is up, and stops with it. `viewer_host::smaller`; in GTK, Qt and `quorra`, and through
+the C interface in the Windows window (ADR 11591). No window shows a page old and new beside each other.
 
 ***Save a Copy with a Password…* locks a copy, and *without a Password…* unlocks one** (ADRs 11370 to 11375): the password is typed twice, one sentence follows
 every key and says how long somebody would guess, and under *More* a second password lets the first hold something back. The worker writes the copy whole at revision 6

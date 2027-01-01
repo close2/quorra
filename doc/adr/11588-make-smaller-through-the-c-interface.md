@@ -1,6 +1,6 @@
 # 11588 — *Make Smaller…* through the C interface
 
-Status: accepted and built in the library; the window in C# is not. Session 3543.
+Status: accepted and built. Session 3543. The window in C# that draws it is ADR 11591.
 Clauses: none.
 
 ## Decision
