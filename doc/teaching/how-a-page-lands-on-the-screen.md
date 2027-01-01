@@ -788,7 +788,8 @@ sequenceDiagram
 ```
 
 **Maintenance note.** Depends on: `crates/viewer-core/src/viewer.rs`, `crates/viewer-seat/src/lib.rs`,
-`crates/viewer-seat/src/confined.rs`, `crates/viewer-seat/src/confined/courier.rs`, ADR 11568, ADR 11569,
+`crates/viewer-seat/src/confined.rs`, `crates/viewer-seat/src/confined/courier.rs`, `crates/viewer-seat/src/confined/keeper.rs`,
+ADR 11568, ADR 11569, ADR 11572, ADR 11593, ADR 11597,
 `crates/viewer-core/src/command.rs`, `crates/viewer-core/src/event.rs`,
 `crates/viewer-core/src/layout.rs`, `crates/viewer-core/src/open.rs`, `crates/viewer-core/src/open/pages.rs`,
 `crates/viewer-core/src/viewer/layout.rs`, `crates/viewer-core/src/viewer/opening.rs`,
@@ -801,7 +802,7 @@ sequenceDiagram
 `crates/viewer-ui/src/bin/quorra/dispatch.rs`,
 `crates/viewer-confined/src/lib.rs`, `crates/viewer-confined/src/protocol.rs` with `crates/viewer-confined/src/protocol/`,
 `doc/ui-boundary.md`, ADR 2256, ADR 0116, ADR 0391, ADR 0461, ADR 0607,
-ADR 1831, ADR 1855, ADR 1892, ADR 2070, ADR 1986, ADR 3285, ADR 8365, ADR 11214, ADR 11241, ADR 11248, ADR 11264, ADR 11283, ADR 11509, ADR 11535, ADR 11536 and ADR 11565, `crates/viewer-core/src/step_place.rs`, `crates/viewer-core/src/viewer/looking.rs`. Redraw it when a `Seat` gains a second side, when a host stops answering a `Rendered` it answered, when the render thread's
+ADR 1831, ADR 1855, ADR 1892, ADR 2070, ADR 1986, ADR 3285, ADR 8365, ADR 11214, ADR 11241, ADR 11248, ADR 11264, ADR 11283, ADR 11509, ADR 11535, ADR 11536 and ADR 11565, `crates/viewer-core/src/step_place.rs`, `crates/viewer-core/src/viewer/looking.rs`. Redraw it when a window holds the confined side of a `Seat`, when a host stops answering a `Rendered` it answered, when the render thread's
 duties move, or when `Command` or `Event` gain a variant on the path from `NeedsRender` to a
 present. This is the stage that changed most often, and the one to check first.
 

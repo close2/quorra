@@ -1536,8 +1536,11 @@ impl Confined {
     /// Writes the questions that go behind what was just written, and gives them back.
     fn send_the_questions(&mut self) -> Result<Vec<(u8, Vec<u8>)>, ConfinedError> {
         let mut asked = std::mem::take(&mut self.behind);
-        let methods = self.methods_behind.drain(..);
-        asked.extend(methods.map(|method| (method.frame(), method.payload())));
+        // Most windows ask none: `confined_path` counts what a turn back costs without.
+        if !self.methods_behind.is_empty() {
+            let methods = self.methods_behind.drain(..);
+            asked.extend(methods.map(|method| (method.frame(), method.payload())));
+        }
         self.host.send_together(&asked)?;
         Ok(asked)
     }
@@ -1746,7 +1749,11 @@ impl Confined {
     pub(crate) fn take_early(&mut self, frame: u8, asked: &[u8]) -> Option<(u8, Vec<u8>)> {
         let is_it = |early: &Early| early.frame == frame && early.asked == asked;
         let at = self.early.iter().position(is_it)?;
-        let Early { kind, payload, .. } = self.early.remove(at)?;
+        let Early { kind, payload, .. } = if at == 0 {
+            self.early.pop_front()?
+        } else {
+            self.early.remove(at)?
+        };
         Some((kind, payload))
     }
 
