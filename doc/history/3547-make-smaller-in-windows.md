@@ -13,5 +13,5 @@
 Left: the page to compare. Two larger gains in time each need a design, which ADR 11601 names.
 
 **Gates.** Clippy over the workspace with `-D warnings`, rustdoc of the three crates that changed, the Windows lint and `tools/dotnet-check.sh`: exit 0. `cargo nextest` over `pdf-transform`: 892 run, 892 passed; over `viewer-ui`, `viewer-qt` and `quorra-transform`:
-756 run, 755 passed, and the one that needs a display passed with one. `tools/drive-windows.sh --step made_smaller` in GTK, Qt and `quorra`: 18 works, 0 wrong. The Windows run of this branch's second commit: 1 line wrong, mended since and not run again here. What a smaller copy is, old program
-against new: byte for byte the same, six ways on two documents. Conformance: 613 run, 611 passed; the other two were this paragraph and the stamps of two stages, which were read whole, one given a sentence, and passed then. `launch_path` was not run: the one line on the launch path moves a small value aside.
+756 run, 755 passed, and the one that needs a display passed with one. `tools/drive-windows.sh --step made_smaller` in GTK, Qt and `quorra`: 18 works, 0 wrong. The window's check on Windows at 4d7bd98cc: 0 lines wrong. What a smaller copy is, old program
+against new: byte for byte the same, six ways on two documents. Conformance: 613 run, 611 passed; the other two were this paragraph and the stamps of two stages, which were read whole, one given a sentence, and passed then. `launch_path`: exit 0, 49 figures inside their bands.
