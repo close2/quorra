@@ -16546,7 +16546,9 @@ fn an_identity_transfer_function_goes_where_the_file_states_no_other() {
 /// A page with two graphics states, one stating `/TR /Identity` and one an inverting function.
 fn a_real_transfer_function() -> Vec<u8> {
     Conforming {
-        resources: "/ExtGState << /G0 6 0 R /G1 7 0 R >>".to_owned(),
+        resources: "/ColorSpace << /Cal [/CalRGB << /WhitePoint [0.9505 1 1.089] >>] >> \
+             /ExtGState << /G0 6 0 R /G1 7 0 R >>"
+            .to_owned(),
         objects: vec![
             "<< /Type /ExtGState /TR /Identity >>".to_owned(),
             "<< /Type /ExtGState /TR 8 0 R >>".to_owned(),
@@ -16554,7 +16556,7 @@ fn a_real_transfer_function() -> Vec<u8> {
         ],
         contents: Some((
             String::new(),
-            b"/G1 gs 0 0 1 rg 10 10 50 50 re f /G0 gs".to_vec(),
+            b"/G1 gs /Cal cs 0 0 1 sc 10 10 50 50 re f /G0 gs".to_vec(),
         )),
         ..Conforming::default()
     }
@@ -16640,7 +16642,9 @@ fn an_authorised_transfer_function_goes_and_what_it_said_stays_in_the_history() 
 /// §7.11.4.1's Table 45 has an embedded file stream carry.
 fn a_real_transfer_function_with_a_date() -> Vec<u8> {
     Conforming {
-        resources: "/ExtGState << /G0 6 0 R /G1 7 0 R >>".to_owned(),
+        resources: "/ColorSpace << /Cal [/CalRGB << /WhitePoint [0.9505 1 1.089] >>] >> \
+             /ExtGState << /G0 6 0 R /G1 7 0 R >>"
+            .to_owned(),
         objects: vec![
             "<< /Type /ExtGState /TR /Identity >>".to_owned(),
             "<< /Type /ExtGState /TR 8 0 R >>".to_owned(),
@@ -16648,7 +16652,7 @@ fn a_real_transfer_function_with_a_date() -> Vec<u8> {
         ],
         contents: Some((
             String::new(),
-            b"/G1 gs 0 0 1 rg 10 10 50 50 re f /G0 gs".to_vec(),
+            b"/G1 gs /Cal cs 0 0 1 sc 10 10 50 50 re f /G0 gs".to_vec(),
         )),
         info: Some("/ModDate (D:20260101000000Z)".to_owned()),
         ..Conforming::default()
@@ -16783,12 +16787,17 @@ fn an_identity_transfer_function_is_still_a_statement_where_the_function_would_b
 /// A page whose one graphics state states `/TR2` as `tr2`.
 fn a_second_transfer_function(tr2: &str) -> Vec<u8> {
     Conforming {
-        resources: "/ExtGState << /G0 6 0 R >>".to_owned(),
+        resources: "/ColorSpace << /Cal [/CalRGB << /WhitePoint [0.9505 1 1.089] >>] >> \
+             /ExtGState << /G0 6 0 R >>"
+            .to_owned(),
         objects: vec![
             format!("<< /Type /ExtGState /TR2 {tr2} >>"),
             "<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] /N 1 >>".to_owned(),
         ],
-        contents: Some((String::new(), b"/G0 gs 0 0 1 rg 10 10 50 50 re f".to_vec())),
+        contents: Some((
+            String::new(),
+            b"/G0 gs /Cal cs 0 0 1 sc 10 10 50 50 re f".to_vec(),
+        )),
         ..Conforming::default()
     }
     .build()
@@ -22728,10 +22737,14 @@ fn the_report_names_the_writings_its_licence_did_not_judge() {
 }
 #[path = "archive/a_document_as_pictures.rs"]
 mod a_document_as_pictures;
+#[path = "archive/a_folder_of_files.rs"]
+mod a_folder_of_files;
 #[path = "archive/amendment_claims.rs"]
 mod amendment_claims;
 #[path = "archive/associated_files.rs"]
 mod associated_files;
+#[path = "archive/carried_transfer_functions.rs"]
+mod carried_transfer_functions;
 #[path = "archive/deep_field_trees.rs"]
 mod deep_field_trees;
 #[path = "archive/every_place_failed.rs"]
@@ -22766,6 +22779,8 @@ mod smaller_answers;
 mod states_drawn_as_normal;
 #[path = "archive/text_kept_before_a_photograph.rs"]
 mod text_kept_before_a_photograph;
+#[path = "archive/the_data_of_an_xfa_form.rs"]
+mod the_data_of_an_xfa_form;
 #[path = "archive/the_last_writer.rs"]
 mod the_last_writer;
 #[path = "archive/the_report_names.rs"]
@@ -22776,5 +22791,7 @@ mod toggle_streams;
 mod triggers_that_never_fire;
 #[path = "archive/undrawn_annotations.rs"]
 mod undrawn_annotations;
+#[path = "archive/unstated_media_types.rs"]
+mod unstated_media_types;
 #[path = "archive/what_a_profile_answers.rs"]
 mod what_a_profile_answers;

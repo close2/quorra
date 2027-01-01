@@ -508,6 +508,28 @@ fn stream_template(tree: &xml::Tree) -> Option<usize> {
     tree.child(0, "template").or_else(|| tree.first("template"))
 }
 
+/// The form's `datasets` element as its bytes: the whole data of its packet where the array names one (§K.2),
+/// and the element taken out of the one stream that is the whole resource otherwise, with the namespace
+/// declarations it took from around it. `None` where the resource holds none this reader can read.
+#[must_use]
+pub fn datasets_element(document: &Document) -> Option<Vec<u8>> {
+    match entry(document)? {
+        Entry::Stream(id) => {
+            // not a repair: a resource that cannot be read has no element to hand out (None), which the caller says.
+            let (text, tree) = packet(document, id, "XDP").ok()?;
+            let at = tree.first("datasets")?;
+            tree.extracted(&text, at).map(String::into_bytes)
+        }
+        Entry::Packets(packets) => {
+            let id = named_packet(&packets, "datasets")?;
+            // not a repair: a packet that cannot be read has no element to hand out (None), which the caller says.
+            let (bytes, tree) = decoded_packet(document, id, "datasets").ok()?;
+            tree.first("datasets")?;
+            Some(bytes.to_vec())
+        }
+    }
+}
+
 /// §K.2's two forms of the interactive form dictionary's `/XFA` entry: "either a stream
 /// containing the entire XFA resource or an array specifying individual packets that together
 /// make up the XFA resource".

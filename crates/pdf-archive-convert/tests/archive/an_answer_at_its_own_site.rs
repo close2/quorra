@@ -37,12 +37,17 @@ fn an_unknown_blend_mode() -> Vec<u8> {
 /// A part 2 page drawing through a transfer function that inverts every colour (ISO 32000-2 §10.5).
 fn an_inverting_page() -> Vec<u8> {
     Conforming {
-        resources: "/ExtGState << /G1 6 0 R >>".to_owned(),
+        resources: "/ColorSpace << /Cal [/CalRGB << /WhitePoint [0.9505 1 1.089] >>] >> \
+             /ExtGState << /G1 6 0 R >>"
+            .to_owned(),
         objects: vec![
             "<< /Type /ExtGState /TR 7 0 R >>".to_owned(),
             "<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] /N 1 >>".to_owned(),
         ],
-        contents: Some((String::new(), b"/G1 gs 0 0 1 rg 10 10 50 50 re f".to_vec())),
+        contents: Some((
+            String::new(),
+            b"/G1 gs /Cal cs 0 0 1 sc 10 10 50 50 re f".to_vec(),
+        )),
         ..Conforming::part_two()
     }
     .build()
@@ -206,7 +211,9 @@ fn a_picture_takes_the_fault_an_annotations_appearance_holds_with_it() {
     // the page's content would leave: its marks go into the picture, and it keeps an appearance that
     // draws nothing (ADR 9980).
     let source = Conforming {
-        resources: "/ExtGState << /G1 6 0 R >>".to_owned(),
+        resources: "/ColorSpace << /Cal [/CalRGB << /WhitePoint [0.9505 1 1.089] >>] >> \
+             /ExtGState << /G1 6 0 R >>"
+            .to_owned(),
         page: "/Annots [8 0 R]".to_owned(),
         objects: vec![
             "<< /Type /ExtGState /TR 7 0 R >>".to_owned(),
@@ -216,10 +223,14 @@ fn a_picture_takes_the_fault_an_annotations_appearance_holds_with_it() {
         ],
         binary_objects: vec![stream(
             "/Type /XObject /Subtype /Form /BBox [0 0 20 20] \
-             /Resources << /ExtGState << /G1 6 0 R >> >> /Length 34",
-            b"/G1 gs 0 0 1 rg 0 0 20 20 re f    ",
+             /Resources << /ColorSpace << /Cal [/CalRGB << /WhitePoint [0.9505 1 1.089] >>] >> \
+             /ExtGState << /G1 6 0 R >> >> /Length 42",
+            b"/G1 gs /Cal cs 0 0 1 sc 0 0 20 20 re f    ",
         )],
-        contents: Some((String::new(), b"/G1 gs 0 0 1 rg 10 10 50 50 re f".to_vec())),
+        contents: Some((
+            String::new(),
+            b"/G1 gs /Cal cs 0 0 1 sc 10 10 50 50 re f".to_vec(),
+        )),
         ..Conforming::part_two()
     }
     .build();

@@ -641,8 +641,8 @@ pub enum Loss {
     /// window drew rather than repairing the data; what is lost is the cut group's characters,
     /// and the report names each stream (`doc/adr/3462`).
     AsciiDataAsDecoded,
-    /// ISO 32000-2 §14.8.2.2.2's last sentence: where a tagged document's annotation marks are
-    /// kept on a page this conversion appended, the marks stand outside the document's structure
+    /// ISO 32000-2 §14.8.2.2.2's last sentence: where a tagged document's annotation marks, or the pages
+    /// of a file it attached (ADR 11617), are kept on a page this conversion appended, the marks stand outside the document's structure
     /// tree, enclosed in a marked-content sequence tagged `Artifact`, rather than in an element
     /// whose structure type this conversion would have chosen.
     ///
@@ -1379,8 +1379,8 @@ impl Loss {
                  padded into bytes, and the report names each stream"
             }
             Self::TaggingOfPreservedMarks => {
-                "an annotation's marks kept on an appended page of a tagged document stand \
-                 outside its structure tree, as an artifact, so a reader that reads the document \
+                "an annotation's marks, or an attached file's pages, kept on an appended page of a \
+                 tagged document stand outside its structure tree, as an artifact, so a reader that reads the document \
                  by its structure passes over them; the page draws what the window drew, and the \
                  report and the file's history name each page"
             }

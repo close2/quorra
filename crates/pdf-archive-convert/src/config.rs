@@ -602,6 +602,9 @@ pub enum Supplied {
     MediaTypes {
         /// Extension (with its full stop) to media type, in the order the file wrote them.
         by_extension: Vec<(String, String)>,
+        /// Whether a file the table names no type for takes the clause's value for a type nobody knows,
+        /// `application/octet-stream`; the requirement stays refused for it otherwise (ADR 11616).
+        unlisted_general: bool,
     },
     /// `graphics/separations-of-one-name-agree`: which definition of an ink the archive means.
     ///
@@ -1656,11 +1659,11 @@ const ONLY_STOP_WHEN_A_PAGE_CANNOT_BE_COMPOSED: &str = "the only on-failure this
      back to `discard` would quietly lose the very content the remedy was named to keep, which is \
      the one outcome an operator choosing `preserve` has ruled out";
 
-/// Why `unlisted` at a built `supply` site takes only `stop` this version.
-const ONLY_STOP_UNLISTED: &str = "the only unlisted this version carries out is `stop`: an \
-     attachment whose extension your table does not name leaves its requirement refused, which is \
-     what `stop` is. Naming its extension is the answer, and guessing the type would be the one \
-     thing `supply` exists to avoid";
+/// Why `unlisted` at a built `supply` site takes no other word.
+const ONLY_STOP_UNLISTED: &str = "a subject your table does not name takes `stop`, which leaves its \
+     requirement refused, and at embedded-files/associated-file-media-type also `discard`, which \
+     writes ISO 32000-2 \u{a7}14.13.2's application/octet-stream for a type nobody knows. Any other \
+     value would be a guess, the one thing `supply` exists to avoid";
 
 /// The requirements a built `supply` may name.
 ///
@@ -2620,7 +2623,11 @@ impl Configuration {
                 // `dynamic = "stop"` is the default and the shipped profiles' word; any other
                 // remedy word at that key is the operator saying the removal happens anyway,
                 // which is `doc/adr/1257`'s second answer.
-                "forms/no-xfa-key" => answers.remove_dynamic_xfa = row.dynamic != Kind::Stop,
+                // `preserve` removes it and sets the form's data on a page (ADR 11619).
+                "forms/no-xfa-key" => {
+                    answers.remove_dynamic_xfa = row.dynamic != Kind::Stop;
+                    answers.dynamic_data_as_pages = row.dynamic == Kind::Preserve;
+                }
                 _ => {}
             }
         }
@@ -2947,9 +2954,9 @@ fn check_rows(
         // operator's table does not name. The separation site supplies no table — it supplies a
         // choice among the document's own definitions — so it has no unlisted subject.
         if row.remedy == Kind::Supply
-            && (row.site == "embedded-files/associated-file-media-type"
-                || row.site == super::roles::SITE)
-            && row.unlisted != Kind::Stop
+            && ((row.site == super::roles::SITE && row.unlisted != Kind::Stop)
+                || (row.site == super::sites::MEDIA_TYPE_ROW
+                    && !matches!(row.unlisted, Kind::Stop | Kind::Discard)))
         {
             return Err(ConfigError::NotBuiltThatWay {
                 line: row.line,
@@ -4015,6 +4022,7 @@ fn supplied(row: &Row) -> Option<Supply> {
         _ if row.media_types.is_empty() => return None,
         _ => Supplied::MediaTypes {
             by_extension: row.media_types.clone(),
+            unlisted_general: row.unlisted == Kind::Discard,
         },
     };
     Some(Supply {

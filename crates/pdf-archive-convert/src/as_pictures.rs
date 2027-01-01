@@ -230,7 +230,10 @@ pub(super) fn instead(
     };
     // The pages such a file holds stand in for the ones its form is to be built into, a request to
     // open it elsewhere most often: a picture of them is no picture of the document.
-    if xfa_form_is_dynamic(source) && !plan.forms.remove_dynamic_xfa {
+    // Nor is one where the configuration wants the form's data on a page, which such a file does not hold.
+    if xfa_form_is_dynamic(source)
+        && (!plan.forms.remove_dynamic_xfa || plan.forms.dynamic_data_as_pages)
+    {
         return first;
     }
     let files = files::of(source);

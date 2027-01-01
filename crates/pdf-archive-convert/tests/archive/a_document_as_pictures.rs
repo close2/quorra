@@ -382,9 +382,10 @@ fn a_form_whose_pages_are_built_when_it_opens_is_not_archived_as_the_page_it_hol
     let (report, output) =
         convert_with_plan(&source, &shipped("at-least-a-scan", Target::Two(Level::B)));
     assert!(output.is_none());
+    // Its data would go on a page, and it holds none (ADR 11619).
     assert!(matches!(
         decision(&report, "forms/no-xfa-key"),
-        Decision::Refused(Because::Declined(_))
+        Decision::Refused(Because::NotBuiltYet(_))
     ));
 }
 

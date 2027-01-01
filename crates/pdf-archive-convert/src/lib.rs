@@ -148,6 +148,7 @@ mod base;
 mod base_font_names;
 mod base_standard;
 mod boundaries;
+mod carried_transfer;
 mod census;
 mod cid_keyed_programs;
 mod cmaps;
@@ -158,6 +159,7 @@ mod component_counts;
 mod config;
 mod configuration_names;
 mod content_edits;
+mod cover_sheet;
 mod decision;
 mod decisions;
 mod default_gray;
@@ -179,6 +181,7 @@ mod font_maps;
 mod font_subtypes;
 mod font_widths;
 mod fonts;
+mod form_data;
 mod halftones;
 mod header;
 mod hexadecimal;
@@ -394,6 +397,9 @@ pub struct FormAnswers {
     /// the claim that the document's pages are regenerated when it is first opened, so the pages
     /// in the file are not the form and the `AcroForm` left behind is not the document either.
     pub remove_dynamic_xfa: bool,
+    /// Whether such a form's data is set on an appended page when its `/XFA` goes, and the `/XFA` stays
+    /// where no page can hold it: `dynamic = "preserve"` (ADR 11619).
+    pub dynamic_data_as_pages: bool,
 }
 
 impl Default for FormAnswers {
@@ -401,6 +407,7 @@ impl Default for FormAnswers {
         Self {
             construct_appearances: true,
             remove_dynamic_xfa: false,
+            dynamic_data_as_pages: false,
         }
     }
 }
@@ -969,6 +976,32 @@ fn run_pass(
         written_first.push(unnested.sentence());
         input = pdf_archive::check(document, plan.target);
     }
+    // A transfer function is written into the colours it decides where it can be, for the same reason
+    // (`carried_transfer`, ADR 11618).
+    let carried = input
+        .failures()
+        .any(|judgement| carried_transfer::ROWS.contains(&judgement.id))
+        .then(|| carried_transfer::carried(document))
+        .flatten();
+    let document = carried
+        .as_ref()
+        .map_or(document, |carried| &carried.document);
+    if let Some(carried) = &carried {
+        written_first.push(carried.sentence());
+        input = pdf_archive::check(document, plan.target);
+    }
+    // The data of an XFA form that goes is filed where ISO 19005-2 Annex D puts it, in the source
+    // for the same reason (`form_data`, ADR 11619).
+    let filed = input
+        .failures()
+        .any(|judgement| judgement.id == form_data::ROW)
+        .then(|| form_data::filed(document, plan))
+        .flatten();
+    let document = filed.as_ref().map_or(document, |filed| &filed.document);
+    if let Some(filed) = &filed {
+        written_first.push(filed.sentence());
+        input = pdf_archive::check(document, plan.target);
+    }
     let recovered_history = (!written_first.is_empty()).then(|| written_first.join("; "));
     // **A source that already conforms is copied, not rewritten.** A conversion is a rewrite,
     // and a rewrite of a file that needs nothing changed can only lose: every byte offset
@@ -992,6 +1025,7 @@ fn run_pass(
         && redrawn.is_none()
         && pictured.is_none()
         && unnested.is_none()
+        && carried.is_none()
         && copied_whole(document)
         && accessibility::unshown(document, &BTreeSet::new(), false, plan.target).is_empty();
     // A repair edits objects by number, so a reference through a link is made to name the object that
@@ -1249,6 +1283,8 @@ fn run_pass(
     conversion
         .within_the_limits
         .extend(unnested.as_ref().map(nesting::Unnested::sentence));
+    conversion.form_data = filed.as_ref().map(form_data::Filed::sentence);
+    conversion.carried_transfers = carried.as_ref().map(carried_transfer::Carried::sentence);
     if let Some(redrawn) = redrawn {
         conversion.redrawn.fonts.clone_from(&redrawn.fonts);
     }
@@ -3666,6 +3702,7 @@ fn apply_the_decisions(
         conversion.removed_files.clone_from(&removed.names);
     }
     conversion.attachments.clone_from(&prepared.attachments);
+    conversion.collection.clone_from(&prepared.collection);
     // What went off the page, beside what was put on it: `doc/pdf-a-conversion-limits.md` section
     // 3.2 asks for the page each removed annotation was on, and whether it drew anything, because
     // an annotation that is gone leaves nothing in the output to notice.

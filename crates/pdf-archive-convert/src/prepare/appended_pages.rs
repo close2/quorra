@@ -295,8 +295,10 @@ pub(super) fn the_preserved_pages(
                         .iter()
                         .map(|(removed, _)| statement::MarksStated {
                             site,
-                            removed,
-                            kept: true,
+                            of: statement::MarksOf::Annotation {
+                                removed,
+                                kept: true,
+                            },
                         })
                         .collect()
                 } else {
@@ -360,8 +362,10 @@ pub(super) fn the_preserved_pages(
             let removed = removals.removed.iter().find(|row| row.at == unkept.at)?;
             Some(statement::MarksStated {
                 site,
-                removed,
-                kept: false,
+                of: statement::MarksOf::Annotation {
+                    removed,
+                    kept: false,
+                },
             })
         }));
     }
@@ -433,6 +437,25 @@ pub(super) fn the_preserved_pages(
     let fonts = stated_fonts(plan, substitutes, recovery.pictured);
     let protection = super::super::SourceProtection::of(document);
     // A row this document meets at no cost took no loss for the page to state (ADR 9553).
+    if tagged::describes_its_content(document) && plan.authorised.tagging_of_preserved_marks_stated
+    {
+        let derived = attachments
+            .derived
+            .iter()
+            .map(|(site, at, name, _)| (site, at, name));
+        let drawn = attachments
+            .drawn
+            .iter()
+            .map(|(site, at, name, _)| (site, at, name));
+        marks_stated.extend(
+            derived
+                .chain(drawn)
+                .map(|(site, at, name)| statement::MarksStated {
+                    site,
+                    of: statement::MarksOf::File { at: *at, name },
+                }),
+        );
+    }
     let costing: BTreeSet<&'static str> = failed.difference(met_at_no_cost).copied().collect();
     let requirements = stated_requirements(
         plan,
@@ -458,8 +481,13 @@ pub(super) fn the_preserved_pages(
         &requirements,
         recovery,
     )?;
+    let form_data = failed
+        .contains(super::super::form_data::ROW)
+        .then(|| super::super::form_data::for_a_page(document, plan))
+        .flatten();
     if packets.is_empty()
         && replaced.is_empty()
+        && form_data.is_none()
         && annotation_site.is_none()
         && attachments.texts.is_empty()
         && attachments.derived.is_empty()
@@ -518,6 +546,12 @@ pub(super) fn the_preserved_pages(
             declined: None,
         }));
     }
+    keeps.extend(form_data.as_deref().map(|bytes| preserve::Keep {
+        site: super::super::form_data::ROW,
+        subject: super::super::form_data::PAGE_SUBJECT.to_owned(),
+        content: preserve::Kept::Text(bytes),
+        declined: None,
+    }));
     // **The relocations are decided before the appended pages are composed**, because a mark that
     // could not be relocated onto the producer's own page (`doc/adr/1123`'s two refusals) falls
     // back to the appended page, which is `doc/adr/1099`'s mechanism kept whole. So the fallback
@@ -541,7 +575,10 @@ pub(super) fn the_preserved_pages(
     // Each derived file's pages, one keep per page, after the texts: a site is answered by a
     // `preserve` row or by a derivation and never both, so at most one of the two lists is full.
     let first_derived = keeps.len();
-    if !attachments.derived.is_empty() && tagged::describes_its_content(document) {
+    if !attachments.derived.is_empty()
+        && tagged::describes_its_content(document)
+        && !outside_the_tree
+    {
         return Err(Because::NotBuiltYet(
             super::super::derived::DERIVED_PAGES_IN_A_TAGGED_DOCUMENT,
         ));
@@ -826,10 +863,10 @@ pub(super) fn the_preserved_pages(
         if !type3_widths.is_empty() {
             sites.push(super::super::config::STATED_TYPE3_WIDTHS);
         }
-        if let Some(site) = marks_site
-            && !sites.contains(&site)
-        {
-            sites.push(site);
+        for site in marks_stated.iter().map(|stated| stated.site) {
+            if !sites.contains(&site) {
+                sites.push(site);
+            }
         }
         for entry in &requirements {
             sites.push(entry.site);

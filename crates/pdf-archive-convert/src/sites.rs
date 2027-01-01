@@ -4241,6 +4241,8 @@ pub(super) struct EmbeddedFiles {
     /// Each specification with its name, in object order, for the outcome per object
     /// (`doc/adr/2536`).
     pub(super) each: Vec<(ObjectId, String)>,
+    /// Whether the document is a folder of files and no file is left in it (`super::cover_sheet`).
+    pub(super) empties_the_folder: bool,
     /// The objects a specification of a file this target does not admit is written in place
     /// inside (ADRs 3847, 3851).
     pub(super) in_place_by: BTreeSet<ObjectId>,
@@ -4362,6 +4364,7 @@ pub(super) fn embedded_files(
     }
     found.names.sort_unstable();
     found.names.dedup();
+    found.empties_the_folder = super::cover_sheet::is_emptied_by(document, &found.at);
     Ok(found)
 }
 
@@ -4578,7 +4581,7 @@ const EMBEDDED_FILE_WRITTEN_IN_PLACE: &str = "this document writes the file spec
      on its own reading, so nothing says which specification to take out";
 
 /// The requirement [`media_types`] answers (ISO 19005-4 section 6.9).
-const MEDIA_TYPE_ROW: &str = "embedded-files/associated-file-media-type";
+pub(super) const MEDIA_TYPE_ROW: &str = "embedded-files/associated-file-media-type";
 
 /// Every associated file's embedded file stream that states no `/Subtype` (`doc/adr/3357`).
 ///

@@ -1279,6 +1279,12 @@ transfer function can change the page and removing a halftone cannot.
 #### `graphics/no-transfer-function-in-a-graphics-state`
 #### `graphics/second-transfer-function-is-default`
 #### `graphics/halftone-transfer-function-only-where-required`
+**First, and asked of nobody, built** (ADR 11618): where every mark under a graphics state's function states a
+grey or an RGB colour and is opaque, the function's result is written into the colours and the images, the page
+shows the same and keeps its text, and the function stays as data in the report and `xmpMM:History`. What
+follows is for the files it cannot do so for: CMYK and other spaces, patterns, shadings, transparency, a
+halftone's own function.
+
 all six · `/TR` **built** (the first row): where every `/TR` the file states is `Identity` it is
 removed as a statement and nothing drawn moves on this reader's device (ADR 1952 section 3); where
 one is a function it is removed as the loss `transfer-function`, each function first written into
@@ -2931,7 +2937,10 @@ ISO 19005-2 6.4.2, ISO 19005-4 6.4.2 · all six · `forms/no-needs-rendering`
   an XFA schema's pages are materialised as PDF pages is implementation dependent, so the pages
   settle nothing either — while §7.7.2's Table 29 makes `/NeedsRendering` true the claim that the
   document is regenerated when first opened, which is the dynamic case stated by the file.
-  `dynamic = "stop"` is the default and refuses such a document by name. The honest limit is
+  `dynamic = "stop"` is the default and refuses such a document by name; `dynamic = "preserve"` takes the
+  key and sets the form's data on a page of its own, and refuses where there is none to set (ADR 11619).
+  **At part 2 the `datasets` element of any form that goes is kept** in the name tree ISO 19005-2 Annex D
+  names, whatever the configuration says. The honest limit is
   written down: a dynamic form whose producer wrote no `/NeedsRendering` is indistinguishable from
   a static one. **`keep-xfa = "attach"` is built too** (ADR 1270), on the same machinery the packet
   site's `original = "attach"` uses: Annex K says what the array form of the resource is — a pair of
@@ -3531,7 +3540,8 @@ ISO 19005-4 6.9 · PDF/A-4, 4f, 4e · **built** (`supply`, ADR 1019; `mechanical
   a stream stating no `/Subtype` is given it, losing nothing. A stream stating a `/Subtype` that is
   no media type is given it too, at the loss `damaged-data-as-decoded`: the name it stated is gone (ADR
   11589). The `supply` below
-  outranks the default, and its `unlisted = "stop"` keeps an unnamed attachment refused.
+  outranks the default: its `unlisted = "stop"` keeps an unnamed attachment refused, and its
+  `unlisted = "discard"` gives it the general type (ADR 11616).
 
 - **Mitigation** — `supply`. The clause asks an associated file stream for a `/Subtype` that is a
   MIME media type, and nothing in a file specification states one: an extension is a convention
@@ -3544,9 +3554,11 @@ ISO 19005-4 6.9 · PDF/A-4, 4f, 4e · **built** (`supply`, ADR 1019; `mechanical
   ".csv" = "text/csv" }` and `unlisted = "stop"`. This is a good test of the owner's question and it
   passes cleanly: the operator needs to know what their own attachments are, types nothing about any
   individual document, and can read the cost in one line — *the archive asserts these media types on
-  our authority*. **Built since session 999**, exactly in that shape, and `unlisted` takes only
-  `stop`: an attachment whose extension the operator's own table does not name leaves the
-  requirement refused, because guessing its type is the act this remedy exists to avoid. The
+  our authority*. **Built**, exactly in that shape. `unlisted` says what becomes of an attachment whose
+  extension the operator's own table does not name, whose type nobody guesses: `stop` leaves the
+  requirement refused, and `discard` writes `application/octet-stream`, the value §14.13.2 gives a type
+  nobody knows, over nothing or over a word that is no media type, which the report and the history name
+  (ADR 11616). A media type the file states is never written over. The
   extension is matched without regard to case, a file name being a producer's string rather than a
   token.
 - **Departure** — **B**. An attachment without a declared media type is still readable; a reader

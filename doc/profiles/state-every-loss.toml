@@ -33,7 +33,8 @@
 # wrote, and the owner drew the line there.
 #
 # A transfer function decides what a screen shows, and no shipped profile takes its removal
-# (doc/adr/1964): 4f and 4e keep it as a file, and elsewhere the page is kept as its picture.
+# (doc/adr/1964): one is written into the colours it decides where it can be (ADR 11618); otherwise 4f and
+# 4e keep it as a file, and elsewhere the page is kept as its picture.
 #
 # A page's picture, the last resort. A site whose answer ends in `picture:page` keeps the page its
 # fault is on as the picture this viewer draws of it, and only where no step before it answered the
@@ -93,7 +94,8 @@ page-not-held = "append-statement"
 # (doc/questions/A1011, ADR 3509): this profile converts whatever the window can show, and the
 # marks are what the window showed. The loss is taken and stated: the statement page lists each
 # annotation by its object, its subtype and the page it was on (ADR 3518), and the report and
-# xmpMM:History name it per page. Level A alone keeps the refusal whatever this says.
+# xmpMM:History name it per page. The pages of an attached file set as pages stand there the same way and
+# are listed beside them (ADR 11617). Level A alone keeps the refusal whatever this says.
 tagging-of-preserved-marks = "append-statement"
 # A PDF 2.0 source written at 2b or 2u keeps an element no mapping in the file brings to a type ISO
 # 32000-1 defines, the loss `unmapped-structure-type` (ADR 4815): what goes is a PDF 1.7 reader's
@@ -141,7 +143,8 @@ on-failure = "append-statement"
 [site."embedded-files/associated-file-media-type"]
 remedy = "supply"
 media-types = { ".xml" = "application/xml", ".csv" = "text/csv", ".pdf" = "application/pdf" }
-unlisted = "stop"
+unlisted = "discard"       # any other type nobody stated is written application/octet-stream, as
+                           # ISO 32000-2 14.13.2 says, losing nothing; "stop" refuses the document (ADR 11616)
 
 # The annotation ISO 19005 does not admit has to go, and what the window drew of it stays: its normal
 # appearance, or where the file states none the drawing this viewer makes of it. The steps: put into
@@ -228,6 +231,7 @@ on-failure = "stop"
 
 [site."forms/no-xfa-key"]
 try = ["append-statement", "discard"]
+dynamic = "preserve"       # a form nobody here lays out keeps its data on a page of its own
 
 [site."forms/no-needs-rendering"]
 remedy = "discard"

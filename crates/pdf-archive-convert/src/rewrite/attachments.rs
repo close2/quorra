@@ -274,6 +274,11 @@ impl Rewriter<'_> {
         if holds_a_name {
             changed |= Self::prune_name_tree(out, &removed.at, 0, applied);
         }
+        // The catalog's own dictionary holds the folder of files (§12.3.5), which goes with its last one
+        // unless this conversion files one.
+        if at.is_none() && removed.empties_the_folder && self.attachments().is_none() {
+            changed |= out.remove("Collection").is_some();
+        }
         let associated = match at {
             Some(id) => removed.associated_by.contains(&id),
             None => removed.associated_in_catalog,

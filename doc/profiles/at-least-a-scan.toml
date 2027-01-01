@@ -93,7 +93,8 @@ later-construct = "discard"
 # structure passes over it. The appended page is named in the report and
 # xmpMM:History, and a PDF/UA claim the document made goes with it, named there too. Taken at
 # PDF/A-2b, PDF/A-2u and every PDF/A-4 flavour; Level A alone keeps the refusal whatever this says
-# (doc/questions/A1011, doc/questions/A2596, ADR 3509, ADR 9358).
+# (doc/questions/A1011, doc/questions/A2596, ADR 3509, ADR 9358). The pages of an attached file set as pages
+# stand there the same way (ADR 11617).
 tagging-of-preserved-marks = "discard"
 
 # DeviceCMYK nobody characterised needs no answer: the profile stated for it is the inks this viewer
@@ -316,8 +317,9 @@ construct = true           # build the field appearances first, so the file show
 
 [site."forms/no-xfa-key"]
 remedy = "discard"
-dynamic = "stop"           # a dynamic form's real pages are laid out from its template, which
-                           # no conversion does yet
+dynamic = "preserve"       # a dynamic form's real pages are laid out from its template, which
+                           # no conversion does yet: its data is set on a page of its own, and
+                           # the pages its producer wrote for other readers stay beside it
 
 [site."forms/no-needs-rendering"]
 remedy = "discard"
@@ -677,7 +679,10 @@ remedy = "discard"
 
 # ---------------------------------------------------------------------------------------------
 # Transfer functions. ISO 32000-2 10.5's function decides the colour the window shows. A file whose
-# every function is Identity converts with nothing moved and asks nothing. For any other, a page whose
+# every function is Identity converts with nothing moved and asks nothing.
+# Where every mark under a function states a grey or an RGB colour and is opaque, the function's result is
+# written into the colours first, the page shows the same, and no profile is asked (ADR 11618).
+# For any other, a page whose
 # resources reach a TR, a TR2 other than Default or a halftone's function is kept as its picture, the
 # function applied in it, so the archive shows the colours the window showed (doc/adr/2889,
 # doc/adr/2893). The other mitigation is `discard`, which keeps the page's text and draws its colours
@@ -1157,7 +1162,7 @@ try = ["picture:page"]
 #   a site answered `picture:page` where no picture can be taken: at 2a, which asks for structure,
 #                                  and at 2u where a character has no Unicode value. The refusal
 #                                  says which, and which level would convert the document
-#   forms/no-xfa-key               a dynamic form, whose real pages nothing here lays out yet
+#   forms/no-xfa-key               a dynamic form holding no data this reader can read
 #   file-structure/no-encryption   a document whose password was not given
 #   annotations/three-dimensional-stream-format, and every site this file does not name
 #                                  doc/pdf-a-mitigations.md says of each what would answer it

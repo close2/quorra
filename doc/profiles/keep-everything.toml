@@ -107,7 +107,8 @@ on-failure = "stop"
 # authority, and both the report and the file's own xmpMM:History record whose authority that is.
 remedy = "supply"
 media-types = { ".xml" = "application/xml", ".csv" = "text/csv", ".pdf" = "application/pdf" }
-unlisted = "stop"
+unlisted = "discard"       # any other type nobody stated is written application/octet-stream, as
+                           # ISO 32000-2 14.13.2 says, losing nothing; "stop" refuses the document (ADR 11616)
 
 # ---------------------------------------------------------------------------------------------
 # Annotations. The annotation cannot stay; what it carried can.
@@ -275,6 +276,8 @@ remedy = "supply"          # the part 4 row, the same answer (ADR 2006)
 description = "This profile stated no description; this text was supplied when it was archived."
 copyright = "This profile stated no copyright information; this text was supplied when it was archived."
 
+# Where every mark under a function states a grey or an RGB colour and is opaque, the function's result is
+# written into the colours first, the page shows the same, and no profile is asked (ADR 11618).
 # A transfer function decides what a screen shows (ISO 32000-2 10.5), so removing one can change the
 # page, and this profile never discards. The function itself is data that PDF/A-4f and PDF/A-4e can
 # hold as an attached file; ISO 19005-2 section 6.8 and ISO 19005-4 section 6.9 hold no such file,

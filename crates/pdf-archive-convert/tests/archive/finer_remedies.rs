@@ -432,12 +432,17 @@ fn an_actual_text_inside_a_content_stream_is_not_removed_here() {
 /// A page whose one graphics state inverts its grey through `/TR`.
 pub(super) fn an_inverting_transfer_function() -> Vec<u8> {
     Conforming {
-        resources: "/ExtGState << /G1 6 0 R >>".to_owned(),
+        resources: "/ColorSpace << /Cal [/CalRGB << /WhitePoint [0.9505 1 1.089] >>] >> \
+             /ExtGState << /G1 6 0 R >>"
+            .to_owned(),
         objects: vec![
             "<< /Type /ExtGState /TR 7 0 R >>".to_owned(),
             "<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] /N 1 >>".to_owned(),
         ],
-        contents: Some((String::new(), b"/G1 gs 0 0 1 rg 10 10 50 50 re f".to_vec())),
+        contents: Some((
+            String::new(),
+            b"/G1 gs /Cal cs 0 0 1 sc 10 10 50 50 re f".to_vec(),
+        )),
         ..Conforming::default()
     }
     .build()
@@ -500,12 +505,17 @@ fn a_second_transfer_function(value: &str, part_two: bool) -> Vec<u8> {
         Conforming::default()
     };
     Conforming {
-        resources: "/ExtGState << /G1 6 0 R >>".to_owned(),
+        resources: "/ColorSpace << /Cal [/CalRGB << /WhitePoint [0.9505 1 1.089] >>] >> \
+             /ExtGState << /G1 6 0 R >>"
+            .to_owned(),
         objects: vec![
             format!("<< /Type /ExtGState /TR2 {value} >>"),
             "<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] /N 1 >>".to_owned(),
         ],
-        contents: Some((String::new(), b"/G1 gs 0 0 1 rg 10 10 50 50 re f".to_vec())),
+        contents: Some((
+            String::new(),
+            b"/G1 gs /Cal cs 0 0 1 sc 10 10 50 50 re f".to_vec(),
+        )),
         ..base
     }
     .build()

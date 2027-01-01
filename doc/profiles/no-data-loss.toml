@@ -17,7 +17,8 @@
 # document's decision took it (doc/adr/6973); a site whose answer loses nothing (A1177) passes the
 # first step over with its sentence, and the rewrite is named in the report and in xmpMM:History. The three
 # transfer-function sites keep keep-everything's answer, because a transfer function decides what
-# a screen shows and no shipped profile authorises its removal (doc/adr/1964).
+# a screen shows and no shipped profile authorises its removal (doc/adr/1964); one that can be written into
+# the colours it decides is, and reaches none of them (ADR 11618).
 
 [profile]
 name = "no-data-loss"
@@ -136,7 +137,8 @@ on-failure = "stop"
 [site."embedded-files/associated-file-media-type"]
 remedy = "supply"
 media-types = { ".xml" = "application/xml", ".csv" = "text/csv", ".pdf" = "application/pdf" }
-unlisted = "stop"
+unlisted = "discard"       # any other type nobody stated is written application/octet-stream, as
+                           # ISO 32000-2 14.13.2 says, losing nothing; "stop" refuses the document (ADR 11616)
 
 [site."annotations/subtype-defined-in-iso-32000-1"]
 remedy = "preserve"

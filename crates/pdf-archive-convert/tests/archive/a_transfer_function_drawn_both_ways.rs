@@ -26,22 +26,28 @@ pub(super) fn three_pages_with(key: &str, metadata: Packet) -> Vec<u8> {
     let page = |side: u32, contents: u32| {
         format!(
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {side} {side}] /Resources \
-             << /ExtGState << /G0 6 0 R /G1 7 0 R >> >> /Contents {contents} 0 R >>"
+             << /ColorSpace << /Cal [/CalRGB << /WhitePoint [0.9505 1 1.089] >>] >> \
+             /ExtGState << /G0 6 0 R /G1 7 0 R >> >> /Contents {contents} 0 R >>"
         )
     };
     Conforming {
-        resources: "/ExtGState << /G0 6 0 R /G1 7 0 R >>".to_owned(),
+        resources: "/ColorSpace << /Cal [/CalRGB << /WhitePoint [0.9505 1 1.089] >>] >> \
+             /ExtGState << /G0 6 0 R /G1 7 0 R >>"
+            .to_owned(),
         objects: vec![
             format!("<< /Type /ExtGState /{key} /Identity >>"),
             format!("<< /Type /ExtGState /{key} 8 0 R >>"),
             "<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] /N 1 >>".to_owned(),
             page(200, 10),
-            content("/G1 gs /G0 gs 0 0 1 rg 10 10 50 50 re f"),
+            content("/G1 gs /G0 gs /Cal cs 0 0 1 sc 10 10 50 50 re f"),
             page(14_400, 12),
-            content("/G1 gs 0 0 1 rg 10 10 50 50 re f"),
+            content("/G1 gs /Cal cs 0 0 1 sc 10 10 50 50 re f"),
         ],
         more_pages: vec![9, 11],
-        contents: Some((String::new(), b"/G1 gs 0 0 1 rg 10 10 50 50 re f".to_vec())),
+        contents: Some((
+            String::new(),
+            b"/G1 gs /Cal cs 0 0 1 sc 10 10 50 50 re f".to_vec(),
+        )),
         info: Some("/ModDate (D:20260101000000Z)".to_owned()),
         metadata,
         ..Conforming::default()
