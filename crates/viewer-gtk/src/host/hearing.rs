@@ -42,6 +42,8 @@ fn said() {
         return;
     };
     host.pump(VecDeque::new());
+    // As after everything a person does: the page's number and what is dimmed follow what was heard.
+    host.show_the_tools();
 }
 
 /// `host` is the window the workers of its documents wake.
