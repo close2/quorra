@@ -949,7 +949,9 @@ for no walk (ADR 9901, ADR 9921, ADR 10001, ADR 10003, ADR 10004, ADR 10005, ADR
 **A file refused for a row whose site ends in the picture is made once more with it.** A step can
 answer a row in stage 2 and leave it failing in the file, and then it has not answered it. So
 `lib.rs::run_every_step` runs the pass, and where no file was written and what still fails names a
-site with `picture:page` (`left_for_a_picture`), runs it again with those pages photographed. The
+site with `picture:page` (`left_for_a_picture`), runs it again with those pages photographed, and with
+each stream that file still held and no filter decodes refused, which picks the pages that draw with it
+(ADR 11609). The
 second report is taken only where it wrote a file; otherwise the first one's refusal stands
 (ADR 9870).
 
@@ -1011,7 +1013,7 @@ flowchart TD
 `crates/pdf-archive-convert/src/settle.rs`, `crates/pdf-archive-convert/src/redrawn.rs`,
 `crates/pdf-archive-convert/src/report.rs`, `crates/pdf-archive/src/lib.rs`, ADR 0947, ADR 2534,
 ADR 2795, ADR 2803, ADR 9595, ADR 9856, ADR 9870, ADR 9901, ADR 9921, ADR 10001,
-ADR 10003, ADR 10004, ADR 10005, ADR 10021, ADR 10026, ADR 10222 and ADR 11577, `crates/pdf-archive-convert/src/as_pictures.rs`,
+ADR 10003, ADR 10004, ADR 10005, ADR 10021, ADR 10026, ADR 10222, ADR 11577 and ADR 11609, `crates/pdf-archive-convert/src/as_pictures.rs`,
 `crates/pdf-archive-convert/src/fonts/photographed/whole.rs`. Redraw it when a
 second pass may run for a
 reason other than those three, a list cut short, a font to redraw or a picture still to be asked, when settling may nest, or when a file can be written
@@ -1083,7 +1085,7 @@ caller through `crates/pdf-archive-convert/src/lib.rs::Converted`'s `conversion`
   (a refused row's `because` word and `reason` instead, and its `cause` where a reader's own error
   stopped the step, ADR 6653; a `tolerated` object where the validator found a tolerance, ADR
   7789), `achieved`, `substituted_fonts`, `constructed_appearances`, `recorded_in_xmp_history`, `settled`,
-  `document_as_pictures`, `text_strings_restated`, `unmapped_structure_types`, `unknown_characters`, `within_the_limits`, `inks_renamed`, `enveloped`, `opened_by_password_list_line`, `tried`, `redrawn_fonts`, and `cuts`, of the source beside them and of the output inside `achieved`.
+  `document_as_pictures`, `text_strings_restated`, `form_data`, `carried_transfer_functions`, `collection`, `unmapped_structure_types`, `unknown_characters`, `within_the_limits`, `inks_renamed`, `enveloped`, `opened_by_password_list_line`, `tried`, `redrawn_fonts`, and `cuts`, of the source beside them and of the output inside `achieved`.
   Beside it, the seam's `Report` says what became of a PDF/UA claim: `accessibility`, each entry's
   `loss` the sentence the error stream prints after *accessibility:*, and where the claim was cut
   because the source did not meet its part, `unmet` with each finding and `tolerated` with what
