@@ -50,6 +50,8 @@
 //!
 //! - a use where the output intent then current, or the `ICCBased` blending space then in force,
 //!   holds a different profile, or where neither holds this one;
+//! - a use where the resources in force state a `DefaultCMYK`, which would draw the `DeviceCMYK`
+//!   written there in a space of its own (§8.6.5.6, `doc/adr/11650`);
 //! - a use outside an `ICCBased` blending space on a page stating any transparency group colour
 //!   space, since the survey records the blending profile only where it is an `ICCBased` one, and an
 //!   image's selection carries none — a `DeviceRGB` or `CalRGB` group would convert a device
@@ -71,7 +73,7 @@
 
 use std::collections::BTreeSet;
 
-use pdf_archive::survey::Survey;
+use pdf_archive::survey::{DeviceFamily, SpaceKind, Survey};
 use pdf_archive::{Beside, cmyk_profile_uses};
 use pdf_syntax::Document;
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
@@ -87,6 +89,12 @@ const ANOTHER_PROFILE_IN_FORCE: &str = "an ICCBased CMYK space here carries the 
      profile (ISO 19005-4 section 6.2.4.3) or from the blending space's (ISO 32000-2 11.7.2), so \
      naming it there would move that colour, and naming it only at the other uses would mean \
      siting each one from the content (doc/adr/2098)";
+
+/// Why a use where a `DefaultCMYK` stands is not collapsed.
+const REMAPPED: &str = "an ICCBased CMYK space here duplicates the profile in force, and it is used \
+     where the resources state a DefaultCMYK entry. ISO 32000-2 8.6.5.6 draws a DeviceCMYK colour \
+     there in that default and not in the output intent's profile, so naming DeviceCMYK would move \
+     the colour (doc/adr/11650)";
 
 /// Why a use in a page with a group space this conversion cannot read is not collapsed.
 const UNREAD_GROUP_SPACE: &str = "an ICCBased CMYK space here duplicates the output intent's \
@@ -160,6 +168,14 @@ pub(super) fn collapse(document: &Document, survey: &Survey) -> Result<Duplicate
         let neither = used.intent != Beside::Same && used.blending != Beside::Same;
         if differs || neither {
             return Err(Because::NotBuiltYet(ANOTHER_PROFILE_IN_FORCE));
+        }
+        // §8.6.5.6 has a `DeviceCMYK` there drawn in the default instead, whatever its profile.
+        if used
+            .selection
+            .default_cmyk
+            .is_some_and(|default| default != SpaceKind::Device(DeviceFamily::Cmyk))
+        {
+            return Err(Because::NotBuiltYet(REMAPPED));
         }
         if used.blending == Beside::Absent && grouped.contains(&used.selection.page) {
             return Err(Because::NotBuiltYet(UNREAD_GROUP_SPACE));

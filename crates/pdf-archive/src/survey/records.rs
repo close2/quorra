@@ -7,8 +7,9 @@ use pdf_syntax::{BoundClass, Cut, Name, Object, Site};
 
 use super::{
     BYTES_PER_TOKEN, Context, DeviceColour, DeviceFamily, IccProfile, IccSelection,
-    MAX_OBSERVATIONS, MissingInStream, MissingResource, MovingShow, Observation, Route, SpaceKind,
-    Walk, device_uses, icc_uses,
+    MAX_OBSERVATIONS, MissingInStream, MissingProfile, MissingResource, MovingShow, Observation,
+    Route, SpaceKind, Walk, colour_spaces::SELECTED_BY_NAME, device_uses, icc_uses,
+    use_without_a_profile,
 };
 
 impl Walk<'_> {
@@ -40,6 +41,21 @@ impl Walk<'_> {
         for used in device_uses(self.document, space, context.resources) {
             self.push_colour(used, place.clone(), context, what, blending);
         }
+        if let Some((missing, via)) = use_without_a_profile(self.document, space, context.resources)
+        {
+            let used = self.survey.without_a_profile.entry(missing).or_default();
+            used.elsewhere |= via != Route::Direct || what != SELECTED_BY_NAME;
+        }
+    }
+
+    /// Counts the operands of a colour set in an `ICCBased` space that leads to no profile.
+    pub(super) fn count_operands(&mut self, missing: MissingProfile, numbers: usize) {
+        self.survey
+            .without_a_profile
+            .entry(missing)
+            .or_default()
+            .operands
+            .insert(numbers);
     }
 
     /// Records one `ICCBased` colour space selection, with the blending profile then in force.
@@ -53,12 +69,14 @@ impl Walk<'_> {
         blending: Option<&IccProfile>,
     ) {
         let blending_id = blending.and_then(|blending| blending.id);
+        let default_cmyk = context.defaults[DeviceFamily::Cmyk.index()].in_force;
         if !self.first_time(Observation::Icc(
             context.page,
             what,
             via,
             profile.id,
             blending_id,
+            default_cmyk,
         )) {
             return;
         }
@@ -71,6 +89,7 @@ impl Walk<'_> {
             via,
             profile,
             blending: blending.cloned(),
+            default_cmyk,
         });
     }
 

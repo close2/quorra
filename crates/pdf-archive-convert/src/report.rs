@@ -818,6 +818,11 @@ pub enum AttachmentAnswer {
     /// The loss is `ATTACHMENT_AS_PAGES`: what a reader can read is kept, and the file as a
     /// file — its bytes to open, its name and type as metadata — is not.
     AppendedAsPages(Vec<usize>),
+    /// Kept as an attached file, converted by this converter to the part named, which the target
+    /// admits an attachment of (`doc/adr/11651`).
+    ///
+    /// The losses are its own conversion's, [`AttachmentOutcome::lost`].
+    KeptConverted(String),
     /// Removed, with the sentence saying why no page carries it, or that the row discards it.
     ///
     /// The loss is `embedded-file`.
@@ -832,12 +837,13 @@ pub(super) const DISCARDED_BY_THE_ROW: &str = "the configuration discards an emb
      does not admit";
 
 impl AttachmentOutcome {
-    /// The loss word this answer takes.
+    /// The loss word this answer takes: none where the file is still a file.
     #[must_use]
-    pub const fn loss(&self) -> &'static str {
+    pub const fn loss(&self) -> Option<&'static str> {
         match self.answer {
-            AttachmentAnswer::AppendedAsPages(_) => ATTACHMENT_AS_PAGES,
-            AttachmentAnswer::Removed(_) => "embedded-file",
+            AttachmentAnswer::AppendedAsPages(_) => Some(ATTACHMENT_AS_PAGES),
+            AttachmentAnswer::KeptConverted(_) => None,
+            AttachmentAnswer::Removed(_) => Some("embedded-file"),
         }
     }
 
@@ -850,8 +856,10 @@ impl AttachmentOutcome {
                 Value::text(format!("{} {}", self.object.number, self.object.generation)),
             ),
             ("name".to_owned(), Value::text(self.name.clone())),
-            ("loss".to_owned(), Value::text(self.loss())),
         ];
+        if let Some(loss) = self.loss() {
+            entries.push(("loss".to_owned(), Value::text(loss)));
+        }
         match &self.answer {
             AttachmentAnswer::AppendedAsPages(pages) => {
                 entries.push(("answer".to_owned(), Value::text("appended-as-pages")));
@@ -864,6 +872,10 @@ impl AttachmentOutcome {
                             .collect(),
                     ),
                 ));
+            }
+            AttachmentAnswer::KeptConverted(target) => {
+                entries.push(("answer".to_owned(), Value::text("kept-converted")));
+                entries.push(("converted_to".to_owned(), Value::text(target.clone())));
             }
             AttachmentAnswer::Removed(because) => {
                 entries.push(("answer".to_owned(), Value::text("removed")));
@@ -922,7 +934,9 @@ impl AttachmentOutcome {
                 || "to nothing".to_owned(),
                 |page| format!("to page {}", page.saturating_add(1)),
             ),
-            AttachmentAnswer::Removed(_) => "to nothing".to_owned(),
+            AttachmentAnswer::KeptConverted(_) | AttachmentAnswer::Removed(_) => {
+                "to nothing".to_owned()
+            }
         };
         format!(
             "{answer}; the file attachment annotation(s) {objects} that named it keep their \
@@ -950,6 +964,21 @@ impl AttachmentOutcome {
                 } else {
                     format!(
                         "; this converter converted it first{}",
+                        losing_clause(&self.lost)
+                    )
+                }
+            ),
+            AttachmentAnswer::KeptConverted(target) => format!(
+                "the PDF {} (object {} {}) stays an attached file, converted to {target} by this \
+                 converter because this target does not admit it as it was{}",
+                self.name,
+                self.object.number,
+                self.object.generation,
+                if self.lost.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        "; its conversion took its own losses{}",
                         losing_clause(&self.lost)
                     )
                 }
@@ -1481,6 +1510,9 @@ pub struct Conversion {
     /// ISO 19005 section 6.2.2's exemption withdrew a finding at what it reached (ADR 3410): the
     /// resource name and the object it was written in.
     pub removed_unreferenced_resources: Vec<String>,
+    /// Every ICC profile whose data its own filter refuses and whose colour spaces this conversion
+    /// wrote as the space they were drawn in, by object, with that space (ADR 11649).
+    pub undecodable_profiles: Vec<String>,
     /// What became of each embedded file an embedded-file requirement failed at, one entry per
     /// file (`doc/adr/2536`).
     pub attachments: Vec<AttachmentOutcome>,
@@ -1804,6 +1836,7 @@ impl Conversion {
             unmapped_types: Vec::new(),
             removed_files: Vec::new(),
             removed_unreferenced_resources: Vec::new(),
+            undecodable_profiles: Vec::new(),
             attachments: Vec::new(),
             collection: None,
             carried_transfers: None,
@@ -2311,6 +2344,15 @@ impl Conversion {
                     self.attachments
                         .iter()
                         .map(AttachmentOutcome::to_json)
+                        .collect(),
+                ),
+            ),
+            (
+                "undecodable_profiles".to_owned(),
+                Value::Array(
+                    self.undecodable_profiles
+                        .iter()
+                        .map(|entry| Value::text(entry.clone()))
                         .collect(),
                 ),
             ),
@@ -3229,6 +3271,17 @@ impl Conversion {
                         super::Loss::FieldAppearances.word()
                     );
                 }
+            }
+        }
+        if !self.undecodable_profiles.is_empty() {
+            let _ = writeln!(
+                out,
+                "  {} ICC profile(s) hold data that does not decode, so each colour space over one is \
+                 written as the space the page was drawn in (ISO 32000-2 \u{a7}8.6.5.5):",
+                self.undecodable_profiles.len()
+            );
+            for entry in &self.undecodable_profiles {
+                let _ = writeln!(out, "      {entry}");
             }
         }
         if !self.removed_unreferenced_resources.is_empty() {

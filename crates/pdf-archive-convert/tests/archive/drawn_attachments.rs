@@ -25,7 +25,7 @@ fn appended(target: Target) -> String {
 /// A one-page PDF that is not PDF/A — no metadata, no output intent, device RGB — with the
 /// cross-reference table its offsets state, and §7.5.2's comment of bytes above 127 after the
 /// header, so that no reader takes the file for text.
-fn a_plain_pdf() -> Vec<u8> {
+pub(super) fn a_plain_pdf() -> Vec<u8> {
     a_plain_pdf_of(1)
 }
 
@@ -168,12 +168,10 @@ fn a_pdf_and_two_images_are_drawn_on_pages_and_a_broken_one_is_named() {
                 .expect("the file's outcome");
             match &outcome.answer {
                 AttachmentAnswer::AppendedAsPages(pages) => {
-                    assert_eq!(outcome.loss(), "attachment-as-pages");
+                    assert_eq!(outcome.loss(), Some("attachment-as-pages"));
                     pages.clone()
                 }
-                AttachmentAnswer::Removed(because) => {
-                    panic!("{target}: file {number} is drawn, not removed: {because}")
-                }
+                other => panic!("{target}: file {number} is drawn: {other:?}"),
             }
         };
         // Files are specifications 6, 8, 10 and 12, laid out after the source's one page.

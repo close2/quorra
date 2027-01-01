@@ -345,6 +345,7 @@ impl Walk<'_> {
             Route::Direct,
             profile.id,
             blending_id,
+            None,
         )) {
             return;
         }
@@ -355,6 +356,7 @@ impl Walk<'_> {
             via: Route::Direct,
             profile,
             blending: blending.profile.clone(),
+            default_cmyk: None,
         });
     }
 

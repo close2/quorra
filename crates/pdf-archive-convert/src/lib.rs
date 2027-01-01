@@ -144,6 +144,7 @@ mod as_drawn;
 mod as_pictures;
 mod ascii_data;
 mod attach;
+mod attached_pdfs;
 mod base;
 mod base_font_names;
 mod base_standard;
@@ -3451,6 +3452,15 @@ fn apply_the_decisions(
             })
             .is_empty(),
     );
+    // An attached PDF kept as a file is answered under the row that lays the others out, whose own
+    // rewrite takes files away; this one writes the file that stays.
+    if prepared
+        .attachments
+        .iter()
+        .any(|file| matches!(file.answer, AttachmentAnswer::KeptConverted(_)))
+    {
+        wanted.insert(Rewrite::AttachedPdfConverted);
+    }
     // Section 5.1's row is named by what it loses, and an integer written as the real of its value
     // loses nothing, so the write is asked for beside whatever names the row (ADR 11612).
     if prepared
@@ -3527,6 +3537,16 @@ fn apply_the_decisions(
         for removal in lowering::of(document).removals() {
             wanted.insert(removal.removed.rewrite());
         }
+    }
+    // A profile whose data does not decode is written as its alternate too, which the base
+    // standard's row asks for and no row of section 6.2.4.2 does (ADR 11649).
+    if let Ok(alternates) = &prepared.owed.profile_alternates
+        && !alternates.at.is_empty()
+    {
+        wanted.insert(Rewrite::ProfileAlternateWritten);
+        conversion
+            .undecodable_profiles
+            .clone_from(&alternates.undecodable);
     }
     // The device colour an unreadable profile's alternate brings into the output is licensed by
     // the output intent its preparation asked for (`doc/adr/1990`).

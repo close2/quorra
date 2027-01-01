@@ -4263,12 +4263,14 @@ pub(super) struct EmbeddedFiles {
 /// not a reason to keep the file (`doc/adr/2536`). `as_pages` says the files are laid out as
 /// pages, where a file attachment annotation that stays on its page is recorded in
 /// [`EmbeddedFiles::annotations`] (`doc/adr/2537`); otherwise the specification it names stays,
-/// written without its embedded file (ADR 3851).
+/// written without its embedded file (ADR 3851). A specification whose every file is among `kept`, the
+/// attached PDFs written converted, is none of them (`super::attached_pdfs`).
 pub(super) fn embedded_files(
     document: &Document,
     input: &pdf_archive::Report,
     removed_annotations: Option<&BTreeSet<ObjectId>>,
     as_pages: bool,
+    kept: &BTreeMap<ObjectId, Object>,
 ) -> Result<EmbeddedFiles, Because> {
     let (at, elsewhere) = objects_named(input, &EMBEDDED_FILE_ROWS)?;
     if elsewhere {
@@ -4291,14 +4293,16 @@ pub(super) fn embedded_files(
             return Err(Because::NotBuiltYet(EMBEDDED_FILE_WRITTEN_IN_PLACE));
         };
         if document.get_key(dict, "EF").as_dict().is_some() {
-            specifications.insert(id);
+            if !keeps_its_files(document, dict, kept) {
+                specifications.insert(id);
+            }
         } else if !removed_annotations.is_some_and(|removed| removed.contains(&id)) {
-            in_place.holder(document, id, dict, input.target)?;
+            in_place.holder(document, id, dict, (input.target, kept))?;
         } else if as_pages {
             // The file leaves with the annotation, a media clip's most often, and it is one file
             // more the row answers: a page carries it, or the report names it (ADR 11589).
             // not a repair: a shape this walk does not take out goes with the annotation all the same.
-            let _ = in_place.holder(document, id, dict, input.target);
+            let _ = in_place.holder(document, id, dict, (input.target, kept));
         }
     }
     let mut found = EmbeddedFiles {
@@ -4393,20 +4397,22 @@ struct InPlace {
 
 impl InPlace {
     /// Reads the specifications written in place inside `dict`, object `id`, judged as `target`
-    /// judges them.
+    /// judges them, those whose files are `kept` left where they stand.
     fn holder(
         &mut self,
         document: &Document,
         id: ObjectId,
         dict: &Dictionary,
-        target: Target,
+        (target, kept): (Target, &BTreeMap<ObjectId, Object>),
     ) -> Result<(), Because> {
         let mut failing = 0_usize;
-        let mut visit = |specification: &Dictionary| {
-            if !pdf_archive::table::embedded_file_fails(document, specification, target) {
+        let mut taken = false;
+        failing_in_place(document, dict, target, &mut |specification| {
+            failing = failing.saturating_add(1);
+            if keeps_its_files(document, specification, kept) {
                 return;
             }
-            failing = failing.saturating_add(1);
+            taken = true;
             let files = document.get_key(specification, "EF");
             self.files.extend(
                 files
@@ -4416,23 +4422,67 @@ impl InPlace {
             );
             self.names
                 .push((id, specification_file_name(document, specification)));
-        };
-        for (_, value) in dict.iter() {
-            in_place_specifications(document, value, 0, &mut visit);
-        }
+        });
         // A holder the rows named in which no specification fails on its own failed for one this
         // reading does not find, and nothing here says which to take out.
         if failing == 0 {
             return Err(Because::NotBuiltYet(EMBEDDED_FILE_WRITTEN_IN_PLACE));
         }
-        self.holders.insert(id);
+        if taken {
+            self.holders.insert(id);
+        }
         Ok(())
     }
 }
 
+/// Visits each specification written in place inside `dict` whose file `target` does not admit.
+pub(super) fn failing_in_place(
+    document: &Document,
+    dict: &Dictionary,
+    target: Target,
+    visit: &mut impl FnMut(&Dictionary),
+) {
+    for (_, value) in dict.iter() {
+        in_place_specifications(document, value, 0, &mut |specification: &Dictionary| {
+            if pdf_archive::table::embedded_file_fails(document, specification, target) {
+                visit(specification);
+            }
+        });
+    }
+}
+
+/// The streams a specification embeds, or `None` where it embeds none, states one that is no
+/// object, or names related files beside them (§7.11.4.2).
+pub(super) fn embedded_streams_of(
+    document: &Document,
+    specification: &Dictionary,
+) -> Option<BTreeSet<ObjectId>> {
+    if specification.get("RF").is_some() {
+        return None;
+    }
+    let files = document.get_key(specification, "EF");
+    let streams: Option<BTreeSet<ObjectId>> = files
+        .as_dict()?
+        .iter()
+        .map(|(_, file)| file.as_reference())
+        .collect();
+    streams.filter(|streams| !streams.is_empty())
+}
+
+/// Whether every file a specification embeds is among `kept`.
+pub(super) fn keeps_its_files(
+    document: &Document,
+    specification: &Dictionary,
+    kept: &BTreeMap<ObjectId, Object>,
+) -> bool {
+    !kept.is_empty()
+        && embedded_streams_of(document, specification)
+            .is_some_and(|streams| streams.iter().all(|at| kept.contains_key(at)))
+}
+
 /// Visits each specification written in place inside `value`. Bounded by
 /// [`MAX_NAME_TREE_DEPTH`], as a document controls its nesting.
-fn in_place_specifications(
+pub(super) fn in_place_specifications(
     document: &Document,
     value: &Object,
     depth: usize,
@@ -4558,7 +4608,7 @@ fn names_one_of(
 }
 
 /// What the report calls one removed file: §7.11.3's `/UF`, else its `/F`, else the words for one.
-fn specification_file_name(document: &Document, specification: &Dictionary) -> String {
+pub(super) fn specification_file_name(document: &Document, specification: &Dictionary) -> String {
     for key in ["UF", "F"] {
         if let Some(bytes) = document.get_key(specification, key).as_string() {
             return pdf_syntax::text_string(bytes);

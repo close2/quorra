@@ -3741,6 +3741,18 @@ fn answer_of(answer: Answer, authorised: Authorisations, prepared: &Prepared) ->
                 prepared,
             )
         }
+        // A space that names no stream has no Table 65 alternate, so what is written is another
+        // thing and is said in its own words (ADR 11649).
+        Answer::Stated(family, rewrite @ Rewrite::ProfileAlternateWritten, reinterprets)
+            if prepared.spaces_without_a_stream()
+                && reinterprets != colour_and_graphics::SPACE_WITHOUT_A_STREAM =>
+        {
+            answer_of(
+                Answer::Stated(family, rewrite, colour_and_graphics::SPACE_WITHOUT_A_STREAM),
+                authorised,
+                prepared,
+            )
+        }
         // A font outside §9.6.2.2's fourteen that stated no `/Widths` is given this viewer's
         // layout, the loss `layout-from-this-viewer`, as `CONDITIONAL` says (ADR 2898).
         Answer::Stated(_, Rewrite::FontWidthsStated, _) if prepared.widths_from_this_viewer() => {

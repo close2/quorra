@@ -1603,6 +1603,7 @@ fn preserve_sweep(root: &Path, part: &str, target: Target) -> Preserved {
                         draws_documents: true,
                         transfer_evidence: None,
                         keeps_media: false,
+                        converts_attached_pdfs: false,
                         unmapped: pdf_archive_convert::Unmapped::Stop,
                         statement: None,
                         keeps_the_claim: false,

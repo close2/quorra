@@ -572,7 +572,7 @@ fn is_a_function(document: &Document, stream: &Stream) -> bool {
 /// Whether a stage of `stream`'s filter refuses its data as the file's departure from §7.4 —
 /// the refusal `pdf_syntax` logs as `syntax/stream-data-undecodable` — rather than for a bound
 /// this reader keeps or a filter it lacks.
-fn refused_as_corrupt(document: &Document, stream: &Stream) -> bool {
+pub(super) fn refused_as_corrupt(document: &Document, stream: &Stream) -> bool {
     matches!(
         document.decoded_stream_data_reported(stream),
         Err(pdf_syntax::StreamRefusal::Filter {

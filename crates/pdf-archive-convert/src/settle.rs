@@ -256,6 +256,7 @@ pub(super) fn fold(conversion: &mut Conversion, second: Conversion, joined: Join
         carried_transfers,
         form_data,
         removed_unreferenced_resources,
+        undecodable_profiles,
         attachments,
         removed_annotations,
         external_data,
@@ -355,6 +356,7 @@ pub(super) fn fold(conversion: &mut Conversion, second: Conversion, joined: Join
     conversion
         .removed_unreferenced_resources
         .extend(removed_unreferenced_resources);
+    conversion.undecodable_profiles.extend(undecodable_profiles);
     conversion.removed_annotations.extend(removed_annotations);
     conversion.removed_actions.extend(removed_actions);
     conversion.removed_boundaries.extend(removed_boundaries);

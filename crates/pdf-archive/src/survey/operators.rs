@@ -251,6 +251,7 @@ impl Walk<'_> {
                         &Operands {
                             names: &names,
                             strings: &strings,
+                            numbers: numbers.count,
                             integer: numbers.last_integer,
                             nonzero: numbers.nonzero,
                             setting_leading: as_written.then(|| numbers.last_two()),
@@ -439,6 +440,13 @@ impl Walk<'_> {
                 {
                     self.pattern(name, state, context);
                 }
+                // Ignored where colour operators are (§8.6.8), and with no number it sets nothing.
+                if let Selected::WithoutAProfile(missing) = selected
+                    && !state.uncoloured
+                    && operands.numbers > 0
+                {
+                    self.count_operands(missing, operands.numbers);
+                }
             }
             Operator::SetDeviceColour { family, stroking } => {
                 self.set_device_colour(family, stroking, state, context);
@@ -504,6 +512,8 @@ fn keep_string(text: Vec<u8>, strings: &mut Vec<Vec<u8>>, held: &mut usize) -> b
 struct Numbers {
     /// The last integer, because `Tr` takes exactly one and it comes last.
     last_integer: Option<i64>,
+    /// How many there were.
+    count: usize,
     /// Whether any number was other than zero.
     nonzero: bool,
     /// The last two numbers, oldest first, each as the double the reader reads it as, or `None`
@@ -540,6 +550,7 @@ impl Numbers {
 
     /// Keeps `value` as the newest of the last two numbers.
     const fn keep(&mut self, value: Option<f64>) {
+        self.count = self.count.saturating_add(1);
         if self.held < 2 {
             self.recent[self.held] = value;
             self.held = self.held.saturating_add(1);

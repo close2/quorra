@@ -97,7 +97,7 @@ fn two_attachments_take_two_answers_and_each_is_named() {
         panic!("the text file is laid out as pages: {note:?}");
     };
     assert_eq!(pages, &vec![1], "on the page after the document's own one");
-    assert_eq!(note.loss(), "attachment-as-pages");
+    assert_eq!(note.loss(), Some("attachment-as-pages"));
     let blob = outcomes
         .iter()
         .find(|outcome| outcome.object.number == 8)
@@ -106,7 +106,7 @@ fn two_attachments_take_two_answers_and_each_is_named() {
         matches!(&blob.answer, AttachmentAnswer::Removed(because) if because.contains("not UTF-8")),
         "the binary file is removed and says why: {blob:?}"
     );
-    assert_eq!(blob.loss(), "embedded-file");
+    assert_eq!(blob.loss(), Some("embedded-file"));
     // The source's one page and the note's one appended page: the pages a source states,
     // counted against the pages written.
     assert_eq!(pages_of(&source), 1);
@@ -221,7 +221,7 @@ fn every_text_file_is_laid_out_and_each_is_its_own_page() {
         .iter()
         .map(|outcome| match &outcome.answer {
             AttachmentAnswer::AppendedAsPages(pages) => pages.clone(),
-            AttachmentAnswer::Removed(because) => panic!("{because}"),
+            answer => panic!("{answer:?}"),
         })
         .collect();
     assert_eq!(pages, vec![vec![1], vec![2]]);

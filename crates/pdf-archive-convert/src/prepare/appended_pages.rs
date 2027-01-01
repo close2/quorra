@@ -83,6 +83,11 @@ pub(super) fn the_preserved_pages(
     (spare, unplaced): (&mut Spare, &mut Unplaced),
 ) -> Result<Composed, Because> {
     let appended = &remedies.appended;
+    // The files no page carries, and with them the attached PDFs that stay files.
+    let all_told = |mut removed: Vec<super::super::report::AttachmentOutcome>| {
+        removed.extend(remedies.attached.outcomes.iter().cloned());
+        removed
+    };
     let asked = |site: &'static str| {
         plan.preservations
             .iter()
@@ -498,7 +503,9 @@ pub(super) fn the_preserved_pages(
         // the outcome per file is the whole of what the preservation did. And every packet a
         // packet row replaces held no bytes to lay out: the replacement is the remedy, reported
         // per stream, and no page is owed (`doc/adr/2676`).
+        // So has one whose every file is a PDF that stays a file (`super::super::attached_pdfs`).
         if !attachments.removed.is_empty()
+            || !remedies.attached.outcomes.is_empty()
             || replaced_site.is_some()
             || !unkept_marks.is_empty()
             || !drawn_into_pictures.is_empty()
@@ -510,7 +517,7 @@ pub(super) fn the_preserved_pages(
                 carried: drawn_into_pictures,
                 relocations: BTreeMap::new(),
                 structure: None,
-                attachments: attachments.removed,
+                attachments: all_told(attachments.removed),
                 linked_annotations: BTreeMap::new(),
                 statement: None,
                 removed_packets,
@@ -807,7 +814,7 @@ pub(super) fn the_preserved_pages(
                     carried: drawn_into_pictures,
                     relocations: BTreeMap::new(),
                     structure: None,
-                    attachments: attachments.removed,
+                    attachments: all_told(attachments.removed),
                     linked_annotations: BTreeMap::new(),
                     statement: None,
                     removed_packets,
@@ -942,7 +949,7 @@ pub(super) fn the_preserved_pages(
         .collect();
     // Each laid-out file's pages, read off the keep that carried it: `compose` writes one
     // `Preserved` row per keep and in the keeps' order.
-    composed.attachments = attachments.removed;
+    composed.attachments = all_told(attachments.removed);
     for (row, (site, at, name, _)) in composed
         .carried
         .iter()
@@ -1066,7 +1073,8 @@ fn link_the_annotations(
                 .and_then(|(page, first)| page.checked_sub(first))
                 .and_then(|index| composed.pages.get(index))
                 .copied(),
-            super::super::report::AttachmentAnswer::Removed(_) => None,
+            super::super::report::AttachmentAnswer::KeptConverted(_)
+            | super::super::report::AttachmentAnswer::Removed(_) => None,
         };
         outcome.annotations.push(*annotation);
         composed.linked_annotations.insert(*annotation, page);

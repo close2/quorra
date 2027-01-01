@@ -142,6 +142,8 @@ pub(super) struct Remedies {
     /// Each embedded file a `preserve` row draws, by its file specification, or the sentence
     /// saying why it is not drawn (`super::drawn`).
     pub(super) drawn: BTreeMap<ObjectId, Result<DrawnFile, String>>,
+    /// The attached PDFs kept as files of the part the target admits (`super::attached_pdfs`).
+    pub(super) attached: super::attached_pdfs::AttachedPdfs,
     /// The bytes an operator's tool fetched for each stream that keeps its data outside the file.
     ///
     /// The seam `doc/adr/1199` built, reached from the other side: the embedding does not care
@@ -194,6 +196,7 @@ impl Remedies {
             held: 0,
             appended: BTreeMap::new(),
             drawn: BTreeMap::new(),
+            attached: super::attached_pdfs::AttachedPdfs::default(),
             external: BTreeMap::new(),
             supplied: BTreeMap::new(),
             separations: BTreeMap::new(),
@@ -236,8 +239,38 @@ impl Remedies {
         for resolution in &plan.resolutions {
             out.resolve(document, input, plan.target, resolution, &plan.tool_outputs);
         }
+        out.keep_attached_pdfs(document, input, plan, (budget, decisions));
         out.draw(document, input, plan, (budget, decisions));
         out
+    }
+
+    /// The attached PDFs a row saying `attached-pdf = "convert"` keeps as files. A site a
+    /// derivation answered is the derivation's.
+    fn keep_attached_pdfs(
+        &mut self,
+        document: &Document,
+        input: &pdf_archive::Report,
+        plan: &super::ArchivePlan,
+        within: (&pdf_transform::Budget, Decisions<'_>),
+    ) {
+        for site in super::prepare::ATTACHMENT_REQUIREMENTS {
+            let asked = plan
+                .preservations
+                .iter()
+                .any(|row| row.site == site && row.by_page && row.converts_attached_pdfs);
+            if asked
+                && !self.derive_sites.contains(site)
+                && !self.appended.values().any(|file| file.site == site)
+                && input.failures().any(|judgement| judgement.id == site)
+            {
+                let held = &mut self.held;
+                let kept = super::attached_pdfs::AttachedPdfs::of(
+                    document, input, plan, within, held, site,
+                );
+                self.attached.files.extend(kept.files);
+                self.attached.outcomes.extend(kept.outcomes);
+            }
+        }
     }
 
     /// The embedded files a `preserve` row at an embedded-file site draws as pages.
@@ -272,6 +305,11 @@ impl Remedies {
             // that no page could then carry.
             for specification in specifications
                 .into_iter()
+                .filter(|at| {
+                    !document.get(*at).as_dict().is_some_and(|dict| {
+                        super::sites::keeps_its_files(document, dict, &self.attached.files)
+                    })
+                })
                 .take(super::prepare::MOST_ATTACHMENTS_AS_PAGES)
             {
                 let Some(bytes) = super::prepare::attached_bytes(document, specification) else {
@@ -1336,7 +1374,7 @@ fn produced_what_it_promised(expects: &str, bytes: &[u8]) -> bool {
 /// misleading; renaming it would be this converter inventing a file name, which `doc/questions/A48`
 /// puts on the far side of the line. The report and the file's own `xmpMM:History` say the
 /// attachment is derived, which is the honest version of the same information.
-fn derived_stream(from: &Dictionary, media_type: &str, bytes: &[u8]) -> Object {
+pub(super) fn derived_stream(from: &Dictionary, media_type: &str, bytes: &[u8]) -> Object {
     let mut dict = from.clone();
     dict.remove("Filter");
     dict.remove("DecodeParms");
