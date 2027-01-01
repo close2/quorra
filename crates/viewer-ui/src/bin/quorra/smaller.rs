@@ -101,6 +101,7 @@ impl App {
             bytes,
             password: self.kept.lend(document),
             unsaved: self.dirty,
+            path: self.path.clone(),
         };
         let kept = self.archive_kept.clone().map(|(of, kept)| {
             if of == document {
@@ -242,6 +243,9 @@ impl App {
     fn smaller_did(&mut self, did: Did) {
         if let Some(making) = &mut self.smaller {
             making.did(did);
+            if let Some(copied) = making.for_the_clipboard() {
+                self.put_on_the_clipboard(copied);
+            }
         }
         let _ = self.look_at_the_smaller();
         self.show_the_smaller();

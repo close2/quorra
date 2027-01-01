@@ -66,6 +66,14 @@ impl InRows {
         }
     }
 
+    /// What the window is to put on the clipboard now, where a person asked for it.
+    pub fn for_the_clipboard(&mut self) -> Option<String> {
+        match self {
+            Self::Smaller(_) => None,
+            Self::Archive(steps) => steps.for_the_clipboard(),
+        }
+    }
+
     /// Looks for an answer and asks the next question; whether there is something new to show.
     pub fn look(&mut self, wake: impl FnOnce() -> Wake) -> bool {
         match self {

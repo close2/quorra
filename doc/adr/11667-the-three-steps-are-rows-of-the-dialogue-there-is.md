@@ -38,8 +38,7 @@ a place. A caller that does not open them has the chooser as it was.
 
 ## What is left
 
-The dialogue in the Windows window, the page before and after (ADR 11054), an answer kept as a profile of the person's own, and *Copy as a command*. A loss has its
-pages in its row already, and a press on it does nothing yet.
+The dialogue in the Windows window. The page before and after is ADR 11695; an answer kept as a profile and *Copy as a command* are ADR 11697.
 
 ## Not chosen
 

@@ -207,7 +207,7 @@ pub enum Kind {
     Words,
     /// One of several that cannot be chosen; its sentence says why.
     Barred,
-    /// A press goes somewhere: to a page, or from it to where one was before.
+    /// A press goes somewhere, to a page or from it to where one was before, or does at once what it says.
     Opens {
         /// Whether it is the way back.
         back: bool,

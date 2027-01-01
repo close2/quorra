@@ -1,6 +1,6 @@
 # 11053 — An archive is made in three steps, and a refusal is a question
 
-Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3462.
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3462. Carried out by ADRs 11666, 11667 and 11697, the Windows window excepted.
 Clauses: ISO 19005-2 section 6.6.4; ISO 19005-4 section 6.7.3.
 Keys in square brackets are rows of `doc/products/tools-sources.md`.
 

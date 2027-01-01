@@ -59,6 +59,13 @@ pub(super) const TRANSFORM: Worker = Worker {
     package: "quorra-transform",
 };
 
+/// `quorra-transform`, the command line itself, for a line a window gives a person to run (ADR 11697).
+pub(super) const TRANSFORM_PROGRAM: Worker = Worker {
+    program: "quorra-transform",
+    variable: "QUORRA_TRANSFORM",
+    package: "quorra-transform",
+};
+
 /// `pdf-difference-worker`, which compares two versions of a document, or two documents (ADRs 11435, 11693).
 pub(super) const DIFFERENCE: Worker = Worker {
     program: "pdf-difference-worker",

@@ -3628,6 +3628,8 @@ int32_t quorra_window_copy_name(const quorra_window *window, char *out, size_t c
 #define QUORRA_SMALLER_KIND_MORE   7u /* what brings the rows after it into sight, and whether they are: `on` */
 #define QUORRA_SMALLER_KIND_WORDS  8u /* the sentence alone */
 #define QUORRA_SMALLER_KIND_BARRED 9u /* one of several that cannot be chosen here, greyed, its sentence the reason */
+#define QUORRA_SMALLER_KIND_OPENS  10u /* a press goes to a page, or does at once what it says; `on` for the way back */
+#define QUORRA_SMALLER_KIND_PICTURE 11u /* a page, quorra_smaller_picture; `on` while it is in sight as it is now */
 
 /* The dialogue put up over the document in front. Where that is not to be made smaller a sentence is owed. */
 int32_t quorra_window_smaller_open(quorra_window *window);
@@ -3660,6 +3662,19 @@ int32_t quorra_window_smaller_close(quorra_window *window);
  * be saved: quorra_window_copy_name and quorra_window_save_copy are then about
  * it. The dialogue goes once it is written. QUORRA_NO_ANSWER while there is none to save. */
 int32_t quorra_window_smaller_goes(quorra_window *window);
+/* The page a QUORRA_SMALLER_KIND_PICTURE row shows (ADR 11695), which is the archive's or, while `on`, the
+ * document's own: four bytes a dot, red, green, blue and opacity, row after row from the top. `drawing` is
+ * another number for every other drawing, so that a caller makes a picture once of each and of `on`; its size
+ * and `needed` are 0 while there is none. `needed` is as quorra_event_bytes says. QUORRA_WRONG_KIND for any other
+ * row. */
+int32_t quorra_smaller_picture(const quorra_smaller *read, size_t row, uint64_t *drawing, uint32_t *width,
+                               uint32_t *height, uint8_t *out, size_t cap, size_t *needed);
+/* The space bar or the pointer went down on that row, and was let go: the page is in sight as it is now as long
+ * as it is held. */
+int32_t quorra_window_smaller_hold(quorra_window *window, uint32_t id, bool held);
+/* Escape. `went` is true where it went back from a page to the rows; where it is false the caller closes the
+ * dialogue with quorra_window_smaller_close. */
+int32_t quorra_window_smaller_back(quorra_window *window, bool *went);
 /* The notices this program is distributed under, for QUORRA_ACT_NOTICES. */
 int32_t quorra_notices(char *out, size_t cap, size_t *needed);
 /* The find bar's words as they are typed: the places on the page shown that hold them are marked,

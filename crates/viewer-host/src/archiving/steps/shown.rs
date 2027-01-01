@@ -6,6 +6,7 @@ use pdf_archive_convert::Loss;
 use pdf_archive_convert::facts::{Answer, NO_FILE, is_announced};
 use pdf_transform::smaller::size;
 
+use super::super::own;
 use super::{Came, FIRST, FIRST_PROFILES, NEXT, Problem, Row, Step, Steps, TITLE};
 use crate::before_and_after::BeforeAndAfter;
 use crate::smaller::{GO, Id, Kind, Row as Shows, Shown};
@@ -338,7 +339,42 @@ impl Steps {
             let lost = || lost.iter().map(|(loss, _, pages)| (*loss, &pages[..]));
             rows.extend(beside.rows(|page| is_announced(lost(), page)));
         }
+        rows.extend(self.rows_of_the_answers());
+        rows.extend(self.row_of_the_line());
         rows
+    }
+
+    /// The answers of this document as a profile for others (ADR 11697).
+    fn rows_of_the_answers(&self) -> Option<Shows> {
+        if let Some(Ok(own)) = &self.own {
+            let title = "Your answers are kept as a profile";
+            return Some(row(Row::Keep, Kind::One, title, own.name.as_str()));
+        }
+        // Without a place for a person's settings there is nothing to offer.
+        own::folder()?;
+        let name = self.with_the_answers()?.name();
+        let title = "Keep my answers for other documents";
+        let sentence = format!("They become a profile in step 2, called {name}.");
+        Some(row(Row::Keep, Kind::Tick(self.keep), title, sentence))
+    }
+
+    /// The same as a line for the command line; none for a document that lies nowhere.
+    fn row_of_the_line(&self) -> Option<Shows> {
+        if !self.of.path.is_file() {
+            return None;
+        }
+        let sentence = match &self.line {
+            Some(Err(why)) => untrusted::said(why, SAID_BYTES),
+            _ if self.copied => "The command is copied. It makes this same archive.".to_owned(),
+            _ if self.answers.is_empty() || matches!(self.own, Some(Ok(_))) => {
+                "It makes this same archive where commands are typed.".to_owned()
+            }
+            _ => "It makes this same archive where commands are typed. Your answers are kept as a profile \
+                  for it."
+                .to_owned(),
+        };
+        let kind = Kind::Opens { back: false };
+        Some(row(Row::Line, kind, "Copy as a command", sentence))
     }
 
     fn rows_of_a_problem(&self, at: usize, problem: &Problem) -> Vec<Shows> {

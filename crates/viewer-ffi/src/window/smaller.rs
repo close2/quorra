@@ -136,6 +136,20 @@ impl Smaller {
         Ok((u32::from(slice.wide), slice.colour()))
     }
 
+    /// The page that the row at `row` shows: which drawing it is, how wide and how high it is in dots, and the
+    /// dots that are in sight, four bytes each. Nothing of it while there is none.
+    ///
+    /// # Errors
+    ///
+    /// [`Status::OutOfRange`] past the rows, and [`Status::WrongKind`] for a row that shows no page.
+    pub fn picture(&self, row: usize) -> Result<(u64, u32, u32, &[u8]), Status> {
+        let Kind::Picture(picture) = &self.at(row)?.kind else {
+            return Err(Status::WrongKind);
+        };
+        let (width, height, dots) = picture.in_sight().unwrap_or((0, 0, &[]));
+        Ok((picture.number, width, height, dots))
+    }
+
     /// The words of `part`, of the row at `row` where it is one of a row's.
     ///
     /// # Errors
@@ -199,6 +213,32 @@ impl Window {
     pub fn smaller_typed(&mut self, id: u32, typed: String) -> Result<(), Status> {
         let id = Id::numbered(id).ok_or(Status::OutOfRange)?;
         self.in_the_smaller(Did::Typed(id, typed))
+    }
+
+    /// The space bar or the pointer went down on the page that the row `id` shows, or was let go: it is in
+    /// sight as it is now as long as it is held.
+    ///
+    /// # Errors
+    ///
+    /// [`Self::smaller_pressed`]'s.
+    pub fn smaller_held(&mut self, id: u32, held: bool) -> Result<(), Status> {
+        let id = Id::numbered(id).ok_or(Status::OutOfRange)?;
+        self.in_the_smaller(Did::Held(id, held))
+    }
+
+    /// Escape: back from a page that is looked at to the rows, and whether that was all. Where it was not,
+    /// the caller closes the dialogue.
+    ///
+    /// # Errors
+    ///
+    /// [`Status::NoAnswer`] where no dialogue is up.
+    pub fn smaller_back(&mut self) -> Result<bool, Status> {
+        if self.state.smaller.is_none() {
+            return Err(Status::NoAnswer);
+        }
+        let went = self.smaller_goes_back();
+        self.settle();
+        Ok(went)
     }
 
     /// What is being worked out is not wanted.

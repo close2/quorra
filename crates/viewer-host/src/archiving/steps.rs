@@ -28,6 +28,7 @@ use viewer_core::{Archiving, DocumentId, Secret};
 
 use pdf_difference_worker::One;
 
+use super::own::{self, Own};
 use super::{Offered, Wake, offered};
 use crate::before_and_after::BeforeAndAfter;
 use crate::message_line::{Saying, about};
@@ -85,6 +86,10 @@ enum Row {
     Profile(usize),
     /// The profiles past the first three.
     MoreProfiles,
+    /// The answers are kept as a profile.
+    Keep,
+    /// The line that does the same.
+    Line,
     /// What is said of the third step while there is nothing else.
     Words,
     /// Every page as a picture.
@@ -108,6 +113,8 @@ impl Row {
             Self::MoreProfiles => 4,
             Self::Words => 5,
             Self::AllPictures => 6,
+            Self::Keep => 7,
+            Self::Line => 8,
             Self::Target(at) => at.saturating_add(10),
             Self::Profile(at) => at.saturating_add(100),
             Self::Lost(at) => at.saturating_add(300),
@@ -131,6 +138,8 @@ impl Row {
             4 => Self::MoreProfiles,
             5 => Self::Words,
             6 => Self::AllPictures,
+            7 => Self::Keep,
+            8 => Self::Line,
             10..=99 => Self::Target(number.checked_sub(10)?),
             100..=299 => Self::Profile(number.checked_sub(100)?),
             300..=999 => Self::Lost(number.checked_sub(300)?),
@@ -222,6 +231,8 @@ pub struct Of {
     pub password: Option<Secret>,
     /// Whether it has changes that are in no file yet.
     pub unsaved: bool,
+    /// Where it lies, for the line that does the same on the command line.
+    pub path: std::path::PathBuf,
 }
 
 /// The dialogue of one document, from when it is opened to when it is put away.
@@ -243,6 +254,14 @@ pub struct Steps {
     beyond: Vec<(Target, String)>,
     /// The archive beside the document, from when there is one.
     beside: Option<BeforeAndAfter>,
+    /// Whether the answers are kept as a profile of the person's own with the file.
+    keep: bool,
+    /// That profile, once it is written, and why it could not be.
+    own: Option<Result<Offered, String>>,
+    /// The line that does the same, until the window has put it on the clipboard; why there is none.
+    line: Option<Result<String, String>>,
+    /// Whether it was put there.
+    copied: bool,
 }
 
 impl Steps {
@@ -275,6 +294,10 @@ impl Steps {
                 .map(|target| (target, shown::UNTAGGED.to_owned()))
                 .collect(),
             beside: None,
+            keep: false,
+            own: None,
+            line: None,
+            copied: false,
         };
         // What is chosen is in sight.
         steps.more_targets = !FIRST.contains(&steps.target);
@@ -397,6 +420,8 @@ impl Steps {
                     }
                 }
             }
+            Row::Keep => self.keep = !self.keep,
+            Row::Line => self.make_the_line(),
             Row::Words | Row::Problem(_) => {}
         }
     }
@@ -416,6 +441,8 @@ impl Steps {
     /// Another target or profile is chosen: what came is of the one before, and so are its answers.
     fn chosen_anew(&mut self, other: bool) {
         if other {
+            self.forget_the_line();
+            self.keep = false;
             self.answers.clear();
             self.came = None;
             self.beside = None;
@@ -434,6 +461,7 @@ impl Steps {
 
     /// The conversion runs again with the answers as they are now; what it came to before stays in sight.
     fn again(&mut self) {
+        self.forget_the_line();
         self.beside = None;
         self.work = Work::Idle;
         self.stale = true;
@@ -505,6 +533,55 @@ impl Steps {
             password: None,
         };
         self.beside = Some(BeforeAndAfter::of(was, is, wake()));
+    }
+
+    /// What was written and copied is of other answers than those that stand now.
+    fn forget_the_line(&mut self) {
+        self.own = None;
+        self.line = None;
+        self.copied = false;
+    }
+
+    /// The answers in the profile they were given to, where there are any.
+    fn with_the_answers(&self) -> Option<Own> {
+        Own::of(&self.asked(), &self.answers)
+    }
+
+    /// Makes the line that writes the same file on the command line. It names the answers' profile, which is
+    /// kept for it.
+    fn make_the_line(&mut self) {
+        let config = match self.with_the_answers() {
+            Some(own) if !matches!(self.own, Some(Ok(_))) => match own.keep() {
+                Ok(kept) => {
+                    if !self.profiles.contains(&kept) {
+                        self.profiles.push(kept.clone());
+                    }
+                    self.own = Some(Ok(kept.clone()));
+                    kept.from
+                }
+                Err(why) => {
+                    self.line = Some(Err(why));
+                    return;
+                }
+            },
+            Some(_) => match &self.own {
+                Some(Ok(kept)) => kept.from.clone(),
+                Some(Err(_)) | None => None,
+            },
+            None => (self.profiles.get(self.profile)).and_then(|one| one.from.clone()),
+        };
+        self.line = Some(
+            own::line(&self.asked(), &self.of.path, config.as_deref()).ok_or_else(|| {
+                "A name in it holds a sign that cannot stand in a command.".to_owned()
+            }),
+        );
+    }
+
+    /// The line a person asked for, once: what the window puts on the clipboard.
+    pub fn for_the_clipboard(&mut self) -> Option<String> {
+        let line = self.line.take_if(|line| line.is_ok())?.ok()?;
+        self.copied = true;
+        Some(line)
     }
 
     /// Goes back from a page that is looked at to the third step; whether one was.
@@ -602,10 +679,17 @@ impl Steps {
                 let name = place
                     .file_name()
                     .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-                (
-                    about::archived(&name, file.len(), &shown::all_lost(lost)),
-                    true,
-                )
+                let mut saying = about::archived(&name, file.len(), &shown::all_lost(lost));
+                // The archive is written whatever becomes of the profile.
+                let own = (self.with_the_answers()).filter(|_| self.keep && self.own.is_none());
+                if let Some(own) = own {
+                    saying.longer.push(' ');
+                    saying.longer.push_str(&match own.keep() {
+                        Ok(kept) => format!("Your answers are kept as the profile {}.", kept.name),
+                        Err(why) => format!("Your answers are not kept as a profile. {why}"),
+                    });
+                }
+                (saying, true)
             }
             Err(why) => (about::not_archived(self.target, &why), false),
         }

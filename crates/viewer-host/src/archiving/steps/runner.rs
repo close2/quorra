@@ -12,11 +12,9 @@ use confined_transport::Canceller;
 use pdf_archive_convert::facts::{Answer, Fact, with_answers};
 use viewer_core::{Archiving, Secret};
 
+use crate::archiving::own::WITH_ANSWERS;
 use crate::archiving::runner::{OUTPUT, Serving, command_line, fences, serve, worker};
 use crate::archiving::{Wake, planned_by, the_profile};
-
-/// What is added to a profile's name where a person's answers are in it.
-const WITH_ANSWERS: &str = "-with-answers";
 
 /// The name of the profile's file that is in this process's memory.
 const ANSWERED: &str = "with-answers.toml";

@@ -518,7 +518,10 @@ the C interface in the Windows window (ADR 11591). No window shows a page old an
 
 ***Make an Archive Copy…* goes in three steps** (ADRs 11053, 11667): for what, what may be lost, and what will be lost, which is the archive itself, made in memory by
 `quorra-transform-worker` and saved as it is shown. A kind the document cannot reach is grey with the reason. Where the profile stops, the third step asks what to do, with
-what each answer costs, and an answer runs it again. `viewer_host::archiving::steps`, drawn in the rows of *Make Smaller…* in GTK, Qt and `quorra`; the C interface has
+what each answer costs, and an answer runs it again. A press on a loss opens its page as it will be, and the space bar held, or the pointer, shows it as it is now; the pages
+that look different are listed while one reads, and one that no loss announced is marked (ADRs 11693, 11695). The answers can be kept as a profile of the person's own, and
+*Copy as a command* gives the line that writes the same bytes (ADR 11697). On the command line `archive --show-changes` names the pages that differ (ADR 11694).
+`viewer_host::archiving::steps`, drawn in the rows of *Make Smaller…* in GTK, Qt and `quorra`; the C interface has
 it, and the Windows window still has the chooser of a target and a profile.
 
 ***Save a Copy with a Password…* locks a copy, and *without a Password…* unlocks one** (ADRs 11370 to 11375): the password is typed twice, one sentence follows

@@ -145,16 +145,32 @@ pub fn offer_profiles_from(directory: PathBuf) {
     *held = Some(directory);
 }
 
-/// The operator's profiles and the files not offered, read now; empty where no directory is named.
+/// The operator's profiles, then the person's own ([`own`]), and the files not offered, read now.
 fn operators() -> (Vec<profiles::OperatorProfile>, Vec<profiles::NotOffered>) {
     let directory = OPERATORS_DIRECTORY
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone();
-    directory.map_or_else(
+    let (mut offered, mut refused) = directory.map_or_else(
         || (Vec::new(), Vec::new()),
         |directory| profiles::operators_profiles(&directory),
-    )
+    );
+    let (own, unread) = own::read();
+    refused.extend(unread);
+    for profile in own {
+        if offered.iter().any(|one| one.name == profile.name) {
+            refused.push(profiles::NotOffered {
+                path: profile.path,
+                why: format!(
+                    "the profile is named {:?}, which one of {ARCHIVE_PROFILES} already states",
+                    profile.name
+                ),
+            });
+        } else {
+            offered.push(profile);
+        }
+    }
+    (offered, refused)
 }
 
 /// Every shipped profile, in [`profiles::SHIPPED`]'s order, each with its sentence; then every
@@ -792,6 +808,7 @@ pub fn write_beside(path: &Path, converted: &Converted) -> String {
     }
 }
 
+mod own;
 pub(crate) mod runner;
 pub mod steps;
 

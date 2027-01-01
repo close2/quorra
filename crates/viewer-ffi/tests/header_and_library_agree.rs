@@ -204,7 +204,7 @@ fn every_entry_point_is_declared_once_in_the_header_and_nowhere_else() {
     let exported = exported_names();
     assert_eq!(
         exported.len(),
-        677,
+        680,
         "the count `unsafe_position.rs` also states"
     );
     let missing: Vec<&String> = exported.difference(&declared).collect();
@@ -1133,6 +1133,15 @@ fn the_box_of_a_note(expected: &mut BTreeMap<String, i64>) {
     }
 }
 
+/// A page that is not drawn yet.
+fn a_page_to_come() -> viewer_host::smaller::Picture {
+    viewer_host::smaller::Picture {
+        number: 0,
+        drawn: None,
+        original: false,
+    }
+}
+
 /// What is read of the dialogue of *Make Smaller…*, and what its rows are (ADR 11588).
 fn the_smaller(expected: &mut BTreeMap<String, i64>) {
     use viewer_ffi::SmallerTextKind;
@@ -1164,6 +1173,8 @@ fn the_smaller(expected: &mut BTreeMap<String, i64>) {
         ("MORE", Kind::More(false)),
         ("WORDS", Kind::Words),
         ("BARRED", Kind::Barred),
+        ("OPENS", Kind::Opens { back: false }),
+        ("PICTURE", Kind::Picture(a_page_to_come())),
     ] {
         expected.insert(
             format!("QUORRA_SMALLER_KIND_{name}"),

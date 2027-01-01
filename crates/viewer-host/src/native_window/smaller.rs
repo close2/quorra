@@ -151,6 +151,7 @@ pub(super) fn begin_the_steps(
         bytes,
         password: state.kept.lend(document),
         unsaved: state.showing.dirty,
+        path: state.showing.path.clone(),
     };
     let kept = state.archive_kept.as_ref().map(|kept| {
         let held = kept.what().clone();
@@ -197,7 +198,11 @@ pub(super) fn did(window: &mut (impl NativeWindow + ?Sized), did: Did) {
     };
     making.did(did);
     let _ = making.look(|| None);
+    let copied = making.for_the_clipboard();
     show(window);
+    if let Some(copied) = copied {
+        window.to_clipboard(copied);
+    }
     if first && window.state().looking() {
         window.look_for_answers();
     }

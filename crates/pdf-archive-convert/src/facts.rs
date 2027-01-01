@@ -440,12 +440,17 @@ impl Answer {
     }
 }
 
+/// What a profile with a person's answers in it says of itself.
+const ANSWERED: &str = "Another profile, with the answers somebody gave to what stood in the way of one \
+                        document.";
+
 /// The text of the profile `text` with `answers` in the place of what it says at their sites, under the
 /// name `name`.
 ///
 /// The answered sites' tables are taken out whole, those for one target or one shape too, and one is
-/// written for each at the end; the keys the answers set replace the profile's. Everything else stays
-/// letter for letter, so that a press or a tool the profile names is named as it was.
+/// written for each at the end; the keys the answers set replace the profile's, and the sentence it says of
+/// itself, which the answers may have made untrue, says whose answers it holds. Everything else stays letter
+/// for letter, so that a press or a tool the profile names is named as it was.
 #[must_use]
 pub fn with_answers(text: &str, name: &str, answers: &[(String, Answer)]) -> String {
     let keys: BTreeSet<&str> = answers
@@ -474,6 +479,7 @@ pub fn with_answers(text: &str, name: &str, answers: &[(String, Answer)]) -> Str
             if in_profile {
                 out.push_str(line);
                 out.extend(["\nname = \"", name, "\"\n"]);
+                out.extend(["sentence = \"", ANSWERED, "\"\n"]);
                 for key in &keys {
                     out.extend([*key, " = \"discard\"\n"]);
                 }
@@ -481,7 +487,7 @@ pub fn with_answers(text: &str, name: &str, answers: &[(String, Answer)]) -> Str
             }
         }
         let key = trimmed.split('=').next().unwrap_or_default().trim(); // not a repair: a split has a first part.
-        if left_out || (in_profile && (key == "name" || keys.contains(key))) {
+        if left_out || (in_profile && (["name", "sentence"].contains(&key) || keys.contains(key))) {
             continue;
         }
         out.push_str(line);

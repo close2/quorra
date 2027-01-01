@@ -5564,6 +5564,19 @@ archive_in_steps() {
         verdict "$step-asks" wrong "the answer did not let it go on"
     fi
     shot "$step-answered"
+    # The step, what is lost, that no page looks different, the tick and the command, in this order.
+    wait_for 60 named "No page looks different"
+    if [ "$WINDOW" = quorra ]; then press Down Down Down Down space; else press Tab Tab Tab Tab space; fi
+    # A toolkit's window publishes the sentence by itself, and quorra's card the whole row.
+    told() { named "The command is copied" || named "Copy as a command" "The command is copied"; }
+    if wait_for 10 told \
+        && [ -s "$XDG_CONFIG_HOME/quorra/archive-profiles/no-data-loss-with-answers.toml" ]; then
+        verdict "$step-command" works "the command is copied, and the answers it names are a profile"
+    else
+        verdict "$step-command" wrong "no command is copied, or the answers are in no profile"
+    fi
+    shot "$step-command"
+    rm -rf "$XDG_CONFIG_HOME/quorra/archive-profiles"
 }
 seen_fixture() { # path: four pages, a small picture that is to be smoothed on the first and the third
     python3 - "$1" <<'PY'

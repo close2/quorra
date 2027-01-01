@@ -15,6 +15,21 @@ fn owes(window: &mut Window, wanted: OwedKind) -> bool {
     (0..owed.len()).any(|index| owed.kind(index) == Some(wanted))
 }
 
+/// The number of the row that is called `title`.
+fn row_named(read: &super::Smaller, title: &str) -> u32 {
+    let at = (0..read.len())
+        .find(|row| read.text(SmallerTextKind::Row, *row).as_deref() == Ok(title))
+        .unwrap_or_else(|| panic!("no {title}: {read:?}"));
+    read.row(at).expect("a row").id
+}
+
+/// Where the first row of this kind is, and what it is.
+fn row_of(read: &super::Smaller, kind: u32) -> Option<(usize, super::SmallerRow)> {
+    (0..read.len())
+        .map(|row| (row, read.row(row).expect("a row")))
+        .find(|(_, row)| row.kind == kind)
+}
+
 fn until(window: &mut Window, what: &str, done: impl Fn(&Window) -> bool) {
     let begun = Instant::now();
     while !done(window) {
@@ -131,14 +146,105 @@ fn an_archive_is_made_in_three_steps_through_the_interface() {
             .smaller()
             .is_ok_and(|read| read.stands() == (true, false))
     });
+    let read = window.smaller().expect("up");
+    let line = row_named(&read, "Copy as a command");
+    assert_eq!(read.picture(0), Err(Status::WrongKind));
+    window.smaller_pressed(line).expect("a row");
+    assert!(owes(&mut window, OwedKind::Clipboard));
+    assert_eq!(window.smaller_back(), Ok(false), "no page is looked at");
     window.smaller_goes().expect("a file");
     let place = directory.join(window.copy_name());
     assert_ne!(place, path);
     window.save_copy(window.document_shown(), &place);
     pdf_syntax::Document::open(std::fs::read(&place).expect("written")).expect("a document");
     assert_eq!(window.smaller().err(), Some(Status::NoAnswer));
+    assert_eq!(window.smaller_back(), Err(Status::NoAnswer));
     let kept = window.state.archive_kept.as_ref().expect("kept");
     assert_eq!(kept.what().asked().profile, "as-shown");
     assert!(window.state.archive.is_none(), "the key asks again");
+    std::fs::remove_dir_all(directory).expect("removed");
+}
+
+/// One page with a small picture that is to be smoothed (§8.9.5.3), which no archive may ask for.
+fn with_a_smoothed_picture() -> Vec<u8> {
+    let page = "q 100 0 0 100 50 50 cm /P Do Q";
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R \
+         /Resources << /XObject << /P 5 0 R >> >> >>"
+            .to_owned(),
+        format!("<< /Length {} >>\nstream\n{page}\nendstream", page.len()),
+        "<< /Type /XObject /Subtype /Image /Width 2 /Height 2 /BitsPerComponent 8 \
+         /ColorSpace /DeviceGray /Interpolate true /Length 4 >>\nstream\n0~~0\nendstream"
+            .to_owned(),
+    ];
+    let mut file = "%PDF-1.7\n".to_owned();
+    let mut table = String::new();
+    for (at, object) in objects.iter().enumerate() {
+        table += &format!("{:010} 00000 n \n", file.len());
+        file += &format!("{} 0 obj\n{object}\nendobj\n", at + 1);
+    }
+    let at = file.len();
+    file += &format!(
+        "xref\n0 6\n0000000000 65535 f \n{table}trailer\n<< /Size 6 /Root 1 0 R >>\n\
+         startxref\n{at}\n%%EOF\n"
+    );
+    file.into_bytes()
+}
+
+/// ADR 11695 through the interface: a loss opens its page, whose dots are handed over four bytes each; held,
+/// the same drawing is in sight as it is now, and Escape goes back to the rows once.
+#[test]
+fn a_page_is_seen_beside_its_archive_through_the_interface() {
+    super::worker_programs::require(&super::worker_programs::TRANSFORM);
+    super::worker_programs::require(&super::worker_programs::DIFFERENCE);
+    let directory = std::env::temp_dir().join(format!("quorra-ffi-seen-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).expect("a directory");
+    let path = directory.join("picture.pdf");
+    std::fs::write(&path, with_a_smoothed_picture()).expect("the document");
+    let mut window =
+        Window::open(&path, None, viewer_host::policy::Words::default()).expect("open");
+    window.resize(600, 600, 1.0).expect("resize");
+    until(&mut window, "the document opens", |window| {
+        window.state.awaiting.is_none()
+    });
+    window.archive_steps_open();
+    window.smaller_goes().expect("the second");
+    let as_shown = row_named(&window.smaller().expect("up"), "As shown");
+    window.smaller_pressed(as_shown).expect("a row");
+    window.smaller_goes().expect("the third");
+    until(&mut window, "the archive, compared", |window| {
+        window
+            .smaller()
+            .is_ok_and(|read| read.stands() == (true, false))
+    });
+    let read = window.smaller().expect("up");
+    let (at, loss) = row_of(&read, 10).expect("a loss that opens");
+    assert!(!loss.on);
+    assert_eq!(read.picture(at), Err(Status::WrongKind));
+    window.smaller_pressed(loss.id).expect("a row");
+    until(&mut window, "the page", |window| {
+        let read = window.smaller().expect("up");
+        let page = row_of(&read, 11).expect("a page");
+        read.picture(page.0).expect("its dots").0 > 0
+    });
+    let will_be = window.smaller().expect("up");
+    let (at, page) = row_of(&will_be, 11).expect("a page");
+    let (number, width, height, dots) = will_be.picture(at).expect("its dots");
+    assert!(width > 0 && width == height, "the page is a square");
+    assert_eq!(dots.len(), width as usize * height as usize * 4);
+    assert!(!page.on);
+    window.smaller_held(page.id, true).expect("held");
+    let is = window.smaller().expect("up");
+    let (at, held) = row_of(&is, 11).expect("a page");
+    assert!(held.on);
+    let (same, _, _, now) = is.picture(at).expect("its dots");
+    assert_eq!(same, number);
+    assert_ne!(now, dots, "smoothed, and not");
+    window.smaller_held(page.id, false).expect("let go");
+    assert_eq!(window.smaller_back(), Ok(true));
+    assert!(row_of(&window.smaller().expect("up"), 11).is_none());
+    assert_eq!(window.smaller_back(), Ok(false));
     std::fs::remove_dir_all(directory).expect("removed");
 }

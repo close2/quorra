@@ -2,6 +2,7 @@
 //! archived in the real worker: `cargo build -p quorra-transform --bins` comes first.
 
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 use std::time::Instant;
 
 use super::*;
@@ -17,6 +18,7 @@ fn steps_over(bytes: Vec<u8>, last: Option<&str>, kept: Option<&Kept>) -> Steps 
         bytes: bytes.into(),
         password: None,
         unsaved: false,
+        path: PathBuf::new(),
     };
     Steps::of(of, last.as_ref(), kept)
 }
@@ -73,6 +75,8 @@ fn a_row_is_its_number() {
         Row::MoreProfiles,
         Row::Words,
         Row::AllPictures,
+        Row::Keep,
+        Row::Line,
     ];
     rows.extend(Step::ALL.map(Row::Step));
     rows.extend((0..Target::ALL.len()).map(Row::Target));
@@ -270,6 +274,117 @@ fn an_answer_lets_it_go_on() {
     let other = steps_over(document, Some("2u:as-shown"), Some(&elsewhere));
     assert_eq!(&other.asked(), elsewhere.asked());
     assert_eq!(other.answers, [], "the answers are of one document");
+}
+
+/// What `line` writes where it says, run by this system's shell with the command line of this build.
+#[cfg(unix)]
+fn run(line: &str, output: &Path) -> Vec<u8> {
+    let program = crate::worker_programs::require(&crate::worker_programs::TRANSFORM_PROGRAM);
+    let path = std::env::join_paths(
+        std::iter::once(program.parent().expect("a folder").to_owned()).chain(
+            std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+        ),
+    );
+    let ran = std::process::Command::new("sh")
+        .args(["-c", line])
+        .env("PATH", path.expect("a path"))
+        .output()
+        .expect("a shell");
+    // 3 says that something was lost, which the answers allowed.
+    assert!(matches!(ran.status.code(), Some(0 | 3)), "{line}: {ran:?}");
+    let written = std::fs::read(output).expect("written");
+    std::fs::remove_file(output).expect("its own");
+    written
+}
+
+/// ADR 11053's points 4 and 5: the line a person copies writes the file the dialogue shows, byte for byte,
+/// without answers and with them; a tick keeps the answers as a profile of the person's own, which the next
+/// dialogue offers, which says the same again only once, and which nothing is written over.
+#[cfg(unix)]
+#[test]
+fn a_copied_line_writes_the_same_file() {
+    crate::worker_programs::require(&crate::worker_programs::TRANSFORM);
+    let directory = crate::scratch_dir::ScratchDir::until_the_test_ends("archive-line");
+    *own::FOLDER_OF_A_TEST
+        .write()
+        .expect("no test panics with it") = Some(directory.to_path_buf());
+    let own_profiles = || {
+        let own = offered().into_iter().filter(|one| one.from.is_some());
+        own.map(|one| one.name).collect::<Vec<_>>()
+    };
+    let path = directory.join("it's a letter.pdf");
+    let output = directory.join("it's a letter.pdfa-2b.pdf");
+
+    for (catalog, answers) in [("", false), (A_SCRIPT, true)] {
+        let bytes = test_document_with(catalog);
+        std::fs::write(&path, &bytes).expect("written");
+        let made = |answers: bool| {
+            let mut steps = steps_over(bytes.clone(), None, None);
+            steps.of.path.clone_from(&path);
+            steps.goes_on();
+            steps.goes_on();
+            until_done(&mut steps);
+            if answers {
+                let shown = steps.shown();
+                let answer = shown
+                    .rows
+                    .iter()
+                    .find(|row| row.title.starts_with("Go on: "));
+                steps.did(&Did::Pressed(answer.expect("an answer").id));
+                until_done(&mut steps);
+            }
+            assert!(steps.is_ready(), "{:#?}", steps.shown());
+            steps
+        };
+        let mut steps = made(answers);
+        let keeps = "Keep my answers for other documents";
+        assert_eq!(titles(&steps.shown()).contains(&keeps), answers);
+        assert_eq!(steps.for_the_clipboard(), None);
+        press(&mut steps, "Copy as a command");
+        let line = steps.for_the_clipboard().expect("a line");
+        assert_eq!(steps.for_the_clipboard(), None, "it is copied once");
+        let Some(Came::File(shown, _)) = &steps.came else {
+            panic!("no file");
+        };
+        let shown = shown.whole().expect("read").to_vec();
+        assert!(run(&line, &output) == shown, "{line} writes another file");
+        if !answers {
+            assert_eq!(own_profiles(), Vec::<String>::new());
+            continue;
+        }
+        let kept = ["no-data-loss-with-answers"];
+        assert_eq!(own_profiles(), kept);
+        assert!(!titles(&steps.shown()).contains(&keeps));
+
+        // The tick says the same again, so nothing more is written; a profile of that name that says
+        // something else stays as it is.
+        let place = directory.join("saved.pdf");
+        let mut again = made(true);
+        press(&mut again, keeps);
+        let (saying, written) = again.saved(&place);
+        assert!(written && saying.longer.contains(kept[0]), "{saying:?}");
+        assert_eq!(own_profiles(), kept);
+        let file = directory.join("archive-profiles/no-data-loss-with-answers.toml");
+        let text = std::fs::read_to_string(&file).expect("kept");
+        let changed = format!("{text}\n# mine\n");
+        std::fs::write(&file, &changed).expect("changed");
+        let (_, written) = again.saved(&place);
+        assert!(written);
+        assert_eq!(std::fs::read_to_string(&file).expect("there"), changed);
+        assert_eq!(own_profiles(), ["no-data-loss-with-answers-2", kept[0]]);
+
+        // Chosen, it answers what stood in the way.
+        let mut with = steps_over(bytes.clone(), None, None);
+        with.goes_on();
+        press(&mut with, "More");
+        press(&mut with, "no-data-loss-with-answers-2");
+        with.goes_on();
+        until_done(&mut with);
+        assert!(with.is_ready(), "{:#?}", with.shown());
+    }
+    *own::FOLDER_OF_A_TEST
+        .write()
+        .expect("no test panics with it") = None;
 }
 
 /// ADR 11054: a loss opens its page over the list, Escape goes back to the loss, a page nobody announced is
