@@ -1649,7 +1649,8 @@ read-only tab titled with the signature, at the page one was at, drawn by the or
 edit and save on it refused (§12.8.1 NOTE 1, ADRs 3992, 11339).
 **A window says of the signatures what was found, one sentence for each finding** (`viewer_core::Finding`):
 confirmed, cannot be confirmed, or do not rely on this, and why; of several it names the one that is the
-trouble (ADRs 11337, 11338). The first change to a signed document is told once, and a file cut inside its
+trouble (ADRs 11337, 11338). A method that only ran out has other words than one nobody should use, and the usual RSA key of
+2 048 bits counts through 2028 where its certificate ends by then (ADR 11615). The first change to a signed document is told once, and a file cut inside its
 last save says so (ADRs 11339, 11340). A check that lasts longer than a second is said while it lasts, and *Show Hidden Notices* brings back a line
 that was hidden (ADR 11528).
 **And it says it at the place.** A strip beside the page holds a plate for each signature, with the name its certificate

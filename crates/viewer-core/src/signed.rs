@@ -166,6 +166,9 @@ pub enum Finding {
     NotInForce,
     /// It is made with a method that is not held to be safe any more.
     OldMethod,
+    /// Its method counted until a day that is past, and nothing proves that the signature is older
+    /// (ADR 11615).
+    MethodRanOut,
     /// A rule the signature was made under is broken.
     PolicyBroken,
     /// Nobody asked whether the certificate was withdrawn.
@@ -186,7 +189,7 @@ pub enum Finding {
 
 impl Finding {
     /// Every one, the gravest first; a day is left out where one belongs.
-    pub const EVERY: [Self; 31] = [
+    pub const EVERY: [Self; 32] = [
         Self::Altered,
         Self::NotUnderTheKey,
         Self::AnotherCertificate,
@@ -213,6 +216,7 @@ impl Finding {
         Self::RanOut { on: None },
         Self::NotInForce,
         Self::OldMethod,
+        Self::MethodRanOut,
         Self::PolicyBroken,
         Self::WithdrawalNotAsked,
         Self::WithdrawalUnknown,
@@ -268,6 +272,7 @@ impl Finding {
             | Self::RanOut { .. }
             | Self::NotInForce
             | Self::OldMethod
+            | Self::MethodRanOut
             | Self::PolicyBroken
             | Self::WithdrawalNotAsked
             | Self::WithdrawalUnknown
@@ -492,6 +497,9 @@ pub(crate) fn against_the_signer(
         Reservation::RevocationUndetermined { .. } => Finding::WithdrawalUnknown,
         Reservation::TimestampNotEstablished => Finding::TimeNotProven,
         Reservation::PolicyConstraintBroken { .. } => Finding::PolicyBroken,
+        Reservation::SuiteNotAdmitted { issue } if issue.has_only_run_out() => {
+            Finding::MethodRanOut
+        }
         Reservation::SuiteNotAdmitted { .. } => Finding::OldMethod,
         // Questions one and two, and §12.8.2's: said from the answers themselves.
         Reservation::TheDocumentChanged

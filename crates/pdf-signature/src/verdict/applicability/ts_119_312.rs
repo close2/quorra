@@ -29,6 +29,11 @@
 //! rule that an elliptic-curve suite is recommended only where the digest's output length equals
 //! the curve's key size is asked as its own rule.
 //!
+//! Which of those issues keeps a signature from being called valid is [`Assessment::withholding`]'s
+//! to say, and nobody else's: [`Issue::withholds`] for one issue alone, and clause 8.4's paragraph
+//! under Table 6 for an RSA key whose certificate may outlast the key's end date
+//! ([`Assessment::signer_certificate`], ADR 11615).
+//!
 //! Clause 9's time periods are asked after it: clause 9.2's imprint hash of every time-stamp
 //! token taken as a time ([`Assessment::imprints`]), and clause 9.3's signer's key against its
 //! certificate's validity ([`Assessment::signer_key`]), and clause 9.5's other keys — the
@@ -865,6 +870,9 @@ impl Issue {
     /// while the mechanism was still admitted; nor does clause 7.3's length rule, which qualifies a
     /// recommendation rather than phasing anything out, nor any of clause 9's periods, which are
     /// about other instants and other keys. Each of those is still reported.
+    ///
+    /// This is the issue taken alone. [`Assessment::withholding`] also knows the signer's
+    /// certificate, and is what a verdict asks.
     #[must_use]
     pub const fn withholds(&self) -> bool {
         match *self {
@@ -876,6 +884,19 @@ impl Issue {
             } => rule.is_the_suites(),
             _ => false,
         }
+    }
+
+    /// Whether the mechanism has only come to its end date: a table still lists it, and its phase-out
+    /// has passed. What is missing then is a proof that the signature is older, which is ETSI EN
+    /// 319 102-1 clause 5.3's `CRYPTO_CONSTRAINTS_FAILURE_NO_POE`.
+    ///
+    /// The other withholding issue, [`Self::NotListed`], is the document not admitting the mechanism
+    /// at all. The tables draw the line and Annex D bears it out: of the legacy rows it names
+    /// (SHA-224 in Table D.1, RSA below 3 000 bits in Table D.2) its column of known practical
+    /// attacks gives none, and SHA-1, for which it gives a date, is in no row (ADR 11615).
+    #[must_use]
+    pub const fn has_only_run_out(&self) -> bool {
+        matches!(self, Self::PhasedOut { .. })
     }
 }
 
@@ -972,6 +993,9 @@ pub struct Assessment {
     /// The potential security issues, in the same order; empty where every component is
     /// recommended and the combination admitted.
     pub issues: Vec<Issue>,
+    /// Whether the signer's certificate lets an RSA key count past Table 6's end date
+    /// ([`Self::signer_certificate`]); `false` until that is asked.
+    pub kept_by_certificate: bool,
 }
 
 impl Assessment {
@@ -1067,14 +1091,62 @@ impl Assessment {
                 });
             }
         }
-        Self { components, issues }
+        Self {
+            components,
+            issues,
+            kept_by_certificate: false,
+        }
     }
 
-    /// The first issue that withholds the word under the default constraint ([`Issue::withholds`]),
-    /// where there is one.
+    /// The issue that withholds the word under the default constraint, where there is one: the first
+    /// for which [`Issue::withholds`], a mechanism no table admits before one that has only run out,
+    /// because the graver of the two is the one a person is told.
+    ///
+    /// Table 6's end date is passed over where the signer's certificate keeps the key in use
+    /// ([`Self::signer_certificate`]). The issue itself stays in [`Self::issues`] and is reported.
     #[must_use]
     pub fn withholding(&self) -> Option<&Issue> {
-        self.issues.iter().find(|issue| issue.withholds())
+        let kept = |issue: &Issue| {
+            self.kept_by_certificate
+                && matches!(
+                    issue,
+                    Issue::PhasedOut {
+                        rule: Rule::RsaKeySizes,
+                        ..
+                    }
+                )
+        };
+        let withholding = || {
+            self.issues
+                .iter()
+                .filter(|issue| issue.withholds() && !kept(issue))
+        };
+        withholding()
+            .find(|issue| !issue.has_only_run_out())
+            .or_else(|| withholding().next())
+    }
+
+    /// Clause 8.4's paragraph under Table 6, of an RSA key of at least 1 900 and fewer than 3 000
+    /// bits: no certificate is issued for one after 31 December 2026, and one issued by then has to
+    /// end by 31 December 2028.
+    ///
+    /// So a certificate of that shape may be in use for two years after Table 6's end date, and a
+    /// signature counts at `signed`, the best signature time, while it is (ADR 11615). The day of
+    /// issue is read from `notBefore`, the one date a certificate states for its beginning. A
+    /// certificate that runs past 2028 is not of that shape and changes nothing; nor does `None`, a
+    /// key without a certificate or one whose validity did not read, of which the paragraph
+    /// says nothing. The certificate is the signer's: the other parties' keys withhold nothing here.
+    pub fn signer_certificate(&mut self, validity: Option<x509::Validity>, signed: Instant) {
+        let by_the_end_of = |year: u16, at: Instant| {
+            Class::legacy_until(year)
+                .phased_out_from()
+                .is_some_and(|from| at < from)
+        };
+        self.kept_by_certificate = validity.is_some_and(|validity| {
+            by_the_end_of(2026, validity.not_before)
+                && by_the_end_of(2028, validity.not_after)
+                && signed <= validity.not_after
+        });
     }
 
     /// Clause 9.2: "A hash function used to compute the imprint of a message placed in a

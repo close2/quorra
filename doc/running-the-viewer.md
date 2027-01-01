@@ -403,8 +403,9 @@ target/release/quorra --reader-name Ada --reader-organisation Acme --interface-l
 does not settle. Beside every signature whose path reached an anchor the verdict says ETSI TS 119
 312's assessment of its cryptographic suite, and a suite TS 119 312 no longer admits at the best
 signature time (MD5, SHA-1, an RSA modulus under 1 900 bits, one whose phase-out had passed) is not
-called valid; `--accept-phased-out-suites` calls it valid and says so (`doc/questions/A1172`, ADR
-4011). `--real-time-revocation` decides a listed signature's EU qualified level under ETSI TS
+called valid, but for an RSA modulus of 1 900 to 2 999 bits while a certificate issued by the end of
+2026 and ending by the end of 2028 holds (ADR 11615); `--accept-phased-out-suites` calls it valid and
+says so (`doc/questions/A1172`, ADR 4011). `--real-time-revocation` decides a listed signature's EU qualified level under ETSI TS
 119 172-4's `id-etsi-sarc-realTimeReq` rules, revocation information at most 24 hours old, rather
 than the default `id-etsi-sarc-realTimeNotReq` (ADRs 4003, 4012). `--reference-files <dir>` supplies the documents a §8.10.4 reference `XObject` may
 import a page from, matched by §14.4's identifier and never by its path (ADR 1101).

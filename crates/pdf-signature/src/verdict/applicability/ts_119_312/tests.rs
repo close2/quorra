@@ -886,3 +886,107 @@ fn what_ts_119_312_no_longer_admits_at_the_best_signature_time_withholds_the_wor
     assert!(!Issue::ValidityNotRead.withholds());
     assert!(!Issue::SubgroupNotMeasured.withholds());
 }
+
+/// Clause 8.4's paragraph under Table 6: a certificate for a key of 1 900 to 2 999 bits that was
+/// issued by 31 December 2026 has to end by 31 December 2028. A 2 048-bit key whose certificate is one of these counts while the certificate does (ADR 11615), on the last second of
+/// each day as on any other. A certificate issued later or ending later, one that has ended, and a key
+/// without one leave Table 6 as it stands; what the paragraph is not about, a hash, a shorter key and
+/// Table 7's DSA keys of the same end date, is withheld whatever the certificate. The issue itself is
+/// reported in every case.
+#[test]
+fn an_rsa_key_counts_past_table_6_s_end_date_while_a_certificate_of_clause_8_4_does() {
+    // 2026-06-01, 2027-07-01, 2029-01-01, 2029-07-01 and 2035-01-01, each at midnight UTC.
+    let [june_2026, july_2027, new_year_2029, july_2029, year_2035] = [
+        1_780_272_000,
+        1_814_400_000,
+        1_861_920_000,
+        1_877_558_400,
+        2_051_222_400,
+    ]
+    .map(Instant::from_unix_seconds);
+    let last_second_before = |at: Instant| Instant::from_unix_seconds(at.unix_seconds() - 1);
+    let pss = Family::RsaPss {
+        mask: Digest::Sha256,
+    };
+    let withheld =
+        |(digest, family, key_bits, q), certificate: Option<(Instant, Instant)>, signed| {
+            let mut assessment = assess_at(digest, family, key_bits, q, signed, signed);
+            let issues = assessment.issues.clone();
+            assessment.signer_certificate(
+                certificate.map(|(not_before, not_after)| x509::Validity {
+                    not_before,
+                    not_after,
+                }),
+                signed,
+            );
+            assert_eq!(assessment.issues, issues, "what is reported stays");
+            assessment.withholding().copied()
+        };
+    let usual = (Digest::Sha256, pss, 2_048, None);
+    let end_of_2028 = last_second_before(new_year_2029);
+    let end_of_2026 = last_second_before(JANUARY_2027);
+    let ran_out = Some(Issue::PhasedOut {
+        rule: Rule::RsaKeySizes,
+        entry: "at least 1 900 and below 3 000 bits",
+        class: Class::legacy_until(2026),
+        by: Moment::BestSignatureTime,
+    });
+
+    for (certificate, signed, expected) in [
+        (Some((june_2026, end_of_2028)), OCTOBER_2026, None),
+        (Some((june_2026, end_of_2028)), july_2027, None),
+        (Some((end_of_2026, end_of_2028)), end_of_2028, None),
+        (Some((june_2026, year_2035)), OCTOBER_2026, None),
+        (Some((june_2026, year_2035)), july_2027, ran_out),
+        (Some((june_2026, new_year_2029)), july_2027, ran_out),
+        (Some((JANUARY_2027, end_of_2028)), july_2027, ran_out),
+        (Some((june_2026, end_of_2028)), new_year_2029, ran_out),
+        (Some((june_2026, end_of_2028)), july_2029, ran_out),
+        (None, july_2027, ran_out),
+    ] {
+        assert_eq!(
+            withheld(usual, certificate, signed),
+            expected,
+            "{certificate:?} at {signed:?}"
+        );
+    }
+
+    let admitted = Some((june_2026, end_of_2028));
+    for (suite, expected) in [
+        (
+            (Digest::Md5, Family::Rsa, 2_048, None),
+            Issue::NotListed(Rule::HashFunctions),
+        ),
+        (
+            (Digest::Sha1, Family::Rsa, 2_048, None),
+            Issue::NotListed(Rule::HashFunctions),
+        ),
+        (
+            (Digest::Sha256, pss, 1_024, None),
+            Issue::NotListed(Rule::RsaKeySizes),
+        ),
+    ] {
+        assert_eq!(withheld(suite, admitted, july_2027), Some(expected));
+        // With a certificate that runs on, the graver issue is still the one named.
+        let long = Some((june_2026, year_2035));
+        assert_eq!(withheld(suite, long, july_2027), Some(expected));
+        assert!(!expected.has_only_run_out());
+    }
+    let dsa = withheld(
+        (Digest::Sha256, Family::Dsa, 2_048, Some(224)),
+        admitted,
+        july_2027,
+    )
+    .expect("Table 7 has no such paragraph");
+    assert!(dsa.has_only_run_out(), "{dsa:?}");
+    assert!(
+        matches!(
+            dsa,
+            Issue::PhasedOut {
+                rule: Rule::DsaKeySizes,
+                ..
+            }
+        ),
+        "{dsa:?}"
+    );
+}
