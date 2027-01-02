@@ -134,7 +134,7 @@ how-a-form-field-is-filled.md	Stage 2	crates/viewer-host/src/card_keys.rs	dd169e
 how-a-form-field-is-filled.md	Stage 2	crates/viewer-host/src/form.rs	b119527213dafc0d
 how-a-form-field-is-filled.md	Stage 2	crates/viewer-host/src/in_order.rs	47557a299a682f12
 how-a-form-field-is-filled.md	Stage 2	crates/viewer-host/src/keys.rs	f9ac0db6dd69f280
-how-a-form-field-is-filled.md	Stage 2	crates/viewer-host/src/native_window.rs	549a4f5e431c0dc2
+how-a-form-field-is-filled.md	Stage 2	crates/viewer-host/src/native_window.rs	3e241ec60a9ed2e1
 how-a-form-field-is-filled.md	Stage 2	crates/viewer-host/src/native_window/hearing.rs	7fd81f8a988d469c
 how-a-form-field-is-filled.md	Stage 2	crates/viewer-host/src/ribbon.rs	4deb581455749f90
 how-a-form-field-is-filled.md	Stage 2	crates/viewer-qt/cpp/window.cpp	9330e02e5a5c2e7c
@@ -215,7 +215,7 @@ how-a-form-field-is-filled.md	Stage 6	crates/viewer-host/src/archiving/steps.rs	
 how-a-form-field-is-filled.md	Stage 6	crates/viewer-host/src/blackout.rs	a9e91a01cc2315f1
 how-a-form-field-is-filled.md	Stage 6	crates/viewer-host/src/blackout/taking_out.rs	919932c419c56578
 how-a-form-field-is-filled.md	Stage 6	crates/viewer-host/src/message_line/about.rs	e414d2c95d6bd950
-how-a-form-field-is-filled.md	Stage 6	crates/viewer-host/src/native_window.rs	549a4f5e431c0dc2
+how-a-form-field-is-filled.md	Stage 6	crates/viewer-host/src/native_window.rs	3e241ec60a9ed2e1
 how-a-form-field-is-filled.md	Stage 6	crates/viewer-host/src/native_window/hearing.rs	7fd81f8a988d469c
 how-a-form-field-is-filled.md	Stage 6	crates/viewer-host/src/native_window/saves.rs	24e34c50e0e94396
 how-a-form-field-is-filled.md	Stage 6	crates/viewer-host/src/native_window/smaller.rs	6002884f50145567
@@ -506,7 +506,7 @@ how-a-signature-is-verified.md	Stage 5	crates/viewer-host/src/message_line/about
 how-a-signature-is-verified.md	Stage 5	crates/viewer-host/src/message_line/on_paper.rs	fa22e78dc359e4ab
 how-a-signature-is-verified.md	Stage 5	crates/viewer-host/src/message_line/signed.rs	2ad760138553e71e
 how-a-signature-is-verified.md	Stage 5	crates/viewer-host/src/message_line/told.rs	e3507c9cc7558321
-how-a-signature-is-verified.md	Stage 5	crates/viewer-host/src/native_window.rs	549a4f5e431c0dc2
+how-a-signature-is-verified.md	Stage 5	crates/viewer-host/src/native_window.rs	3e241ec60a9ed2e1
 how-a-signature-is-verified.md	Stage 5	crates/viewer-host/src/native_window/changes_since.rs	2bcac3ccfb9d1fc1
 how-a-signature-is-verified.md	Stage 5	crates/viewer-host/src/plain.rs	11bddee463018deb
 how-a-signature-is-verified.md	Stage 5	crates/viewer-host/src/remembered/answers.rs	233615b0073398e6
@@ -586,7 +586,7 @@ how-text-is-selected-and-copied.md	Stage 5	crates/viewer-ffi/src/session/editing
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-gtk/src/host.rs	181197e58d10c6d1
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-host/src/copying.rs	29e5662da1c80fd7
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-host/src/keys.rs	f9ac0db6dd69f280
-how-text-is-selected-and-copied.md	Stage 5	crates/viewer-host/src/native_window.rs	549a4f5e431c0dc2
+how-text-is-selected-and-copied.md	Stage 5	crates/viewer-host/src/native_window.rs	3e241ec60a9ed2e1
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-host/src/native_window/hearing.rs	7fd81f8a988d469c
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-qt/cpp/window.cpp	9330e02e5a5c2e7c
 how-text-is-selected-and-copied.md	Stage 5	crates/viewer-qt/src/host.rs	8bf82113b28ecac4

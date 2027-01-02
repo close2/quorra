@@ -51,8 +51,14 @@ fn document(name: &str, form: bool) -> std::path::PathBuf {
 /// was drawn and nothing runs beside it.
 fn opened(name: &str, form: bool, line: u32) -> Window {
     let path = document(name, form);
-    let mut window =
-        Window::open(&path, None, viewer_host::policy::Words::default()).expect("open");
+    let window = opened_at(&path, line);
+    std::fs::remove_file(path).expect("the document is removed");
+    window
+}
+
+/// The same on the document at `path`, which stays.
+fn opened_at(path: &std::path::Path, line: u32) -> Window {
+    let mut window = Window::open(path, None, viewer_host::policy::Words::default()).expect("open");
     if line > 0 {
         window.message_measured(line);
     }
@@ -65,8 +71,36 @@ fn opened(name: &str, form: bool, line: u32) -> Window {
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
     window.presented();
-    std::fs::remove_file(path).expect("the document is removed");
     window
+}
+
+/// A worker that was handed the bytes of a file on disk answers a save with the whole file: what it added
+/// goes into the file where the person said so, and nothing is written beside it (ADR 11812).
+#[test]
+fn a_whole_file_from_a_worker_is_saved_where_the_person_said() {
+    let path = document("whole", true);
+    let mut window = opened_at(&path, ROW);
+    window.state.look.save = viewer_host::saving::SaveTo::IntoTheFile;
+    let mut whole = std::fs::read(&path).expect("the document is there");
+    whole.extend_from_slice(b"% what a worker added\n");
+    let document = window.state.documents.focused();
+    let save = viewer_core::SaveNumber::new(1);
+    let bytes = whole.clone();
+    let mut queue = std::collections::VecDeque::new();
+    window.react(
+        viewer_core::Event::Saved {
+            document,
+            save,
+            bytes,
+        },
+        &mut queue,
+    );
+    let written = std::fs::read(&path).expect("the document is there still");
+    let beside = path.with_extension("edited.pdf");
+    std::fs::remove_file(&path).expect("the document is removed");
+    assert_eq!(written, whole);
+    assert!(!beside.exists(), "{}", beside.display());
+    assert!(window.status().starts_with("saved"), "{}", window.status());
 }
 
 fn sentence(window: &Window, index: usize) -> String {

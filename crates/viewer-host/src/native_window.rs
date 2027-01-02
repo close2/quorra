@@ -3511,18 +3511,28 @@ pub trait NativeWindow {
     /// the bytes are on disk — the one thing that takes the unsaved mark off (ADR 8415).
     ///
     /// Nothing is written that does not begin with the document: over a worker the bytes are another
-    /// process's word ([`crate::saving::extends`], ADR 4039).
+    /// process's word ([`crate::saving::extends`], ADR 4039). A worker that was handed the bytes of a file
+    /// on disk, as on Windows, answers with the whole as well: what it added goes where the person said,
+    /// as any update of a file does (ADR 11812).
     fn write_saved(&mut self, (document, save): (DocumentId, SaveNumber), bytes: &[u8]) {
         let mut is_the_document = false;
-        let extends = self
+        let original = self
             .state()
             .viewer
             .file_of(document)
             .ok_or_else(|| crate::asker::ASKER_GONE.to_owned())
-            .and_then(|original| crate::saving::extends(&original, bytes));
-        if let Err(refusal) = extends {
-            self.written((document, save), Err(refusal));
-            return;
+            .and_then(|original| crate::saving::extends(&original, bytes).map(|()| original));
+        match original {
+            Err(refusal) => {
+                self.written((document, save), Err(refusal));
+                return;
+            }
+            Ok(original) if original.is_on_disk() => {
+                let update = viewer_core::Appended::of(bytes.to_vec(), original.len());
+                self.write_appended((document, save), &update);
+                return;
+            }
+            Ok(_) => {}
         }
         let said = self
             .path_of(document)

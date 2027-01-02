@@ -2154,7 +2154,7 @@ function Show-Smaller([string]$look, [switch]$Whole) {
         Type-Keys '0.15'
         Type-Keys '^a'
         $says = Get-Says $id '* becomes *' 90
-        $marked = ($line.Element.GetCurrentPattern([System.Windows.Automation.TextPattern]).GetSelection() | ForEach-Object { $_.GetText(-1) }) -join ''
+        $marked = ((Get-Pattern $line ([System.Windows.Automation.TextPattern])).GetSelection() | ForEach-Object { $_.GetText(-1) }) -join ''
         Verdict ($null -ne $says -and $marked -eq '0.15' -and (Get-Focus) -eq "Edit 'Megabytes'") `
           'a size that is typed is reached, and what is marked in its line stays marked' "'$($says.Name)', marked '$marked', the keyboard at $(Get-Focus)"
         Shoot "$look-smaller-at-most"
@@ -4174,8 +4174,11 @@ function Show-Confined {
       Type-Keys '^f'
       $field = Wait-For $id { $_.Name -eq 'Find in document' -and $_.Kind -eq 'Edit' }
       (Get-Pattern $field $value).SetValue('harbour')
+      $all = Wait-Said $id 'FindStanding' '1 found'
+      $field.Element.SetFocus()
+      Type-Keys '{ENTER}'
       $says = Wait-Said $id 'FindStanding' '1 of 1'
-      Verdict ($says -eq '1 of 1') 'the word is found and counted' "'$says'"
+      Verdict ($all -eq '1 found' -and $says -eq '1 of 1') 'the word is counted, and Enter goes to it' "'$all', then '$says'"
       Shoot 'confined-found'
       Type-Keys '{ESC}'
     }

@@ -795,7 +795,8 @@ would leave out something the person did is refused whole and nothing is written
    over the same producer's bytes and not another behind the first. A window with a dialogue for *Save a Copy…* writes the same bytes at the place the person
    chose instead, never over a document open in it (`saving.rs::copied_with_an_update`, ADR 11172). The copy is refused where another program has written to the file since it was opened, or
    where its bytes are not the ones the digest was taken of (`write.rs::Prefix::copy`). A document held in memory has
-   no file to copy: its save is `Event::Saved`, the file whole, and `saving.rs::saved` writes it. A
+   no file to copy: its save is `Event::Saved`, the file whole, and `saving.rs::saved` writes it. A worker that was
+   handed the bytes of a file on disk, as on Windows, answers with the file whole too, and the window writes what follows its own file as it writes any update (ADR 11812). A
    confined window's worker is not believed: its bytes are written only in the
    answer to a save the person asked for, once (`crates/viewer-confined/src/asked.rs`, ADR 10442), and only
    after the file it was handed: bytes that do not begin with the whole document are written by no window
@@ -869,7 +870,7 @@ flowchart TD
 `crates/viewer-host/src/native_window/saves.rs`, `crates/viewer-core/src/viewer/signed_revision.rs`,
 `crates/pdf-model/src/view/script_model.rs`, `crates/pdf-model/src/restriction.rs`,
 `crates/pdf-model/src/view/writing/template_widgets.rs`, ADR 0100, ADR 1159, ADR 2396, ADR 2763, ADR 3953,
-ADR 3954, ADR 3992, ADR 4021, ADR 4031, ADR 6110, ADR 6157, ADR 6205, ADR 8245, ADR 8325, ADR 8415, ADR 9527, ADR 9568, ADR 10082, ADR 10158, ADR 10226, ADR 4219, ADR 10241, ADR 10374, ADR 11172, ADR 11213, ADR 11288, ADR 11289, ADR 11290, ADR 11314, ADR 11320, ADR 11332, ADR 11411, ADR 11451, ADR 11506, ADR 11519, ADR 11524, ADR 11543, ADR 11547, ADR 11586, ADR 11641, ADR 11667, ADR 11675, ADR 11720, ADR 11757, ADR 11802, ADR 11807, `crates/viewer-host/src/printing/standing.rs`, `crates/pdf-model/src/view/writing/page_order.rs`, `crates/viewer-host/src/native_window/hearing.rs`, `crates/viewer-host/src/archiving/steps.rs`, `crates/viewer-host/src/native_window/smaller.rs`, `crates/viewer-host/src/blackout.rs`, `crates/viewer-host/src/blackout/taking_out.rs`, `crates/pdf-model/src/view/information.rs`, `crates/viewer-host/src/message_line/about.rs` and `crates/pdf-model/src/view.rs`. Redraw it when a save stops being an incremental update, when the appearance stops being
+ADR 3954, ADR 3992, ADR 4021, ADR 4031, ADR 6110, ADR 6157, ADR 6205, ADR 8245, ADR 8325, ADR 8415, ADR 9527, ADR 9568, ADR 10082, ADR 10158, ADR 10226, ADR 4219, ADR 10241, ADR 10374, ADR 11172, ADR 11213, ADR 11288, ADR 11289, ADR 11290, ADR 11314, ADR 11320, ADR 11332, ADR 11411, ADR 11451, ADR 11506, ADR 11519, ADR 11524, ADR 11543, ADR 11547, ADR 11586, ADR 11641, ADR 11667, ADR 11675, ADR 11720, ADR 11757, ADR 11802, ADR 11807, ADR 11812, `crates/viewer-host/src/printing/standing.rs`, `crates/pdf-model/src/view/writing/page_order.rs`, `crates/viewer-host/src/native_window/hearing.rs`, `crates/viewer-host/src/archiving/steps.rs`, `crates/viewer-host/src/native_window/smaller.rs`, `crates/viewer-host/src/blackout.rs`, `crates/viewer-host/src/blackout/taking_out.rs`, `crates/pdf-model/src/view/information.rs`, `crates/viewer-host/src/message_line/about.rs` and `crates/pdf-model/src/view.rs`. Redraw it when a save stops being an incremental update, when the appearance stops being
 written as a new object beside the value, when the document scripts around a save move, or when a host's writing of
 `Event::Appended` changes.
 
