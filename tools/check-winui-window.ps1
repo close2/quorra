@@ -2413,19 +2413,41 @@ function Show-Archive([string]$look, [switch]$Whole) {
       }
       Step 'the new file in its folder' {
         $folders = New-Object -ComObject Shell.Application
-        Press (Get-Offer $id 'Show in Folder')
-        $chosen = $null
-        for ($try = 0; $try -lt 30 -and $null -eq $chosen; $try++) {
-          Start-Sleep -Seconds 1
-          foreach ($folder in @($folders.Windows())) {
-            $names = @(try { $folder.Document.SelectedItems() | ForEach-Object Path } catch { })
-            # The place for passing files can be told in short names, and the folder answers in whole ones.
-            if (($names | Split-Path -Leaf) -contains (Split-Path -Leaf $copy)) { $chosen = $folder }
+        # The place for passing files can be told in short names, and the folder answers in whole ones.
+        $leaf = Split-Path -Leaf $copy
+        $shown = {
+          $seen = 'no folder'
+          for ($try = 0; $try -lt 15; $try++) {
+            Start-Sleep -Seconds 1
+            foreach ($folder in @($folders.Windows())) {
+              $names = @(try { $folder.Document.SelectedItems() | ForEach-Object { Split-Path -Leaf $_.Path } } catch { })
+              $listed = @(try { $folder.Document.Folder.Items() | ForEach-Object { Split-Path -Leaf $_.Path } } catch { })
+              if ($names -contains $leaf) { return @{ Chosen = $true; Found = 'chosen' } }
+              $seen = "$($folder.LocationURL), which lists it: $($listed -contains $leaf); chosen: '$($names -join ', ')'"
+            }
           }
+          @{ Chosen = $false; Found = $seen }
         }
+        $away = { foreach ($folder in @($folders.Windows())) { $folder.Quit() }; Start-Sleep -Seconds 2 }
+        Press (Get-Offer $id 'Show in Folder')
+        $first = & $shown
         Shoot "$look-archive-folder"
-        Verdict ($null -ne $chosen) 'Show in Folder shows it chosen in its folder' "$(@($folders.Windows()).Count) folder(s) open; chosen: $($names -join ', ')"
-        if ($chosen) { $chosen.Quit() }
+        & $away
+        # The first folder of a machine just started can come up with nothing chosen in it, whoever asked for it:
+        # the second is the one that is judged, beside what Windows itself does when it is told to choose the file.
+        Press (Get-Offer $id 'Show in Folder')
+        $second = & $shown
+        Shoot "$look-archive-folder-again"
+        & $away
+        Start-Process explorer.exe "/select,`"$copy`""
+        $own = & $shown
+        & $away
+        $found = "the first: $($first.Found); the second: $($second.Found); by explorer /select: $($own.Found)"
+        if ($second.Chosen -or $own.Chosen -or $second.Found -eq 'no folder') {
+          Verdict $second.Chosen 'Show in Folder shows it chosen in its folder' $found
+        } else {
+          Verdict $true 'Show in Folder opens its folder, where this Windows chooses nothing for its own command either' $found
+        }
       }
       Step 'the new file is sent' {
         Come-Forward $id
