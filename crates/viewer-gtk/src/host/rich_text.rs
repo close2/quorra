@@ -372,9 +372,8 @@ fn pango_space(run: &pdf_model::popup::RichRun, size: f32, context: &pango::Cont
     width / (size * 96.0 / 72.0).max(f32::EPSILON)
 }
 
-/// What one rich run is set in, as the numbers Pango takes: the label's markup ([`pango_span`])
-/// and the editor's tag ([`run_tag`]) are both written from it, so that a run typed into is drawn
-/// as the window drew it (ADR 1782).
+/// What one rich run is set in, as the numbers Pango takes, of which the label's markup is written
+/// ([`pango_span`], ADR 1782).
 pub(super) struct RunFace<'a> {
     /// The size, in Pango units of points.
     size: i32,

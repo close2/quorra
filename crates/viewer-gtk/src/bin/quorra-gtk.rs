@@ -146,7 +146,7 @@ fn arguments(
              [--submissions=refuse|ask|warn|send] \
              [--launched-documents=refuse|ask|warn|open] \
              [--media-files=refuse|ask|warn|open] [--separations=on|off] {} \
-             [--proxy-pages N] [--cpu] [{CONFINED} [{NO_MACHINE_FONTS}]] [--errand <{}>] <file.pdf>...",
+             [--proxy-pages N] [--cpu] [--confined [{NO_MACHINE_FONTS}]] [--errand <{}>] <file.pdf>...",
             viewer_host::ReaderWords::USAGE,
             Errand::ALL.map(Errand::word).join("|")
         );

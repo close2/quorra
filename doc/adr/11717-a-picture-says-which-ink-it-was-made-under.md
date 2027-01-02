@@ -15,4 +15,4 @@ also tells the window of every picture that came without the window's asking, an
 
 ## Cost
 
-Eight bytes a frame. The shape of the frame has changed, and so has the greeting: a window and a worker of two builds refuse each other by name.
+Eight bytes for each page a frame carries, which the byte rows of `doc/checks/confined-path.toml` show. The shape of the frame has changed, and so has the greeting: a window and a worker of two builds refuse each other by name.

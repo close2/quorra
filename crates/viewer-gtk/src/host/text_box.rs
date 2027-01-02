@@ -1,9 +1,8 @@
 //! §12.5.6.6's text box typed into where it stands on the page (ADR 11313).
 //!
 //! The page is a picture the core drew, and the core draws the box from what it says. So the letters are
-//! typed into a `GtkTextView` that lies over the box, as a note's editor lies over the note's window
-//! ([`super::NoteEditor`]), and every change goes to the document at once: there is nothing to accept and
-//! nothing a key or a press elsewhere could lose.
+//! typed into a `GtkTextView` that lies over the box, and every change goes to the document at once: there is
+//! nothing to accept and nothing a key or a press elsewhere could lose.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
