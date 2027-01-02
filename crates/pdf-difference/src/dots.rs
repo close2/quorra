@@ -37,6 +37,14 @@ const STEPS: i32 = 32;
 /// How far a dot may be from the paper around it and still be paper.
 const PAPER: i32 = STEPS;
 
+/// How many dots along each side of the square in which a picture with fewer dots still has to look the
+/// same: six points, about a letter (ADR 11739).
+///
+/// The main stroke of a letter of eight points is an eighth of it, so one that is gone moves its mean by
+/// [`STEPS`]. What fewer dots do to a picture is at its edges: they shift by half a new dot at the most,
+/// which at 110 to an inch is a twentieth of this square.
+const SIDE_OF_A_LETTER: usize = 12;
+
 /// Dots drawn at a time. A page is drawn in bands of this, so that what a drawing holds does not
 /// grow with the page.
 const BAND: usize = 1 << 21;
@@ -187,6 +195,34 @@ impl Dots {
     }
 }
 
+/// The squares whose means are held against each other, by the dots along a side.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Squares {
+    light: usize,
+    /// `None` where a difference in colour alone is none.
+    colour: Option<usize>,
+}
+
+impl Squares {
+    /// Those of ADR 11397.
+    const SMALL: Self = Self {
+        light: SIDE,
+        colour: Some(SIDE_IN_COLOUR),
+    };
+
+    /// Those in which a picture with fewer dots looks the same; `grey` where it lost its colour too.
+    pub(crate) fn of_a_letter(grey: bool) -> Self {
+        Self {
+            light: SIDE_OF_A_LETTER,
+            colour: (!grey).then_some(SIDE_OF_A_LETTER),
+        }
+    }
+
+    fn largest(self) -> usize {
+        self.light.max(self.colour.unwrap_or_default())
+    }
+}
+
 /// Two drawings of one part of a page.
 pub(crate) struct Compared {
     grid: Grid,
@@ -203,6 +239,18 @@ impl Compared {
     /// Draws what `shown` has of both lists. `None` where either cannot be drawn, or the budget
     /// ended first.
     pub(crate) fn of(
+        was: &DisplayList,
+        is: &DisplayList,
+        part: (Grid, Shown),
+        medium: Medium,
+        budget: &Budget,
+    ) -> Option<Self> {
+        Self::by(Squares::SMALL, was, is, part, medium, budget)
+    }
+
+    /// As [`Self::of`], with the squares `squares`.
+    pub(crate) fn by(
+        squares: Squares,
         was: &DisplayList,
         is: &DisplayList,
         (grid, shown): (Grid, Shown),
@@ -242,8 +290,8 @@ impl Compared {
         while top < height {
             let below = top.saturating_add(rows).min(height);
             // A dot at the edge of a band is in squares that reach past it.
-            let first = top.saturating_sub(SIDE_IN_COLOUR);
-            let last = below.saturating_add(SIDE_IN_COLOUR).min(height);
+            let first = top.saturating_sub(squares.largest());
+            let last = below.saturating_add(squares.largest()).min(height);
             let band = Shown {
                 top: shown.top.checked_add(u32::try_from(first).ok()?)?,
                 height: u32::try_from(last.checked_sub(first)?).ok()?,
@@ -253,8 +301,9 @@ impl Compared {
             let now = drawing_is.band(band)?;
             let own = top.checked_sub(first)?.checked_mul(width)?
                 ..below.checked_sub(first)?.checked_mul(width)?;
-            all.differs
-                .extend_from_slice(differing(&then.data, &now.data, width).get(own.clone())?);
+            all.differs.extend_from_slice(
+                differing(&then.data, &now.data, width, squares).get(own.clone())?,
+            );
             for (kept, drawn) in [(&mut all.was, &then), (&mut all.is, &now)] {
                 kept.extend(
                     drawn
@@ -311,9 +360,23 @@ impl Compared {
     /// not one for each stroke. The page is ruled into squares of [`NEAR`] dots, and squares that hold a
     /// differing dot and touch, corners included, are one place, as large as the dots in it.
     pub(crate) fn areas(&self) -> Vec<Rect> {
+        self.areas_of(&self.differs)
+    }
+
+    /// As [`Self::areas`], of the dots that differ in `also` too or, where there is one, in `or`. All are
+    /// of one page.
+    pub(crate) fn areas_also_in(&self, also: &Self, or: Option<&Self>) -> Vec<Rect> {
+        let in_or = |at: usize| or.is_some_and(|or| or.differs.get(at) == Some(&true));
+        let marked: Vec<bool> = (self.differs.iter().zip(&also.differs).enumerate())
+            .map(|(at, (&own, &also))| own && (also || in_or(at)))
+            .collect();
+        self.areas_of(&marked)
+    }
+
+    fn areas_of(&self, marked: &[bool]) -> Vec<Rect> {
         let (across, down) = (self.width.div_ceil(NEAR), self.height.div_ceil(NEAR));
         let mut squares: Vec<Option<Dots>> = vec![None; across.saturating_mul(down)];
-        for (at, _) in self.differs.iter().enumerate().filter(|(_, dot)| **dot) {
+        for (at, _) in marked.iter().enumerate().filter(|(_, dot)| **dot) {
             let Some((column, row)) = self.place_of(at) else {
                 continue;
             };
@@ -700,17 +763,20 @@ fn lightness(dot: [u8; 4]) -> u8 {
 
 /// Which dots of two drawings `width` wide differ: those that moved by [`STEPS`] or more in a square
 /// whose mean moved by as much, in the same part and the same way.
-fn differing(was: &[u8], is: &[u8], width: usize) -> Vec<bool> {
+fn differing(was: &[u8], is: &[u8], width: usize, squares: Squares) -> Vec<bool> {
     let (was, is) = (was.as_chunks::<4>().0, is.as_chunks::<4>().0);
     let mut differs = vec![false; was.len()];
     let rows = was
         .chunks_exact(width.max(1))
         .zip(is.chunks_exact(width.max(1)));
     // The last rows of differences, the newest last, and an empty one where nothing differs.
-    let mut held = [const { Vec::new() }; SIDE_IN_COLOUR];
+    let most = squares.largest();
+    let mut held = vec![Vec::new(); most];
     for (row, (then, now)) in rows.enumerate() {
         held.rotate_left(1);
-        let [.., newest] = &mut held;
+        let Some(newest) = held.last_mut() else {
+            break; // Squares of no extent hold no difference.
+        };
         newest.clear();
         if then != now {
             newest.extend(then.iter().zip(now).map(|(&then, &now)| {
@@ -723,14 +789,16 @@ fn differing(was: &[u8], is: &[u8], width: usize) -> Vec<bool> {
                 ]
             }));
         }
-        for (part, side) in [SIDE, SIDE_IN_COLOUR, SIDE_IN_COLOUR, SIDE]
-            .into_iter()
-            .enumerate()
-        {
+        let Squares { light, colour } = squares;
+        let sides = [Some(light), colour, colour, Some(light)];
+        for (part, side) in (0_usize..).zip(sides) {
+            let Some(side) = side else {
+                continue;
+            };
             let below = row.saturating_add(1);
             if let (Some(first), Some(rows)) = (
                 below.checked_sub(side),
-                held.get(SIDE_IN_COLOUR.saturating_sub(side)..),
+                held.get(most.saturating_sub(side)..),
             ) {
                 mark_squares((part, side), rows, first, width, &mut differs);
             }
@@ -793,7 +861,7 @@ mod tests {
         PathCommand, Point, Rect, Size, Transform,
     };
 
-    use super::{Compared, Grid, SIDE, SIDE_IN_COLOUR, differing};
+    use super::{Compared, Grid, SIDE, SIDE_IN_COLOUR, Squares, differing};
     use crate::budget::Budget;
 
     const WIDTH: usize = 12;
@@ -810,7 +878,7 @@ mod tests {
 
     fn differ(of: impl Fn(usize, usize) -> [u8; 3]) -> usize {
         let paper = drawing(|_, _| [128; 3]);
-        let differs = differing(&paper, &drawing(of), WIDTH);
+        let differs = differing(&paper, &drawing(of), WIDTH, Squares::SMALL);
         differs.into_iter().filter(|&dot| dot).count()
     }
 

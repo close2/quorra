@@ -50,7 +50,7 @@ pub mod wire;
 mod words;
 
 pub use baselines::{Baseline, Baselines, Found, NoBaseline, Seen, Since};
-pub use beside::{Beside, Drawn, beside, drawn};
+pub use beside::{Beside, Drawn, Expected, beside, drawn};
 pub use budget::Budget;
 pub use elsewhere::{Elsewhere, Property, WhatHappened};
 pub use look::{Page, look};

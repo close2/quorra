@@ -10,8 +10,8 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
-use pdf_difference::Beside;
-use pdf_difference_worker::{AskedOfTwo, Bounds, LookedAt, One, Two};
+use pdf_difference::{Beside, Expected};
+use pdf_difference_worker::{Announced, AskedOfTwo, Bounds, LookedAt, One, Two};
 use pdf_render::{Point, Rect};
 use pdf_syntax::FileBytes;
 
@@ -69,6 +69,7 @@ fn asked(was: Vec<u8>, is: Vec<u8>) -> AskedOfTwo {
     AskedOfTwo {
         was: one(was),
         is: one(is),
+        announced: Announced::default(),
         bounds: Bounds::default(),
         program: Some(PathBuf::from(WORKER)),
     }
@@ -119,10 +120,83 @@ fn the_pages_that_look_different_are_named_with_their_places() {
         two.found().get(&1),
         Some(&LookedAt::Drawn(Beside {
             places: vec![place(20.0), place(120.0)],
+            unexpected: vec![place(20.0), place(120.0)],
             reshaped: false,
             unread: false,
         }))
     );
+}
+
+/// A picture of `dots` across and one down, as grey as they are, forty points wide and high.
+fn picture(dots: &[u8]) -> String {
+    let mut data = String::new();
+    for dot in dots {
+        let _ = write!(data, "{dot:02x}");
+    }
+    format!(
+        "q 40 0 0 40 20 30 cm BI /W {} /H 1 /BPC 8 /CS /G /F /AHx ID {data}> EI Q",
+        dots.len()
+    )
+}
+
+/// ADR 11739: of a picture with fewer dots nobody was told too little as long as every square as large as a
+/// letter looks the same. A line over it, a picture that is another one, and a mark beside it are more than
+/// that, and where the whole page was drawn as a picture a line that is gone is still more.
+#[test]
+fn a_picture_with_fewer_dots_is_expected_and_what_else_is_different_is_not() {
+    let stripes: Vec<u8> = [0, 255].repeat(20);
+    let (fine, coarse) = (picture(&stripes), picture(&[127]));
+    let line = "0 g 25 48 30 3 re f";
+    let was = [
+        fine.clone(),
+        format!("{fine} {line}"),
+        picture(&[0]),
+        format!("{fine} {SQUARE}"),
+        fine.clone(),
+        format!("{fine} {line}"),
+    ];
+    let is = [
+        coarse.clone(),
+        coarse.clone(),
+        picture(&[255]),
+        format!("{coarse} 0 g 120 30 40 10 re f"),
+        coarse.clone(),
+        coarse.clone(),
+    ];
+    let pages = |all: &[String]| document(&all.iter().map(String::as_str).collect::<Vec<_>>());
+    let fewer = |everything| Expected::FewerDots {
+        everything,
+        grey: false,
+    };
+    let mut two = started(AskedOfTwo {
+        announced: Announced {
+            everywhere: fewer(false),
+            on: [(4, Expected::Nothing), (5, fewer(true))].into(),
+        },
+        ..asked(pages(&was), pages(&is))
+    });
+    until(&mut two, Two::is_over);
+    let found = |page: usize| match two.0.found().get(&page) {
+        Some(LookedAt::Drawn(beside)) => beside.clone(),
+        other => panic!("page {page}: {other:?}"),
+    };
+    assert_ne!(found(0).places, []);
+    assert_eq!(found(0).unexpected, Vec::new());
+    for page in [1, 5] {
+        let [place] = found(page).unexpected[..] else {
+            panic!("{:?}", found(page));
+        };
+        // The line is at (25, 48), 30 by 3 points, and stands in every square of six points around it.
+        let near = Rect::from_corners(Point::new(19.0, 42.0), Point::new(61.0, 57.0));
+        assert_eq!(place.union(near), near, "{place:?}");
+    }
+    assert_eq!(found(2).unexpected, found(2).places);
+    assert!(
+        found(3).unexpected.iter().any(|place| place.min.x >= 120.0),
+        "{:?}",
+        found(3)
+    );
+    assert_eq!(found(4).unexpected, found(4).places);
 }
 
 /// A page a person asks for is drawn twice at two dots a point, while the rest is compared and after it.

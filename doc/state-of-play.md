@@ -524,7 +524,8 @@ Layers hidden now stay in it, and so do attached files. Behind the C interface i
 ***Make Smaller…* shows what takes the room and what each way to take less comes to** (ADRs 11056, 11586): a bar with the shares, the largest ten of each with their page,
 three ways and *At most … MB*, each with the size of a file that is made already and is the one that is saved. A page whose painting is heavy is offered to be drawn as a picture, with what is
 lost, and is never drawn unasked. `quorra-transform-worker` makes them one after another while the dialogue is up, and stops with it. `viewer_host::smaller`; in GTK, Qt and `quorra`, and through
-the C interface in the Windows window (ADR 11591). No window shows a page old and new beside each other.
+the C interface in the Windows window (ADR 11591). The pages that look different in the file that is chosen stand under the ways
+and open old and new as in the archive's third step, and one on which more is different than pictures with fewer dots is marked (ADR 11739).
 
 ***Make an Archive Copy…* goes in three steps** (ADRs 11053, 11667): for what, what may be lost, and what will be lost, which is the archive itself, made in memory by
 `quorra-transform-worker` and saved as it is shown. A kind the document cannot reach is grey with the reason. Where the profile stops, the third step asks what to do, with

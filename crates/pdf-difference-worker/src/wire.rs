@@ -1,6 +1,8 @@
 //! What crosses between the window's process and the worker: the document once, then one question for
 //! each page. What is found crosses as [`pdf_difference::wire`] writes it.
 
+use pdf_difference::Expected;
+
 /// Host to worker: the document to compare, as [`encode_open`] writes it.
 pub const FRAME_OPEN: u8 = 1;
 /// Worker to host: what the objects say, a [`pdf_difference::Survey`].
@@ -148,11 +150,27 @@ pub fn decode_look(payload: &[u8]) -> Option<usize> {
     usize::try_from(u64::from_be_bytes(payload.try_into().ok()?)).ok()
 }
 
+/// The question how different `page` looks in two documents, and where more than `expected`.
+#[must_use]
+pub fn encode_beside(page: usize, expected: Expected) -> Vec<u8> {
+    let mut out = encode_look(page).to_vec();
+    out.extend(pdf_difference::wire::expected(&expected));
+    out
+}
+
+/// What [`encode_beside`] wrote, or `None`.
+#[must_use]
+pub fn decode_beside(payload: &[u8]) -> Option<(usize, Expected)> {
+    let (page, expected) = payload.split_at_checked(8)?;
+    let expected = pdf_difference::wire::read_expected(expected).ok()?;
+    Some((decode_look(page)?, expected))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        Held, Opening, decode_look, decode_open, decode_pages, decode_two, encode_look,
-        encode_open, encode_pages, encode_two,
+        Expected, Held, Opening, decode_beside, decode_look, decode_open, decode_pages, decode_two,
+        encode_beside, encode_look, encode_open, encode_pages, encode_two,
     };
 
     #[test]
@@ -192,6 +210,15 @@ mod tests {
         assert_eq!(decode_two(b""), None);
         assert_eq!(decode_pages(&encode_pages((72, 73))), Some((72, 73)));
         assert_eq!(decode_pages(&encode_look(72)), None);
+        let fewer = Expected::FewerDots {
+            everything: true,
+            grey: false,
+        };
+        for expected in [Expected::Nothing, fewer] {
+            let written = encode_beside(72, expected);
+            assert_eq!(decode_beside(&written), Some((72, expected)));
+            assert_eq!(decode_beside(&written[1..]), None);
+        }
     }
 
     #[test]

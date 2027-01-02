@@ -62,7 +62,7 @@ impl InRows {
     /// closed by the key that closes it.
     pub fn goes_back(&mut self) -> bool {
         match self {
-            Self::Smaller(_) => false,
+            Self::Smaller(making) => making.goes_back(),
             Self::Archive(steps) => steps.goes_back(),
         }
     }

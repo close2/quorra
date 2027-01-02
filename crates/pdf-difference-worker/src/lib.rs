@@ -28,8 +28,8 @@ pub mod wire;
 mod worker;
 
 pub use client::{Asked, Bounds, Comparison};
-pub use pdf_difference::{Beside, Drawn};
-pub use two::{AskedOfTwo, LookedAt, One, Two};
+pub use pdf_difference::{Beside, Drawn, Expected};
+pub use two::{Announced, AskedOfTwo, LookedAt, One, Two};
 pub use worker::serve;
 
 /// What crosses the pipe is this build's.
