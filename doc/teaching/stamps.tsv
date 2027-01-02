@@ -465,7 +465,7 @@ how-a-signature-is-verified.md	Stage 4	crates/pdf-signature/src/signature.rs	fb2
 how-a-signature-is-verified.md	Stage 4	crates/pdf-signature/src/trust.rs	82870a7dd5ec260c
 how-a-signature-is-verified.md	Stage 4	crates/viewer-core/src/command.rs	f914105037efaaef
 how-a-signature-is-verified.md	Stage 4	crates/viewer-core/src/notes.rs	7bb4bb4562e83c7e
-how-a-signature-is-verified.md	Stage 4	crates/viewer-core/src/viewer/navigation.rs	a649370b991b6c84
+how-a-signature-is-verified.md	Stage 4	crates/viewer-core/src/viewer/navigation.rs	261d5a8f1ceff78a
 how-a-signature-is-verified.md	Stage 5	crates/pdf-model/src/shown_value.rs	5d4270809a765539
 how-a-signature-is-verified.md	Stage 5	crates/pdf-signature/src/revision.rs	9ee8fd009cada154
 how-a-signature-is-verified.md	Stage 5	crates/pdf-signature/src/revision/reach.rs	0967ef403278e897

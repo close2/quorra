@@ -29,12 +29,13 @@ pub(crate) struct InOrder {
 pub(super) struct Stood(Option<Vec<(PageSource, u8)>>);
 
 /// The pages of what is open changed, and nothing was said of it yet.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Rearranged {
-    /// The page in front is the one it was, wherever it stands now.
-    SameInFront,
-    /// It went, and another is in front.
-    AnotherInFront,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Rearranged {
+    /// Whether the page in front is the one it was, wherever it stands now. Else it went, and another is in
+    /// front.
+    pub(crate) same_in_front: bool,
+    /// Where the page of each place stands now, or nothing where it went.
+    pub(crate) went: Vec<Option<usize>>,
 }
 
 impl Open {
@@ -178,10 +179,9 @@ impl Open {
         self.page_index = came;
         self.on_screen.clear();
         self.every_page_is_stale();
-        self.rearranged = Some(if front.is_some() {
-            Rearranged::SameInFront
-        } else {
-            Rearranged::AnotherInFront
+        self.rearranged = Some(Rearranged {
+            same_in_front: front.is_some(),
+            went: moved,
         });
     }
 

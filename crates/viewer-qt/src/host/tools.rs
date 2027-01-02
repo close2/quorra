@@ -3,7 +3,7 @@
 //! 11164).
 
 use pdf_render::{Path, PathCommand};
-use viewer_host::menu::{ENTRIES, Entry, Needs, Submenu, Task};
+use viewer_host::menu::{ENTRIES, Entry, Submenu, Task};
 use viewer_host::past::Steps;
 use viewer_host::picture::{PictureSize, picture};
 use viewer_host::ribbon::{self, Letters};
@@ -66,11 +66,11 @@ impl Host {
         }
     }
 
-    /// What `entry` would take back or do again in the document in front, where it is *Undo* or
-    /// *Redo*. The other entries do not ask, and there are some two hundred of them.
+    /// What `entry` would take back or do again in the document in front, or for how many pages it is, where
+    /// its name says that. The other entries do not ask, and there are some two hundred of them.
     fn steps_of(&self, entry: &Entry) -> Steps {
-        if matches!(entry.needs, Needs::ToUndo | Needs::ToRedo) {
-            Steps::of(&self.state.viewer, self.state.documents.focused())
+        if entry.is_renamed() {
+            Steps::now(&self.state)
         } else {
             Steps::default()
         }

@@ -84,6 +84,7 @@ impl AList {
                 Role::Shows => 3,
                 Role::More => 4,
                 Role::Gone => 5,
+                Role::Line => 6,
             };
             let ticked = row.role == Role::Tick(true);
             role | if row.further { 16 } else { 0 } | if ticked { 32 } else { 0 }

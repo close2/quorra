@@ -351,6 +351,7 @@ impl Choosing {
             go: go.to_owned(),
             other: other.map(str::to_owned),
             people: Some(Box::new(self.clone())),
+            pages: None,
         }
     }
 

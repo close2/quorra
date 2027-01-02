@@ -20,10 +20,20 @@ pub enum Role {
     Tick(bool),
     /// A line a password is typed in, which shows none of it.
     Password,
+    /// A line something is typed in that everybody may read.
+    Line,
     /// A tick that makes the passwords readable while it is set.
     Shows,
     /// What brings the rows that are [`ListRow::further`] into sight, and puts them away.
     More,
+}
+
+impl Role {
+    /// Whether something is typed in the row, for which [`Typed`] has a line.
+    #[must_use]
+    pub const fn is_typed(self) -> bool {
+        matches!(self, Self::Password | Self::Line)
+    }
 }
 
 /// One row of the list.
@@ -55,6 +65,8 @@ pub struct ListAsked {
     pub other: Option<String>,
     /// Whom a copy is for, in the dialogue about that, which judges its own answers.
     pub people: Option<Box<crate::for_people::Choosing>>,
+    /// The pages of a range, in the dialogue that asks for one, which judges its own answers.
+    pub pages: Option<crate::page_choice::PagesByName>,
 }
 
 impl ListAsked {
@@ -81,7 +93,7 @@ impl ListAsked {
     /// under the rows.
     #[must_use]
     pub fn says_something(&self) -> bool {
-        self.passwords() > 1 || self.people.is_some()
+        self.passwords() > 1 || self.people.is_some() || self.pages.is_some()
     }
 
     /// What the chooser for files is called that the second button opens; `None` where it does something
@@ -109,6 +121,9 @@ impl ListAsked {
         if let Some(people) = &self.people {
             return people.judged(answer);
         }
+        if let Some(pages) = &self.pages {
+            return pages.judged(answer.typed.line(0));
+        }
         // Its row says that it is gone, so there is nothing to say under it.
         let chosen = self.rows.get(answer.row).map(|row| row.role);
         Judged {
@@ -127,7 +142,7 @@ pub struct Judged {
     pub good: bool,
 }
 
-/// The passwords typed, one for each [`Role::Password`] row from the top. They are wiped as this goes,
+/// What was typed, a line for each row that is typed in ([`Role::is_typed`]) from the top. They are wiped as this goes,
 /// and it prints none of them.
 #[derive(Default)]
 pub struct Typed(pub Vec<Secret>);
@@ -197,6 +212,8 @@ pub enum ListOf {
     Recent(Vec<crate::remembered::Listed>),
     /// Which errand is next with the file that was written ([`crate::errand::ending::Written::next_asked`]).
     Next(crate::errand::ending::Written),
+    /// Which pages are to be chosen ([`crate::page_choice::in_a_window::range_chosen`]).
+    PageRange(crate::page_choice::PagesByName),
 }
 
 impl ListOf {
@@ -209,7 +226,11 @@ impl ListOf {
             Self::LockedCopy(_) => crate::locked::chosen(answer).map(Copying::Locked),
             Self::UnlockedCopy(_) => Some(Copying::Unlocked),
             Self::TakeOut(_) => Some(Copying::BlackedOut),
-            Self::ForPeople(_) | Self::EarlierStates | Self::Recent(_) | Self::Next(_) => None,
+            Self::ForPeople(_)
+            | Self::EarlierStates
+            | Self::Recent(_)
+            | Self::Next(_)
+            | Self::PageRange(_) => None,
         }
     }
 }

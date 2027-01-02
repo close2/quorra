@@ -102,6 +102,7 @@ mod open;
 mod page_index;
 mod page_pixels;
 mod page_work;
+mod pages_reader;
 mod past;
 mod place_in_the_file;
 mod presentation;
@@ -150,6 +151,7 @@ pub use notes::is_a_repair;
 pub use open::{Preparation, PreparationStop, Prepared, ZOOM_STEP};
 pub use page_pixels::{PagePixels, PixelSerial};
 pub use page_work::{PageWork, WhichPages};
+pub use pages_reader::PagesReader;
 pub use past::{
     Deed, HeldBy, MOST_CHARACTERS, ManyDone, Moment, PageName, PagesDone, PastEntry, Step, Thing,
 };

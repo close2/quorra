@@ -99,6 +99,7 @@ const fn has(act: WindowAct) -> bool {
         | WindowAct::UnlockedCopy
         | WindowAct::EarlierStates
         | WindowAct::Remembered(_)
+        | WindowAct::ChoosePages(_)
         | WindowAct::SignedRevision
         | WindowAct::Files(_) => false,
     }

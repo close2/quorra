@@ -567,7 +567,7 @@ pub fn look(window: &mut WindowState, system: System, display: f32, panel: bool)
         dimmed: entry.dimmed(window),
         on: entry.checked(system, window) == Some(true),
     };
-    let steps = crate::past::Steps::of(&window.viewer, window.documents.focused());
+    let steps = crate::past::Steps::now(window);
     let around = Around {
         viewer: &window.viewer,
         steps,

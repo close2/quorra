@@ -419,7 +419,7 @@ impl Keeper {
             | Event::Warned { document, .. }
             | Event::Dirty { document, .. }
             | Event::LayersChanged { document }
-            | Event::PagesRearranged { document }
+            | Event::PagesRearranged { document, .. }
             | Event::AttachmentsChanged { document } => self.is_the_way_to(*document),
             _ => false,
         }

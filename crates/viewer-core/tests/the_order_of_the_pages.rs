@@ -284,6 +284,33 @@ fn what_led_there_is_said_once() {
     assert_eq!(said(&work(&mut viewer, &[3], PageWork::Delete)), [""; 0]);
 }
 
+/// A window that keeps something of each page is told where each of them went, and by an undo where from.
+#[test]
+fn a_window_is_told_where_each_page_went() {
+    let went = |events: &[Event]| -> Vec<Option<usize>> {
+        events
+            .iter()
+            .find_map(|event| match event {
+                Event::PagesRearranged { went, .. } => Some(went.clone()),
+                _ => None,
+            })
+            .expect("the pages changed")
+    };
+    let mut viewer = opened(file());
+    assert_eq!(
+        went(&work(&mut viewer, &[1, 4], PageWork::Delete)),
+        [Some(0), None, Some(1), Some(2), None, Some(3)]
+    );
+    assert_eq!(
+        went(&does(&mut viewer, Command::Undo)),
+        [Some(0), Some(2), Some(3), Some(5)]
+    );
+    assert_eq!(
+        went(&work(&mut viewer, &[2], PageWork::Up)),
+        [0, 2, 1, 3, 4, 5].map(Some)
+    );
+}
+
 /// What would change nothing, and what cannot be done, is said and is no step.
 #[test]
 fn what_changes_nothing_is_no_step() {

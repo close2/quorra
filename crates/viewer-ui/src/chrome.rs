@@ -61,6 +61,7 @@ mod list;
 mod listing;
 mod message_line;
 mod noting;
+mod page_list;
 mod panel_keys;
 mod print;
 mod rich;
@@ -1177,6 +1178,7 @@ impl Row {
 /// **`viewer_host::Tab`'s, and this crate has none of its own.** The list of panels is one value
 /// all three hosts read, exactly as `viewer_host::keys` is one key table (ADR 0526), so the hosts
 /// cannot draw different panels (ADR 0564).
+pub use page_list::OnAPage;
 pub use panel_keys::Step;
 pub use viewer_host::Tab;
 
@@ -1286,6 +1288,8 @@ pub struct Content<'a> {
     pub changes: &'a [viewer_host::PanelRow],
     /// The small pictures beside them, where the host has any.
     pub steps: Option<&'a viewer_host::step_pictures::StepPictures>,
+    /// Which pages are chosen in the list of them, where the host keeps a choice.
+    pub choice: Option<&'a viewer_host::page_choice::PageChoice>,
 }
 
 /// §12.3.5's collection as this panel needs it: the dictionary, and where the clause says to open.
@@ -1689,7 +1693,7 @@ impl Sidebar {
         } else {
             rows * (TEXT_SIZE * ROW_HEIGHT)
         };
-        let furthest = (extent - (tall - TABS)).max(0.0);
+        let furthest = (extent - (tall - TABS - self.foot(content))).max(0.0);
         let at = self.tab.index();
         if let Some(scroll) = self.scroll.get_mut(at) {
             *scroll = (*scroll + by).clamp(0.0, furthest);
@@ -2158,8 +2162,11 @@ impl Sidebar {
             if top + tall_row < strip || top > tall {
                 continue;
             }
-            if self.hovered == Some(index) {
-                rectangle(&mut list, (0.0, top, width - scale, tall_row), HOVER);
+            let chosen = matches!(row.act, Act::GoTo(page)
+                if content.choice.is_some_and(|choice| choice.is_chosen(page)));
+            if chosen || self.hovered == Some(index) {
+                let ink = if chosen { page_list::CHOSEN } else { HOVER };
+                rectangle(&mut list, (0.0, top, width - scale, tall_row), ink);
             }
             if self.has_the_keyboard() && self.cursor == Some(index) {
                 frame(&mut list, (0.0, top, width - scale, tall_row), scale);
@@ -2205,6 +2212,7 @@ impl Sidebar {
             self.draw_words(&mut list, chrome, &row, (words, foot), scale);
         }
 
+        self.draw_the_foot(&mut list, chrome, content, tall, scale);
         // The tab strip is drawn *last*, over its own background: a scrolled row's top half would
         // otherwise appear above the separator, which is what the first run of this panel did.
         // A clip would do the same job and would cut the letters in half rather than hide them.

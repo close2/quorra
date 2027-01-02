@@ -165,6 +165,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | Duplicate Page |  |  | there |  | ADR 10822, 11675 |
 | Move… |  |  | missing in every window; beneath it is there |  | ADR 10822 |
 | Delete Pages |  | Ctrl+Shift+D | there | Ctrl+Shift+D | ADR 10822, 11675 |
+| Choose Pages ▸ | Every Page; Odd Pages; Even Pages; Pages of the Same Size; Empty Pages; Page Range…; The Other Pages |  | there |  | ADR 10822, 11705 |
 | Rotate Pages ▸ | Quarter Left; Quarter Right; Half Way Round |  | there |  | ADR 10822, 11675 |
 | Move Page Up |  |  | there |  | ADR 10822, 11675 |
 | Move Page Down |  |  | there |  | ADR 10822, 11675 |

@@ -61,6 +61,9 @@ mod certified_tests;
 mod changes;
 #[cfg(test)]
 mod changes_tests;
+mod choosing;
+#[cfg(test)]
+mod choosing_tests;
 mod chrome;
 #[cfg(test)]
 mod chrome_tests;
@@ -168,6 +171,7 @@ use viewer_host::trace::{Topic, Trace};
 pub use accessible::{
     Accessible, AccessibleActKind, AccessibleElement, AccessibleTextKind, AccessibleUnitKind,
 };
+pub use choosing::{CameKind, Chosen};
 pub use chrome::WindowChrome;
 pub use commenting::{
     Comment, CommentAct, CommentActKind, CommentTextKind, Comments, CommentsTextKind, Run,
@@ -732,6 +736,7 @@ impl Window {
             }
             viewer_host::Decided::Comment(comment) => self.open_the_box_of(comment),
             viewer_host::Decided::Send(command) => {
+                let command = self.state.showing.choice.aimed(command);
                 // A save asked for now is beside the document, whatever became of a copy asked for
                 // before it.
                 if matches!(command, Command::Save) {
@@ -1494,6 +1499,17 @@ impl Window {
             .and_then(|wait| now.checked_add(wait));
     }
 
+    /// *Go to Page…*, whose field is the caller's. Tools the person hid come back for it; those the document
+    /// hid do not, which is said here so that no caller finds out by itself (ADR 11312).
+    fn asks_for_a_page(&mut self, act: viewer_host::WindowAct) -> (ActKind, f32) {
+        self.state.tools.hidden = false;
+        if self.state.presenting.chrome().tool_bar {
+            return ActKind::of(act);
+        }
+        self.say(viewer_host::tools::NO_PAGE_FIELD);
+        (ActKind::Nothing, 0.0)
+    }
+
     /// The half of the key table that is a window's rather than a message: carried out where the
     /// shared trait carries it out for every window, and handed back where it is a toolkit's.
     ///
@@ -1582,14 +1598,10 @@ impl Window {
                 self.presentation(matches!(act, WindowAct::LeaveFullScreen));
                 return ActKind::of(act);
             }
-            // Tools the person hid come back for it; those the document hid do not, which is said here so
-            // that no caller finds out by itself (ADR 11312).
-            WindowAct::GoToPage => {
-                self.state.tools.hidden = false;
-                if !self.state.presenting.chrome().tool_bar {
-                    self.say(viewer_host::tools::NO_PAGE_FIELD);
-                    return (ActKind::Nothing, 0.0);
-                }
+            WindowAct::GoToPage => return self.asks_for_a_page(act),
+            WindowAct::ChoosePages(which) => {
+                // The range is asked by `quorra_window_list_read`, which makes its list itself.
+                let _ = viewer_host::page_choice::in_a_window::choose(self, which);
                 return ActKind::of(act);
             }
             WindowAct::Remembered(wants) => {

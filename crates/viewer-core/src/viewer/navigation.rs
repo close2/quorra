@@ -277,15 +277,17 @@ impl Viewer {
                 wrapped: false,
             });
         }
-        events.push(Event::PagesRearranged { document: id });
+        events.push(Event::PagesRearranged {
+            document: id,
+            went: rearranged.went,
+        });
         if self.focused != Some(id) {
             return;
         }
-        match rearranged {
-            crate::open::page_order::Rearranged::SameInFront => self.announce_page(events),
-            crate::open::page_order::Rearranged::AnotherInFront => {
-                self.turned_from(None, false, Turn::Requested, events);
-            }
+        if rearranged.same_in_front {
+            self.announce_page(events);
+        } else {
+            self.turned_from(None, false, Turn::Requested, events);
         }
         events.push(super::layout::damage(self.viewport));
     }

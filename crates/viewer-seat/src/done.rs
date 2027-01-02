@@ -7,8 +7,8 @@ use pdf_syntax::ObjectId;
 use viewer_core::Viewer;
 use viewer_core::{
     Allowed, Answer, CommentsReader, DocumentId, Holding, MarkedPage, Marks, Matching, Moment,
-    PastEntry, PictureOf, Query, RestrictionOverride, Step, StepPlace, StepPlaceReader,
-    WordsReader,
+    PagesReader, PastEntry, PictureOf, Query, RestrictionOverride, Step, StepPlace,
+    StepPlaceReader, WordsReader,
 };
 
 use crate::{NotYet, Seat};
@@ -160,6 +160,15 @@ impl Seat {
         match self {
             Self::Here(viewer) => viewer.first_page_of(document),
             Self::Confined(across) => across.picture(document, PictureOf::FirstPage(document)),
+        }
+    }
+
+    /// What reads the pages of `document` as they stand ([`Viewer::pages_reader`]).
+    #[must_use]
+    pub fn pages_reader(&self, document: DocumentId) -> Option<PagesReader> {
+        match self {
+            Self::Here(viewer) => viewer.pages_reader(document),
+            Self::Confined(across) => across.pages_reader(document),
         }
     }
 

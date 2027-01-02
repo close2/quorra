@@ -91,6 +91,7 @@ one_of!(Holding, "what is held", {
 one_of!(PictureOf, "what a small picture is of", {
     0 => Step(document, at),
     1 => FirstPage(document),
+    2 => Page(document, page),
 });
 
 record!(Matching, "how a word is looked for", { whole_words, same_capitals });

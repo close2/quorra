@@ -57,6 +57,7 @@ static NOTHING: std::sync::LazyLock<pdf_model::metadata::Information> =
 
 fn panel(outline: &Outline) -> pdf_render::DisplayList {
     let content = Content {
+        choice: None,
         outline,
         layers: &[],
         attachments: &[],

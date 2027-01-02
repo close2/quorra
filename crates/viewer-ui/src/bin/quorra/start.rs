@@ -246,6 +246,7 @@ impl Starting {
             about.push(format!("{LAST_FILES}:"));
         }
         self.card.show(ListAsked {
+            pages: None,
             title: OPEN_A_FILE.to_owned(),
             about,
             go: OPEN.to_owned(),

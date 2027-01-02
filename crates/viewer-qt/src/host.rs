@@ -52,6 +52,7 @@ mod message_line;
 mod notes;
 mod noting;
 mod opening;
+mod pages;
 mod panels;
 mod pictures;
 mod presentation;
@@ -135,6 +136,8 @@ pub struct Host {
     /// The toolkit-free half of this window's state, shared with the other toolkit host
     /// (`viewer_host::native_window`, ADR 1920).
     pub(crate) state: WindowState,
+    /// The document whose pages the list of pages was last filled with.
+    pages_of: Option<DocumentId>,
     /// The machine's faces for characters of a tab's or a panel row's label the compiled-in face
     /// lacks, asked by file off this thread (ADRs 1406, 1418), and how many of them the window has
     /// registered with Qt.
@@ -373,6 +376,7 @@ fn nothing_changed() -> QtUpdate {
         chrome: false,
         popups: false,
         note_box: false,
+        choice: false,
         marked: noting::NOTHING,
         cursor: false,
         tools: false,
@@ -508,6 +512,7 @@ impl Host {
             state: launch.state(path, trace),
             // No thread and nothing read until a label holds a character the compiled-in face
             // lacks, and then off this thread (ADR 1406).
+            pages_of: None,
             faces: viewer_host::machine_faces::MachineFaces::new(),
             faces_taken: 0,
             prompting: DOCUMENT,
@@ -846,6 +851,10 @@ impl NativeWindow for Host {
     /// clip's next time, and at the decoding thread's queue while it has queued nothing (ADR 3562).
     fn look_at_the_pictures(&mut self) {
         self.show_the_pictures();
+    }
+
+    fn show_the_choice(&mut self) {
+        self.update.choice = true;
     }
 
     fn ask_for_a_script(&mut self, document: DocumentId, question: viewer_core::ScriptQuestion) {

@@ -28,6 +28,12 @@ impl Host {
             WindowAct::CopyForPeople => self.ask_for_the_people(),
             WindowAct::EarlierStates => self.ask_for_an_earlier_state(),
             WindowAct::MakeSmaller => self.make_smaller(),
+            WindowAct::ChoosePages(which) => {
+                self.show_panel(viewer_host::Tab::Pages);
+                if let Some(of) = viewer_host::page_choice::in_a_window::choose(self, which) {
+                    self.ask_a_list(of);
+                }
+            }
             WindowAct::Remembered(wants) => self.ask_what_is_wanted(wants),
             _ => {}
         }
@@ -98,6 +104,8 @@ impl Host {
             self.recent_chosen(listed, &answer);
         } else if let ListOf::Next(written) = &of {
             self.next_chosen(written, &answer);
+        } else if let ListOf::PageRange(pages) = &of {
+            viewer_host::page_choice::in_a_window::range_chosen(self, pages, &answer);
         } else if of == ListOf::EarlierStates {
             self.earlier_state_chosen(&answer);
         }

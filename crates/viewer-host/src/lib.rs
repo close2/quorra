@@ -222,6 +222,7 @@ pub mod noting;
 pub mod open_file;
 pub mod opened_for;
 pub mod oversize;
+pub mod page_choice;
 pub mod panel;
 pub mod password;
 pub mod past;
