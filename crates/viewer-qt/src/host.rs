@@ -377,6 +377,7 @@ fn nothing_changed() -> QtUpdate {
         popups: false,
         note_box: false,
         choice: false,
+        grid: false,
         marked: noting::NOTHING,
         cursor: false,
         tools: false,
@@ -855,6 +856,10 @@ impl NativeWindow for Host {
 
     fn show_the_choice(&mut self) {
         self.update.choice = true;
+    }
+
+    fn show_the_grid(&mut self) {
+        self.update.grid = true;
     }
 
     fn ask_for_a_script(&mut self, document: DocumentId, question: viewer_core::ScriptQuestion) {

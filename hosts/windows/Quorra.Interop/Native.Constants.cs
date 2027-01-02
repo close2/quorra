@@ -302,7 +302,8 @@ internal static partial class Native
     internal const uint QUORRA_ACT_MAKE_SMALLER = 50;
     internal const uint QUORRA_ACT_NEXT_ERRAND = 51;
     internal const uint QUORRA_ACT_PAGE_RANGE = 52;
-    internal const uint QUORRA_ACT_COUNT = 53;
+    internal const uint QUORRA_ACT_ALL_PAGES = 53;
+    internal const uint QUORRA_ACT_COUNT = 54;
 
     internal const uint QUORRA_MENU_HEADING = 0;
     internal const uint QUORRA_MENU_LABEL = 1;
@@ -895,6 +896,8 @@ internal static partial class Native
     internal const uint QUORRA_CAME_NOT_HERE = 0;
     internal const uint QUORRA_CAME_HERE = 1;
     internal const uint QUORRA_CAME_BACK_TO_THE_PAGE = 2;
+    internal const uint QUORRA_GRID_LEAST = 96;
+    internal const uint QUORRA_GRID_MOST = 640;
     internal const uint QUORRA_LIST_TITLE = 0;
     internal const uint QUORRA_LIST_ABOUT = 1;
     internal const uint QUORRA_LIST_GO = 2;

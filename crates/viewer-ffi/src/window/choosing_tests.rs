@@ -113,3 +113,71 @@ fn a_press_a_key_and_a_rectangle_choose_pages() {
     );
     assert_eq!(chosen(&window), [0, 2]);
 }
+
+/// The list takes the document's place, its pages get larger in it, and a page pressed twice is read.
+#[test]
+fn the_grid_opens_is_sized_and_goes_back_to_a_page() {
+    let (_scratch, mut window) = four_pages();
+    window.pages_seen(true);
+    let (open, in_the_list) = window.grid();
+    assert!(!open);
+    assert_eq!(window.press_a_page_twice(1, false, false), Ok(false));
+
+    window.give_the_grid(true);
+    let (open, side) = window.grid();
+    assert!(open && side > in_the_list);
+    assert_eq!(
+        window.key_in_the_pages(Key::Plus, false, false, ROWS),
+        CameKind::Here
+    );
+    assert!(window.grid().1 > side);
+    window.size_the_grid(0.0);
+    assert_eq!(window.grid().1.to_bits(), 96.0_f32.to_bits());
+    window.size_the_grid(1.0e9);
+    assert_eq!(window.grid().1.to_bits(), 640.0_f32.to_bits());
+
+    assert_eq!(
+        window.press_a_page_twice(4, false, false),
+        Err(Status::OutOfRange)
+    );
+    assert_eq!(window.press_a_page_twice(2, false, false), Ok(true));
+    assert!(!window.grid().0);
+    assert_eq!(window.pages_chosen().at, Some(2));
+
+    window.give_the_grid(true);
+    assert_eq!(
+        window.key_in_the_pages(Key::Escape, false, false, ROWS),
+        CameKind::BackToThePage
+    );
+    assert!(!window.grid().0);
+
+    window.give_the_grid(true);
+    window.pages_seen(false);
+    assert!(!window.grid().0, "a list nobody sees has no place");
+}
+
+/// A page in sight is drawn beside the caller and said once, and one that is not in sight is not drawn.
+#[test]
+fn the_pages_in_sight_get_their_pictures() {
+    let (_scratch, mut window) = four_pages();
+    window.pages_seen(true);
+    assert!(window.page_picture(1).is_err());
+    let mut came = Vec::new();
+    let begun = std::time::Instant::now();
+    loop {
+        window.tick();
+        let (pages, again) = window.pages_in_sight(1, 2, 1.0);
+        came.extend(pages);
+        let Some(again) = again else { break };
+        assert!(begun.elapsed().as_secs() < 60, "a page is drawn: {came:?}");
+        std::thread::sleep(again);
+    }
+    came.sort_unstable();
+    assert_eq!(came, [1, 2]);
+    assert!(window.page_picture(1).is_ok() && window.page_picture(2).is_ok());
+    assert!(window.page_picture(0).is_err() && window.page_picture(3).is_err());
+    assert_eq!(
+        window.pages_in_sight(7, usize::MAX, 1.0),
+        (Vec::new(), None)
+    );
+}

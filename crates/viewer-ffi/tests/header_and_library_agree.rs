@@ -204,7 +204,7 @@ fn every_entry_point_is_declared_once_in_the_header_and_nowhere_else() {
     let exported = exported_names();
     assert_eq!(
         exported.len(),
-        705,
+        712,
         "the count `unsafe_position.rs` also states"
     );
     let missing: Vec<&String> = exported.difference(&declared).collect();
@@ -925,6 +925,7 @@ fn the_keyboard(expected: &mut BTreeMap<String, i64>) {
         ("MAKE_SMALLER", ActKind::MakeSmaller),
         ("NEXT_ERRAND", ActKind::NextErrand),
         ("PAGE_RANGE", ActKind::PageRange),
+        ("ALL_PAGES", ActKind::AllPages),
     ] {
         expected.insert(format!("QUORRA_ACT_{name}"), i64::from(kind.code()));
     }
@@ -1016,6 +1017,9 @@ fn the_menus_and_the_tools(expected: &mut BTreeMap<String, i64>) {
             "CAME_BACK_TO_THE_PAGE",
             viewer_ffi::CameKind::BackToThePage as i64,
         ),
+        // Held against what a window does by `window/choosing_tests.rs`.
+        ("GRID_LEAST", 96),
+        ("GRID_MOST", 640),
         ("NOTICE_DOCUMENT", NoticeTextKind::Document as i64),
         ("NOTICE_SENTENCE", NoticeTextKind::Sentence as i64),
         ("NOTICE_WORDS", NoticeTextKind::Words as i64),

@@ -161,7 +161,8 @@ const COUNTED: [&str; 3] = ["three floats", "four floats", "eight floats"];
 
 /// The parameters of a declaration that are one float each, written through or read, by name: a
 /// pointer to anything else is to an array.
-const ONE_FLOAT: [&str; 21] = [
+const ONE_FLOAT: [&str; 22] = [
+    "side",
     "by",
     "seconds",
     "degrees",

@@ -195,6 +195,8 @@ WINDOW_STEPS+=(made_smaller archive_in_steps archive_seen)
 WINDOW_STEPS+=(pages_in_order)
 # Several pages chosen in the panel: taken out together, brought back, moved, saved (ADR 11705).
 WINDOW_STEPS+=(pages_chosen)
+# The list of pages in the document's place, and back (ADRs 11747, 11748).
+WINDOW_STEPS+=(page_grid)
 # A tile of the window without a document, the line at its end and what is next (ADRs 11657, 11658).
 WINDOW_STEPS+=(errand_tiles)
 in_list() { # name item…
@@ -6742,6 +6744,53 @@ PY
     expect_title "$step-opened-again" "page 1 of 41"
     shot "$step-opened-again"
     rm -f "$copy" "${copy%.pdf}.edited.pdf"
+}
+
+# page_grid: the list of pages in the document's place by command and by the edge of the panel, its pages
+# larger and smaller, and back to reading by Escape and by a double click. The photographs say what is drawn.
+page_grid() {
+    local step=page-grid copy="$FIXTURES/drive-grid.pdf" GRID_PAGE EDGE
+    cp "$FIXTURES/drive-errands.pdf" "$copy"
+    command_typed() { key alt+q; xdotool type --delay 100 "$1"; sleep 0.5; xdotool key --delay 300 Return; sleep 2; }
+    twice_at() {
+        local x y
+        read -r x y <<< "$(origin)"
+        xdotool mousemove $((x + $1)) $((y + $2)); sleep 0.2
+        xdotool click --repeat 2 --delay 80 1; sleep 2
+    }
+    case "$WINDOW" in
+        quorra)     GRID_PAGE="330 220"; EDGE="358 500" ;;
+        quorra-gtk) GRID_PAGE="330 260"; EDGE="382 500" ;;
+        *)          GRID_PAGE="330 260"; EDGE="382 500" ;;
+    esac
+    launch "$copy"
+    command_typed "all pages"; shot "$step-open"
+    if [ -z "$BUS" ]; then
+        verdict "$step-aloud" manual "no accessibility bus"
+    elif [ "$WINDOW" = quorra ]; then
+        verdict "$step-aloud" "not offered" "this window's slider has no node; the keys make the pages larger"
+    elif wait_for 10 named "" "Size of the pages"; then
+        verdict "$step-aloud" works "the slider has its name"
+    else
+        verdict "$step-aloud" wrong "the slider has no name on the accessibility bus"
+    fi
+    key ctrl+plus ctrl+plus; sleep 1; shot "$step-larger"
+    key ctrl+minus ctrl+minus ctrl+minus ctrl+minus; sleep 1; shot "$step-smaller"
+    key ctrl+plus ctrl+plus
+    key End; sleep 1; shot "$step-end"
+    key Home Right Right
+    key Escape; shot "$step-escaped"
+    expect_title "$step-escaped" "page 1 of 42"
+    command_typed "all pages"
+    key Home Right Right Return
+    expect_title "$step-entered" "page 3 of 42"
+    command_typed "all pages"
+    asked GRID_PAGE '*' "Page 2"
+    twice_at $GRID_PAGE; shot "$step-read"
+    expect_title "$step-read" "page 2 of 42"
+    key o; sleep 1; shot "$step-panel"
+    twice_at $EDGE; shot "$step-edge"
+    rm -f "$copy"
 }
 
 # pages_chosen: several pages chosen in the panel by mouse, key and name, and what is done to them

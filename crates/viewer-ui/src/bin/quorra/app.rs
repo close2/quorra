@@ -318,6 +318,8 @@ pub(crate) struct Showing {
     pub(crate) noting: viewer_host::noting::Noting,
     /// The pages chosen in the list of them (ADR 11705).
     pub(crate) choice: viewer_host::page_choice::PageChoice,
+    /// Where the list of pages stands.
+    pub(crate) grid: viewer_host::page_grid::Stands,
     /// The list of all its comments (ADR 11378).
     pub(crate) comments: viewer_host::comment_list::CommentList,
     /// The places marked to be blacked out, as the line has them.
@@ -369,6 +371,7 @@ impl Showing {
             arranging: viewer_host::Annotating::default(),
             noting: viewer_host::noting::Noting::default(),
             choice: viewer_host::page_choice::PageChoice::default(),
+            grid: viewer_host::page_grid::Stands::default(),
             comments: viewer_host::comment_list::CommentList::default(),
             black_out: viewer_host::blackout::BlackOut::default(),
             comments_pane: viewer_ui::chrome::CommentsPane::default(),
@@ -986,6 +989,19 @@ pub(crate) struct App {
     pub(crate) noting: viewer_host::noting::Noting,
     /// The pages chosen in the list of them (ADR 11705).
     pub(crate) choice: viewer_host::page_choice::PageChoice,
+    /// Where the list of pages of the document in front stands, and how large the grid's pages are.
+    pub(crate) grid: viewer_host::page_grid::Stands,
+    pub(crate) grid_size: viewer_host::page_grid::GridSize,
+    /// The panel was on the screen before the grid was.
+    pub(crate) panel_before: bool,
+    /// The small pictures of its pages, when they are looked at again, and whether one came.
+    pub(crate) page_pictures: viewer_host::page_pictures::PagePictures,
+    pub(crate) pictures_due: Option<std::time::Instant>,
+    /// The last page that was pressed, where and when: a second press at once there is a double click, for the
+    /// same page though the first may have scrolled the list.
+    pub(crate) page_pressed: Option<(usize, (f32, f32), std::time::Instant)>,
+    /// When the panel's edge was pressed last, for the same.
+    pub(crate) edge_pressed: Option<std::time::Instant>,
     /// The list of all its comments (ADR 11378).
     pub(crate) comments: viewer_host::comment_list::CommentList,
     /// The button held down in the list of pages.
@@ -1421,6 +1437,13 @@ impl App {
             drawing: None,
             arranging: viewer_host::Annotating::default(),
             noting: viewer_host::noting::Noting::default(),
+            grid: viewer_host::page_grid::Stands::default(),
+            grid_size: viewer_host::page_grid::GridSize::default(),
+            panel_before: false,
+            page_pictures: viewer_host::page_pictures::PagePictures::default(),
+            pictures_due: None,
+            page_pressed: None,
+            edge_pressed: None,
             choice: viewer_host::page_choice::PageChoice::default(),
             page_held: None,
             pages_looked_at: None,
@@ -1548,15 +1571,27 @@ impl App {
 
     /// Whether the pointer is over the panel rather than over the page.
     pub(crate) fn over_panel(&self) -> bool {
-        let edge = self.corner().0;
         let (across, down) = at(self.cursor);
+        if self.grid.is_open() {
+            let wide = self
+                .window()
+                .map_or(0, |(width, _, _)| self.page_width(width));
+            return down >= self.panel_top() && f64::from(across) < f64::from(wide);
+        }
+        let edge = self.corner().0;
         edge > 0.0 && across < edge && down >= self.panel_top()
     }
 
     /// Where the panel begins: beneath the row of tools and the find bar, which would cover its tabs.
     pub(crate) fn panel_top(&self) -> f32 {
         let scale = self.window().map_or(1.0, |(_, _, scale)| scale);
-        self.tools_height() + self.find_covers(scale)
+        let covered = self.tools_height() + self.find_covers(scale);
+        // The grid stands in the page's place, beneath the line above the page.
+        if self.grid.is_open() {
+            covered.max(self.corner().1)
+        } else {
+            covered
+        }
     }
 
     /// The pointer as the panel has it.
@@ -1669,6 +1704,7 @@ impl App {
             arranging: std::mem::take(&mut self.arranging),
             noting: std::mem::take(&mut self.noting),
             choice: std::mem::take(&mut self.choice),
+            grid: std::mem::take(&mut self.grid),
             comments: std::mem::take(&mut self.comments),
             black_out: std::mem::take(&mut self.black_out),
             comments_pane: std::mem::take(&mut self.comments_pane),
@@ -1709,6 +1745,7 @@ impl App {
             arranging,
             noting,
             choice,
+            grid,
             comments,
             black_out,
             comments_pane,
@@ -1744,6 +1781,7 @@ impl App {
         self.arranging = arranging;
         self.noting = noting;
         self.choice = choice;
+        self.grid = grid;
         self.comments = comments;
         self.black_out = black_out;
         self.comments_pane = comments_pane;
@@ -1802,6 +1840,7 @@ impl App {
         self.black_out = viewer_host::blackout::BlackOut::default();
         self.drawing = None;
         self.choice = viewer_host::page_choice::PageChoice::default();
+        self.grid = viewer_host::page_grid::Stands::default();
         self.list_asked = None;
         self.signed_shown = 0;
         self.changes = crate::sidebar::Changes::default();

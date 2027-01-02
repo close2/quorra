@@ -2284,19 +2284,22 @@ fn the_list_of_pages_knows_what_is_pressed_and_keeps_the_keyboard_in_sight() {
     assert!(!middle.beside && edge.beside);
     assert_eq!(middle.page, edge.page);
 
-    assert_eq!(
-        *panel.pages_to(edge.down, 250.0, pages, 600, 1.0).start(),
-        edge.page
-    );
-    let before = *panel.pages_to(edge.down, 599.0, pages, 600, 1.0).end();
+    let from = panel.in_the_list((4.0, 250.0), 1.0);
+    let over =
+        |panel: &mut Sidebar, down: f32| panel.pages_to(from, (200.0, down), pages, 600, 1.0);
+    assert_eq!(over(&mut panel, 251.0).first(), Some(&edge.page));
+    let before = over(&mut panel, 599.0).last().copied();
     for _ in 0..40 {
-        panel.pages_to(edge.down, 620.0, pages, 600, 1.0);
+        over(&mut panel, 620.0);
     }
-    let after = panel.pages_to(edge.down, 599.0, pages, 600, 1.0);
-    assert!(*after.end() > before, "the list scrolled under the pointer");
+    let after = over(&mut panel, 599.0);
+    assert!(
+        after.last().copied() > before,
+        "the list scrolled under the pointer"
+    );
     assert_eq!(
-        *after.start(),
-        edge.page,
+        after.first(),
+        Some(&edge.page),
         "where the drag began is where it was"
     );
 

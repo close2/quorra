@@ -576,12 +576,18 @@ fn a_list_of(
             return true;
         };
         let came = match act {
-            pages::Act::Press(page, held) => choice.press(page, modifiers(held)),
+            pages::Act::Press(page, held) | pages::Act::PressTwice(page, held) => {
+                choice.press(page, modifiers(held))
+            }
             pages::Act::Release(dragged) => choice.release(dragged),
             pages::Act::Key(key, held, rows) => {
                 key_pressed(key).map_or(Came::NotHere, |key| choice.key(key, modifiers(held), rows))
             }
-            pages::Act::Round(_) | pages::Act::Seen(_) => Came::Here,
+            pages::Act::Round(_)
+            | pages::Act::Seen
+            | pages::Act::Moved
+            | pages::Act::Size(_)
+            | pages::Act::Step(_) => Came::Here,
         };
         if let Some(list) = shown.borrow().as_ref() {
             list.show(&choice);

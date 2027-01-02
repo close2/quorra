@@ -8,13 +8,16 @@
 
 use viewer_core::{Answer, Command, Layer, PageTarget, PointerAction, Query};
 use viewer_host::{RowAction, ZoomTravel};
-use viewer_ui::chrome::{Content, Hit, Step};
+use viewer_ui::chrome::{Content, Hit, PagesKept, Step};
 use viewer_ui::winit_input::wheel_travel;
 
 use crate::app::{App, at};
 use crate::typing::Typing;
 
 use viewer_host::tools::Aim;
+
+/// How far the wheel is turned with Ctrl, in logical pixels, until the pages of the grid are twice as large.
+const WHEEL_DOUBLES: f32 = 240.0;
 
 impl App {
     /// The panel's own display list for this frame, or `None` when there is nothing to draw.
@@ -140,7 +143,10 @@ impl App {
             pages: Some(&self.pages),
             changes: &self.changes.rows,
             steps: Some(&self.steps),
-            choice: Some(&self.choice),
+            choice: Some(PagesKept {
+                chosen: &self.choice,
+                pictures: &self.page_pictures,
+            }),
         }
     }
 
@@ -163,6 +169,7 @@ impl App {
         // What is chosen in a list that was put away is chosen no more for what is done to pages.
         self.choice.seen(self.panel.shows_pages());
         if !self.panel.shows_pages() {
+            self.page_pictures.leave();
             return;
         }
         let Answer::Count(count) = self.viewer.query(Query::PageCount) else {
@@ -173,6 +180,7 @@ impl App {
             return;
         };
         let wanted = self.panel.visible_pages(count, height, scale);
+        self.mind_the_pages(height, scale);
         let began = std::time::Instant::now();
         let mut fetched = 0_usize;
         for index in wanted.clone() {
@@ -514,7 +522,10 @@ impl App {
                 pages: Some(&self.pages),
                 changes: &self.changes.rows,
                 steps: Some(&self.steps),
-                choice: Some(&self.choice),
+                choice: Some(PagesKept {
+                    chosen: &self.choice,
+                    pictures: &self.page_pictures,
+                }),
             },
             scale,
         );
@@ -580,7 +591,11 @@ impl App {
 
     /// What a click inside the panel does.
     pub(crate) fn click_panel(&mut self) {
-        if self.press_the_comments() || self.press_the_finds() || self.press_the_pages() {
+        if self.press_the_edge()
+            || self.press_the_comments()
+            || self.press_the_finds()
+            || self.press_the_pages()
+        {
             return;
         }
         let scale = self.window().map_or(1.0, |(_, _, scale)| scale);
@@ -614,7 +629,10 @@ impl App {
                 pages: Some(&self.pages),
                 changes: &self.changes.rows,
                 steps: Some(&self.steps),
-                choice: Some(&self.choice),
+                choice: Some(PagesKept {
+                    chosen: &self.choice,
+                    pictures: &self.page_pictures,
+                }),
             },
             scale,
         );
@@ -792,6 +810,11 @@ impl App {
         if self.tool_at(at(self.cursor)).is_some() {
             return;
         }
+        // In the grid it is one of the pictures of the pages.
+        if self.control && self.grid.is_open() {
+            self.size_the_grid(self.grid_size.side() * (-by / WHEEL_DOUBLES).exp2());
+            return;
+        }
         // Ctrl is a magnification of the *page*, and the sidebar has no scale to change — so a
         // notch over the sidebar still zooms the page, with **no anchor**: there is no point of
         // the page under the pointer to hold, and `None` is the core's word for that. A whole
@@ -842,6 +865,15 @@ impl App {
     /// under the pointer, as `viewer_host::gesture` turns it into a zoom (ADR 2856).
     pub(crate) fn pinch(&mut self, delta: f64) {
         if self.about.shown {
+            return;
+        }
+        if self.grid.is_open() {
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "how far two fingers went apart, a part of one"
+            )]
+            let times = 1.0 + delta as f32;
+            self.size_the_grid(self.grid_size.side() * times);
             return;
         }
         let Some((_, _, scale)) = self.window() else {

@@ -36,6 +36,8 @@ public:
     void setStrip(QWidget* strip);
     /// How wide the strip is: nothing where there is none.
     void setStripWidth(int width);
+    /// What stands in the page's place, held by this widget from then on; with none the page does again.
+    void setGrid(QWidget* grid);
     /// How tall the line is in this width.
     int lineHeight() const;
 
@@ -55,6 +57,7 @@ private:
     QWidget* bar_ = nullptr;
     QWidget* line_ = nullptr;
     QWidget* strip_ = nullptr;
+    QWidget* grid_ = nullptr;
     int row_ = 0;
     int stripWidth_ = 0;
 };

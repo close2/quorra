@@ -64,6 +64,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QSignalBlocker>
+#include <QSlider>
 #include <QToolButton>
 #include <QListView>
 #include <QListWidget>
@@ -366,14 +367,6 @@ void showTheChoice(QComboBox* combo, int row, const QString& shows, bool holds)
 /// The same bound `viewer-gtk` sets, and for the same reason: ISO 32000-2's own outline is nine
 /// hundred items, so "do what the file asked" has to have an end.
 constexpr int kExpansionLimit = 4096;
-
-/// How large ISO 32000-2 §12.3.4's miniatures are drawn, in logical pixels.
-///
-/// A choice, and the same one the other two hosts make: about 140 pixels of height shows a
-/// portrait page's miniature at roughly the size a producer writes one — Table 87's examples are a
-/// few score samples on a side — with room for the page's label under it.
-constexpr int kMiniatureWidth = 120;
-constexpr int kMiniatureHeight = 140;
 
 /// How far ISO 32000-2 §12.5.6.14's text sits from the edge of its window, in logical pixels.
 ///
@@ -932,7 +925,8 @@ Qt::ItemFlags PanelModel::flags(const QModelIndex& index) const
 // ---------------------------------------------------------------------------------------------
 
 PageModel::PageModel(Fetch fetch, int kept, QObject* parent)
-    : QAbstractListModel(parent), fetch_(std::move(fetch)), kept_(kept > 0 ? kept : 1)
+    : QAbstractListModel(parent), fetch_(std::move(fetch)), kept_(std::max(kept, 1)),
+      least_(kept_)
 {
 }
 
@@ -954,6 +948,64 @@ void PageModel::setCount(int count)
     }
 }
 
+void PageModel::setSide(int side, qreal ratio, int inSight)
+{
+    // As many as in the list and no more of them in bytes than that comes to, but twice what is seen, so that a
+    // list that is drawn asks for no row twice.
+    const double larger = side * ratio * side * ratio / (140.0 * 140.0);
+    kept_ = std::max(static_cast<int>(least_ / std::max(larger, 1.0)), 2 * inSight);
+    if (side_ == side && qFuzzyCompare(ratio_, ratio)) {
+        return;
+    }
+    side_ = side;
+    ratio_ = ratio;
+    held_.clear();
+    if (count_ > 0) {
+        Q_EMIT dataChanged(index(0, 0), index(count_ - 1, 0));
+    }
+}
+
+void PageModel::picturesCame(const std::vector<int>& rows)
+{
+    for (const int row : rows) {
+        held_.erase(row);
+        if (row < count_) {
+            Q_EMIT dataChanged(index(row, 0), index(row, 0));
+        }
+    }
+}
+
+// **Fitted to the square rather than drawn at its own sample size**, which is a choice and the one the other
+// windows make: §12.3.4 says nothing about how large a miniature is shown. §8.9.5.3's `/Interpolate` is where
+// a file gets a say in how that magnification looks.
+QPixmap PageModel::inASquare(const QImage& picture, int* wide) const
+{
+    const int side = qRound(side_ * ratio_);
+    // Paper of the usual shape, before there is a picture of it.
+    const QSize page = picture.isNull()
+        ? QSize(side * 71 / 100, side)
+        : picture.size().scaled(side, side, Qt::KeepAspectRatio);
+    QPixmap square(side, side);
+    square.fill(Qt::transparent);
+    QPainter painter(&square);
+    const QRect at(QPoint((side - page.width()) / 2, (side - page.height()) / 2), page);
+    if (picture.isNull()) {
+        QColor sheet = QGuiApplication::palette().color(QPalette::Text);
+        sheet.setAlphaF(0.08F);
+        painter.fillRect(at, sheet);
+    } else {
+        painter.setRenderHint(QPainter::SmoothPixmapTransform);
+        painter.drawImage(at.topLeft(),
+                          picture.size() == page
+                              ? picture
+                              : picture.scaled(page, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
+    }
+    painter.end();
+    square.setDevicePixelRatio(ratio_);
+    *wide = qRound(page.width() / ratio_);
+    return square;
+}
+
 int PageModel::rowCount(const QModelIndex& parent) const
 {
     return parent.isValid() ? 0 : count_;
@@ -973,6 +1025,9 @@ QVariant PageModel::data(const QModelIndex& index, int role) const
     }
     if (role == Qt::DecorationRole && row != nullptr && !row->picture.isNull()) {
         return row->picture;
+    }
+    if (role == kPageWidthRole) {
+        return row != nullptr ? row->wide : 0;
     }
     return {};
 }
@@ -999,14 +1054,9 @@ const PageModel::Held* PageModel::held(int row) const
                               static_cast<int>(answered->height),
                               static_cast<qsizetype>(answered->width) * 4,
                               QImage::Format_RGBA8888);
-        // **Fitted to the box rather than drawn at its own sample size**, which is a documented
-        // choice and the one the other two hosts make: §12.3.4 says nothing about how large a
-        // miniature is shown, and a producer's 76x99 thumbnail beside a `GtkPicture` scaled to the
-        // same box would be two hosts disagreeing about a question the standard does not ask.
-        // §8.9.5.3's `/Interpolate` is where a file gets a say in how that magnification looks.
-        made.picture = QPixmap::fromImage(borrowed)
-                           .scaled(kMiniatureWidth, kMiniatureHeight, Qt::KeepAspectRatio,
-                                   Qt::SmoothTransformation);
+        made.picture = inASquare(borrowed, &made.wide);
+    } else {
+        made.picture = inASquare(QImage(), &made.wide);
     }
     const auto placed = held_.emplace(row, std::move(made)).first;
     while (static_cast<int>(held_.size()) > kept_) {
@@ -2119,6 +2169,8 @@ MainWindow::MainWindow(rust::Box<Host> host)
     split_->addWidget(room_);
     split_->setStretchFactor(1, 1);
     split_->setSizes({380, 620});
+    // The edge between the two, which a double click is heard on.
+    split_->handle(1)->installEventFilter(this);
 
     // The strip of open documents. One tab until something opens a second — a /NewWindow true on
     // ISO 32000-2 12.6.4.3's remote go-to — and the bar hides itself for a strip of one, so a
@@ -2376,7 +2428,6 @@ QWidget* MainWindow::buildPages()
     view->setWrapping(false);
     view->setResizeMode(QListView::Adjust);
     view->setUniformItemSizes(true);
-    view->setIconSize(QSize(kMiniatureWidth, kMiniatureHeight));
     view->setSpacing(4);
 
     // The fetch is guarded rather than unconditional: `data` can be called from a lay-out that a
@@ -2428,18 +2479,49 @@ QWidget* MainWindow::buildPages()
         }
         return came != 0;
     };
+    view->pressedTwice = [=, this](int row, Qt::KeyboardModifiers held) {
+        bool goes = false;
+        tell([&] {
+            goes = host_->page_pressed_twice(static_cast<std::size_t>(row), shift(held), ctrl(held));
+        });
+        if (goes) {
+            page_->setFocus(Qt::OtherFocusReason);
+        }
+    };
+    view->step = [=, this](bool larger) {
+        bool is = false;
+        tell([&] { is = host_->grid_step(larger); });
+        return is;
+    };
+    view->pinch = [=, this](double times) {
+        tell([&] {
+            if (gridStands_) {
+                host_->grid_size(static_cast<float>(pagesSize_->value() * times));
+            }
+        });
+    };
+    connect(view->verticalScrollBar(), &QScrollBar::valueChanged, this, &MainWindow::pagesSoon);
+    connect(view->verticalScrollBar(), &QScrollBar::rangeChanged, this, &MainWindow::pagesSoon);
     // Said once whatever put the panel up or away is done with.
     view->seen = [this](bool) {
         QTimer::singleShot(0, this, [this] {
             if (!busy_) {
                 Busy guard(busy_);
                 host_->pages_seen(pageView_->isVisible());
+                applyUpdates();
             }
+            pagesSoon();
         });
     };
 
+    // The list alone goes into the document's place and back: a tab without its widget would be none.
     auto* panel = new QWidget;
-    auto* column = new QVBoxLayout(panel);
+    auto* holder = new QVBoxLayout(panel);
+    holder->setContentsMargins(0, 0, 0, 0);
+    pagesList_ = new QWidget;
+    pagesList_->setAutoFillBackground(true);
+    holder->addWidget(pagesList_);
+    auto* column = new QVBoxLayout(pagesList_);
     column->setContentsMargins(0, 0, 0, 0);
     column->setSpacing(0);
     column->addWidget(view, 1);
@@ -2448,10 +2530,104 @@ QWidget* MainWindow::buildPages()
     pagesSay_->setAlignment(Qt::AlignCenter);
     pagesSay_->setMargin(4);
     pagesSay_->hide();
-    column->addWidget(pagesSay_);
+    auto* beneath = new QHBoxLayout;
+    beneath->addWidget(pagesSay_, 1);
+    beneath->addStretch();
+    const rust::Vec<int> sizes = host_->grid_sizes();
+    pagesSize_ = new QSlider(Qt::Horizontal);
+    pagesSize_->setRange(sizes[0], sizes[1]);
+    pagesSize_->setPageStep(sizes[0] / 2);
+    pagesSize_->setSingleStep(sizes[0] / 4);
+    pagesSize_->setFixedWidth(160);
+    pagesSize_->setToolTip(text(host_->grid_size_called()));
+    pagesSize_->setAccessibleName(text(host_->grid_size_called()));
+    pagesSize_->hide();
+    connect(pagesSize_, &QSlider::valueChanged, this, [=, this](int side) {
+        tell([&] { host_->grid_size(static_cast<float>(side)); });
+    });
+    beneath->addWidget(pagesSize_);
+    column->addLayout(beneath);
+    pagesTimer_ = new QTimer(this);
+    pagesTimer_->setSingleShot(true);
+    connect(pagesTimer_, &QTimer::timeout, this, &MainWindow::lookAtThePages);
     // Turning to the panel puts the keyboard in the list.
     panel->setFocusProxy(view);
     return panel;
+}
+
+// The list of pages in the document's place, or in its panel, with its pages as large as the host has them.
+void MainWindow::standTheGrid()
+{
+    if (pageView_ == nullptr) {
+        return;
+    }
+    const bool open = host_->grid_is_open();
+    const int side = host_->pages_side();
+    const QPersistentModelIndex at = pageView_->currentIndex();
+    if (open != gridStands_) {
+        gridStands_ = open;
+        pageView_->setGrid(open);
+        pagesSize_->setVisible(open);
+        if (open) {
+            room_->setGrid(pagesList_);
+            pageView_->setFocus(Qt::OtherFocusReason);
+        } else {
+            room_->setGrid(nullptr);
+            pagesPanel_->layout()->addWidget(pagesList_);
+            pagesList_->show();
+        }
+    }
+    if (open) {
+        const QSignalBlocker quiet(pagesSize_);
+        pagesSize_->setValue(side);
+    }
+    // No page is wider than the room there is for it.
+    const int room = pageView_->viewport()->width() - 3 * pageView_->spacing();
+    const int shown = open && room > 0 ? std::min(side, room) : side;
+    const int across = std::max(1, pageView_->viewport()->width() / std::max(1, shown));
+    const int down = pageView_->viewport()->height() / std::max(1, shown) + 2;
+    pageModel_->setSide(shown, pageView_->devicePixelRatioF(), across * down);
+    if (pageView_->iconSize() != QSize(shown, shown)) {
+        pageView_->setIconSize(QSize(shown, shown));
+    }
+    if (at.isValid()) {
+        QTimer::singleShot(0, pageView_, [this, at] {
+            if (at.isValid()) {
+                pageView_->scrollTo(at, QAbstractItemView::EnsureVisible);
+            }
+        });
+    }
+    pagesSoon();
+}
+
+// How often a picture of a page that is waited for is looked for: `viewer_host::page_pictures::LOOK`.
+constexpr int kPagesLook = 60;
+
+void MainWindow::pagesSoon()
+{
+    if (pagesTimer_ != nullptr && !pagesTimer_->isActive() && pageView_->isVisible()) {
+        pagesTimer_->start(kPagesLook);
+    }
+}
+
+void MainWindow::lookAtThePages()
+{
+    if (busy_) {
+        pagesTimer_->start(kPagesLook);
+        return;
+    }
+    Busy guard(busy_);
+    if (!pageView_->isVisible()) {
+        return;
+    }
+    const auto [first, behind] = pageView_->inSight();
+    const rust::Vec<std::size_t> came =
+        host_->pages_look(static_cast<std::size_t>(first), static_cast<std::size_t>(behind),
+                          static_cast<float>(pageView_->devicePixelRatioF()));
+    pageModel_->picturesCame({came.begin(), came.end()});
+    if (host_->pages_want_a_look()) {
+        pagesTimer_->start(kPagesLook);
+    }
 }
 
 void MainWindow::showTheChosenPages(bool follow)
@@ -3491,6 +3667,18 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
             }
         }
     }
+    if (event->type() == QEvent::MouseButtonDblClick && split_ != nullptr
+        && watched == split_->handle(1)) {
+        // From the loop: the panel is not taken out of the splitter inside the splitter's own event.
+        QTimer::singleShot(0, this, [this] {
+            if (!busy_) {
+                Busy guard(busy_);
+                host_->grid_opens();
+                applyUpdates();
+            }
+        });
+        return true;
+    }
     if (event->type() == QEvent::ContextMenu
         && contextMenuInside(watched, static_cast<QContextMenuEvent*>(event))) {
         return true;
@@ -3759,7 +3947,15 @@ void MainWindow::applyUpdates()
     if (update.choice) {
         showTheChosenPages(true);
     }
+    if (update.grid) {
+        if (host_->grid_is_open() != gridStands_) {
+            applyChrome();
+        } else {
+            standTheGrid();
+        }
+    }
     stepsSoon();
+    pagesSoon();
     // Taken whichever is done: a control that all of them are rebuilt with is not made again too.
     const rust::Vec<std::uint32_t> again = host_->controls_made_again();
     if (update.controls) {
@@ -4557,6 +4753,7 @@ void MainWindow::applyChrome()
     // navigation controls), leaving only the document's contents displayed".
     statusBar()->setVisible(chrome.window_ui);
     // Table 29: "or any other window visible".
+    standTheGrid();
     tabs_->setVisible(chrome.other_windows);
     shareTheWindow(chrome.other_windows);
     documents_->tabBar()->setVisible(documents_->count() > 1 && !chrome.full_screen);

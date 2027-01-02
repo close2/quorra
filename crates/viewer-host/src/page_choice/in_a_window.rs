@@ -135,6 +135,7 @@ pub(crate) fn rearranged<W: NativeWindow + ?Sized>(
             _ => went.len(),
         };
         state.showing.choice.follow(went, count);
+        state.page_pictures.rearranged(document, went);
         if let Answer::Page { index, .. } = state.viewer.query(Query::CurrentPage) {
             state.showing.choice.turned_to(index);
         }
@@ -193,6 +194,16 @@ pub fn key<W: NativeWindow + ?Sized>(
     held: Modifiers,
     rows: Rows,
 ) -> Came {
+    let larger = match key {
+        Key::Plus | Key::Equals => Some(true),
+        Key::Minus => Some(false),
+        _ => None,
+    };
+    if let Some(larger) = larger.filter(|_| !held.alt)
+        && crate::page_grid::step(window, larger)
+    {
+        return Came::Here;
+    }
     let came = choice(window.state_mut()).key(key, held, rows);
     does(window, came);
     came
@@ -209,6 +220,10 @@ fn does<W: NativeWindow + ?Sized>(window: &mut W, came: Came) {
             }
         }
         Came::Here | Came::Leave => {}
+    }
+    // Enter and Escape in the grid end it, and the page has its place again.
+    if matches!(came, Came::Read(_) | Came::Leave) {
+        crate::page_grid::give(window, false);
     }
     window.show_the_choice();
 }

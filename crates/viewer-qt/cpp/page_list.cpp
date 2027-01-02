@@ -1,14 +1,17 @@
 #include "page_list.h"
 
 #include <algorithm>
+#include <cstdlib>
 
 #include <QApplication>
 #include <QItemSelection>
 #include <QKeyEvent>
 #include <QMouseEvent>
+#include <QNativeGestureEvent>
 #include <QRubberBand>
 #include <QScrollBar>
 #include <QTimer>
+#include <QWheelEvent>
 
 namespace quorra_qt {
 
@@ -66,8 +69,58 @@ bool PageListView::isInSight(int row) const
         && visualRect(model()->index(row, 0)).intersects(viewport()->rect());
 }
 
+std::pair<int, int> PageListView::inSight() const
+{
+    const int count = model() == nullptr ? 0 : model()->rowCount();
+    const auto rect = [this](int row) { return visualRect(model()->index(row, 0)); };
+    // The rows stand in order, so the first in sight is found in a few looks.
+    const auto firstWhere = [&](const auto& is) {
+        int from = 0;
+        int to = count;
+        while (from < to) {
+            const int middle = from + (to - from) / 2;
+            if (is(rect(middle))) {
+                to = middle;
+            } else {
+                from = middle + 1;
+            }
+        }
+        return from;
+    };
+    const int height = viewport()->height();
+    return {firstWhere([](const QRect& at) { return at.bottom() >= 0; }),
+            firstWhere([height](const QRect& at) { return at.top() >= height; })};
+}
+
+void PageListView::setGrid(bool grid)
+{
+    setFlow(grid ? QListView::LeftToRight : QListView::TopToBottom);
+    setWrapping(grid);
+}
+
+std::pair<int, bool> PageListView::rowAt(const QPoint& at) const
+{
+    const QModelIndex on = indexAt(at);
+    if (!on.isValid()) {
+        return {-1, false};
+    }
+    const QRect cell = visualRect(on);
+    const int wide = on.data(kPageWidthRole).toInt();
+    const bool beside = std::abs(at.x() - cell.center().x()) > wide / 2
+        && at.y() < cell.top() + iconSize().height();
+    return {on.row(), beside};
+}
+
 bool PageListView::event(QEvent* event)
 {
+    if (event->type() == QEvent::NativeGesture && pinch) {
+        auto* gesture = static_cast<QNativeGestureEvent*>(event);
+        if (gesture->gestureType() == Qt::ZoomNativeGesture) {
+            pinch(1.0 + gesture->value());
+            event->accept();
+            return true;
+        }
+    }
     // The window has meanings of its own for these, which are the page's.
     if (event->type() == QEvent::ShortcutOverride) {
         auto* press = static_cast<QKeyEvent*>(event);
@@ -112,11 +165,13 @@ void PageListView::mousePressEvent(QMouseEvent* event)
         return;
     }
     from_ = event->position().toPoint();
-    const QModelIndex on = indexAt(from_);
-    onAPage_ = on.isValid();
+    const auto [row, beside] = rowAt(from_);
+    onAPage_ = row >= 0 && !beside;
+    beside_ = beside ? row : -1;
     rounding_ = false;
+    last_ = onAPage_ ? row : -1;
     if (onAPage_) {
-        pressed(on.row(), event->modifiers());
+        pressed(row, event->modifiers());
     } else {
         corner_ = from_ + scrolledTo();
     }
@@ -156,14 +211,40 @@ void PageListView::mouseReleaseEvent(QMouseEvent* event)
     } else if (onAPage_) {
         released((event->position().toPoint() - from_).manhattanLength()
                  >= QApplication::startDragDistance());
+    } else if (beside_ >= 0) {
+        // Beside the page, and no rectangle came of it: as good as on the page.
+        pressed(beside_, event->modifiers());
+        released(false);
     }
     onAPage_ = false;
+    beside_ = -1;
 }
 
 void PageListView::mouseDoubleClickEvent(QMouseEvent* event)
 {
+    const int row = last_;
+    last_ = -1;
+    if (event->button() == Qt::LeftButton && row >= 0 && row < model()->rowCount()) {
+        // The button comes up over a list that may be the grid no more.
+        onAPage_ = false;
+        beside_ = -1;
+        rounding_ = false;
+        pressedTwice(row, event->modifiers());
+        event->accept();
+        return;
+    }
     // The second press of two is a press like the first.
     mousePressEvent(event);
+}
+
+void PageListView::wheelEvent(QWheelEvent* event)
+{
+    const int turned = event->angleDelta().y();
+    if (event->modifiers().testFlag(Qt::ControlModifier) && turned != 0 && step(turned > 0)) {
+        event->accept();
+        return;
+    }
+    QListView::wheelEvent(event);
 }
 
 void PageListView::stretch(bool ends)

@@ -320,6 +320,8 @@ pub enum Does {
     Pages(PageWork),
     /// Some of the pages chosen in their list.
     ChoosePages(WhichOnes),
+    /// The list of pages as a grid in the document's place, or the page again.
+    AllPages,
     /// The side panel shown, turned to this tab.
     Panel(Tab),
     /// The side panel shown at the list of what was changed, which no key states (ADR 11280).
@@ -573,6 +575,7 @@ impl Entry {
             | Does::RotateView(_)
             | Does::Pages(_)
             | Does::ChoosePages(_)
+            | Does::AllPages
             | Does::Panel(_)
             | Does::WhatIChanged
             | Does::StepComment { .. }
@@ -622,6 +625,7 @@ impl Entry {
             | Does::RotateView(_)
             | Does::Pages(_)
             | Does::ChoosePages(_)
+            | Does::AllPages
             | Does::Panel(_)
             | Does::WhatIChanged
             | Does::StepComment { .. }
@@ -750,6 +754,7 @@ pub fn chosen(system: System, window: &mut WindowState, entry: &Entry) -> Chosen
         | Does::RotateView(_)
         | Does::Pages(_)
         | Does::ChoosePages(_)
+        | Does::AllPages
         | Does::Panel(_)
         | Does::WhatIChanged
         | Does::BlackOut(_)
@@ -855,6 +860,7 @@ pub fn decided(
             work,
         })),
         Does::ChoosePages(which) => Decided::Window(WindowAct::ChoosePages(which)),
+        Does::AllPages => Decided::Window(WindowAct::AllPages),
         Does::Panel(tab) => Decided::Window(WindowAct::ShowPanel(tab)),
         Does::StepComment { .. } => Decided::Window(WindowAct::ShowPanel(Tab::Comments)),
         Does::WhatIChanged => Decided::Window(WindowAct::ShowChanges),

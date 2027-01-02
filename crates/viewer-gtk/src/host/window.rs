@@ -128,6 +128,9 @@ impl Host {
     /// ADR 6189).
     pub(super) fn apply_chrome(&mut self) {
         let chrome = self.state.presenting.chrome();
+        if !chrome.other_windows {
+            self.state.showing.grid = viewer_host::page_grid::Stands::InThePanel;
+        }
         // Every command stays on its key while the menus are hidden: the key table is the window's
         // controller, and the menus only show it (ADR 4140).
         self.ui.commands.set_visible(chrome.menu_bar);
@@ -151,7 +154,7 @@ impl Host {
         // **Two conditions rather than one since ADR 0526**: the clause's permission, and the
         // reader's own wish. `o` moves the second, and composing them here is what makes leaving
         // full screen put back what the *reader* had.
-        if chrome.other_windows && self.panel_wanted {
+        if chrome.other_windows && self.panel_wanted && !self.state.showing.grid.is_open() {
             if self.ui.split.start_child().is_none() {
                 self.ui.split.set_start_child(Some(&self.ui.tabs));
                 self.ui.split.set_position(PANEL_WIDTH);
@@ -172,6 +175,7 @@ impl Host {
             self.ui.split.set_end_child(Some(&page_area));
             self.ui.split.set_position(PANEL_WIDTH);
         }
+        self.lay_out_the_pages();
         self.show_the_tabs();
         // **A layout asked for from outside the allocation**, because the first caller is inside
         // one: page one opens from `resized`, which is `GtkDrawingArea::resize`, and a widget
@@ -381,7 +385,8 @@ fn surround(widget: &impl IsA<gtk4::Widget>) {
     let colour = pdf_render::SURROUND;
     let provider = gtk4::CssProvider::new();
     provider.load_from_data(&format!(
-        ".{CLASS} {{ background-color: rgb({}, {}, {}); }}",
+        ".{CLASS} {{ background-color: rgb({}, {}, {}); }}\n\
+         .page-sheet {{ background-color: alpha(currentColor, 0.08); }}",
         level(colour.r),
         level(colour.g),
         level(colour.b)
@@ -585,6 +590,7 @@ pub(super) fn build_window(
     watch_zoom_paints(&fixed, &probe);
     listen(&window, &overlay, &chrome, &documents, me, &probe);
     listen_for_the_tools(&window, &documents, me);
+    listen_at_the_edge(&split, me);
     super::presentation::watch_visibility(&window, me);
 
     window.present();
@@ -663,6 +669,29 @@ fn listen_for_the_tools(
         });
     });
     documents.add_controller(press);
+}
+
+/// A double click on the edge between the side panel and the page gives the list of pages the page's place
+/// (ADR 11748).
+fn listen_at_the_edge(split: &gtk4::Paned, me: &Weak<RefCell<Host>>) {
+    let press = gtk4::GestureClick::new();
+    press.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    let listener = me.clone();
+    press.connect_pressed(move |press, times, across, _| {
+        let Some(split) = press.widget().and_downcast::<gtk4::Paned>() else {
+            return;
+        };
+        let near = (across - f64::from(split.position())).abs()
+            <= f64::from(viewer_host::page_grid::AT_THE_EDGE);
+        if times == 2 && near && split.start_child().is_some() && split.end_child().is_some() {
+            let listener = listener.clone();
+            // Once the splitter has done with the press itself.
+            glib::idle_add_local_once(move || {
+                with(&listener, |host| viewer_host::page_grid::give(host, true));
+            });
+        }
+    });
+    split.add_controller(press);
 }
 
 /// The four widgets the page is drawn in, and the order they are stacked in.

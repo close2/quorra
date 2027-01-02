@@ -223,6 +223,8 @@ pub mod open_file;
 pub mod opened_for;
 pub mod oversize;
 pub mod page_choice;
+pub mod page_grid;
+pub mod page_pictures;
 pub mod panel;
 pub mod password;
 pub mod past;

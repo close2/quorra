@@ -852,6 +852,9 @@ pub mod ffi {
         note_box: bool,
         /// The choice in the list of pages is another: `pages_chosen`, `page_at` and `pages_say` are what it is.
         choice: bool,
+        /// The list of pages stands elsewhere, or its pages are larger or smaller: `grid_is_open` and
+        /// `pages_side`.
+        grid: bool,
         /// What becomes of the bar at the marked words: 0 nothing, 1 it comes, 2 it goes, 3 the keyboard
         /// goes into it.
         marked: u8,
@@ -1683,6 +1686,27 @@ pub mod ffi {
         fn toggle_row(self: &mut Host, tree: u8, index: usize, on: bool);
         /// §12.3.4: a page was pressed in the list of them, with these keys held.
         fn page_pressed(self: &mut Host, index: usize, shift: bool, ctrl: bool);
+        /// The second of two presses at once: whether the grid gives its place to that page.
+        fn page_pressed_twice(self: &mut Host, index: usize, shift: bool, ctrl: bool) -> bool;
+        /// Whether the list of pages stands in the document's place, as its grid.
+        fn grid_is_open(self: &Host) -> bool;
+        /// The longer side of a page where the list stands now, in logical pixels.
+        fn pages_side(self: &Host) -> i32;
+        /// The least and the most of it that the grid's slider has.
+        fn grid_sizes(self: &Host) -> Vec<i32>;
+        /// What the slider is called.
+        fn grid_size_called(self: &Host) -> String;
+        /// The edge of the side panel was pressed twice: the list has the document's place.
+        fn grid_opens(self: &mut Host);
+        /// The slider was moved.
+        fn grid_size(self: &mut Host, side: f32);
+        /// One step larger or smaller, where the grid is open: whether it is.
+        fn grid_step(self: &mut Host, larger: bool) -> bool;
+        /// The pages from `first` to the one before `behind` are in sight, on a screen of `scale` pixels to a
+        /// logical one: those of which there is another picture.
+        fn pages_look(self: &mut Host, first: usize, behind: usize, scale: f32) -> Vec<usize>;
+        /// Whether to look again after a while.
+        fn pages_want_a_look(self: &Host) -> bool;
         /// The button came up; `dragged` where it had moved away meanwhile.
         fn page_released(self: &mut Host, dragged: bool);
         /// A rectangle touches these pages now, and is finished where it `ends`.

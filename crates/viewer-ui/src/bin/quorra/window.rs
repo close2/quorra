@@ -351,6 +351,7 @@ impl ApplicationHandler for App {
         wake_by(event_loop, self.look_at_the_looked_for());
         // And the pictures beside what was changed come as they are drawn.
         wake_by(event_loop, self.look_at_the_steps());
+        wake_by(event_loop, self.look_at_the_pages());
         // And so do the finds, whose number stands in the bar.
         wake_by(event_loop, self.look_at_the_finds());
         // And so does a size typed for *Make Smaller…*, which is taken once nobody types.
@@ -1224,8 +1225,9 @@ impl App {
                 tell!("note: {}", viewer_host::answering::NOT_ANSWERED_YET);
             }
             viewer_host::Decided::Send(command) => {
-                let command = self.for_the_chosen(command);
-                self.send(command);
+                if let Some(command) = self.for_the_chosen(command) {
+                    self.send(command);
+                }
             }
             viewer_host::Decided::Fill(commands) => {
                 for command in commands {
@@ -1287,6 +1289,7 @@ impl App {
 
     /// The panel comes up at the list a person asked for by name, with the keyboard in it.
     pub(crate) fn show_the_panel(&mut self, tab: viewer_host::Tab) {
+        self.give_the_pages_their_place(false);
         self.panel.show(tab);
         if tab == viewer_host::Tab::Finds && self.find.needle.is_empty() {
             // There is nothing in the list before words stand in the bar.
@@ -1343,13 +1346,13 @@ impl App {
             viewer_host::WindowAct::Find => self.open_the_find_bar(),
             viewer_host::WindowAct::FindAgain { backward } => self.find_again(backward),
             viewer_host::WindowAct::ShowPanel(tab) => self.show_the_panel(tab),
+            viewer_host::WindowAct::AllPages => {
+                self.give_the_pages_their_place(!self.grid.is_open());
+            }
             viewer_host::WindowAct::ChoosePages(which) => self.choose_pages(which),
             viewer_host::WindowAct::ShowChanges => self.show_the_changes(),
             viewer_host::WindowAct::BlackOut(act) => self.black_out_act(act),
-            viewer_host::WindowAct::Panel => {
-                self.panel.toggle();
-                self.resize_page();
-            }
+            viewer_host::WindowAct::Panel => self.panel_or_none(),
             viewer_host::WindowAct::Notices => {
                 self.notices = None;
                 self.about.toggle();

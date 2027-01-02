@@ -197,7 +197,10 @@ impl Host {
     pub(crate) fn page_row(&self, index: usize) -> QtPage {
         let entry = viewer_host::page_entry(&self.state.viewer, index);
         self.ask_machine(&entry.label);
-        qt_page(entry.label, entry.thumbnail.as_ref())
+        // This program's own picture of the page as it is now, where there is one already.
+        let drawn = self.state.page_pictures.picture(index);
+        let drawn = drawn.map(step_pictures::Small::image);
+        qt_page(entry.label, drawn.as_ref().or(entry.thumbnail.as_ref()))
     }
 
     /// How many of §12.3.4's miniatures the panel may keep, from the one place that decides it.
@@ -440,8 +443,16 @@ impl Host {
         self.build_the_panels_owed();
     }
 
+    /// The list of pages goes back into the panel, where it was the grid: whether it was.
+    pub(super) fn grid_goes(&mut self) -> bool {
+        let was = std::mem::take(&mut self.state.showing.grid).is_open();
+        self.update.grid |= was;
+        was
+    }
+
     /// Puts the panel up, turned to `tab`.
     pub(super) fn show_panel(&mut self, tab: Tab) {
+        self.grid_goes();
         self.panel_shown = true;
         self.panel_asked = Some(tab);
         self.build_the_panels_owed();
@@ -451,6 +462,7 @@ impl Host {
     /// The *What I Changed* of the *Edit* menu: the panel at that list, with the keyboard on its newest
     /// line (ADR 11280).
     pub(super) fn show_the_changes(&mut self) {
+        self.grid_goes();
         self.panel_shown = true;
         self.panel_asked = Some(Tab::Document);
         self.panel_tab = Tab::Document.index();

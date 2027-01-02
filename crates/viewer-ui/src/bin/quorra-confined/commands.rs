@@ -100,6 +100,7 @@ const fn has(act: WindowAct) -> bool {
         | WindowAct::EarlierStates
         | WindowAct::Remembered(_)
         | WindowAct::ChoosePages(_)
+        | WindowAct::AllPages
         | WindowAct::SignedRevision
         | WindowAct::Files(_) => false,
     }

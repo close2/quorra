@@ -187,6 +187,8 @@ pub struct Showing {
     pub comments: crate::comment_list::CommentList,
     /// The pages chosen in the list of them (ADR 11705).
     pub choice: crate::page_choice::PageChoice,
+    /// The list of pages has the document's place ([`crate::page_grid`], ADR 11748).
+    pub grid: crate::page_grid::Stands,
     /// The small pictures beside the lines of *What I Changed* (ADR 11535).
     pub steps: crate::step_pictures::StepPictures,
     /// Every place of the words in the find bar (ADR 11480).
@@ -318,6 +320,7 @@ impl Showing {
             measuring: crate::Measuring::default(),
             annotating: crate::Annotating::default(),
             choice: crate::page_choice::PageChoice::default(),
+            grid: crate::page_grid::Stands::default(),
             black_out: crate::blackout::BlackOut::default(),
             noting: crate::noting::Noting::default(),
             comments: crate::comment_list::CommentList::default(),
@@ -562,6 +565,10 @@ pub struct WindowState {
     /// The reader's words for whom this reader believes, which the trusted lists' fetch writes
     /// into and reads again (ADR 2886).
     pub trusting: crate::Trusting,
+    /// How large the grid shows its pages.
+    pub grid_size: crate::page_grid::GridSize,
+    /// The small pictures of the pages of the document in front (ADR 11747).
+    pub page_pictures: crate::page_pictures::PagePictures,
     /// Pages being looked at for *Choose Pages*.
     pub choosing: Option<crate::page_choice::looking::Looking>,
     /// What is asked of the issuers of certificates (ADR 11487).
@@ -892,6 +899,8 @@ impl WindowState {
             kept: crate::password::Kept::new(),
             converter: crate::archiving::Converter::new(),
             trusting: crate::Trusting::default(),
+            grid_size: crate::page_grid::GridSize::default(),
+            page_pictures: crate::page_pictures::PagePictures::default(),
             choosing: None,
             issuers: crate::issuers::Issuers::default(),
             refresher: crate::trusted_list_fetch::Refresher::new(),
@@ -1363,6 +1372,10 @@ pub trait NativeWindow {
     /// The list of pages and its grid show the choice as it is now
     /// ([`Showing::choice`]), and the line under them what it says.
     fn show_the_choice(&mut self) {}
+
+    /// The list of pages has the document's place, or has given it back, or shows its pages larger or smaller
+    /// ([`Showing::grid`], [`WindowState::grid_size`]).
+    fn show_the_grid(&mut self) {}
 
     /// The state that `answer` chose, opened.
     fn earlier_state_chosen(&mut self, answer: &crate::list_dialogue::ListAnswer) {
@@ -2309,6 +2322,7 @@ pub trait NativeWindow {
                 self.panel_moved(document, crate::panel::Tab::Files);
             }
             Event::LayersChanged { document } => {
+                self.state_mut().page_pictures.another();
                 self.panel_moved(document, crate::panel::Tab::Layers);
             }
             // Each list names pages by where they stood.

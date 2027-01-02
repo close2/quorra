@@ -1288,8 +1288,17 @@ pub struct Content<'a> {
     pub changes: &'a [viewer_host::PanelRow],
     /// The small pictures beside them, where the host has any.
     pub steps: Option<&'a viewer_host::step_pictures::StepPictures>,
-    /// Which pages are chosen in the list of them, where the host keeps a choice.
-    pub choice: Option<&'a viewer_host::page_choice::PageChoice>,
+    /// What the host keeps of the list of pages, where it lets them be chosen.
+    pub choice: Option<PagesKept<'a>>,
+}
+
+/// What a host keeps of its list of pages.
+#[derive(Debug, Clone, Copy)]
+pub struct PagesKept<'a> {
+    /// Which pages are chosen.
+    pub chosen: &'a viewer_host::page_choice::PageChoice,
+    /// The small pictures of them (ADR 11747).
+    pub pictures: &'a viewer_host::page_pictures::PagePictures,
 }
 
 /// §12.3.5's collection as this panel needs it: the dictionary, and where the clause says to open.
@@ -1399,6 +1408,10 @@ pub struct Sidebar {
     /// is what reads the entry; this is a *width*, because that is the whole of what obeying it
     /// means for a panel that already sits beside the page (ADR 1252).
     dedicated: Option<f32>,
+    /// The list of pages is the grid: how wide it is and how long a page's longer side, both logical.
+    grid: Option<(f32, f32)>,
+    /// The rectangle being dragged round pages.
+    band: Option<page_list::Band>,
 }
 
 /// Where a person left the panel's lists of one document: which outline items they opened or
@@ -1457,7 +1470,8 @@ impl Sidebar {
 
     /// How wide the panel is drawn, in device pixels.
     fn wide(&self, scale: f32) -> f32 {
-        self.dedicated.unwrap_or(PANEL_WIDTH) * scale
+        let grid = self.grid.map(|(wide, _)| wide);
+        grid.or(self.dedicated).unwrap_or(PANEL_WIDTH) * scale
     }
 
     /// The sidebar's width in device pixels, or zero when it is hidden.
@@ -1466,7 +1480,8 @@ impl Sidebar {
     /// this, so the page centres itself in what is left rather than behind the sidebar.
     #[must_use]
     pub fn inset(&self, scale: f32) -> u32 {
-        if self.shown {
+        // The grid stands in the page's place and not beside it.
+        if self.shown && self.grid.is_none() {
             #[expect(
                 clippy::cast_possible_truncation,
                 clippy::cast_sign_loss,
@@ -1492,7 +1507,7 @@ impl Sidebar {
         if !self.shows_pages() {
             return 0..0;
         }
-        self.picture_rows(page_count, height, scale)
+        self.pages_in_sight(page_count, height, scale)
     }
 
     /// Which of §12.3.6's picture rows are on the screen, on [`Self::visible_pages`]'s reasoning.
@@ -1690,6 +1705,8 @@ impl Sidebar {
                     .count(),
                 1.0,
             ) + SCATTER_SIDE
+        } else if self.grid.is_some() {
+            self.cells().extent(content.page_count)
         } else {
             rows * (TEXT_SIZE * ROW_HEIGHT)
         };
@@ -1802,6 +1819,9 @@ impl Sidebar {
         }
         if self.scattering(content) {
             return self.scattered_at(at, content, scale);
+        }
+        if self.grid.is_some() {
+            return self.in_the_grid(at, content, scale);
         }
         let row_height = TEXT_SIZE * ROW_HEIGHT * scale;
         let offset = at.1 - TABS * scale + self.scrolled() * scale;
@@ -1951,7 +1971,12 @@ impl Sidebar {
                     );
                     row.act = Act::GoTo(index);
                     row.units = THUMBNAIL_UNITS;
-                    row.image = held.and_then(|held| held.picture.clone());
+                    // This program's own picture of the page as it is now, where there is one already.
+                    row.image = content
+                        .choice
+                        .and_then(|kept| kept.pictures.picture(index))
+                        .map(viewer_host::step_pictures::Small::image)
+                        .or_else(|| held.and_then(|held| held.picture.clone()));
                     row
                 });
                 if out.is_empty() {
@@ -2148,6 +2173,13 @@ impl Sidebar {
             rectangle(&mut list, (width - scale, 0.0, scale, tall), EDGE);
             return list;
         }
+        if self.grid.is_some() {
+            self.draw_the_grid(&mut list, chrome, content, tall, scale);
+            self.draw_the_foot(&mut list, chrome, content, tall, scale);
+            self.draw_tabs(&mut list, chrome, content, size, scale);
+            rectangle(&mut list, (0.0, strip - scale, width, scale), EDGE);
+            return list;
+        }
         let row_height = TEXT_SIZE * ROW_HEIGHT * scale;
         let first = strip - self.scrolled() * scale;
         for Listed { index, top, row } in self.rows(content, self.units_shown(tall, scale)) {
@@ -2163,7 +2195,7 @@ impl Sidebar {
                 continue;
             }
             let chosen = matches!(row.act, Act::GoTo(page)
-                if content.choice.is_some_and(|choice| choice.is_chosen(page)));
+                if content.choice.is_some_and(|kept| kept.chosen.is_chosen(page)));
             if chosen || self.hovered == Some(index) {
                 let ink = if chosen { page_list::CHOSEN } else { HOVER };
                 rectangle(&mut list, (0.0, top, width - scale, tall_row), ink);

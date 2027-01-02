@@ -49,6 +49,7 @@ class QLineEdit;
 class QPlainTextEdit;
 class QProgressBar;
 class QListView;
+class QSlider;
 class QSplitter;
 class QStackedWidget;
 class QTabWidget;
@@ -278,18 +279,29 @@ public:
     /// scrolled to, and every row is asked for again.
     void setCount(int count);
 
+    /// The longer side of a page as it is shown, in logical pixels of a screen with `ratio` to one, where
+    /// as many as `inSight` may be seen at once.
+    void setSide(int side, qreal ratio, int inSight);
+
+    /// There is another picture of each of these pages.
+    void picturesCame(const std::vector<int>& rows);
+
     int rowCount(const QModelIndex& parent) const override;
     QVariant data(const QModelIndex& index, int role) const override;
 
 private:
+    /// The square every page is shown in, with `picture` in its middle, or with an empty sheet.
+    QPixmap inASquare(const QImage& picture, int* wide) const;
+
     /// One row, once it has been asked for.
     struct Held
     {
         /// §12.4.2's label for the page.
         QString label;
-        /// The miniature, or a null pixmap for a page stating no `/Thumb` — most pages of most
-        /// documents, and not a defect. The row is drawn either way.
+        /// The page in the middle of its square, or an empty sheet while there is no picture of it.
         QPixmap picture;
+        /// How wide the page is in it, in logical pixels.
+        int wide = 0;
     };
 
     /// This row, asking for it if it is not held and dropping the furthest if that goes over the
@@ -298,6 +310,10 @@ private:
 
     Fetch fetch_;
     int kept_;
+    /// What `kept_` is at least.
+    int least_;
+    int side_ = 140;
+    qreal ratio_ = 1.0;
     int count_ = 0;
     /// Ordered, so that the two ends are the two candidates for "furthest from here"; `mutable`
     /// because `data` is const and a demand-driven model is the reason this class exists.
@@ -920,6 +936,10 @@ private:
     /// chosen, built once and filled on demand.
     QWidget* buildPages();
     /// Shows what is chosen in it, going to the page the keyboard is on where `follow`.
+    void standTheGrid();
+    /// A look at the pictures of the pages in sight, once what just came into sight has been laid out.
+    void pagesSoon();
+    void lookAtThePages();
     void showTheChosenPages(bool follow);
     /// Puts the window in the state Table 29 and ISO 32000-2 §12.2 ask for.
     ///
@@ -970,6 +990,8 @@ private:
     rust::Box<Host> host_;
     /// Runs while a picture beside a line of *What I Changed* is waited for.
     QTimer* stepsTimer_ = nullptr;
+    /// Looks at the small pictures of the pages in the list of them, or in its grid.
+    QTimer* pagesTimer_ = nullptr;
     QTabWidget* tabs_;
     /// The strip of open documents, one tab apiece.
     ///
@@ -993,6 +1015,10 @@ private:
     QLabel* foundLabel_ = nullptr;
     /// §12.3.4's panel, which is the one that is not a tree.
     PageListView* pageView_ = nullptr;
+    /// The list with what stands under it, which is the grid where it stands in the page's place.
+    QWidget* pagesList_ = nullptr;
+    bool gridStands_ = false;
+    QSlider* pagesSize_ = nullptr;
     /// It with the line under it, and that line.
     QWidget* pagesPanel_ = nullptr;
     QLabel* pagesSay_ = nullptr;

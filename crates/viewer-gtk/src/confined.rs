@@ -1380,6 +1380,7 @@ impl ConfinedWindow {
             | WindowAct::EarlierStates
             | WindowAct::Remembered(_)
             | WindowAct::ChoosePages(_)
+            | WindowAct::AllPages
             | WindowAct::Notices
             | WindowAct::FindCommand
             | WindowAct::GoToPage

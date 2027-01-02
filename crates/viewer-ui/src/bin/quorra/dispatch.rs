@@ -1673,6 +1673,7 @@ answers in two places"
             // The layers are asked for as the panel is drawn, so a drawing is all it takes.
             Event::LayersChanged { document } => {
                 if document == self.documents.focused() {
+                    self.page_pictures.another();
                     self.redraw();
                 }
             }

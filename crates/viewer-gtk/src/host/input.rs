@@ -251,7 +251,9 @@ impl Host {
                 true
             }
             viewer_host::Decided::Send(command) => {
-                let command = self.state.showing.choice.aimed(command);
+                let Some(command) = viewer_host::page_grid::aimed(self, command) else {
+                    return true;
+                };
                 let walked = matches!(command, Command::Focused(_));
                 let marked = matches!(command, Command::Select(viewer_core::Selection::All));
                 self.dispatch(command);
@@ -486,6 +488,7 @@ impl Host {
 
     /// The panel put up and turned to `tab`. The comments take the keyboard into their search.
     fn show_the_panel(&mut self, tab: viewer_host::Tab) {
+        self.state.showing.grid = viewer_host::page_grid::Stands::InThePanel;
         self.panel_wanted = true;
         self.ui.tabs.set_current_page(Some(notebook_page(tab)));
         self.apply_chrome();
@@ -552,8 +555,11 @@ impl Host {
                     self.ask_a_list(of);
                 }
             }
+            viewer_host::WindowAct::AllPages => viewer_host::page_grid::all_pages(self),
             viewer_host::WindowAct::ChoosePages(which) => {
-                self.show_the_panel(viewer_host::Tab::Pages);
+                if !self.state.showing.grid.is_open() {
+                    self.show_the_panel(viewer_host::Tab::Pages);
+                }
                 if let Some(of) = viewer_host::page_choice::in_a_window::choose(self, which) {
                     self.ask_a_list(of);
                 }
@@ -567,7 +573,9 @@ impl Host {
             // wish beside it: the panel is on the screen when the clause allows one and the
             // person asked for one. `apply_chrome` composes the two.
             viewer_host::WindowAct::Panel => {
-                self.panel_wanted = !self.panel_wanted;
+                // The grid goes back into its panel.
+                self.panel_wanted =
+                    std::mem::take(&mut self.state.showing.grid).is_open() || !self.panel_wanted;
                 self.apply_chrome();
             }
             viewer_host::WindowAct::ShowPanel(tab) => self.show_the_panel(tab),

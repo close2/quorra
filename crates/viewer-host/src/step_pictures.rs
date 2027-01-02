@@ -391,11 +391,20 @@ pub(crate) fn drawn(
 ) -> Option<Small> {
     let place = reader.read()?;
     let target = part(&place)?;
+    raster(&place.list, target, interrupt)
+}
+
+/// `list` drawn on `target` with a line round it, or nothing where it was stopped or cannot be drawn.
+pub(crate) fn raster(
+    list: &pdf_render::DisplayList,
+    target: TargetSpec,
+    interrupt: Interrupt,
+) -> Option<Small> {
     // not a repair: what cannot be drawn this small is said by the page itself, and here there is no
     //   picture.
     let mut raster = render_cpu::CpuRasterizer::new()
         .interruptible(interrupt)
-        .rasterize(&place.list, target)
+        .rasterize(list, target)
         .ok()?;
     edge(&mut raster.data, raster.width, raster.height);
     Some(Small {

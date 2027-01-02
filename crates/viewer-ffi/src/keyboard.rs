@@ -466,12 +466,15 @@ pub enum ActKind {
     /// *Page Range…*: the line the pages are typed in, put up by the same call (ADR 11705). The list of
     /// pages is shown beside the document, as for [`Self::ShowPanel`].
     PageRange = 52,
+    /// *All Pages*: the list of pages in the document's place, where the number is 1, or back in its panel,
+    /// where it is 0 (ADR 11748). Nothing is done yet: the caller answers with `quorra_window_grid_give`.
+    AllPages = 53,
 }
 
 impl ActKind {
     /// How many acts this build answers with: `QUORRA_ACT_COUNT`. Not part of `quorra_abi_check`,
     /// for [`KeyKind::COUNT`]'s reason; `quorra_act_name` names one a caller has no arm for.
-    pub const COUNT: u32 = 53;
+    pub const COUNT: u32 = 54;
 
     /// The act a window act is, and the number it carries: [`WindowAct::ScrollBy`]'s distance, the
     /// place of [`WindowAct::ShowPanel`]'s tab or [`WindowAct::Layout`]'s arrangement, and zero for
@@ -529,6 +532,7 @@ impl ActKind {
             WindowAct::CleanCopy => Self::CleanCopy,
             WindowAct::EarlierStates => Self::EarlierStates,
             WindowAct::ChoosePages(viewer_host::page_choice::WhichOnes::Range) => Self::PageRange,
+            WindowAct::AllPages => return (Self::AllPages, 1.0),
             // The pages are chosen already, and the list that shows it comes beside the document.
             WindowAct::ChoosePages(_) => {
                 return (
@@ -618,6 +622,7 @@ impl ActKind {
             50 => Self::MakeSmaller,
             51 => Self::NextErrand,
             52 => Self::PageRange,
+            53 => Self::AllPages,
             _ => return None,
         })
     }
@@ -679,6 +684,7 @@ impl ActKind {
             Self::MakeSmaller => "MakeSmaller\0",
             Self::NextErrand => "NextErrand\0",
             Self::PageRange => "PageRange\0",
+            Self::AllPages => "AllPages\0",
         }
     }
 

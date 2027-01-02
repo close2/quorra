@@ -520,7 +520,8 @@ extern "C" {
 #define QUORRA_ACT_MAKE_SMALLER       50u /* the dialogue of *Make Smaller* put up: quorra_window_smaller_open */
 #define QUORRA_ACT_NEXT_ERRAND        51u /* what is next with the file that was written put up: quorra_window_list_read */
 #define QUORRA_ACT_PAGE_RANGE         52u /* the line a range of pages is typed in put up, by the same call */
-#define QUORRA_ACT_COUNT 53u
+#define QUORRA_ACT_ALL_PAGES          53u /* `by` is 1 or 0: answer with quorra_window_grid_give */
+#define QUORRA_ACT_COUNT 54u
 
 /* What quorra_menu_text reads of a row of the menus (ADR 11172). */
 #define QUORRA_MENU_HEADING     0u
@@ -3217,6 +3218,34 @@ int32_t quorra_window_page_key(quorra_window *window, uint32_t key, bool shift, 
 int32_t quorra_window_page_is_chosen(const quorra_window *window, size_t page, bool *chosen);
 int32_t quorra_window_pages_chosen(quorra_window *window, size_t *count, size_t *at, uint64_t *times);
 int32_t quorra_window_pages_say(const quorra_window *window, char *out, size_t cap, size_t *needed);
+/* THE GRID is the same list in the document's place, its pages larger and as many beside one another as there
+ * is room for (ADR 11748). quorra_window_grid says whether it is open and how long the longer side of a page
+ * is now, in logical pixels, in the list as in the grid; either may be NULL. It is read after anything that
+ * was pressed: a key, a command and another document close it, and a larger or smaller page is a larger or
+ * smaller picture while it is open. quorra_window_grid_give opens or closes it, for QUORRA_ACT_ALL_PAGES and
+ * for a double click on the edge of the panel, once the list is in sight; quorra_window_pages_seen with false
+ * closes it too. */
+#define QUORRA_GRID_LEAST            96u
+#define QUORRA_GRID_MOST             640u
+int32_t quorra_window_grid(const quorra_window *window, bool *open, float *side);
+int32_t quorra_window_grid_give(quorra_window *window, bool open);
+/* Its slider, from QUORRA_GRID_LEAST to QUORRA_GRID_MOST: where it was moved to, past either end the end, and
+ * what it is called, read by the two-call idiom. */
+int32_t quorra_window_grid_size(quorra_window *window, float side);
+int32_t quorra_grid_size_name(char *out, size_t cap, size_t *needed);
+/* The second press of a double click on `page`, in place of quorra_window_page_press. `*goes` says that the
+ * grid is closed and the page shown; otherwise it was a press as any other, and its release follows. */
+int32_t quorra_window_page_press_twice(quorra_window *window, size_t page, bool shift, bool ctrl, bool *goes);
+/* THE SMALL PICTURES of the pages, drawn beside the caller when their places are seen (ADR 11747): the `count`
+ * pages from `first` on, on a screen of `scale` pixels to a logical one. Called when the list is scrolled,
+ * sized or built, and again after `*again` milliseconds where that is not 0. `pages` has room for `count` and
+ * receives the `*many` of them that have another picture than they had. */
+int32_t quorra_window_pages_in_sight(quorra_window *window, size_t first, size_t count, float scale,
+                                     size_t *pages, size_t *many, uint32_t *again);
+/* One of them, as the page is now and not as the file's own /Thumb has it, which is shown until there is one.
+ * Read and freed as a page's quorra_thumbnail is. QUORRA_NO_ANSWER while there is none, and for a page that
+ * cannot be drawn. */
+int32_t quorra_window_page_picture(const quorra_window *window, size_t page, quorra_thumbnail **picture);
 /* Why the list of a panel is empty, `tab` a QUORRA_TAB_*: what its tab is dimmed for and says to who
  * rests on it, and what stands in the list. QUORRA_NO_ANSWER where it is not empty, or is not known to
  * be while the outline is still read; QUORRA_OUT_OF_RANGE past the panels (ADR 11274). A row whose

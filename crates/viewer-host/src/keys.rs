@@ -540,6 +540,9 @@ pub enum WindowAct {
     /// *Choose Pages*: the list of pages is shown, and these are chosen in it
     /// ([`crate::page_choice::in_a_window::choose`]).
     ChoosePages(crate::page_choice::WhichOnes),
+    /// *All Pages*: the list of pages in the document's place, or the page there again
+    /// ([`crate::page_grid::all_pages`], ADR 11748). No key states it; the *View* menu does.
+    AllPages,
     /// Show or hide the panel of trees — §12.3.3's outline, §8.11.4.3's layers, §7.11.4's files.
     Panel,
     /// Show the levels this reader has set for what a document asserts over them

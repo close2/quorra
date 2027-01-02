@@ -581,6 +581,8 @@ pub struct Host {
     miniatures: Rc<RefCell<Miniatures<gtk4::gdk::MemoryTexture>>>,
     /// The list of pages, once its panel is filled.
     page_list: Option<Rc<crate::pages::PageList>>,
+    /// A look at the pictures of its pages is on its way.
+    pages_armed: bool,
     /// The document whose pages it holds.
     pages_of: Option<DocumentId>,
     /// §12.3.6's preview pictures, decoded when a collection row is bound and bounded by
@@ -776,6 +778,7 @@ impl Host {
                 scale: 1.0,
                 miniatures: Rc::new(RefCell::new(Miniatures::new())),
                 page_list: None,
+                pages_armed: false,
                 pages_of: None,
                 previews: Rc::new(RefCell::new(panel::Previews::new())),
                 layer_switches: crate::tree::Switches::default(),
@@ -1117,6 +1120,17 @@ impl NativeWindow for Host {
 
     fn show_the_choice(&mut self) {
         self.show_what_is_chosen();
+    }
+
+    fn show_the_grid(&mut self) {
+        self.apply_chrome();
+        if let Some(list) = self
+            .page_list
+            .clone()
+            .filter(|_| self.state.showing.grid.is_open())
+        {
+            glib::idle_add_local_once(move || list.enter());
+        }
     }
 
     fn look_at_the_pictures(&mut self) {

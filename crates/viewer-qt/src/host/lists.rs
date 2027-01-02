@@ -29,11 +29,14 @@ impl Host {
             WindowAct::EarlierStates => self.ask_for_an_earlier_state(),
             WindowAct::MakeSmaller => self.make_smaller(),
             WindowAct::ChoosePages(which) => {
-                self.show_panel(viewer_host::Tab::Pages);
+                if !self.state.showing.grid.is_open() {
+                    self.show_panel(viewer_host::Tab::Pages);
+                }
                 if let Some(of) = viewer_host::page_choice::in_a_window::choose(self, which) {
                     self.ask_a_list(of);
                 }
             }
+            WindowAct::AllPages => viewer_host::page_grid::all_pages(self),
             WindowAct::Remembered(wants) => self.ask_what_is_wanted(wants),
             _ => {}
         }

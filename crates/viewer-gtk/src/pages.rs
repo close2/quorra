@@ -24,6 +24,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::ops::Range;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
@@ -32,14 +33,16 @@ use gtk4::{gdk, glib};
 
 use viewer_host::Held;
 use viewer_host::page_choice::{PageChoice, Rows};
+use viewer_host::page_grid;
 
-/// How tall a row's picture is allowed to be, in logical pixels.
-///
-/// A choice, and the same one the tier-2 host's sidebar makes: about 140 logical pixels shows a
-/// portrait page's miniature at roughly the size a producer writes one — Table 87's examples are a
-/// few score samples on a side — with a line for the page's label under it. A `GtkPicture` scales
-/// to fit within it, so a landscape miniature is narrower and not cropped.
-const PICTURE_HEIGHT: i32 = 140;
+/// How much wider than its page a cell of the grid is at least, in logical pixels: room to begin a rectangle in.
+const BETWEEN: i32 = 16;
+
+/// How wide the slider for the size of the pages is.
+const SLIDER: i32 = 160;
+
+/// A page before there is a picture of it: paper of the usual shape.
+const A_SHEET: f32 = 0.71;
 
 /// What one row needs, once the host has decoded it.
 pub(crate) type Row = Rc<Held<gdk::MemoryTexture>>;
@@ -118,14 +121,22 @@ pub(crate) fn by_enter(list: &gtk4::ListView, entered: impl Fn(&gtk4::ListView, 
 pub(crate) enum Act {
     /// The button went down on this page, or beside it in its row, with these keys held.
     Press(usize, gdk::ModifierType),
+    /// It went down there a second time at once.
+    PressTwice(usize, gdk::ModifierType),
     /// It came up; `true` where it had moved away meanwhile.
     Release(bool),
     /// A rectangle was dragged, and these pages are chosen with it.
     Round(Vec<usize>),
     /// A key went down, where the pages stand as the last says.
     Key(gdk::Key, gdk::ModifierType, Rows),
-    /// The list came on the screen, or went from it.
-    Seen(bool),
+    /// The list came on the screen, or went from it: [`PageList::is_seen`] says which.
+    Seen,
+    /// Other rows are in sight, or the same at another size.
+    Moved,
+    /// The grid's pages are to be so large.
+    Size(f32),
+    /// One step larger, or smaller.
+    Step(bool),
 }
 
 /// The host's own part of [`Act`]: whether what was done was the list's, which only a key may not be.
@@ -137,6 +148,10 @@ const A_DRAG: f64 = 8.0;
 
 /// How many frames a row that is scrolled to is waited for: it is made by the next layout.
 const FRAMES_TO_WAIT: u32 = 10;
+
+/// How many frames the list takes to stand in another place or at another size: one for its room, one for the
+/// cells made anew in it.
+const FRAMES_TO_SETTLE: u32 = 3;
 
 /// The list of pages, kept as long as the window is: a change of the document changes its rows and leaves
 /// where it is scrolled to.
@@ -154,6 +169,12 @@ pub(crate) struct PageList {
     selection: gtk4::MultiSelection,
     /// How many are chosen.
     foot: gtk4::Label,
+    /// How large the pages are, where the list is the grid.
+    size: gtk4::Scale,
+    /// The longer side of a page, in logical pixels.
+    side: Cell<f32>,
+    /// The list is the grid.
+    open: Cell<bool>,
     /// The rows that are made now, by their places.
     bound: RefCell<HashMap<u32, gtk4::ListItem>>,
     row: Rc<dyn Fn(usize) -> Answer>,
@@ -161,6 +182,10 @@ pub(crate) struct PageList {
     showing: Cell<bool>,
     /// The page the keyboard was on when the choice was last shown.
     at: Cell<Option<usize>>,
+    /// How the cells were made last, which a row that waits for its host reads when it is answered.
+    fitted: Rc<Cell<ShownAt>>,
+    /// [`Self::settle`] is waiting for its frames.
+    settling: Cell<bool>,
 }
 
 impl PageList {
@@ -185,11 +210,31 @@ impl PageList {
             .wrap(true)
             .margin_top(4)
             .margin_bottom(4)
+            .hexpand(true)
             .accessible_role(gtk4::AccessibleRole::Status)
             .build();
+        let size = gtk4::Scale::with_range(
+            gtk4::Orientation::Horizontal,
+            f64::from(page_grid::LEAST),
+            f64::from(page_grid::MOST),
+            f64::from(page_grid::LEAST) / 4.0,
+        );
+        size.set_draw_value(false);
+        size.set_visible(false);
+        size.set_halign(gtk4::Align::End);
+        size.set_hexpand(true);
+        size.set_size_request(SLIDER, -1);
+        size.set_margin_end(8);
+        size.set_tooltip_text(Some(page_grid::SIZE_OF_THE_PICTURES));
+        size.update_property(&[gtk4::accessible::Property::Label(
+            page_grid::SIZE_OF_THE_PICTURES,
+        )]);
+        let beneath = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+        beneath.append(&foot);
+        beneath.append(&size);
         let all = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
         all.append(&scroller);
-        all.append(&foot);
+        all.append(&beneath);
 
         let list = Rc::new_cyclic(|me| Self {
             me: me.clone(),
@@ -199,10 +244,18 @@ impl PageList {
             store,
             selection,
             foot,
+            size,
+            side: Cell::new(page_grid::IN_THE_LIST),
+            open: Cell::new(false),
             bound: RefCell::default(),
             row: Rc::clone(row),
             showing: Cell::new(false),
             at: Cell::new(None),
+            fitted: Rc::new(Cell::new(ShownAt {
+                side: whole(page_grid::IN_THE_LIST),
+                open: false,
+            })),
+            settling: Cell::new(false),
         });
         list.make_rows();
         list.listen(acts);
@@ -230,7 +283,7 @@ impl PageList {
                 list.bound
                     .borrow_mut()
                     .insert(item.position(), item.clone());
-                bind(item, &list.row, 0);
+                bind(item, &list.row, &list.fitted, 0);
             }
         });
         let me = Rc::downgrade(self);
@@ -263,14 +316,30 @@ impl PageList {
         drag.set_button(gdk::BUTTON_PRIMARY);
         drag.set_propagation_phase(gtk4::PropagationPhase::Capture);
         let pressed = Rc::new(Cell::new(None));
+        let last: Cell<Option<Pressed>> = Cell::new(None);
         let (me, tell, down) = (Rc::downgrade(self), Rc::clone(acts), Rc::clone(&pressed));
         drag.connect_drag_begin(move |drag, x, y| {
             let on = me.upgrade().and_then(|list| list.page_at(x, y));
             down.set(on);
             if let Some((page, true)) = on {
                 drag.set_state(gtk4::EventSequenceState::Claimed);
-                tell(Act::Press(page, drag.current_event_state()));
-                enter_soon(&me);
+                let (held, now) = (drag.current_event_state(), drag.current_event_time());
+                // For the page of the first press, which may have scrolled the list.
+                let first = last.take().filter(|first| {
+                    (x - first.at.0).hypot(y - first.at.1) <= A_DRAG
+                        && now.saturating_sub(first.when) < at_once(drag)
+                });
+                if let Some(first) = first {
+                    tell(Act::PressTwice(first.page, held));
+                } else {
+                    last.set(Some(Pressed {
+                        page,
+                        at: (x, y),
+                        when: now,
+                    }));
+                    tell(Act::Press(page, held));
+                    enter_soon(&me);
+                }
             }
         });
         let (me, tell) = (Rc::downgrade(self), Rc::clone(acts));
@@ -304,21 +373,209 @@ impl PageList {
             }
         });
 
+        self.listen_to_the_size(acts);
+
         // On the idle queue, since a panel is shown from within a command that holds the host.
-        for shown in [true, false] {
-            let tell = Rc::clone(acts);
-            let soon = move |_: &gtk4::GridView| {
-                let tell = Rc::clone(&tell);
-                glib::idle_add_local_once(move || {
-                    tell(Act::Seen(shown));
-                });
-            };
-            if shown {
-                self.grid.connect_map(soon);
-            } else {
-                self.grid.connect_unmap(soon);
+        let tell = Rc::clone(acts);
+        let soon = move |_: &gtk4::GridView| {
+            let tell = Rc::clone(&tell);
+            glib::idle_add_local_once(move || {
+                tell(Act::Seen);
+            });
+        };
+        self.grid.connect_map(soon.clone());
+        self.grid.connect_unmap(soon);
+    }
+
+    /// The slider, the wheel with Ctrl and two fingers make the grid's pages larger and smaller; and what is in
+    /// sight is another after each of them, as after a scroll.
+    fn listen_to_the_size(self: &Rc<Self>, acts: &Acts) {
+        let (me, tell) = (Rc::downgrade(self), Rc::clone(acts));
+        self.size.connect_value_changed(move |size| {
+            if me.upgrade().is_some_and(|list| !list.showing.get()) {
+                #[expect(clippy::cast_possible_truncation, reason = "a few hundred pixels")]
+                tell(Act::Size(size.value() as f32));
+            }
+        });
+
+        let wheel = gtk4::EventControllerScroll::new(
+            gtk4::EventControllerScrollFlags::VERTICAL | gtk4::EventControllerScrollFlags::DISCRETE,
+        );
+        wheel.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        let (me, tell) = (Rc::downgrade(self), Rc::clone(acts));
+        wheel.connect_scroll(move |wheel, _, down| {
+            let held = wheel
+                .current_event_state()
+                .contains(gdk::ModifierType::CONTROL_MASK);
+            if held && me.upgrade().is_some_and(|list| list.open.get()) {
+                tell(Act::Step(down < 0.0));
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        self.scroller.add_controller(wheel);
+
+        let pinch = gtk4::GestureZoom::new();
+        pinch.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        let began = Rc::new(Cell::new(0.0_f32));
+        let (me, from) = (Rc::downgrade(self), Rc::clone(&began));
+        pinch.connect_begin(move |_, _| {
+            let open = me.upgrade().filter(|list| list.open.get());
+            from.set(open.map_or(0.0, |list| list.side.get()));
+        });
+        let tell = Rc::clone(acts);
+        pinch.connect_scale_changed(move |_, scale| {
+            if began.get() > 0.0 {
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    reason = "how far two fingers went apart"
+                )]
+                tell(Act::Size(began.get() * scale as f32));
+            }
+        });
+        self.scroller.add_controller(pinch);
+
+        let bar = self.scroller.vadjustment();
+        let tell = Rc::clone(acts);
+        let moved = move |_: &gtk4::Adjustment| {
+            let tell = Rc::clone(&tell);
+            glib::idle_add_local_once(move || {
+                tell(Act::Moved);
+            });
+        };
+        bar.connect_value_changed(moved.clone());
+        bar.connect_changed(moved);
+        // The list is wider or narrower than it was: in the grid no page is wider than it.
+        let me = Rc::downgrade(self);
+        self.scroller.hadjustment().connect_changed(move |_| {
+            let me = me.clone();
+            glib::idle_add_local_once(move || {
+                if let Some(list) = me.upgrade() {
+                    list.fit_all();
+                }
+            });
+        });
+    }
+
+    /// Every cell that is made has the size a page is shown with now.
+    fn fit_all(&self) {
+        let at = self.shown_at();
+        // GTK makes thirty rows of cells of as many columns as the grid may have, in sight or not: with room for
+        // six it makes 180, and with leave for 64 it made 1,920, two seconds of them in a document of 5,000 pages.
+        // GTK gives the grid fewer where its cells are wider than they ask to be.
+        let columns = if at.open {
+            let wide = at.side.saturating_add(BETWEEN);
+            self.all.width().checked_div(wide).unwrap_or(1)
+        } else {
+            1
+        };
+        let columns = u32::try_from(columns).unwrap_or(1).max(1);
+        if self.grid.max_columns() != columns {
+            self.grid.set_max_columns(columns);
+        }
+        if self.fitted.replace(at) == at {
+            return;
+        }
+        for item in self.bound.borrow().values() {
+            if let Some(cell) = item.child() {
+                fit(&cell, at);
             }
         }
+    }
+
+    /// The page the keyboard is on is in sight, once the list has been laid out in the place it was given.
+    fn settle(&self) {
+        if self.settling.replace(true) {
+            return;
+        }
+        let me = self.me.clone();
+        let frames = Cell::new(0_u32);
+        self.grid.add_tick_callback(move |grid, _| {
+            let Some(list) = me.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            list.fit_all();
+            frames.set(frames.get().saturating_add(1));
+            if frames.get() < FRAMES_TO_SETTLE {
+                return glib::ControlFlow::Continue;
+            }
+            list.settling.set(false);
+            if let Some(at) = list.at.get().map(place) {
+                let _ = grid.activate_action("list.scroll-to-item", Some(&at.to_variant()));
+            }
+            glib::ControlFlow::Break
+        });
+    }
+
+    /// The list is the grid from now on, or is a list again, with its pages `side` large. The page the keyboard
+    /// is on stays in sight.
+    pub(crate) fn lay_out(&self, open: bool, side: f32) {
+        let turned = self.open.replace(open) != open;
+        if !turned && self.side.replace(side).to_bits() == side.to_bits() {
+            return;
+        }
+        self.side.set(side);
+        self.showing.set(true);
+        self.size.set_visible(open);
+        if open {
+            self.size.set_value(f64::from(side));
+        }
+        self.showing.set(false);
+        // A window is not to be held wide by what stands in the grid.
+        let across = if open {
+            gtk4::PolicyType::Automatic
+        } else {
+            gtk4::PolicyType::Never
+        };
+        self.scroller
+            .set_policy(across, gtk4::PolicyType::Automatic);
+        self.fit_all();
+        self.settle();
+    }
+
+    /// How a cell is made now.
+    fn shown_at(&self) -> ShownAt {
+        // No page is wider than the grid, which has a page beside another only where there is room.
+        let room = self.all.width().saturating_sub(BETWEEN.saturating_mul(3));
+        let side = whole(self.side.get());
+        ShownAt {
+            side: if self.open.get() && room > 0 {
+                side.min(room)
+            } else {
+                side
+            },
+            open: self.open.get(),
+        }
+    }
+
+    /// The pages in sight, from the first to the one behind the last.
+    pub(crate) fn in_sight(&self) -> Range<usize> {
+        let seen: Vec<usize> = self
+            .bound
+            .borrow()
+            .keys()
+            .map(|place| *place as usize)
+            .filter(|page| self.is_in_sight(*page))
+            .collect();
+        match (seen.iter().min(), seen.iter().max()) {
+            (Some(first), Some(last)) => *first..last.saturating_add(1),
+            _ => 0..0,
+        }
+    }
+
+    /// There is another picture of each of `pages`.
+    pub(crate) fn pictures_came(&self, pages: &[usize]) {
+        for page in pages {
+            let item = self.bound.borrow().get(&place(*page)).cloned();
+            if let Some(item) = item {
+                bind(&item, &self.row, &self.fitted, 0);
+            }
+        }
+    }
+
+    /// Whether the list, or the grid, is on the screen.
+    pub(crate) fn is_seen(&self) -> bool {
+        self.grid.is_mapped()
     }
 
     /// The document has `choice`'s pages now, and `another` is whether it is another document than before.
@@ -338,7 +595,7 @@ impl PageList {
         self.showing.set(false);
         let bound: Vec<_> = self.bound.borrow().values().cloned().collect();
         for item in bound {
-            bind(&item, &self.row, 0);
+            bind(&item, &self.row, &self.fitted, 0);
         }
         if another {
             self.at.set(None);
@@ -388,7 +645,7 @@ impl PageList {
 
     /// Gives the keyboard to the row of the page it is on in the choice. A row that is not made yet is made
     /// by the next layout, and gets it then.
-    fn enter(&self) {
+    pub(crate) fn enter(&self) {
         let Some(at) = self.at.get().map(place) else {
             return;
         };
@@ -434,8 +691,8 @@ impl PageList {
                 .is_some_and(|bounds| bounds.contains_point(&point))
         };
         self.bound.borrow().iter().find_map(|(place, item)| {
-            let page = item.child()?;
-            let cell = page.parent()?;
+            let held = item.child()?;
+            let (page, cell) = (held.first_child()?, held.parent()?);
             holds(&cell).then(|| (*place as usize, holds(&page)))
         })
     }
@@ -488,6 +745,78 @@ impl PageList {
     }
 }
 
+/// A press on a page that a second one may follow at once.
+#[derive(Debug, Clone, Copy)]
+struct Pressed {
+    page: usize,
+    /// Where in the list that is seen.
+    at: (f64, f64),
+    /// In milliseconds of the display's clock.
+    when: u32,
+}
+
+/// How a page is shown: how large, and whether in the grid.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ShownAt {
+    side: i32,
+    open: bool,
+}
+
+/// How soon a second press belongs to the first, in milliseconds.
+fn at_once(gesture: &gtk4::GestureDrag) -> u32 {
+    let stated = gesture
+        .widget()
+        .map_or(400, |widget| widget.settings().gtk_double_click_time());
+    u32::try_from(stated).unwrap_or(400)
+}
+
+/// A length in whole logical pixels.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a length of a few hundred pixels"
+)]
+fn whole(length: f32) -> i32 {
+    length.round() as i32
+}
+
+/// Gives the page in `cell` the size it is shown with: its longer side as long as the list says, and the cell
+/// as high and in the grid as wide as that, so that every page stands in a place of one size.
+fn fit(cell: &gtk4::Widget, at: ShownAt) {
+    let side = f32::from(i16::try_from(at.side).unwrap_or(i16::MAX));
+    cell.set_size_request(
+        if at.open {
+            at.side.saturating_add(BETWEEN)
+        } else {
+            -1
+        },
+        -1,
+    );
+    let Some(sheet) = cell
+        .first_child()
+        .and_then(|column| column.first_child())
+        .and_downcast::<gtk4::Picture>()
+    else {
+        return;
+    };
+    let shape = sheet
+        .paintable()
+        .map(|picture| picture.intrinsic_aspect_ratio())
+        .filter(|shape| *shape > 0.0);
+    #[expect(clippy::cast_possible_truncation, reason = "a page's shape, near one")]
+    let shape = shape.map_or(A_SHEET, |shape| shape as f32);
+    let (wide, high) = if shape < 1.0 {
+        (side * shape, side)
+    } else {
+        (side, side / shape)
+    };
+    let (wide, high) = (whole(wide).max(1), whole(high).max(1));
+    sheet.set_size_request(wide, high);
+    // A page lower than the others stands in the middle of its place, with its name where theirs is.
+    let beside = at.side.saturating_sub(high);
+    sheet.set_margin_top(beside / 2);
+    sheet.set_margin_bottom(beside.saturating_sub(beside / 2));
+}
+
 /// The keyboard goes into the list, after the press that put it there is done with.
 fn enter_soon(list: &Weak<PageList>) {
     let list = list.clone();
@@ -528,18 +857,23 @@ fn bits(set: &gtk4::Bitset) -> Vec<usize> {
 /// while the item still holds the same page (ADR 1303); a host still busy then is asked again at
 /// the waits [`wait_before`] gives, and a host that is gone is not asked again (ADR 4594).
 /// `retry` counts the times this row has been asked again.
-fn bind(item: &gtk4::ListItem, row: &Rc<dyn Fn(usize) -> Answer>, retry: u32) {
+fn bind(
+    item: &gtk4::ListItem,
+    row: &Rc<dyn Fn(usize) -> Answer>,
+    at: &Rc<Cell<ShownAt>>,
+    retry: u32,
+) {
     let Some(index) = index_of(item) else {
         return;
     };
     let answered = match row(index) {
         Answer::Row(answered) => Some(answered),
         Answer::Busy => {
-            let (again, row) = (item.clone(), Rc::clone(row));
+            let (again, row, at) = (item.clone(), Rc::clone(row), Rc::clone(at));
             let next = retry.saturating_add(1);
             let ask = move || {
                 if index_of(&again) == Some(index) {
-                    bind(&again, &row, next);
+                    bind(&again, &row, &at, next);
                 }
             };
             match wait_before(retry) {
@@ -562,17 +896,16 @@ fn bind(item: &gtk4::ListItem, row: &Rc<dyn Fn(usize) -> Answer>, retry: u32) {
     };
 
     let column = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
-    column.set_widget_name(&name_of(index));
     column.set_margin_top(4);
     column.set_margin_bottom(4);
     // As wide as the page and its label: beside them a rectangle may begin.
     column.set_halign(gtk4::Align::Center);
-    if let Some(texture) = answered.as_ref().and_then(|row| row.picture.as_ref()) {
-        let picture = gtk4::Picture::for_paintable(texture);
-        picture.set_size_request(-1, PICTURE_HEIGHT);
-        picture.set_can_shrink(true);
-        column.append(&picture);
-    }
+    let sheet = gtk4::Picture::new();
+    sheet.add_css_class("page-sheet");
+    sheet.set_can_shrink(true);
+    sheet.set_halign(gtk4::Align::Center);
+    sheet.set_paintable(answered.as_ref().and_then(|row| row.picture.as_ref()));
+    column.append(&sheet);
     let named = answered.as_ref().map_or_else(
         || format!("Page {}", index.saturating_add(1)),
         |row| row.label.clone(),
@@ -580,7 +913,11 @@ fn bind(item: &gtk4::ListItem, row: &Rc<dyn Fn(usize) -> Answer>, retry: u32) {
     let label = gtk4::Label::new(Some(&named));
     label.set_ellipsize(pango::EllipsizeMode::End);
     column.append(&label);
-    item.set_child(Some(&column));
+    let cell = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+    cell.set_widget_name(&name_of(index));
+    cell.append(&column);
+    fit(cell.upcast_ref(), at.get());
+    item.set_child(Some(&cell));
 }
 
 /// The widget name a row has that shows page `index`.

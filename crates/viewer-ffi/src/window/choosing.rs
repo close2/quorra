@@ -1,10 +1,15 @@
 //! Choosing pages in the list a caller draws of them (ADR 11705). The rules are
 //! [`viewer_host::page_choice`]'s, as in the windows of this project.
 
+use std::time::Duration;
+
+use viewer_host::native_window::NativeWindow as _;
 use viewer_host::page_choice::{Came, Rows, in_a_window};
+use viewer_host::{page_grid, page_pictures};
 
 use super::Window;
 use crate::Status;
+use crate::answers::Miniature;
 
 /// Whose a key in the list was: `QUORRA_CAME_*`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,7 +111,7 @@ impl Window {
 
     /// The list came on the screen, or went from it. A choice nobody sees does nothing.
     pub fn pages_seen(&mut self, seen: bool) {
-        in_a_window::choice(&mut self.state).seen(seen);
+        page_grid::seen(self, seen);
     }
 
     /// Whether `page` is chosen.
@@ -129,6 +134,89 @@ impl Window {
             count: choice.len(),
             times: choice.times(),
         }
+    }
+
+    /// The button went down on `page` for the second time at once. Whether that was the grid's way back to the
+    /// page, which is shown then.
+    ///
+    /// # Errors
+    ///
+    /// [`Status::OutOfRange`] past the last page.
+    pub fn press_a_page_twice(
+        &mut self,
+        page: usize,
+        shift: bool,
+        ctrl: bool,
+    ) -> Result<bool, Status> {
+        self.is_a_page(page)?;
+        let goes = page_grid::press_twice(self, page, held(shift, ctrl));
+        self.settle();
+        Ok(goes)
+    }
+
+    /// Whether the list of pages has the document's place, and how long the longer side of a page in it is
+    /// now, in logical pixels (ADR 11748).
+    #[must_use]
+    pub fn grid(&self) -> (bool, f32) {
+        let stands = self.state.showing.grid;
+        (
+            stands.is_open(),
+            page_grid::side(stands, self.state.grid_size),
+        )
+    }
+
+    /// What *All Pages* asks of the caller: 1 for the grid, 0 for the page.
+    pub(super) const fn grid_wanted(&self) -> f32 {
+        if self.state.showing.grid.is_open() {
+            0.0
+        } else {
+            1.0
+        }
+    }
+
+    /// The list of pages has the document's place from now on, or the page has.
+    pub fn give_the_grid(&mut self, open: bool) {
+        page_grid::give(self, open);
+        self.settle();
+    }
+
+    /// The pages of the grid are `side` logical pixels large from now on, as far as that is between the two
+    /// ends of its slider.
+    pub fn size_the_grid(&mut self, side: f32) {
+        page_grid::size(self, side);
+    }
+
+    /// The caller shows the `count` pages from `first` on, on a screen of `scale` pixels to a logical one:
+    /// those of them of which there is another picture than was, and after how long the caller is to say so
+    /// again though nothing moved (ADR 11747).
+    pub fn pages_in_sight(
+        &mut self,
+        first: usize,
+        count: usize,
+        scale: f32,
+    ) -> (Vec<usize>, Option<Duration>) {
+        let pages = in_a_window::choice(&mut self.state).pages();
+        let in_sight = first.min(pages)..first.saturating_add(count).min(pages);
+        let (_, side) = self.grid();
+        let mut came = page_pictures::attend_in(self, in_sight.clone(), side, scale);
+        came.retain(|page| in_sight.contains(page));
+        // Before the page is on the screen nothing is drawn, and the caller asks again.
+        let again = !self.state().presented || self.state.page_pictures.wants_a_look();
+        (came, again.then_some(page_pictures::LOOK))
+    }
+
+    /// The small picture of `page` as it is now.
+    ///
+    /// # Errors
+    ///
+    /// [`Status::NoAnswer`] while there is none, and where there will be none.
+    pub fn page_picture(&self, page: usize) -> Result<Miniature, Status> {
+        let picture = self
+            .state
+            .page_pictures
+            .picture(page)
+            .ok_or(Status::NoAnswer)?;
+        Ok(Miniature::of(picture.image()))
     }
 
     /// What stands under the list: how many are chosen, where it is more than one.

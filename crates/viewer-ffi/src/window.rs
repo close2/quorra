@@ -736,7 +736,9 @@ impl Window {
             }
             viewer_host::Decided::Comment(comment) => self.open_the_box_of(comment),
             viewer_host::Decided::Send(command) => {
-                let command = self.state.showing.choice.aimed(command);
+                let Some(command) = viewer_host::page_grid::aimed(self, command) else {
+                    return (ActKind::Nothing, 0.0);
+                };
                 // A save asked for now is beside the document, whatever became of a copy asked for
                 // before it.
                 if matches!(command, Command::Save) {
@@ -1599,6 +1601,7 @@ impl Window {
                 return ActKind::of(act);
             }
             WindowAct::GoToPage => return self.asks_for_a_page(act),
+            WindowAct::AllPages => return (ActKind::AllPages, self.grid_wanted()),
             WindowAct::ChoosePages(which) => {
                 // The range is asked by `quorra_window_list_read`, which makes its list itself.
                 let _ = viewer_host::page_choice::in_a_window::choose(self, which);

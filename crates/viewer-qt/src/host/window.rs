@@ -39,7 +39,7 @@ impl Host {
             // **Two conditions rather than one since ADR 0526**: Table 29's permission, and the
             // reader's own wish, which `o` moves. Composed here so that leaving full screen puts
             // back what the reader had rather than what the document last permitted.
-            other_windows: chrome.other_windows && self.panel_shown,
+            other_windows: chrome.other_windows && self.panel_shown && !self.grid_is_open(),
         }
     }
 

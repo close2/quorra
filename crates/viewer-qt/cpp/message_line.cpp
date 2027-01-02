@@ -101,6 +101,21 @@ void PageRoom::setStripWidth(int width)
     }
 }
 
+void PageRoom::setGrid(QWidget* grid)
+{
+    if (grid_ == grid) {
+        return;
+    }
+    grid_ = grid;
+    if (grid_ != nullptr) {
+        grid_->setParent(this);
+        place();
+        grid_->show();
+    }
+    page_->setVisible(grid_ == nullptr);
+    place();
+}
+
 int PageRoom::lineHeight() const
 {
     if (line_ == nullptr) {
@@ -138,6 +153,9 @@ void PageRoom::place()
     // After the strip: the host is told of the page's new size from in here, and may answer with another
     // width of the strip.
     page_->setGeometry(0, row_, across, std::max(1, height() - row_));
+    if (grid_ != nullptr) {
+        grid_->setGeometry(0, row_, across, std::max(1, height() - row_));
+    }
     int above = 0;
     if (bar_ != nullptr && !bar_->isHidden()) {
         above = bar_->sizeHint().height();

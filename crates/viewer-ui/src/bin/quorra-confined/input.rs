@@ -466,6 +466,7 @@ impl Host {
             | WindowAct::EarlierStates
             | WindowAct::Remembered(_)
             | WindowAct::ChoosePages(_)
+            | WindowAct::AllPages
             | WindowAct::SignedRevision
             | WindowAct::Files(_) => viewer_host::say!("note: {NOT_IN_THIS_WINDOW}"),
         }

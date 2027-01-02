@@ -169,7 +169,9 @@ impl Host {
             viewer_host::Decided::Say(said) => self.say(&said),
             viewer_host::Decided::NotYet => self.say(viewer_host::answering::NOT_ANSWERED_YET),
             viewer_host::Decided::Send(command) => {
-                let command = self.state.showing.choice.aimed(command);
+                let Some(command) = viewer_host::page_grid::aimed(self, command) else {
+                    return;
+                };
                 let marked = matches!(command, Command::Select(viewer_core::Selection::All));
                 self.dispatch(command);
                 if marked {
@@ -372,6 +374,7 @@ impl Host {
             | viewer_host::WindowAct::EarlierStates
             | viewer_host::WindowAct::MakeSmaller
             | viewer_host::WindowAct::ChoosePages(_)
+            | viewer_host::WindowAct::AllPages
             | viewer_host::WindowAct::Remembered(_) => self.ask_first(act),
             viewer_host::WindowAct::Find => self.update.find_bar = true,
             viewer_host::WindowAct::FindAgain { backward } => self.find_again(backward),
@@ -379,7 +382,7 @@ impl Host {
             // wish beside it; `Host::chrome` composes the two, so leaving full screen puts back
             // what the reader had rather than what the document last permitted.
             viewer_host::WindowAct::Panel => {
-                self.panel_shown = !self.panel_shown;
+                self.panel_shown = self.grid_goes() || !self.panel_shown;
                 self.build_the_panels_owed();
                 self.update.window = true;
             }

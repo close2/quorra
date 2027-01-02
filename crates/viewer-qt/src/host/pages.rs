@@ -1,8 +1,8 @@
 //! The list of pages, as a person chooses in it: what was pressed, told to
 //! [`viewer_host::page_choice`], and what is chosen, for the widget to show (ADR 11705).
 
-use viewer_host::Modifiers;
 use viewer_host::page_choice::{Came, Rows, in_a_window};
+use viewer_host::{Modifiers, page_grid, page_pictures};
 
 use super::Host;
 use crate::keys;
@@ -61,7 +61,66 @@ impl Host {
 
     /// The list came on the screen, or went from it.
     pub(crate) fn pages_seen(&mut self, seen: bool) {
-        in_a_window::choice(&mut self.state).seen(seen);
+        page_grid::seen(self, seen);
+    }
+
+    /// The second of two presses at once: whether the grid gives its place to that page.
+    pub(crate) fn page_pressed_twice(&mut self, index: usize, shift: bool, ctrl: bool) -> bool {
+        page_grid::press_twice(self, index, held(shift, ctrl))
+    }
+
+    /// Whether the list stands in the document's place.
+    pub(crate) fn grid_is_open(&self) -> bool {
+        // A presentation shows the page, and leaves the grid for after it.
+        self.state.showing.grid.is_open() && self.state.presenting.chrome().other_windows
+    }
+
+    fn side(&self) -> f32 {
+        page_grid::side(self.state.showing.grid, self.state.grid_size)
+    }
+
+    /// The longer side of a page, in logical pixels.
+    pub(crate) fn pages_side(&self) -> i32 {
+        whole(self.side())
+    }
+
+    /// The least and the most of it in the grid.
+    #[expect(clippy::unused_self, reason = "the bridge asks the host")]
+    pub(crate) fn grid_sizes(&self) -> Vec<i32> {
+        vec![whole(page_grid::LEAST), whole(page_grid::MOST)]
+    }
+
+    /// What its slider is called.
+    #[expect(clippy::unused_self, reason = "the bridge asks the host")]
+    pub(crate) fn grid_size_called(&self) -> String {
+        page_grid::SIZE_OF_THE_PICTURES.to_owned()
+    }
+
+    /// The edge of the side panel was pressed twice.
+    pub(crate) fn grid_opens(&mut self) {
+        page_grid::give(self, true);
+    }
+
+    /// The slider was moved.
+    pub(crate) fn grid_size(&mut self, side: f32) {
+        page_grid::size(self, side);
+    }
+
+    /// One step larger or smaller, where the grid is open: whether it is.
+    pub(crate) fn grid_step(&mut self, larger: bool) -> bool {
+        page_grid::step(self, larger)
+    }
+
+    /// The pages from `first` to the one before `behind` are in sight: those of which there is another
+    /// picture.
+    pub(crate) fn pages_look(&mut self, first: usize, behind: usize, scale: f32) -> Vec<usize> {
+        let side = self.side();
+        page_pictures::attend_in(self, first..behind, side, scale)
+    }
+
+    /// Whether to look again after a while.
+    pub(crate) fn pages_want_a_look(&self) -> bool {
+        self.state.page_pictures.wants_a_look() || !self.state.presented
     }
 
     /// The chosen pages, from the first to the last.
@@ -91,6 +150,15 @@ impl Host {
         let document = self.state.documents.focused();
         self.pages_of.replace(document) != Some(document)
     }
+}
+
+/// A length in whole logical pixels.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a length of a few hundred pixels"
+)]
+fn whole(length: f32) -> i32 {
+    length.round() as i32
 }
 
 /// Two keys held, which are those a press reads.

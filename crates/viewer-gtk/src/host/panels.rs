@@ -13,6 +13,7 @@ use viewer_host::page_choice::{Came, in_a_window};
 use viewer_host::panel::{self, RowAction, Tab};
 use viewer_host::step_pictures::{self, LOOK};
 use viewer_host::trace::Topic;
+use viewer_host::{page_grid, page_pictures};
 
 use crate::{page, pages, tree};
 
@@ -137,6 +138,7 @@ impl Host {
         let in_sight = self.the_changes_are_in_sight();
         self.state.owe_the_changes(in_sight);
         self.look_at_the_steps_soon();
+        self.look_at_the_pages_soon();
         self.look_for_every_file(self.is_in_sight(Tab::Files));
         let owed = self.state.take_the_panels_owed();
         if owed.len() == Tab::ALL.len() {
@@ -216,6 +218,7 @@ impl Host {
     /// The *What I Changed* of the *Edit* menu: the panel at that list, with the keyboard on its newest
     /// line (ADR 11280).
     pub(super) fn show_the_changes(&mut self) {
+        self.state.showing.grid = page_grid::Stands::InThePanel;
         self.panel_wanted = true;
         self.ui
             .tabs
@@ -321,6 +324,10 @@ impl Host {
             Rc::clone(list)
         } else {
             let list = pages::PageList::new(&self.page_sink(), &self.acts_on_pages());
+            list.lay_out(
+                self.state.showing.grid.is_open(),
+                page_grid::side(self.state.showing.grid, self.state.grid_size),
+            );
             if let Some(slot) = self.ui.slots.get(Tab::Pages.index()) {
                 slot.append(list.widget());
             }
@@ -332,6 +339,67 @@ impl Host {
         // What is kept of a page's row is of the page that stood there.
         self.miniatures.borrow_mut().clear();
         list.fill(in_a_window::choice(&mut self.state), another);
+        self.look_at_the_pages_soon();
+    }
+
+    /// The list of pages stands in the document's place, or in the panel, as large as its pages are to be.
+    pub(super) fn lay_out_the_pages(&mut self) {
+        let stands = self.state.showing.grid;
+        let open = stands.is_open();
+        if open && self.page_list.is_none() {
+            self.rebuild_panel(Tab::Pages);
+        }
+        let Some(list) = self.page_list.clone() else {
+            return;
+        };
+        let place = &self.ui.beside;
+        let slot = self.ui.slots.get(Tab::Pages.index());
+        let (widget, parent) = (list.widget(), list.widget().parent());
+        let is_there = parent.as_ref() == Some(place.upcast_ref());
+        if is_there != open {
+            let room = if open { Some(place) } else { slot };
+            if let (Some(from), Some(room)) = (
+                parent.and_then(|parent| parent.downcast::<gtk4::Box>().ok()),
+                room,
+            ) {
+                from.remove(widget);
+                room.append(widget);
+            }
+            self.ui.page_area.set_visible(!open);
+        }
+        list.lay_out(open, page_grid::side(stands, self.state.grid_size));
+        self.look_at_the_pages_soon();
+    }
+
+    /// A look at the pictures of the pages in sight, once what just came into sight has been laid out.
+    fn look_at_the_pages_soon(&mut self) {
+        if self.pages_armed || self.page_list.as_ref().is_none_or(|list| !list.is_seen()) {
+            return;
+        }
+        self.pages_armed = true;
+        let me = self.me.clone();
+        glib::timeout_add_local_once(page_pictures::LOOK, move || {
+            with(&me, Self::look_at_the_pages);
+        });
+    }
+
+    fn look_at_the_pages(&mut self) {
+        self.pages_armed = false;
+        let Some(list) = self.page_list.clone().filter(|list| list.is_seen()) else {
+            self.state.page_pictures.leave();
+            return;
+        };
+        let side = page_grid::side(self.state.showing.grid, self.state.grid_size);
+        #[expect(clippy::cast_precision_loss, reason = "a display's scale factor")]
+        let scale = list.widget().scale_factor() as f32;
+        // The list asks for the rows that have one, which needs the host free.
+        let came = page_pictures::attend_in(self, list.in_sight(), side, scale);
+        if !came.is_empty() {
+            glib::idle_add_local_once(move || list.pictures_came(&came));
+        }
+        if self.state.page_pictures.wants_a_look() || !self.state.presented {
+            self.look_at_the_pages_soon();
+        }
     }
 
     /// The list of pages shows what is chosen now.
@@ -349,6 +417,11 @@ impl Host {
             let mut came = Came::Here;
             with(&me, |host| match act {
                 pages::Act::Press(page, held) => in_a_window::press(host, page, modifiers(held)),
+                pages::Act::PressTwice(page, held) => {
+                    if page_grid::press_twice(host, page, modifiers(held)) {
+                        came = Came::Read(page);
+                    }
+                }
                 pages::Act::Release(dragged) => in_a_window::release(host, dragged),
                 // GTK has reckoned the keys held in already.
                 pages::Act::Round(inside) => {
@@ -360,7 +433,18 @@ impl Host {
                         in_a_window::key(host, key, modifiers(held), rows)
                     });
                 }
-                pages::Act::Seen(seen) => in_a_window::choice(&mut host.state).seen(seen),
+                // What it was as this was said may be past: a change of document takes the list from the
+                // screen and puts it back.
+                pages::Act::Seen => {
+                    let seen = host.page_list.as_ref().is_some_and(|list| list.is_seen());
+                    page_grid::seen(host, seen);
+                    host.look_at_the_pages_soon();
+                }
+                pages::Act::Moved => host.look_at_the_pages_soon(),
+                pages::Act::Size(side) => page_grid::size(host, side),
+                pages::Act::Step(larger) => {
+                    page_grid::step(host, larger);
+                }
             });
             if matches!(came, Came::Read(_) | Came::Leave) {
                 leave();
@@ -422,7 +506,7 @@ impl Host {
             if !held.borrow().holds(index) && unknown.count() > 0 {
                 return pages::Answer::Busy;
             }
-            pages::Answer::Row(held.borrow_mut().row(index, || {
+            let kept = held.borrow_mut().row(index, || {
                 let entry = viewer_host::page_entry(&host.state.viewer, index);
                 viewer_host::Held {
                     label: entry.label,
@@ -437,7 +521,18 @@ impl Host {
                             .ok()
                     }),
                 }
-            }))
+            });
+            // This program's own picture of the page as it is now, where there is one already.
+            let drawn = host.state.page_pictures.picture(index);
+            pages::Answer::Row(
+                match drawn.and_then(|drawn| page::thumbnail(&drawn.image()).ok()) {
+                    Some(picture) => Rc::new(viewer_host::Held {
+                        label: kept.label.clone(),
+                        picture: Some(picture),
+                    }),
+                    None => kept,
+                },
+            )
         })
     }
 
