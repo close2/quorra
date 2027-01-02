@@ -14,7 +14,7 @@ use pdf_syntax::ObjectId;
 
 use super::{Done, Open};
 use crate::command::Viewing;
-use crate::page_work::{PageWork, WhichPages};
+use crate::page_work::{LedThere, PageWork, WhichPages};
 
 /// What the file says by page, as the order of a person's has it: each read when it is asked for.
 #[derive(Debug, Default)]
@@ -76,6 +76,7 @@ impl Open {
             // Before the one behind the next one.
             PageWork::Down => PageDeed::Before(pages.source(last.saturating_add(2))),
             PageWork::Before(place) => PageDeed::Before(pages.source(place)),
+            PageWork::CopyBefore(place) => PageDeed::CopyBefore(pages.source(place)),
         };
         Some(Done::Pages {
             pages: sources,
@@ -185,29 +186,29 @@ impl Open {
         });
     }
 
-    /// What led to the pages `done` takes out, asked before it does, as a sentence; `None` where nothing
-    /// did and for anything else done.
-    pub(crate) fn what_led_there(&self, done: &Done) -> Option<String> {
-        let Done::Pages {
-            pages,
-            deed: PageDeed::Delete,
-        } = done
-        else {
-            return None;
-        };
-        let led = self.view.leads_to(&self.document, pages);
-        let some = |count: usize, one: &str, more: &str| match count {
-            0 => None,
-            1 => Some(format!("1 {one}")),
-            count => Some(format!("{count} {more}")),
-        };
-        let what: Vec<String> = [
-            some(led.links, "link", "links"),
-            some(led.bookmarks, "bookmark", "bookmarks"),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
-        (!what.is_empty()).then(|| format!("{} led there", what.join(" and ")))
+    /// What leads to the pages `done` takes out, asked before it does, with the pages its links are on by
+    /// what stays with them; nothing for anything else done.
+    pub(crate) fn what_leads_there(&self, done: &Done) -> Option<pdf_model::view::LedThere> {
+        match done {
+            Done::Pages {
+                pages,
+                deed: PageDeed::Delete,
+            } => Some(self.view.leads_to(&self.document, pages)),
+            _ => None,
+        }
+    }
+
+    /// The same once it is done, with the pages by where they stand.
+    pub(crate) fn what_led_there(&self, led: &pdf_model::view::LedThere) -> LedThere {
+        let pages = self.pages();
+        LedThere {
+            links: led.links,
+            bookmarks: led.bookmarks,
+            on: led
+                .from
+                .iter()
+                .filter_map(|page| pages.place_of(*page))
+                .collect(),
+        }
     }
 }

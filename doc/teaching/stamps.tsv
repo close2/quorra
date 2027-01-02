@@ -330,7 +330,7 @@ how-a-page-lands-on-the-screen.md	Stage 2	crates/pdf-model/src/content.rs	31220d
 how-a-page-lands-on-the-screen.md	Stage 2	crates/pdf-model/src/content/reader.rs	790ae61173aaa982
 how-a-page-lands-on-the-screen.md	Stage 2	crates/pdf-model/src/page.rs	046d8063e7e175aa
 how-a-page-lands-on-the-screen.md	Stage 2	crates/pdf-model/src/page/passed.rs	a86e9cc2f5dff1de
-how-a-page-lands-on-the-screen.md	Stage 2	crates/pdf-model/src/page_order.rs	51876b16ec5474d2
+how-a-page-lands-on-the-screen.md	Stage 2	crates/pdf-model/src/page_order.rs	e5c7b28af031cbc6
 how-a-page-lands-on-the-screen.md	Stage 2	crates/pdf-render/src/backend.rs	6e36500410e2096d
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-colour/src/colour	bce258aca3c0310c
 how-a-page-lands-on-the-screen.md	Stage 3	crates/pdf-colour/src/colour.rs	f3ef4db1cf7740be
@@ -477,7 +477,7 @@ how-a-signature-is-verified.md	Stage 4	crates/pdf-signature/src/signature.rs	fb2
 how-a-signature-is-verified.md	Stage 4	crates/pdf-signature/src/trust.rs	82870a7dd5ec260c
 how-a-signature-is-verified.md	Stage 4	crates/viewer-core/src/command.rs	f914105037efaaef
 how-a-signature-is-verified.md	Stage 4	crates/viewer-core/src/notes.rs	7bb4bb4562e83c7e
-how-a-signature-is-verified.md	Stage 4	crates/viewer-core/src/viewer/navigation.rs	261d5a8f1ceff78a
+how-a-signature-is-verified.md	Stage 4	crates/viewer-core/src/viewer/navigation.rs	fd6d2c63096b5be8
 how-a-signature-is-verified.md	Stage 5	crates/pdf-model/src/shown_value.rs	5d4270809a765539
 how-a-signature-is-verified.md	Stage 5	crates/pdf-signature/src/revision.rs	9ee8fd009cada154
 how-a-signature-is-verified.md	Stage 5	crates/pdf-signature/src/revision/reach.rs	0967ef403278e897

@@ -1709,6 +1709,13 @@ pub mod ffi {
         fn pages_want_a_look(self: &Host) -> bool;
         /// The button came up; `dragged` where it had moved away meanwhile.
         fn page_released(self: &mut Host, dragged: bool);
+        /// The chosen pages are dragged, and would stand beside page `index`, `behind` it or before it; nowhere
+        /// where that is less than nought. How many they are.
+        fn pages_dragged(self: &mut Host, index: i32, behind: bool) -> usize;
+        /// How far the list scrolls on with pages held at `y` of its `height`, in logical pixels.
+        fn pages_scroll(self: &Host, y: f32, height: f32) -> i32;
+        /// The pages that are cut, which are drawn paler.
+        fn pages_cut(self: &Host) -> Vec<usize>;
         /// A rectangle touches these pages now, and is finished where it `ends`.
         fn pages_round(self: &mut Host, pages: &[usize], shift: bool, ctrl: bool, ends: bool);
         /// A key was pressed in the list: `0` it is not the list's, `1` it was, `2` it was and the keyboard

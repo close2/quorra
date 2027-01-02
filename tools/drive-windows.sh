@@ -197,6 +197,7 @@ WINDOW_STEPS+=(pages_in_order)
 WINDOW_STEPS+=(pages_chosen)
 # The list of pages in the document's place, and back (ADRs 11747, 11748).
 WINDOW_STEPS+=(page_grid)
+WINDOW_STEPS+=(page_moved)
 # A tile of the window without a document, the line at its end and what is next (ADRs 11657, 11658).
 WINDOW_STEPS+=(errand_tiles)
 in_list() { # name item…
@@ -6793,6 +6794,88 @@ page_grid() {
     rm -f "$copy"
 }
 
+# page_moved: pages moved in the grid by the pointer, with the arrows and through the clipboard, turned and
+# deleted by key, what led to the deleted one said once, and all of it in the file. The photographs say where
+# the line is, how many are at the pointer and what is paler.
+page_moved() {
+    local step=page-moved copy="$FIXTURES/drive-moved.pdf" P2 P5 x y seen wanted="41 pages: 1/0 2/90 4/0 5/0"
+    python3 - "$FIXTURES/drive-errands.pdf" "$copy" <<'PY'
+import sys
+
+import pikepdf
+
+pdf = pikepdf.open(sys.argv[1])
+there = pikepdf.Array([pdf.pages[2].obj, pikepdf.Name.Fit])
+link = pikepdf.Dictionary(Type=pikepdf.Name.Annot, Subtype=pikepdf.Name.Link, Rect=[0, 0, 50, 50], Dest=there)
+pdf.pages[0].Annots = pdf.make_indirect(pikepdf.Array([pdf.make_indirect(link)]))
+with pdf.open_outline() as outline:
+    outline.root.append(pikepdf.OutlineItem("The third", 2))
+    outline.root.append(pikepdf.OutlineItem("The fifth", 4))
+pdf.save(sys.argv[2])
+PY
+    rm -f "${copy%.pdf}.edited.pdf"
+    command_typed() { key alt+q; xdotool type --delay 100 "$1"; sleep 0.5; xdotool key --delay 300 Return; sleep 2; }
+    # The button goes down at the first place and stays down at the second.
+    carried_to() {
+        read -r x y <<< "$(origin)"
+        xdotool mousemove $((x + $1)) $((y + $2)); sleep 0.3; xdotool mousedown 1; sleep 0.3
+        xdotool mousemove_relative 12 4; sleep 0.2; xdotool mousemove $((x + $3 - 5)) $((y + $4)); sleep 0.2
+        xdotool mousemove $((x + $3)) $((y + $4)); sleep 0.5
+    }
+    case "$WINDOW" in
+        quorra)     P2="400 170"; P5="400 400" ;;
+        quorra-gtk) P2="330 260"; P5="930 260" ;;
+        *)          P2="330 260"; P5="930 260" ;;
+    esac
+    launch "$copy"
+    command_typed "all pages"
+    asked P2 '*' "Page 2"; asked P5 '*' "Page 5"
+    carried_to $P2 $((${P5% *} + 30)) ${P5#* }; shot "$step-line"
+    xdotool mouseup 1; sleep 1.5; shot "$step-dropped"
+    carried_to $P2 $P5; key Escape; shot "$step-called-off"; xdotool mouseup 1; sleep 0.5
+    key Home Right Right Right Right
+    key alt+Left r; shot "$step-turned"
+    key ctrl+x; shot "$step-cut"
+    key Home ctrl+v; shot "$step-pasted"
+    key ctrl+c ctrl+v; shot "$step-copied"
+    expect_title "$step-copied" "of 43"
+    key ctrl+z
+    expect_title "$step-copy-undone" "of 42"
+    carried_to $P2 ${P5% *} $(($(xdotool getwindowgeometry --shell "$(main_window)" | sed -n 's/^HEIGHT=//p') - 50))
+    sleep 1.5; shot "$step-edge"; key Escape; xdotool mouseup 1; sleep 0.5
+    key Home Right Right Delete; shot "$step-deleted"
+    expect_title "$step-deleted" "of 41"
+    if [ -z "$BUS" ]; then
+        verdict "$step-led" manual "no accessibility bus"
+    elif wait_for 10 named "" "1 link and 1 bookmark led there."; then
+        verdict "$step-led" works "what led to the page is said"
+    else
+        verdict "$step-led" wrong "what led to the page is not on the accessibility bus"
+    fi
+    key_then "$SAVED" ctrl+s
+    seen=$(python3 - "${copy%.pdf}.edited.pdf" 2>&1 <<'PY'
+import re
+import sys
+
+import pikepdf
+
+pdf = pikepdf.open(sys.argv[1])
+def said(page):
+    number = re.search(rb"Page (\d+)", page.Contents.read_bytes()).group(1).decode()
+    return f"{number}/{int(page.get('/Rotate', 0))}"
+print(len(pdf.pages), "pages:", *(said(page) for page in pdf.pages[:4]))
+PY
+    )
+    if [ "$seen" = "$wanted" ]; then
+        verdict "$step-saved" works "$seen"
+    else
+        verdict "$step-saved" wrong "$seen, wanted $wanted"
+    fi
+    launch "${copy%.pdf}.edited.pdf"
+    expect_title "$step-opened-again" "of 41"
+    rm -f "$copy" "${copy%.pdf}.edited.pdf"
+}
+
 # pages_chosen: several pages chosen in the panel by mouse, key and name, and what is done to them
 # together. The title says how many pages are left, the photographs say what is marked and that the panel
 # stays where it was, and the file says by itself which page stands where.
@@ -6810,7 +6893,7 @@ pages_chosen() {
     asked PAGES_TAB "page tab" Pages
     click $PAGES_TAB; sleep 1
     asked PAGE_ROW3 '*' "Page 3"; third=$PAGE_ROW3
-    case "$WINDOW" in quorra) row=143 ;; quorra-gtk) row=54 ;; *) row=18 ;; esac
+    case "$WINDOW" in quorra) row=143 ;; quorra-gtk) row=174 ;; *) row=161 ;; esac
     first="${third% *} $((${third#* } - row))"
     click $first
     expect_title "$step-clicked" "page 2 of 42"

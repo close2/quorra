@@ -113,7 +113,7 @@ fn the_first_tab_is_for_reading() {
             (
                 "Beside the page",
                 "Side Panel",
-                "Panel ▸",
+                "All Pages, Panel ▸",
                 "Tools ▸, Tool Bar"
             ),
         ]

@@ -130,6 +130,8 @@ impl App {
         let front = self.documents.focused();
         self.messages.withdraw(Some(front), Subject::StoppedAt);
         self.dispatch(Command::GoTo(PageTarget::Index(page)));
+        // To look at something on the page is to read it.
+        self.give_the_pages_their_place(false);
     }
 
     /// One of the commands about the files that are remembered.

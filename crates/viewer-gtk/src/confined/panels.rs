@@ -587,7 +587,8 @@ fn a_list_of(
             | pages::Act::Seen
             | pages::Act::Moved
             | pages::Act::Size(_)
-            | pages::Act::Step(_) => Came::Here,
+            | pages::Act::Step(_)
+            | pages::Act::Drag(_) => Came::Here,
         };
         if let Some(list) = shown.borrow().as_ref() {
             list.show(&choice);
@@ -599,7 +600,8 @@ fn a_list_of(
                 leave();
             }
             Came::Leave => leave(),
-            Came::Here | Came::NotHere => {}
+            // This window changes no page.
+            Came::Here | Came::NotHere | Came::Do(_) => {}
         }
         came != Came::NotHere
     });

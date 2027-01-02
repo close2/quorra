@@ -126,7 +126,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | · | | | | | |
 | Side Panel |  | F4 | there | O |  |
 | Panel ▸ | Contents, Pages, Comments, Finds, Signatures, Layers, Files, Read, Things, About |  | there elsewhere: by its key only | tabs of the panel | ADR 10758, 11378, 11422, 11513 |
-| All Pages |  |  | missing beneath |  | ADR 10822 |
+| All Pages |  |  | there; it shows the panel, the grid is missing in this window |  | ADR 11748 |
 | Tool Bar |  |  | there |  | ADR 10752 |
 | Tools ▸ | Large with Words; Small in One Row; Fold the Tools Away | Ctrl+F1 folds | there |  | ADR 11188 |
 | Menu Bar |  | F9 | missing beneath |  | ADR 10750 |

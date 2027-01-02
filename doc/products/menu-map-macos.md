@@ -120,7 +120,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | · | | | | | | |
 | Side Panel |  | ⌃⌘S | there elsewhere: by its key only | not in this window | O |  |
 | Panel ▸ | Contents, Pages, Comments, Finds, Signatures, Layers, Files, Read, Things, About |  | there elsewhere: by its key only | not in this window | tabs of the panel | ADR 10758 |
-| All Pages |  |  | missing beneath | missing |  | ADR 10822 |
+| All Pages |  |  | there elsewhere: in *Find a Command…* | there elsewhere: in *Find a Command…* |  | ADR 11748 |
 | Tool Bar |  |  | missing in this window only | missing |  | ADR 10752 |
 | Tools ▸ | Large with Words; Small in One Row; Fold the Tools Away |  | missing in this window only: it has no tools | missing |  | ADR 11188 |
 | Signature Layer |  |  | there elsewhere: in *Find a Command…* | dimmed with its reason |  | ADR 11102, 11427 |

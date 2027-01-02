@@ -424,6 +424,11 @@ fn every_carried_event_round_trips() {
         Event::PagesRearranged {
             document,
             went: vec![Some(1), None, Some(0)],
+            led: viewer_core::LedThere {
+                links: 3,
+                bookmarks: 1,
+                on: vec![0, 1],
+            },
         },
         Event::LayersChanged { document },
         Event::PassedNoEdit { document },

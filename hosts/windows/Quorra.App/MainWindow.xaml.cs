@@ -1669,7 +1669,7 @@ public sealed partial class MainWindow : Window
                 break;
             case Native.QUORRA_ACT_ALL_PAGES:
                 // This window shows the list in its panel, and no grid: the document's place is not given to it.
-                panels.Show(Native.QUORRA_TAB_PAGES);
+                panels.Show((int)Native.QUORRA_TAB_PAGES);
                 break;
             case Native.QUORRA_ACT_SHOW_PANEL:
                 panels.Show((int)by);

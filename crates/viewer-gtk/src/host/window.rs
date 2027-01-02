@@ -386,10 +386,16 @@ fn surround(widget: &impl IsA<gtk4::Widget>) {
     let provider = gtk4::CssProvider::new();
     provider.load_from_data(&format!(
         ".{CLASS} {{ background-color: rgb({}, {}, {}); }}\n\
-         .page-sheet {{ background-color: alpha(currentColor, 0.08); }}",
+         .page-sheet {{ background-color: alpha(currentColor, 0.08); }}\n\
+         gridview > child box.{} {{ margin: 0; border-spacing: 2px; }}\n\
+         .page-drop, .page-many {{ box-shadow: 0 0 0 1px @theme_selected_fg_color; }}\n\
+         .page-drop {{ background-color: @theme_selected_bg_color; border-radius: 2px; }}\n\
+         .page-many {{ background-color: @theme_selected_bg_color; color: @theme_selected_fg_color; \
+         border-radius: 9px; padding: 1px 7px; font-weight: bold; }}",
         level(colour.r),
         level(colour.g),
-        level(colour.b)
+        level(colour.b),
+        crate::pages::ROW,
     ));
     let Some(display) = gtk4::gdk::Display::default() else {
         viewer_host::say!(

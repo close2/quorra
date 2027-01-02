@@ -247,7 +247,8 @@ internal static partial class Native
     internal const uint QUORRA_KEY_N = 49;
     internal const uint QUORRA_KEY_J = 50;
     internal const uint QUORRA_KEY_V = 51;
-    internal const uint QUORRA_KEY_COUNT = 52;
+    internal const uint QUORRA_KEY_X = 52;
+    internal const uint QUORRA_KEY_COUNT = 53;
 
     internal const uint QUORRA_ACT_NOTHING = 0;
     internal const uint QUORRA_ACT_SAY = 1;

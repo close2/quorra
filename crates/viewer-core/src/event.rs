@@ -640,6 +640,8 @@ pub enum Event {
         /// Where each page that was open stands now, by the place it had, or nothing where it went: what a
         /// host holds of a page can follow it (ADR 11705).
         went: Vec<Option<usize>>,
+        /// What led to the pages a person just took out. Empty for anything else, an Undo or a Redo among it.
+        led: crate::LedThere,
     },
     /// The list [`crate::Query::Layers`] answers, or the state of a group in it, is not what it
     /// last was. Ask again.

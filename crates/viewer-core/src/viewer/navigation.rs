@@ -14,6 +14,7 @@ use crate::command::PageTarget;
 use crate::event::Event;
 use crate::interact;
 use crate::open::Report;
+use crate::page_work::LedThere;
 
 /// What a person is told of a signed document until its report is made (ADR 10232): that nothing is
 /// known of the signatures yet, which is neither that they hold nor that they do not.
@@ -215,7 +216,7 @@ impl Viewer {
             super::editing::say_the_files_moved(id, open, events);
         }
         if let Some(rearranged) = rearranged {
-            self.say_the_pages_changed(id, rearranged, events);
+            self.say_the_pages_changed(id, rearranged, LedThere::default(), events);
         } else if turned {
             // The page the reader was on went, so the reader is on another: a turn, which raises
             // what a turn raises (ADR 10228). The page left has no `/C` to perform, having gone
@@ -237,7 +238,7 @@ impl Viewer {
             return;
         };
         // Asked while the pages are still there.
-        let led = open.what_led_there(&done);
+        let leads = open.what_leads_there(&done);
         super::editing::commit(id, open, done, events);
         if open
             .focus
@@ -246,13 +247,14 @@ impl Viewer {
             open.focus = None;
         }
         if let Some(rearranged) = open.rearranged.take() {
-            self.say_the_pages_changed(id, rearranged, events);
-        }
-        if let Some(led) = led {
+            let led = leads.map(|leads| open.what_led_there(&leads));
+            let says = led.as_ref().and_then(LedThere::says);
+            self.say_the_pages_changed(id, rearranged, led.unwrap_or_default(), events);
+            let Some(says) = says else { return };
             events.push(Event::Reported {
                 document: id,
                 page: None,
-                notes: vec![led],
+                notes: vec![says],
             });
         }
     }
@@ -264,6 +266,7 @@ impl Viewer {
         &mut self,
         id: DocumentId,
         rearranged: crate::open::page_order::Rearranged,
+        led: LedThere,
         events: &mut Vec<Event>,
     ) {
         if let Some(open) = self.documents.get_mut(&id)
@@ -280,6 +283,7 @@ impl Viewer {
         events.push(Event::PagesRearranged {
             document: id,
             went: rearranged.went,
+            led,
         });
         if self.focused != Some(id) {
             return;

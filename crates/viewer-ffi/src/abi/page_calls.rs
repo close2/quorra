@@ -94,6 +94,83 @@ pub unsafe extern "C" fn quorra_window_page_key(
     Status::Ok.code()
 }
 
+/// The same with Alt held, which takes the chosen pages along with an arrow (ADR 11749).
+///
+/// # Safety
+///
+/// See the module documentation. `came` is writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_window_page_key_alt(
+    window: *mut Window,
+    key: u32,
+    across: usize,
+    down: usize,
+    came: *mut u32,
+) -> c_int {
+    let (Some(window), Some(came)) = (window.as_mut(), came.as_mut()) else {
+        return Status::NullArgument.code();
+    };
+    let Some(key) = crate::keyboard::KeyKind::from_code(key) else {
+        return Status::WrongKind.code();
+    };
+    *came = window.alt_key_in_the_pages(key.key(), Rows { across, down }) as u32;
+    Status::Ok.code()
+}
+
+/// The chosen pages are dragged, and would stand beside `page`, `behind` it or before it, if they were let go
+/// now: `*many` of them.
+///
+/// # Safety
+///
+/// See the module documentation. `many` is writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_window_pages_drag(
+    window: *mut Window,
+    page: usize,
+    behind: bool,
+    many: *mut usize,
+) -> c_int {
+    let (Some(window), Some(many)) = (window.as_mut(), many.as_mut()) else {
+        return Status::NullArgument.code();
+    };
+    *many = window.drag_the_pages(page, behind);
+    Status::Ok.code()
+}
+
+/// How far the list, `height` high, scrolls on with pages held at `y` of it: less than nothing is up.
+///
+/// # Safety
+///
+/// See the module documentation. `by` is writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_pages_edge_scroll(y: f32, height: f32, by: *mut f32) -> c_int {
+    let Some(by) = by.as_mut() else {
+        return Status::NullArgument.code();
+    };
+    if !finite(&[y, height]) {
+        return Status::OutOfRange.code();
+    }
+    *by = viewer_host::page_choice::edge_scroll(y, height);
+    Status::Ok.code()
+}
+
+/// Whether `page` is cut and waits to be pasted.
+///
+/// # Safety
+///
+/// See the module documentation. `cut` is writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_window_page_is_cut(
+    window: *const Window,
+    page: usize,
+    cut: *mut bool,
+) -> c_int {
+    let (Some(window), Some(cut)) = (window.as_ref(), cut.as_mut()) else {
+        return Status::NullArgument.code();
+    };
+    answer(window.page_is_cut(page).map(|is| *cut = is))
+}
+
 /// The list came on the screen, or went from it.
 ///
 /// # Safety

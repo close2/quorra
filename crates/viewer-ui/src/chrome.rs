@@ -1412,6 +1412,8 @@ pub struct Sidebar {
     grid: Option<(f32, f32)>,
     /// The rectangle being dragged round pages.
     band: Option<page_list::Band>,
+    /// Where the pointer has the pages that are dragged, in device pixels of the panel.
+    carried: Option<(f32, f32)>,
 }
 
 /// Where a person left the panel's lists of one document: which outline items they opened or
@@ -2175,6 +2177,7 @@ impl Sidebar {
         }
         if self.grid.is_some() {
             self.draw_the_grid(&mut list, chrome, content, tall, scale);
+            self.draw_the_drag(&mut list, chrome, content, tall, scale);
             self.draw_the_foot(&mut list, chrome, content, tall, scale);
             self.draw_tabs(&mut list, chrome, content, size, scale);
             rectangle(&mut list, (0.0, strip - scale, width, scale), EDGE);
@@ -2244,6 +2247,9 @@ impl Sidebar {
             self.draw_words(&mut list, chrome, &row, (words, foot), scale);
         }
 
+        if self.shows_pages() {
+            self.draw_the_drag(&mut list, chrome, content, tall, scale);
+        }
         self.draw_the_foot(&mut list, chrome, content, tall, scale);
         // The tab strip is drawn *last*, over its own background: a scrolled row's top half would
         // otherwise appear above the separator, which is what the first run of this panel did.

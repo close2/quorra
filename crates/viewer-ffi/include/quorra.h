@@ -456,7 +456,8 @@ extern "C" {
 #define QUORRA_KEY_N           49u
 #define QUORRA_KEY_J           50u
 #define QUORRA_KEY_V           51u
-#define QUORRA_KEY_COUNT 52u
+#define QUORRA_KEY_X           52u
+#define QUORRA_KEY_COUNT 53u
 
 /*
  * What is left for the window once quorra_key_press has acted: NOTHING (the events are the whole
@@ -3212,6 +3213,20 @@ int32_t quorra_window_pages_round(quorra_window *window, const size_t *pages, si
  * whole rows in sight. QUORRA_WRONG_KIND for a key this build does not define. */
 int32_t quorra_window_page_key(quorra_window *window, uint32_t key, bool shift, bool ctrl, size_t across,
                                size_t down, uint32_t *came);
+/* The same with Alt held: an arrow takes the chosen pages along, by one place or by a row. */
+int32_t quorra_window_page_key_alt(quorra_window *window, uint32_t key, size_t across, size_t down,
+                                   uint32_t *came);
+/* MOVING THE CHOSEN PAGES (ADR 11749). After a press on a page, as the pointer goes on with the button down:
+ * they would stand beside `page` if it came up now, `behind` it or before it, and nowhere where `page` is past
+ * the last one. The caller draws a line there and `*many`, how many they are, at the pointer; quorra_window_
+ * page_release with `dragged` puts them there. `*many` is 0 where nothing is dragged, as after Escape, so that
+ * it is asked again after a key. Delete, R, Ctrl+X, Ctrl+C and Ctrl+V are quorra_window_page_key's. */
+int32_t quorra_window_pages_drag(quorra_window *window, size_t page, bool behind, size_t *many);
+/* How far a list `height` high scrolls on with pages held at `y` of it, every 30 milliseconds and in logical
+ * pixels: less than 0 is up, and 0 is not at all. */
+int32_t quorra_pages_edge_scroll(float y, float height, float *by);
+/* Whether `page` is cut and waits to be pasted, which is drawn paler. QUORRA_OUT_OF_RANGE past the last. */
+int32_t quorra_window_page_is_cut(const quorra_window *window, size_t page, bool *cut);
 /* Whether `page` is chosen; how many are, the page the keyboard is on, and a number that is another one
  * whenever what is to be drawn of the choice is, each of which may be null; and what stands under the list,
  * *3 of 12 pages chosen*, which is QUORRA_NO_ANSWER where one is chosen or none. */

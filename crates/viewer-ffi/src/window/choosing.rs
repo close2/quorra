@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use viewer_host::native_window::NativeWindow as _;
-use viewer_host::page_choice::{Came, Rows, in_a_window};
+use viewer_host::page_choice::{Came, DropAt, Rows, in_a_window};
 use viewer_host::{page_grid, page_pictures};
 
 use super::Window;
@@ -69,6 +69,27 @@ impl Window {
         self.settle();
     }
 
+    /// The chosen pages are dragged, and would stand beside `page` if they were let go now, `behind` it or
+    /// before it; nowhere where it is past the last one. How many they are: none where Escape was pressed
+    /// since, or the press chose nothing (ADR 11749).
+    pub fn drag_the_pages(&mut self, page: usize, behind: bool) -> usize {
+        let many = in_a_window::drag(self, Some(DropAt { page, behind }));
+        self.settle();
+        many
+    }
+
+    /// Whether `page` is cut and waits to be pasted, and is drawn paler.
+    ///
+    /// # Errors
+    ///
+    /// [`Status::OutOfRange`] past the last page.
+    pub fn page_is_cut(&self, page: usize) -> Result<bool, Status> {
+        let choice = &self.state.showing.choice;
+        (page < choice.pages())
+            .then(|| choice.is_cut(page))
+            .ok_or(Status::OutOfRange)
+    }
+
     /// A rectangle touches `pages` now, and is finished where it `ends`.
     ///
     /// # Errors
@@ -100,11 +121,29 @@ impl Window {
         ctrl: bool,
         rows: Rows,
     ) -> CameKind {
-        let came = in_a_window::key(self, key, held(shift, ctrl), rows);
+        self.key_held_in_the_pages(key, held(shift, ctrl), rows)
+    }
+
+    /// The same with Alt held, for the arrows that take the chosen pages along.
+    pub fn alt_key_in_the_pages(&mut self, key: viewer_host::Key, rows: Rows) -> CameKind {
+        let alt = viewer_host::Modifiers {
+            alt: true,
+            ..viewer_host::Modifiers::NONE
+        };
+        self.key_held_in_the_pages(key, alt, rows)
+    }
+
+    fn key_held_in_the_pages(
+        &mut self,
+        key: viewer_host::Key,
+        held: viewer_host::Modifiers,
+        rows: Rows,
+    ) -> CameKind {
+        let came = in_a_window::key(self, key, held, rows);
         self.settle();
         match came {
             Came::NotHere => CameKind::NotHere,
-            Came::Here | Came::Show(_) => CameKind::Here,
+            Came::Here | Came::Show(_) | Came::Do(_) => CameKind::Here,
             Came::Read(_) | Came::Leave => CameKind::BackToThePage,
         }
     }

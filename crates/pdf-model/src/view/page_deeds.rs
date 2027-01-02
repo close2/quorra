@@ -16,10 +16,12 @@ use crate::page_order::{PageDeed, PageOrder, PageRefusal, PageSource};
 const MAX_DEPTH: usize = 256;
 
 /// What led to pages that are taken out and leads nowhere after it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LedThere {
     /// Links on the pages that stay. They stay with them.
     pub links: usize,
+    /// The pages those are on.
+    pub from: Vec<PageSource>,
     /// Bookmarks. They go with the pages.
     pub bookmarks: usize,
 }
@@ -62,6 +64,10 @@ impl ViewState {
             PageDeed::Before(at) => order.put_before(&pages, at),
             PageDeed::Duplicate => {
                 self.duplicate_pages(document, &pages, &mut order)?;
+            }
+            PageDeed::CopyBefore(at) => {
+                let copies = self.duplicate_pages(document, &pages, &mut order)?;
+                order.put_before(&copies, at);
             }
         }
         if order == before {
@@ -169,6 +175,8 @@ impl ViewState {
                 };
                 if leads(crate::outline::destination(document, annotation)) {
                     led.links = led.links.saturating_add(1);
+                    let on = open.source(index).filter(|on| led.from.last() != Some(on));
+                    led.from.extend(on);
                 }
             }
         }
@@ -187,13 +195,13 @@ impl ViewState {
         led
     }
 
-    /// Makes one more page of each of `pages` and puts it behind it in `order`.
+    /// Makes one more page of each of `pages` and puts it behind it in `order`: the new ones.
     fn duplicate_pages(
         &mut self,
         document: &Document,
         pages: &[PageSource],
         order: &mut PageOrder,
-    ) -> Result<(), PageRefusal> {
+    ) -> Result<Vec<PageSource>, PageRefusal> {
         let open = self.pages_of(document);
         let mut originals = Vec::with_capacity(pages.len());
         for source in pages {
@@ -231,6 +239,7 @@ impl ViewState {
         let Copying { objects, next, .. } = copying;
         self.allocated = self.allocated.saturating_add(next.saturating_sub(first));
         let held = Supplement::over(self.supplement().map(AsRef::as_ref), objects);
+        let mut copies = Vec::with_capacity(made.len());
         for (source, id) in made {
             let offset = self.pages.appended.len();
             self.pages.add(
@@ -240,9 +249,10 @@ impl ViewState {
                 self.allocated,
             );
             order.duplicate(source, offset);
+            copies.push(PageSource::Added(offset));
         }
         self.pages.supply(std::sync::Arc::new(held));
-        Ok(())
+        Ok(copies)
     }
 }
 

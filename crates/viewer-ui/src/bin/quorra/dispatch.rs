@@ -1663,8 +1663,18 @@ answers in two places"
                 }
             }
             // Each list names pages by where they stood.
-            Event::PagesRearranged { document, went } => {
+            Event::PagesRearranged {
+                document,
+                went,
+                led,
+            } => {
                 self.choice_follows(document, &went);
+                // What an earlier deletion broke is said of pages that stand elsewhere now, or is undone.
+                self.messages
+                    .withdraw(Some(document), viewer_host::message_line::Subject::LedThere);
+                if let Some(saying) = viewer_host::message_line::about::led_there(&led) {
+                    self.raise_about(document, saying);
+                }
                 if document == self.documents.focused() {
                     self.take_the_lists();
                     self.redraw();

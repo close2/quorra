@@ -181,3 +181,50 @@ fn the_pages_in_sight_get_their_pictures() {
         (Vec::new(), None)
     );
 }
+
+/// Pages go where they are let go, with an arrow and by the clipboard, each as one thing to take back.
+#[test]
+fn pages_are_moved_in_their_list() {
+    let (_scratch, mut window) = four_pages();
+    window.pages_seen(true);
+    window.press_a_page(0, false, false).expect("a page");
+    assert_eq!(window.drag_the_pages(2, true), 1);
+    window.release_the_page(true);
+    assert_eq!(chosen(&window), [2], "the page went behind the third");
+    assert_eq!(window.alt_key_in_the_pages(Key::Left, ROWS), CameKind::Here);
+    assert_eq!(chosen(&window), [1]);
+    assert_eq!(
+        window.alt_key_in_the_pages(Key::Home, ROWS),
+        CameKind::NotHere
+    );
+
+    assert_eq!(
+        window.key_in_the_pages(Key::X, false, true, ROWS),
+        CameKind::Here
+    );
+    assert_eq!(window.page_is_cut(1), Ok(true));
+    assert_eq!(window.page_is_cut(4), Err(Status::OutOfRange));
+    assert_eq!(
+        window.pages_say().as_deref(),
+        Some("1 page cut, not pasted yet")
+    );
+    window.press_a_page(3, false, false).expect("a page");
+    window.release_the_page(false);
+    window.key_in_the_pages(Key::V, false, true, ROWS);
+    assert_eq!(chosen(&window), [3]);
+    assert_eq!(window.page_is_cut(3), Ok(false));
+
+    // A second one of it.
+    window.key_in_the_pages(Key::C, false, true, ROWS);
+    window.key_in_the_pages(Key::V, false, true, ROWS);
+    assert_eq!(window.pages_chosen().count, 1);
+    assert_eq!(chosen(&window), [4]);
+
+    // Escape while they are dragged leaves them where they are.
+    window.press_a_page(4, false, false).expect("a page");
+    assert_eq!(window.drag_the_pages(0, false), 1);
+    window.key_in_the_pages(Key::Escape, false, false, ROWS);
+    assert_eq!(window.drag_the_pages(0, false), 0);
+    window.release_the_page(true);
+    assert_eq!(chosen(&window), [4]);
+}

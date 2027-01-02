@@ -472,14 +472,19 @@ of commands, for the pages chosen in the side panel and else for the page in fro
 one step to undo. The page in front and the selection follow their page; what led to a deleted page is counted and told once, its bookmarks
 go with it and links stay. A page keeps its label, and labels that only count count on. A save writes the order as an update that moves
 the fewest pages, and the deleted page's bytes stay in the file until a clean copy is made. A page with form fields is not duplicated, and a
-document divided into §14.12's parts is only turned, each with a sentence. Dragging them is not there yet,
-and the list of pages has no grid.
-
+document divided into §14.12's parts is only turned, each with a sentence.
 **Pages are chosen in the list of pages** (ADR 11705): a press, Shift, Ctrl, Ctrl+A, the arrows with Shift, a drag round them, and *Pages ▸ Choose Pages*
 for the odd, the even, the empty ones, those of the same size, a range by the names the document gives its pages, and the others. The rules are
 `viewer_host::page_choice`'s. The commands say how many pages they are for, a line under the list says how many are chosen, and a screen reader
 has it. After a change the list stays where it was; after a deletion the page that stands there now is chosen, and after its undo the pages that
-came back. With the list put away a choice does nothing. The C interface has the calls, and the Windows window does not make them yet.
+came back. With the list put away a choice does nothing.
+
+**Every page in the list has its picture** (ADR 11747), drawn beside the window when its row is seen, as the page is now with every unsaved change. A
+producer's `/Thumb` is shown until then. **All Pages** in the *View* menu, or a double click on the panel's edge, gives the same list the document's
+place as a grid (ADR 11748), with a slider for the size of its pages; Escape goes back to reading, Enter or a double click to that page. **Pages are
+dragged to their place** in the list and the grid, a line where they land and their number at the pointer; Alt with an arrow moves them, `R` turns,
+Delete deletes, and Ctrl+X, Ctrl+C and Ctrl+V work inside the document (ADR 11749). What a deletion broke is a line with *Show* and *Undo*. Pages are
+not carried from one document to another. The C interface has the calls for all of it; the Windows window shows its panel for *All Pages*.
 
 ### The tools beside the page
 

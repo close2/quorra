@@ -417,6 +417,31 @@ fn a_duplicate_is_a_page_of_its_own() {
 }
 
 /// A duplicate taken out again leaves nothing behind.
+/// Pages copied to a place stand there together, and the ones they are of stay.
+#[test]
+fn copies_stand_where_they_are_put() {
+    for (before, wanted) in [
+        (Some(0), vec![2, 4, 1, 2, 3, 4, 5, 6]),
+        (Some(1), vec![1, 2, 4, 2, 3, 4, 5, 6]),
+        (Some(4), vec![1, 2, 3, 4, 2, 4, 5, 6]),
+        (None, vec![1, 2, 3, 4, 5, 6, 2, 4]),
+    ] {
+        let document = document("");
+        let mut view = ViewState::of(&document);
+        let before = before.map(|place: usize| at(&view, &document, &[place])[0]);
+        act(&mut view, &document, &[1, 3], PageDeed::CopyBefore(before));
+        let standing = view
+            .document_with_supplement(&document)
+            .expect("there are new objects");
+        let pages: Vec<u32> = shown(&view.pages_of(&standing))
+            .iter()
+            .map(|(page, _)| *page)
+            .collect();
+        assert_eq!(pages, wanted);
+        saved(&view, &document);
+    }
+}
+
 #[test]
 fn a_duplicate_taken_out_is_nowhere() {
     let document = document("");

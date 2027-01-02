@@ -177,6 +177,17 @@ pub fn release<W: NativeWindow + ?Sized>(window: &mut W, dragged: bool) {
     does(window, came);
 }
 
+/// The pages chosen are dragged, and would stand `at` if they were let go now. How many they are.
+pub fn drag<W: NativeWindow + ?Sized>(window: &mut W, at: Option<super::DropAt>) -> usize {
+    let choice = choice(window.state_mut());
+    let before = choice.times();
+    let many = choice.drag(at);
+    if choice.times() != before {
+        window.show_the_choice();
+    }
+    many
+}
+
 /// A rectangle is dragged round `inside`, or is finished with `None`.
 pub fn round<W: NativeWindow + ?Sized>(window: &mut W, inside: Option<&[usize]>, held: Modifiers) {
     let choice = choice(window.state_mut());
@@ -217,6 +228,12 @@ fn does<W: NativeWindow + ?Sized>(window: &mut W, came: Came) {
                 window.dispatch(viewer_core::Command::GoTo(viewer_core::PageTarget::Index(
                     page,
                 )));
+            }
+        }
+        Came::Do(work) => {
+            if window.a_row_may_act() {
+                let command = window.state().showing.choice.work(work);
+                window.dispatch(command);
             }
         }
         Came::Here | Came::Leave => {}

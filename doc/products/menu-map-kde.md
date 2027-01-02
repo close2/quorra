@@ -105,7 +105,7 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | · | | | | | |
 | Side Panel |  | F7 | there | O |  |
 | Panel ▸ | Contents, Pages, Comments, Finds, Signatures, Layers, Files, Read, Things, About |  | there elsewhere: eight of the ten as tabs; Signatures and Things are missing beneath | tabs of the panel | ADR 10758 |
-| All Pages |  |  | missing beneath |  | ADR 10822 |
+| All Pages |  |  | there |  | ADR 11748 |
 | Signature Layer |  |  | there: on as delivered, for as long as the window is open |  | ADR 11102, 11427 |
 | Show Hidden Notices |  |  | there |  | ADR 11528 |
 | · | | | | | |

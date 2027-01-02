@@ -415,7 +415,15 @@ impl App {
         if self.finds_are_seen() && self.panel.has_the_keyboard() {
             return Some(self.finds_pane.aloud(&self.finds, &self.viewer));
         }
-        self.panel.aloud(self.content(&[]))
+        let mut asked = self.panel.aloud(self.content(&[]))?;
+        // What the line above the page says came of a key in this list as often as not.
+        if let Some(line) = self.the_line() {
+            let said = line.rows.iter().map(|row| row.sentence.clone());
+            asked
+                .parts
+                .splice(0..0, said.map(viewer_accessibility::Part::Words));
+        }
+        Some(asked)
     }
 
     /// §12.3.6's preview pictures for the rows the files panel is about to draw, and Table 158's
@@ -712,9 +720,9 @@ impl App {
     }
 
     /// Whether a key with these held is one the panel's list may take: only the list of pages has any with
-    /// Control, which choose there.
+    /// Control or Alt, which choose there and move.
     pub(crate) const fn the_panel_hears(&self) -> bool {
-        !self.alt && (!self.control || self.panel.shows_pages())
+        !(self.alt || self.control) || self.panel.shows_pages()
     }
 
     /// A key pressed while the keyboard is in the panel's list, and whether the list took it: the ones

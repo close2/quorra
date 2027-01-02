@@ -188,8 +188,10 @@ What follows is why each later addition passed the test.
   for its end with `FRAME_READ_ON` when it has nothing else to say (ADR 10620).
 
 Each of these crosses the confined window's wire, whose greeting moves whenever the wire's shape
-does: it is `PDFVCF56`, the `MAGIC` in `crates/viewer-confined/src/protocol.rs`, and
+does: it is `PDFVCF57`, the `MAGIC` in `crates/viewer-confined/src/protocol.rs`, and
 `tools/conformance/tests/greetings.rs` holds this sentence to it. It last moved when
+copies of pages got a place to go to, and the word that pages are in another order began to say how many links and
+bookmarks led to the pages taken out (ADR 11749), and before that when
 the word that pages are in another order began to say where each went, and a small picture could be of any page (ADR 11705), and before that when
 places to be blacked out became an edit, and taking them back another (ADR 11410), and before that when
 a window without a toolkit's controls got a word that a check box without a look is to be shown (ADR 11363), and before that when

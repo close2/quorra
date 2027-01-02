@@ -25,7 +25,7 @@ nothing was made twice. `viewer_host::page_grid` has the rules.
 ### 5,000 pages
 
 Opened by the command in a document of 5,000 pages, and of 42, under software drawing, from the key to the last change on the screen, the first time
-and the times after: `quorra` 0.88 s and 0.17 to 0.20 s (0.56 s and 0.10 s), `quorra-gtk` 0.79 s and 0.15 s (0.74 s and 0.18 to 0.23 s), `quorra-qt`
+and the times after: `quorra` 0.88 s and 0.17 to 0.20 s (0.56 s and 0.10 s), `quorra-gtk` 0.80 s and 0.33 to 0.40 s (0.65 s and 0.13 to 0.23 s), `quorra-qt`
 0.85 s and 0.08 s (0.85 s and 0.08 s). The first time is the drawing of a dozen to twenty pages and not their number. GTK took two seconds until the grid
 was told how many columns there is room for: it makes thirty rows of cells of as many columns as it may have, seen or not.
 

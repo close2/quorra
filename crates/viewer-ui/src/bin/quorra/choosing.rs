@@ -9,7 +9,9 @@ use viewer_core::{Command, DocumentId, PageTarget};
 use viewer_host::list_dialogue::{ListAnswer, ListOf};
 use viewer_host::page_choice::in_a_window::{NOT_LOOKED_AT, OTHERS_NOW, by_name};
 use viewer_host::page_choice::looking::{LookFor, Looking};
-use viewer_host::page_choice::{Came, PageChoice, PagesByName, WhichOnes, pages_chosen};
+use viewer_host::page_choice::{
+    Came, EDGE_EVERY, PageChoice, PagesByName, WhichOnes, pages_chosen,
+};
 use viewer_host::page_grid::Stands;
 use viewer_host::{Key, Modifiers};
 
@@ -57,7 +59,7 @@ impl App {
         Modifiers {
             shift: self.shift,
             ctrl: self.control,
-            alt: false,
+            alt: self.alt,
         }
     }
 
@@ -308,8 +310,41 @@ impl App {
             let held = self.held_keys();
             self.choice_now().round(round, held);
             self.redraw();
+        } else if pressed.moved {
+            self.carry_the_pages();
         }
         true
+    }
+
+    /// The pages chosen are where the pointer is: the line stands where they would go.
+    fn carry_the_pages(&mut self) {
+        let Some((height, scale)) = self.panel_extent() else {
+            return;
+        };
+        let at = self.in_the_panel();
+        // The list may have been scrolled since.
+        self.page_pressed = None;
+        let drop = self.panel.drop_at(at, self.content(&[]), height, scale);
+        let many = self.choice_now().drag(drop);
+        self.panel.carry((many > 0).then_some(at));
+        self.redraw();
+    }
+
+    /// Scrolls the list of pages on while pages are held near an edge of it, and says when to do so again.
+    pub(crate) fn carry_the_pages_on(&mut self) -> Option<Instant> {
+        let held = self.page_held?;
+        if !held.moved || held.on.is_none() || self.choice.carries() == 0 {
+            return None;
+        }
+        let (height, scale) = self.panel_extent()?;
+        let mut panel = std::mem::take(&mut self.panel);
+        let went = panel.scroll_with_pages(self.in_the_panel().1, self.content(&[]), height, scale);
+        self.panel = panel;
+        if !went {
+            return None;
+        }
+        self.carry_the_pages();
+        Instant::now().checked_add(EDGE_EVERY)
     }
 
     /// The button came up. Whether it had gone down in the list of pages.
@@ -318,6 +353,7 @@ impl App {
             return false;
         };
         self.panel.band_ends();
+        self.panel.carry(None);
         if pressed.sizes {
             return true;
         }
@@ -359,6 +395,9 @@ impl App {
         if came == Came::NotHere {
             return false;
         }
+        if self.choice.carries() == 0 {
+            self.panel.carry(None);
+        }
         self.did_to_the_pages(came);
         true
     }
@@ -367,6 +406,10 @@ impl App {
         match came {
             Came::Show(page) | Came::Read(page) => {
                 self.dispatch(Command::GoTo(PageTarget::Index(page)));
+            }
+            Came::Do(work) => {
+                let command = self.choice.work(work);
+                self.dispatch(command);
             }
             Came::Here | Came::NotHere | Came::Leave => {}
         }
@@ -471,6 +514,7 @@ impl App {
         self.pages_looked_at = None;
         self.page_held = None;
         self.panel.band_ends();
+        self.panel.carry(None);
         self.page_pictures.rearranged(document, went);
         if document != self.documents.focused() {
             if let Some(parked) = self.documents.parked_mut(document) {

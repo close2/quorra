@@ -499,7 +499,7 @@ impl Open {
                 let done = match deed {
                     PageDeed::Delete => PagesDone::Deleted,
                     PageDeed::Turn(_) => PagesDone::Turned,
-                    PageDeed::Duplicate => PagesDone::Duplicated,
+                    PageDeed::Duplicate | PageDeed::CopyBefore(_) => PagesDone::Duplicated,
                     PageDeed::Before(_) => PagesDone::Moved,
                 };
                 let count = of.len();

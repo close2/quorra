@@ -204,7 +204,7 @@ fn every_entry_point_is_declared_once_in_the_header_and_nowhere_else() {
     let exported = exported_names();
     assert_eq!(
         exported.len(),
-        712,
+        716,
         "the count `unsafe_position.rs` also states"
     );
     let missing: Vec<&String> = exported.difference(&declared).collect();
@@ -867,6 +867,7 @@ fn the_keyboard(expected: &mut BTreeMap<String, i64>) {
         ("N", KeyKind::N),
         ("J", KeyKind::J),
         ("V", KeyKind::V),
+        ("X", KeyKind::X),
     ] {
         expected.insert(format!("QUORRA_KEY_{name}"), kind as i64);
     }

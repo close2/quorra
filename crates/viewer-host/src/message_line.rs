@@ -168,6 +168,8 @@ pub enum Subject {
     /// Whether files are remembered, asked or answered, and what became of one that was forgotten. The
     /// last of all: it hides no word about the document.
     RememberFiles,
+    /// What led to pages that are deleted.
+    LedThere,
 }
 
 impl Subject {
@@ -194,6 +196,7 @@ impl Subject {
                 | Self::CleanCopy
                 | Self::Issuers
                 | Self::DoneAnyway
+                | Self::LedThere
                 | Self::RememberFiles
         )
     }

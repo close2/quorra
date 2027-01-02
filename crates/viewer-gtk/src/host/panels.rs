@@ -423,6 +423,9 @@ impl Host {
                     }
                 }
                 pages::Act::Release(dragged) => in_a_window::release(host, dragged),
+                pages::Act::Drag(at) => {
+                    in_a_window::drag(host, at);
+                }
                 // GTK has reckoned the keys held in already.
                 pages::Act::Round(inside) => {
                     in_a_window::round(host, Some(&inside), viewer_host::Modifiers::NONE);

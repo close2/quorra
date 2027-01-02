@@ -352,6 +352,8 @@ impl ApplicationHandler for App {
         // And the pictures beside what was changed come as they are drawn.
         wake_by(event_loop, self.look_at_the_steps());
         wake_by(event_loop, self.look_at_the_pages());
+        // Pages held near an edge of their list scroll it on.
+        wake_by(event_loop, self.carry_the_pages_on());
         // And so do the finds, whose number stands in the bar.
         wake_by(event_loop, self.look_at_the_finds());
         // And so does a size typed for *Make Smaller…*, which is taken once nobody types.

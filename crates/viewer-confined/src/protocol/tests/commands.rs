@@ -357,6 +357,10 @@ fn every_carried_command_round_trips() {
             work: viewer_core::PageWork::Before(12),
         }),
         Command::Edit(Edit::Pages {
+            which: viewer_core::WhichPages::These(vec![3]),
+            work: viewer_core::PageWork::CopyBefore(4),
+        }),
+        Command::Edit(Edit::Pages {
             which: viewer_core::WhichPages::These(Vec::new()),
             work: viewer_core::PageWork::Duplicate,
         }),

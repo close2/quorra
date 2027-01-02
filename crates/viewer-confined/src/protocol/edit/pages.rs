@@ -30,6 +30,7 @@ pub(super) fn encode(writer: &mut Writer, which: &WhichPages, work: PageWork) {
         PageWork::Up => writer.u8(3),
         PageWork::Down => writer.u8(4),
         PageWork::Before(place) => writer.u8(5).usize(place),
+        PageWork::CopyBefore(place) => writer.u8(6).usize(place),
     };
 }
 
@@ -59,6 +60,7 @@ pub(super) fn decode(reader: &mut Reader<'_>) -> Result<Edit, ProtocolError> {
         3 => PageWork::Up,
         4 => PageWork::Down,
         5 => PageWork::Before(reader.usize("where pages go")?),
+        6 => PageWork::CopyBefore(reader.usize("where copies of pages go")?),
         value => return Err(unrecognised(what, value)),
     };
     Ok(Edit::Pages { which, work })

@@ -150,7 +150,7 @@ pub use located::Located;
 pub use notes::is_a_repair;
 pub use open::{Preparation, PreparationStop, Prepared, ZOOM_STEP};
 pub use page_pixels::{PagePixels, PixelSerial};
-pub use page_work::{PageWork, WhichPages};
+pub use page_work::{LedThere, PageWork, WhichPages};
 pub use pages_reader::PagesReader;
 pub use past::{
     Deed, HeldBy, MOST_CHARACTERS, ManyDone, Moment, PageName, PagesDone, PastEntry, Step, Thing,

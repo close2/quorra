@@ -23,7 +23,7 @@
 //! chose to draw.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
@@ -32,7 +32,7 @@ use gtk4::prelude::*;
 use gtk4::{gdk, glib};
 
 use viewer_host::Held;
-use viewer_host::page_choice::{PageChoice, Rows};
+use viewer_host::page_choice::{DropAt, EDGE_EVERY, PageChoice, Rectangle, Rows, edge_scroll};
 use viewer_host::page_grid;
 
 /// How much wider than its page a cell of the grid is at least, in logical pixels: room to begin a rectangle in.
@@ -40,6 +40,10 @@ const BETWEEN: i32 = 16;
 
 /// How wide the slider for the size of the pages is.
 const SLIDER: i32 = 160;
+
+/// The class of the two boxes a row is made of: GTK's theme puts twelve pixels round every box in a grid, which
+/// would be forty-eight beside a page on its side.
+pub(crate) const ROW: &str = "page-row";
 
 /// A page before there is a picture of it: paper of the usual shape.
 const A_SHEET: f32 = 0.71;
@@ -125,6 +129,8 @@ pub(crate) enum Act {
     PressTwice(usize, gdk::ModifierType),
     /// It came up; `true` where it had moved away meanwhile.
     Release(bool),
+    /// The pages chosen are dragged, and would stand there if they were let go now.
+    Drag(Option<DropAt>),
     /// A rectangle was dragged, and these pages are chosen with it.
     Round(Vec<usize>),
     /// A key went down, where the pages stand as the last says.
@@ -186,6 +192,16 @@ pub(crate) struct PageList {
     fitted: Rc<Cell<ShownAt>>,
     /// [`Self::settle`] is waiting for its frames.
     settling: Cell<bool>,
+    /// Where the pages chosen go that are dragged.
+    line: gtk4::Box,
+    /// How many they are, beside the pointer.
+    many: gtk4::Label,
+    /// Where the pointer has them, in the part of the list that is seen; nowhere while none are dragged.
+    dragged: Cell<Option<(f64, f64)>>,
+    /// What the line says now.
+    drop: Cell<Option<DropAt>>,
+    /// The pages shown as cut.
+    cut: RefCell<BTreeSet<usize>>,
 }
 
 impl PageList {
@@ -232,8 +248,25 @@ impl PageList {
         let beneath = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
         beneath.append(&foot);
         beneath.append(&size);
+        let (line, many) = (
+            gtk4::Box::new(gtk4::Orientation::Vertical, 0),
+            gtk4::Label::new(None),
+        );
+        let over = gtk4::Overlay::new();
+        over.set_child(Some(&scroller));
+        for (shown, class) in [
+            (line.upcast_ref::<gtk4::Widget>(), "page-drop"),
+            (many.upcast_ref(), "page-many"),
+        ] {
+            shown.add_css_class(class);
+            shown.set_halign(gtk4::Align::Start);
+            shown.set_valign(gtk4::Align::Start);
+            shown.set_can_target(false);
+            shown.set_visible(false);
+            over.add_overlay(shown);
+        }
         let all = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
-        all.append(&scroller);
+        all.append(&over);
         all.append(&beneath);
 
         let list = Rc::new_cyclic(|me| Self {
@@ -256,6 +289,11 @@ impl PageList {
                 open: false,
             })),
             settling: Cell::new(false),
+            line,
+            many,
+            dragged: Cell::new(None),
+            drop: Cell::new(None),
+            cut: RefCell::default(),
         });
         list.make_rows();
         list.listen(acts);
@@ -284,6 +322,7 @@ impl PageList {
                     .borrow_mut()
                     .insert(item.position(), item.clone());
                 bind(item, &list.row, &list.fitted, 0);
+                list.pale(item);
             }
         });
         let me = Rc::downgrade(self);
@@ -342,9 +381,21 @@ impl PageList {
                 }
             }
         });
+        let (me, tell, down) = (Rc::downgrade(self), Rc::clone(acts), Rc::clone(&pressed));
+        drag.connect_drag_update(move |drag, x, y| {
+            if let (Some(all), Some((_, true)), Some((left, top))) =
+                (me.upgrade(), down.get(), drag.start_point())
+                && (all.dragged.get().is_some() || x.hypot(y) > A_DRAG)
+            {
+                all.drag_to((left + x, top + y), &tell);
+            }
+        });
         let (me, tell) = (Rc::downgrade(self), Rc::clone(acts));
         drag.connect_drag_end(move |drag, x, y| {
-            let moved = x.hypot(y) > A_DRAG;
+            let carried = me
+                .upgrade()
+                .is_some_and(|list| list.dragged.take().is_some());
+            let moved = carried || x.hypot(y) > A_DRAG;
             match pressed.take() {
                 Some((_, true)) => {
                     tell(Act::Release(moved));
@@ -457,30 +508,41 @@ impl PageList {
         });
     }
 
-    /// Every cell that is made has the size a page is shown with now.
+    /// Every cell that is made has the size a page is shown with now, and as many stand beside one another as
+    /// there is room for.
     fn fit_all(&self) {
         let at = self.shown_at();
+        if self.fitted.replace(at) != at {
+            for item in self.bound.borrow().values() {
+                if let Some(cell) = item.child() {
+                    fit(&cell, at);
+                }
+            }
+        }
         // GTK makes thirty rows of cells of as many columns as the grid may have, in sight or not: with room for
         // six it makes 180, and with leave for 64 it made 1,920, two seconds of them in a document of 5,000 pages.
-        // GTK gives the grid fewer where its cells are wider than they ask to be.
+        // And it is told how many at least, or it reckons with the size a picture was drawn in, and one page on
+        // its side takes a column from the grid.
         let columns = if at.open {
-            let wide = at.side.saturating_add(BETWEEN);
-            self.all.width().checked_div(wide).unwrap_or(1)
+            let wide = self
+                .bound
+                .borrow()
+                .values()
+                .filter_map(|item| item.child()?.parent())
+                .map(|cell| cell.measure(gtk4::Orientation::Horizontal, -1).0)
+                .max()
+                .unwrap_or_else(|| at.side.saturating_add(BETWEEN));
+            self.scroller.width().checked_div(wide).unwrap_or(1)
         } else {
             1
         };
         let columns = u32::try_from(columns).unwrap_or(1).max(1);
         if self.grid.max_columns() != columns {
+            // The least is never more than the most.
+            self.grid.set_min_columns(1);
             self.grid.set_max_columns(columns);
         }
-        if self.fitted.replace(at) == at {
-            return;
-        }
-        for item in self.bound.borrow().values() {
-            if let Some(cell) = item.child() {
-                fit(&cell, at);
-            }
-        }
+        self.grid.set_min_columns(columns);
     }
 
     /// The page the keyboard is on is in sight, once the list has been laid out in the place it was given.
@@ -624,6 +686,17 @@ impl PageList {
                 says.as_deref().unwrap_or_default(),
             )]);
 
+        self.cut.replace(choice.cut().collect());
+        for item in self.bound.borrow().values() {
+            self.pale(item);
+        }
+        self.drop.set(choice.drop_at());
+        self.many.set_label(&match choice.carries() {
+            0 => String::new(),
+            many => many.to_string(),
+        });
+        self.show_the_line();
+
         if let Some(at) = choice.at()
             && self.at.replace(Some(at)) != Some(at)
         {
@@ -633,6 +706,117 @@ impl PageList {
             if self.has_the_keyboard() {
                 self.enter();
             }
+        }
+    }
+
+    /// The pages chosen are dragged to this point of the part of the list that is seen. Near its upper and its
+    /// lower edge the list scrolls on by itself for as long as they are held there.
+    fn drag_to(&self, to: (f64, f64), tell: &Acts) {
+        let begins = self.dragged.replace(Some(to)).is_none();
+        if begins {
+            let (me, tell) = (self.me.clone(), Rc::clone(tell));
+            let went = Cell::new(0_i64);
+            self.grid.add_tick_callback(move |_, clock| {
+                let Some((list, (_, y))) = me
+                    .upgrade()
+                    .and_then(|list| list.dragged.get().map(|to| (list, to)))
+                else {
+                    return glib::ControlFlow::Break;
+                };
+                let every = i64::try_from(EDGE_EVERY.as_micros()).unwrap_or(i64::MAX);
+                if clock.frame_time().saturating_sub(went.get()) < every {
+                    return glib::ControlFlow::Continue;
+                }
+                went.set(clock.frame_time());
+                #[expect(clippy::cast_possible_truncation, reason = "a place in a window")]
+                let on = edge_scroll(y as f32, list.height());
+                if on != 0.0 {
+                    let bar = list.scroller.vadjustment();
+                    bar.set_value(bar.value() + f64::from(on));
+                }
+                // The pages have gone on under the pointer, in the frame before this one at the latest.
+                list.say_where(&tell);
+                glib::ControlFlow::Continue
+            });
+        }
+        self.say_where(tell);
+    }
+
+    fn say_where(&self, tell: &Acts) {
+        let Some((x, y)) = self.dragged.get() else {
+            return;
+        };
+        #[expect(clippy::cast_possible_truncation, reason = "a place in a window")]
+        let (x, y) = (x as f32, y as f32);
+        let high = self.height();
+        // Over the page beside the panel they are going nowhere.
+        #[expect(clippy::cast_precision_loss, reason = "a widget's width")]
+        let inside = (0.0..=self.scroller.width() as f32).contains(&x);
+        let at = inside
+            .then(|| DropAt::near(self.cells(), (x, y.clamp(0.0, high)), self.rows().across))
+            .flatten();
+        tell(Act::Drag(at));
+        self.show_the_line();
+    }
+
+    /// The pages that are in sight, with the place each has in the part of the list that is seen.
+    fn cells(&self) -> Vec<(usize, Rectangle)> {
+        let bound = self.bound.borrow();
+        bound
+            .iter()
+            .filter(|(place, _)| self.is_in_sight(**place as usize))
+            .filter_map(|(place, item)| {
+                let cell = item.child()?.parent()?.compute_bounds(&self.scroller)?;
+                let at = (cell.x(), cell.y(), cell.width(), cell.height());
+                Some((*place as usize, at))
+            })
+            .collect()
+    }
+
+    /// The line stands where the dragged pages would go, and their number beside the pointer.
+    fn show_the_line(&self) {
+        /// How thick the line is, in logical pixels.
+        const THICK: f32 = 4.0;
+
+        let put = |shown: &gtk4::Widget, x: f32, y: f32| {
+            shown.set_margin_start(whole(x).max(0));
+            shown.set_margin_top(whole(y).max(0));
+        };
+        let line = self.drop.get().and_then(|drop| {
+            let cells = self.cells();
+            let (_, cell) = cells.iter().find(|(page, _)| *page == drop.page)?;
+            Some(drop.line(*cell, self.rows().across, THICK))
+        });
+        self.line.set_visible(line.is_some());
+        if let Some((x, y, wide, high)) = line {
+            // As much of it as is in the list, which it lies over and not in.
+            let all = self.height();
+            let (top, foot) = (y.clamp(0.0, all - THICK), (y + high).clamp(THICK, all));
+            put(self.line.upcast_ref(), x, top);
+            self.line.set_size_request(whole(wide), whole(foot - top));
+        }
+        let at = self.dragged.get().filter(|_| !self.many.label().is_empty());
+        self.many.set_visible(at.is_some());
+        if let Some((x, y)) = at {
+            // Right of the pointer and below it, as far as the list goes. Where it stood is a part of its measure.
+            put(self.many.upcast_ref(), 0.0, 0.0);
+            let (_, wide, _, _) = self.many.measure(gtk4::Orientation::Horizontal, -1);
+            let (_, high, _, _) = self.many.measure(gtk4::Orientation::Vertical, -1);
+            let room = |all: i32, of: i32| f64::from(all.saturating_sub(of).max(0));
+            #[expect(clippy::cast_possible_truncation, reason = "a place in a window")]
+            put(
+                self.many.upcast_ref(),
+                (x + 14.0).min(room(self.scroller.width(), wide)) as f32,
+                (y + 14.0).min(room(self.scroller.height(), high)) as f32,
+            );
+        }
+    }
+
+    /// The row in `item` is paler where its page is cut.
+    fn pale(&self, item: &gtk4::ListItem) {
+        let is_cut = index_of(item).is_some_and(|page| self.cut.borrow().contains(&page));
+        if let Some(cell) = item.child() {
+            cell.set_opacity(if is_cut { 0.4 } else { 1.0 });
         }
     }
 
@@ -701,6 +885,7 @@ impl PageList {
     fn is_in_sight(&self, page: usize) -> bool {
         let Some(bounds) = self
             .cell(place(page))
+            .filter(gtk4::Widget::is_child_visible)
             .and_then(|cell| cell.compute_bounds(&self.scroller))
         else {
             return false;
@@ -724,15 +909,19 @@ impl PageList {
             .bound
             .borrow()
             .values()
-            .filter_map(|item| item.child()?.parent()?.compute_bounds(&self.grid))
+            .filter_map(|item| item.child()?.parent())
+            // GTK keeps cells it has given no place, all of them in one corner.
+            .filter(gtk4::Widget::is_child_visible)
+            .filter_map(|cell| cell.compute_bounds(&self.grid))
             .collect();
         let first = bounds.first();
-        let across = first.map_or(1, |first| {
-            bounds
-                .iter()
-                .filter(|other| (other.y() - first.y()).abs() < 1.0)
-                .count()
-        });
+        // As many as the fullest row has: the last one may have fewer.
+        let mut beside = BTreeMap::new();
+        for cell in &bounds {
+            let row: &mut usize = beside.entry(whole(cell.y())).or_default();
+            *row = row.saturating_add(1);
+        }
+        let across = beside.values().copied().max().unwrap_or(1);
         #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
@@ -896,6 +1085,7 @@ fn bind(
     };
 
     let column = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
+    column.add_css_class(ROW);
     column.set_margin_top(4);
     column.set_margin_bottom(4);
     // As wide as the page and its label: beside them a rectangle may begin.
@@ -915,8 +1105,11 @@ fn bind(
     column.append(&label);
     let cell = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
     cell.set_widget_name(&name_of(index));
+    cell.add_css_class(ROW);
     cell.append(&column);
     fit(cell.upcast_ref(), at.get());
+    // The same page is as pale as it was; of another one the list says so after this.
+    cell.set_opacity(item.child().map_or(1.0, |before| before.opacity()));
     item.set_child(Some(&cell));
 }
 

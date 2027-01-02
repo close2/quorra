@@ -2326,8 +2326,19 @@ pub trait NativeWindow {
                 self.panel_moved(document, crate::panel::Tab::Layers);
             }
             // Each list names pages by where they stood.
-            Event::PagesRearranged { document, went } => {
+            Event::PagesRearranged {
+                document,
+                went,
+                led,
+            } => {
                 crate::page_choice::in_a_window::rearranged(self, document, &went);
+                // What an earlier deletion broke is said of pages that stand elsewhere now, or is undone.
+                self.state_mut()
+                    .messages
+                    .withdraw(Some(document), crate::message_line::Subject::LedThere);
+                if let Some(saying) = crate::message_line::about::led_there(&led) {
+                    self.raise(Some(document), saying);
+                }
                 let state = self.state_mut();
                 if state.documents.focused() == document {
                     state.panels.owe_every();

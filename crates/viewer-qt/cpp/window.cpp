@@ -2459,6 +2459,14 @@ QWidget* MainWindow::buildPages()
         tell([&] { host_->page_pressed(static_cast<std::size_t>(row), shift(held), ctrl(held)); });
     };
     view->released = [=, this](bool dragged) { tell([&] { host_->page_released(dragged); }); };
+    view->dragged = [=, this](int row, bool behind) {
+        std::size_t many = 0;
+        tell([&] { many = host_->pages_dragged(row, behind); });
+        return static_cast<int>(many);
+    };
+    view->scrollsAt = [this](int y, int height) {
+        return busy_ ? 0 : host_->pages_scroll(static_cast<float>(y), static_cast<float>(height));
+    };
     view->round = [=, this](const std::vector<int>& rows, Qt::KeyboardModifiers held, bool ends) {
         const std::vector<std::size_t> pages(rows.begin(), rows.end());
         tell([&] {
@@ -2539,7 +2547,7 @@ QWidget* MainWindow::buildPages()
     pagesSize_->setPageStep(sizes[0] / 2);
     pagesSize_->setSingleStep(sizes[0] / 4);
     pagesSize_->setFixedWidth(160);
-    pagesSize_->setToolTip(text(host_->grid_size_called()));
+    pagesSize_->setToolTip(plainTip(text(host_->grid_size_called())));
     pagesSize_->setAccessibleName(text(host_->grid_size_called()));
     pagesSize_->hide();
     connect(pagesSize_, &QSlider::valueChanged, this, [=, this](int side) {
@@ -2641,6 +2649,8 @@ void MainWindow::showTheChosenPages(bool follow)
     const int at = host_->page_at();
     pageView_->showTheChoice(rows, at, follow && at != pageAt_);
     pageAt_ = at;
+    const rust::Vec<std::size_t> cut = host_->pages_cut();
+    pageView_->showTheCut(std::vector<int>(cut.begin(), cut.end()));
     const QString says = text(host_->pages_say());
     pagesSay_->setText(says);
     pagesSay_->setVisible(!says.isEmpty());

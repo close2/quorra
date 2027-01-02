@@ -70,6 +70,9 @@ pub enum PageDeed {
     Duplicate,
     /// They stand, in the order they have, before this page, or behind the last where it is `None`.
     Before(Option<PageSource>),
+    /// Each gets a second one like it, and those stand, in the order the pages have, before this page or
+    /// behind the last.
+    CopyBefore(Option<PageSource>),
 }
 
 /// Why pages stay as they are.

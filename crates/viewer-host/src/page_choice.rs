@@ -16,14 +16,17 @@
 use std::collections::BTreeSet;
 use std::ops::RangeInclusive;
 
-use viewer_core::{Command, Edit, WhichPages};
+use viewer_core::{Command, Edit, PageWork, WhichPages};
 
 use crate::keys::{Key, Modifiers};
 
 pub mod in_a_window;
 pub mod looking;
+mod moving;
 mod range;
 
+use moving::{Carried, Drag};
+pub use moving::{DropAt, EDGE_EVERY, Rectangle, edge_scroll};
 pub use range::{NoSuchPages, PagesByName, pages_of};
 
 #[cfg(test)]
@@ -47,6 +50,10 @@ pub struct PageChoice {
     /// The press that is still down on a page of several chosen: let go without a drag, it chooses that page
     /// alone.
     held: Option<usize>,
+    /// What the pointer does with the pages chosen.
+    drag: Drag,
+    /// The pages that were cut or copied.
+    carried: Option<Carried>,
     /// Whether the list or the grid is on the screen.
     seen: bool,
     /// Moved whenever what is shown of the choice is another.
@@ -94,6 +101,8 @@ pub enum Came {
     Read(usize),
     /// The keyboard goes back to the page.
     Leave,
+    /// This is to be done to the pages chosen ([`PageChoice::work`]), and the keyboard stays in the list.
+    Do(PageWork),
 }
 
 impl PageChoice {
@@ -241,11 +250,20 @@ impl PageChoice {
         Came::Show(page)
     }
 
-    /// The button came up, `dragged` where it had moved the pages meanwhile.
+    /// The button came up, `dragged` where it had moved the pages meanwhile: they go to where
+    /// [`Self::drag`] said last.
     pub fn release(&mut self, dragged: bool) -> Came {
-        match self.held.take() {
-            Some(page) if !dragged => self.go_to(page),
-            _ => Came::Here,
+        let held = self.held.take();
+        match std::mem::take(&mut self.drag) {
+            Drag::To(at) => {
+                self.moved();
+                at.map_or(Came::Here, |at| self.to_go(at.place()))
+            }
+            Drag::CalledOff => Came::Here,
+            Drag::No => match held {
+                Some(page) if !dragged => self.go_to(page),
+                _ => Came::Here,
+            },
         }
     }
 
@@ -282,8 +300,20 @@ impl PageChoice {
     /// An arrow goes to the next page and chooses it alone, with Shift it chooses up to there, and with Ctrl it
     /// goes there and leaves the choice, which Space then adds to or takes from.
     pub fn key(&mut self, key: Key, held: Modifiers, rows: Rows) -> Came {
-        if held.alt || self.count == 0 {
+        if self.count == 0 {
             return Came::NotHere;
+        }
+        if held.alt {
+            let alone = !held.ctrl && !held.shift;
+            let goes = alone.then(|| self.goes(key, rows)).flatten();
+            return goes.unwrap_or(Came::NotHere);
+        }
+        if let Some(came) = self.done_by(key, held) {
+            return if matches!(came, Came::Do(_)) && self.chosen.is_empty() {
+                Came::Here
+            } else {
+                came
+            };
         }
         if let Some(to) = self.leads_to(key, rows) {
             match (held.shift, held.ctrl) {
@@ -311,7 +341,15 @@ impl PageChoice {
                 }
                 None => return Came::Leave,
             },
-            // First the pages chosen, then the list.
+            // First what is being dragged, then what was cut, then the pages chosen, then the list.
+            Key::Escape if matches!(self.drag, Drag::To(_)) => {
+                self.drag = Drag::CalledOff;
+                self.moved();
+            }
+            Key::Escape if self.carried.as_ref().is_some_and(|carried| carried.cut) => {
+                self.carried = None;
+                self.moved();
+            }
             Key::Escape if self.chosen.len() > 1 => match self.at {
                 Some(at) => self.only(at),
                 None => self.none(),
@@ -414,6 +452,14 @@ impl PageChoice {
         self.count = count;
         self.before = None;
         self.held = None;
+        if matches!(self.drag, Drag::To(_)) {
+            self.drag = Drag::CalledOff;
+        }
+        self.carried = self.carried.take().and_then(|carried| {
+            let pages: BTreeSet<usize> =
+                carried.pages.iter().filter_map(|page| to(*page)).collect();
+            (!pages.is_empty()).then_some(Carried { pages, ..carried })
+        });
         if self.seen && stayed.len() < count {
             self.these((0..count).filter(|page| !stayed.contains(page)));
             return;
@@ -468,10 +514,11 @@ impl PageChoice {
     }
 
     /// The line under the list, and what a screen reader says of it: how many are chosen, where it is more
-    /// than the one a person is at.
+    /// than the one a person is at, or that they are cut or copied.
     #[must_use]
     pub fn says(&self) -> Option<String> {
-        (self.len() > 1).then(|| pages_chosen(self.len(), self.count))
+        self.says_what_is_carried()
+            .or_else(|| (self.len() > 1).then(|| pages_chosen(self.len(), self.count)))
     }
 }
 

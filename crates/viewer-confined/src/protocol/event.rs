@@ -385,13 +385,24 @@ pub(super) fn encode_event(event: &Event) -> Result<Vec<u8>, Uncarried> {
                 .u8(operation_code(*operation))
                 .strings(notes);
         }
-        Event::PagesRearranged { document, went } => {
+        Event::PagesRearranged {
+            document,
+            went,
+            led,
+        } => {
             writer
                 .u8(k::PAGES_REARRANGED)
                 .document(*document)
                 .usize(went.len());
             for place in went {
                 writer.option_usize(*place);
+            }
+            writer
+                .usize(led.links)
+                .usize(led.bookmarks)
+                .usize(led.on.len());
+            for page in &led.on {
+                writer.usize(*page);
             }
         }
         Event::AttachmentsChanged { document } => {
@@ -811,6 +822,13 @@ fn read_event(reader: &mut Reader<'_>) -> Result<Event, ProtocolError> {
             went: reader.list("where the pages went", |reader| {
                 reader.option_usize("where a page went")
             })?,
+            led: viewer_core::LedThere {
+                links: reader.usize("how many links led there")?,
+                bookmarks: reader.usize("how many bookmarks led there")?,
+                on: reader.list("the pages those links are on", |reader| {
+                    reader.usize("a page with a link")
+                })?,
+            },
         },
         k::ATTACHMENTS_CHANGED => Event::AttachmentsChanged {
             document: reader.document(what)?,

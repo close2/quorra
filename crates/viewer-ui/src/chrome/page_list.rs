@@ -2,6 +2,7 @@
 //! them. What is chosen is [`viewer_host::page_choice::PageChoice`]'s to say.
 
 use pdf_render::DisplayList;
+use viewer_host::page_choice::{DropAt, Rectangle, edge_scroll};
 use viewer_host::page_grid;
 
 use super::{
@@ -15,6 +16,20 @@ pub(super) const CHOSEN: Color = Color {
     g: 0.81,
     b: 0.95,
     a: 1.0,
+};
+
+/// The line where dragged pages go, and the ground of their number.
+const DROP: Color = Color {
+    r: 0.13,
+    g: 0.37,
+    b: 0.73,
+    a: 1.0,
+};
+
+/// What lies over a page that is cut.
+const VEIL: Color = Color {
+    a: 0.6,
+    ..BACKGROUND
 };
 
 /// How much of the row at either side is beside the page, where a rectangle may begin.
@@ -314,6 +329,117 @@ impl Sidebar {
         self.band = None;
     }
 
+    /// The place of `page` in the part of the list that is seen, in logical pixels.
+    fn place(&self, page: usize) -> Rectangle {
+        let cells = self.cells();
+        let (left, top) = cells.of(page);
+        (left, top - self.scrolled(), cells.wide, cells.high)
+    }
+
+    /// Where pages held at `at` of the panel would go: nowhere beside the panel.
+    #[must_use]
+    pub fn drop_at(
+        &self,
+        at: (f32, f32),
+        content: Content<'_>,
+        height: u32,
+        scale: f32,
+    ) -> Option<DropAt> {
+        let (x, down) = self.in_the_list(at, scale);
+        let wide = self.grid.map_or_else(|| self.wide(1.0), |(wide, _)| wide);
+        if !(0.0..=wide).contains(&x) {
+            return None;
+        }
+        let y = (down - self.scrolled()).clamp(0.0, tall(height, scale));
+        let cells = self
+            .pages_seen(content.page_count, height, scale)
+            .map(|page| (page, self.place(page)));
+        DropAt::near(cells, (x, y), self.across())
+    }
+
+    /// The pages chosen are dragged, with the pointer at this point of the panel; or nothing is.
+    pub const fn carry(&mut self, at: Option<(f32, f32)>) {
+        self.carried = at;
+    }
+
+    /// Scrolls on where pages are held `down` the panel near an edge of the list: whether it does.
+    pub fn scroll_with_pages(
+        &mut self,
+        down: f32,
+        content: Content<'_>,
+        height: u32,
+        scale: f32,
+    ) -> bool {
+        let list = tall(height, scale) - self.foot(content);
+        let before = self.scrolled();
+        self.scroll(
+            edge_scroll(down / scale.max(0.01) - TABS, list),
+            content,
+            height,
+            scale,
+        );
+        self.scrolled().to_bits() != before.to_bits()
+    }
+
+    /// Draws the pages that are cut paler, and while pages are dragged the line where they go and how many they
+    /// are beside the pointer.
+    pub(super) fn draw_the_drag(
+        &self,
+        list: &mut DisplayList,
+        chrome: &Chrome,
+        content: Content<'_>,
+        high: f32,
+        scale: f32,
+    ) {
+        /// How thick the line is, in logical pixels.
+        const THICK: f32 = 4.0;
+
+        let Some(choice) = content.choice.map(|kept| kept.chosen) else {
+            return;
+        };
+        let on_the_panel = |(x, y, wide, high): Rectangle| {
+            (x * scale, (y + TABS) * scale, wide * scale, high * scale)
+        };
+        for page in choice.cut() {
+            let place = on_the_panel(self.place(page));
+            if place.1 < high && place.1 + place.3 > 0.0 {
+                rectangle(list, place, VEIL);
+            }
+        }
+        let Some((x, y)) = self.carried else {
+            return;
+        };
+        if let Some(drop) = choice.drop_at() {
+            let line = drop.line(self.place(drop.page), self.across(), THICK);
+            rectangle(
+                list,
+                on_the_panel((line.0, line.1.max(0.0), line.2, line.3)),
+                DROP,
+            );
+        }
+        let (number, size) = (choice.carries().to_string(), TEXT_SIZE * scale);
+        let letters = chrome.width(&number, size, Style::default());
+        let all = self
+            .grid
+            .map_or_else(|| self.wide(scale), |(wide, _)| wide * scale);
+        // Right of the pointer and below it, as far as the list goes.
+        let (wide, tall) = (12.0_f32.mul_add(scale, letters), 1.5 * size);
+        let left = 14.0_f32.mul_add(scale, x).min(all - wide).max(0.0);
+        let top = 14.0_f32
+            .mul_add(scale, y)
+            .min(high - tall)
+            .max(TABS * scale);
+        rectangle(list, (left, top, wide, tall), DROP);
+        let _ = chrome.text(
+            list,
+            &number,
+            (left + (wide - letters) / 2.0, 1.1_f32.mul_add(size, top)),
+            size,
+            Style::default(),
+            Color::WHITE,
+        );
+    }
+
     /// How many whole rows of pages the list shows.
     #[must_use]
     pub fn whole_pages(&self, height: u32, scale: f32) -> usize {
@@ -466,8 +592,10 @@ impl Sidebar {
 
     /// How high the line under the list is, in logical pixels: none where it says nothing.
     pub(super) fn foot(&self, content: Content<'_>) -> f32 {
-        let many = content.choice.is_some_and(|kept| kept.chosen.len() > 1);
-        let says = self.shows_pages() && (many || self.grid.is_some());
+        let speaks = content
+            .choice
+            .is_some_and(|kept| kept.chosen.says().is_some());
+        let says = self.shows_pages() && (speaks || self.grid.is_some());
         if says { TEXT_SIZE * ROW_HEIGHT } else { 0.0 }
     }
 

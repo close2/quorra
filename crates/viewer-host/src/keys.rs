@@ -219,6 +219,9 @@ pub enum Key {
     /// The letter `v` — the document as it was signed, for as long as the key is held
     /// ([`WindowAct::AsSigned`], ADR 11509).
     V,
+    /// The letter `x` — with Control the pages chosen in the list of pages are cut
+    /// ([`crate::page_choice`]); over the page it means nothing.
+    X,
     /// The letter `w` — the magnification every §12.7 control fits at.
     W,
     /// The letter `y` — redo.
@@ -338,6 +341,7 @@ impl Key {
         Self::T,
         Self::U,
         Self::V,
+        Self::X,
         Self::W,
         Self::Y,
         Self::Z,
@@ -888,9 +892,9 @@ pub fn meaning(
         // Enter presses a push-button §12.5.1's focus is on, which a host asks
         // `crate::pressed` about before this table; with none focused there is nothing on the
         // page for the key to press, and turning a page on it would be a second Space.
-        // `g`, the comma and three of the digits are bound with Control alone, and `q` with
-        // Alt.
-        Key::Enter | Key::G | Key::Q | Key::One | Key::Two | Key::Nine | Key::Comma => {
+        // `g`, the comma and three of the digits are bound with Control alone, `q` with
+        // Alt, and `x` in the list of pages alone.
+        Key::Enter | Key::G | Key::Q | Key::X | Key::One | Key::Two | Key::Nine | Key::Comma => {
             return None;
         }
         Key::Left | Key::PageUp => Meaning::Send(Command::GoTo(PageTarget::Previous)),
@@ -1474,6 +1478,7 @@ pub const fn latin_letter(position: Position) -> Option<Key> {
             28 => Key::T,
             30 => Key::U,
             55 => Key::V,
+            53 => Key::X,
             25 => Key::W,
             29 => Key::Y,
             52 => Key::Z,
@@ -1502,6 +1507,7 @@ pub const fn latin_letter(position: Position) -> Option<Key> {
             0x54 => Key::T,
             0x55 => Key::U,
             0x56 => Key::V,
+            0x58 => Key::X,
             0x57 => Key::W,
             0x59 => Key::Y,
             0x5a => Key::Z,
@@ -1571,8 +1577,8 @@ mod tests {
             latin_letter(Position::WindowsVirtualKey(0x4f)),
             Some(Key::O)
         );
-        // The `x` key, which the table binds nothing to.
-        assert_eq!(latin_letter(Position::Xkb(53)), None);
+        // The `i` key, which the table binds nothing to.
+        assert_eq!(latin_letter(Position::Xkb(31)), None);
         let held = Modifiers::NONE;
         let panel = meaning(Key::O, held, Mode::Reading, Waiting::Nothing);
         assert!(matches!(panel, Some(Meaning::Window(WindowAct::Panel))));
@@ -1628,6 +1634,7 @@ mod tests {
                 | Key::T
                 | Key::U
                 | Key::V
+                | Key::X
                 | Key::W
                 | Key::Y
                 | Key::Z
@@ -1668,7 +1675,7 @@ mod tests {
         }
         assert_eq!(
             seen.len(),
-            52,
+            53,
             "the list is the enumeration, and no shorter"
         );
     }
@@ -1691,7 +1698,11 @@ mod tests {
                     super::meaning(*system, *key, *held, Mode::Reading, Waiting::Nothing).is_some()
                 })
             });
-            assert!(bound, "{key:?} reaches the page and means nothing");
+            // That one is the list of pages' (`crate::page_choice`).
+            assert!(
+                bound || *key == Key::X,
+                "{key:?} reaches the page and means nothing"
+            );
         }
         // Enter alone presses the push-button §12.5.1's focus is on, which `crate::pressed`
         // answers before this table is asked.

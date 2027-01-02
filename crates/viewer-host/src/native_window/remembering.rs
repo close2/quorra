@@ -170,6 +170,8 @@ pub(super) fn go_there(window: &mut (impl NativeWindow + ?Sized), page: usize) {
     let front = state.documents.focused();
     state.messages.withdraw(Some(front), Subject::StoppedAt);
     window.dispatch(Command::GoTo(PageTarget::Index(page)));
+    // To look at something on the page is to read it.
+    crate::page_grid::give(window, false);
 }
 
 /// [`NativeWindow::remembered`].

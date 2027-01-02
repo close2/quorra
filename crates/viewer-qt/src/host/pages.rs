@@ -1,7 +1,7 @@
 //! The list of pages, as a person chooses in it: what was pressed, told to
 //! [`viewer_host::page_choice`], and what is chosen, for the widget to show (ADR 11705).
 
-use viewer_host::page_choice::{Came, Rows, in_a_window};
+use viewer_host::page_choice::{Came, DropAt, Rows, edge_scroll, in_a_window};
 use viewer_host::{Modifiers, page_grid, page_pictures};
 
 use super::Host;
@@ -23,6 +23,26 @@ impl Host {
     /// The button came up; `dragged` where it had moved away meanwhile.
     pub(crate) fn page_released(&mut self, dragged: bool) {
         in_a_window::release(self, dragged);
+    }
+
+    /// The chosen pages are dragged, and would stand beside page `index`, `behind` it or before it; nowhere
+    /// where that is less than nought. How many they are.
+    pub(crate) fn pages_dragged(&mut self, index: i32, behind: bool) -> usize {
+        let at = usize::try_from(index)
+            .ok()
+            .map(|page| DropAt { page, behind });
+        in_a_window::drag(self, at)
+    }
+
+    /// How far the list scrolls on with pages held at `y` of its `height`.
+    #[expect(clippy::unused_self, reason = "the bridge asks the host")]
+    pub(crate) fn pages_scroll(&self, y: f32, height: f32) -> i32 {
+        whole(edge_scroll(y, height))
+    }
+
+    /// The pages that are cut, which are drawn paler.
+    pub(crate) fn pages_cut(&self) -> Vec<usize> {
+        self.state.showing.choice.cut().collect()
     }
 
     /// A rectangle touches `pages` now, and it is finished where it `ends`.
@@ -54,7 +74,7 @@ impl Host {
         };
         match in_a_window::key(self, key, held, Rows { across, down }) {
             Came::NotHere => NOT_THE_LIST_S,
-            Came::Here | Came::Show(_) => THE_LIST_S,
+            Came::Here | Came::Show(_) | Came::Do(_) => THE_LIST_S,
             Came::Read(_) | Came::Leave => BACK_TO_THE_PAGE,
         }
     }

@@ -682,6 +682,29 @@ pub fn stopped_at(page: usize) -> Saying {
     )
 }
 
+/// What led to the pages that were deleted, where anything did. Said once, after it.
+#[must_use]
+pub fn led_there(led: &viewer_core::LedThere) -> Option<Saying> {
+    let mut saying = saying(
+        Subject::LedThere,
+        Kind::Done,
+        format!("{}.", led.says()?),
+        "The links are still on their pages and lead nowhere now. The bookmarks went with the pages.",
+        [
+            led.on
+                .first()
+                .map(|page| Act::reply("Show", Reply::GoToPage(*page))),
+            Act::command("Undo", "Undo"),
+        ],
+    );
+    saying.details = led
+        .on
+        .iter()
+        .map(|page| format!("On page {}.", page.saturating_add(1)))
+        .collect();
+    Some(saying)
+}
+
 /// How many of the people a copy is for the line itself names.
 const MOST_NAMED: usize = 4;
 

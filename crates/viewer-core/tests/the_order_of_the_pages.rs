@@ -201,6 +201,12 @@ fn each_is_one_step_and_the_saved_file_shows_it() {
             vec![1, 2, 2, 3, 4, 5, 6, 6],
             5,
         ),
+        (
+            vec![5, 1],
+            PageWork::CopyBefore(3),
+            vec![1, 2, 3, 2, 6, 4, 5, 6],
+            6,
+        ),
         (vec![1, 4], quarter, vec![1, 2, 3, 4, 5, 6], 4),
     ] {
         let mut viewer = opened(file());
@@ -269,6 +275,16 @@ fn what_led_there_is_said_once() {
         said(&work(&mut viewer, &[2], PageWork::Delete)),
         ["2 links and 1 bookmark led there"]
     );
+    does(&mut viewer, Command::Undo);
+    let led = work(&mut viewer, &[2], PageWork::Delete)
+        .into_iter()
+        .find_map(|event| match event {
+            Event::PagesRearranged { led, .. } => Some(led),
+            _ => None,
+        })
+        .expect("the pages changed");
+    assert_eq!((led.links, led.bookmarks), (2, 1));
+    assert_eq!(led.on, [0, 1], "the pages the links are on");
     assert_eq!(bookmarks(&viewer), [("five".to_owned(), true)]);
     does(
         &mut viewer,

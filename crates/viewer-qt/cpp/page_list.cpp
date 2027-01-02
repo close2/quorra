@@ -8,6 +8,7 @@
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QNativeGestureEvent>
+#include <QPainter>
 #include <QRubberBand>
 #include <QScrollBar>
 #include <QTimer>
@@ -31,7 +32,7 @@ PageListView::PageListView(QWidget* parent) : QListView(parent)
     setDragEnabled(false);
     edge_ = new QTimer(this);
     edge_->setInterval(kEdgeEvery);
-    connect(edge_, &QTimer::timeout, this, [this] { stretch(false); });
+    connect(edge_, &QTimer::timeout, this, [this] { carrying_ ? carry() : stretch(false); });
 }
 
 void PageListView::showTheChoice(const std::vector<int>& rows, int at, bool follow)
@@ -124,7 +125,14 @@ bool PageListView::event(QEvent* event)
     // The window has meanings of its own for these, which are the page's.
     if (event->type() == QEvent::ShortcutOverride) {
         auto* press = static_cast<QKeyEvent*>(event);
-        const bool every = press->key() == Qt::Key_A && press->modifiers() == Qt::ControlModifier;
+        const Qt::KeyboardModifiers held = press->modifiers();
+        const int letter = press->key();
+        const bool every = held == Qt::ControlModifier
+            && (letter == Qt::Key_A || letter == Qt::Key_X || letter == Qt::Key_C || letter == Qt::Key_V);
+        const bool turns = letter == Qt::Key_R && !(held & ~Qt::KeyboardModifiers(Qt::ShiftModifier));
+        const bool goes = held.testFlag(Qt::AltModifier)
+            && (letter == Qt::Key_Up || letter == Qt::Key_Down || letter == Qt::Key_Left
+                || letter == Qt::Key_Right);
         switch (press->key()) {
         case Qt::Key_Escape:
         case Qt::Key_Space:
@@ -138,13 +146,14 @@ bool PageListView::event(QEvent* event)
         case Qt::Key_PageDown:
         case Qt::Key_Home:
         case Qt::Key_End:
-            if (!press->modifiers().testFlag(Qt::AltModifier)) {
+        case Qt::Key_Delete:
+            if (goes || !held.testFlag(Qt::AltModifier)) {
                 event->accept();
                 return true;
             }
             break;
         default:
-            if (every) {
+            if (every || turns) {
                 event->accept();
                 return true;
             }
@@ -186,7 +195,17 @@ void PageListView::mouseMoveEvent(QMouseEvent* event)
     }
     event->accept();
     const QPoint at = event->position().toPoint();
-    if (onAPage_ || (!rounding_ && (at - from_).manhattanLength() < QApplication::startDragDistance())) {
+    if (carrying_) {
+        carry();
+        return;
+    }
+    if (!rounding_ && (at - from_).manhattanLength() < QApplication::startDragDistance()) {
+        return;
+    }
+    if (onAPage_) {
+        carrying_ = true;
+        edge_->start();
+        carry();
         return;
     }
     rounding_ = true;
@@ -208,6 +227,14 @@ void PageListView::mouseReleaseEvent(QMouseEvent* event)
         rounding_ = false;
         edge_->stop();
         band_->hide();
+    } else if (carrying_) {
+        carry();
+        carrying_ = false;
+        edge_->stop();
+        many_ = 0;
+        dropRow_ = -1;
+        viewport()->update();
+        released(true);
     } else if (onAPage_) {
         released((event->position().toPoint() - from_).manhattanLength()
                  >= QApplication::startDragDistance());
@@ -273,26 +300,125 @@ void PageListView::stretch(bool ends)
     round(rows, QGuiApplication::keyboardModifiers(), ends);
 }
 
+int PageListView::across() const
+{
+    const QRect one = visualRect(model()->index(0, 0));
+    int beside = 1;
+    while (beside < model()->rowCount() && visualRect(model()->index(beside, 0)).top() == one.top()) {
+        ++beside;
+    }
+    return beside;
+}
+
+void PageListView::carry()
+{
+    const QPoint at = viewport()->mapFromGlobal(QCursor::pos());
+    const QRect inside = viewport()->rect();
+    if (const int on = scrollsAt(at.y(), inside.height()); on != 0) {
+        verticalScrollBar()->setValue(verticalScrollBar()->value() + on);
+    }
+    int row = -1;
+    bool behind = false;
+    // Over the page beside the panel they are going nowhere.
+    if (at.x() >= inside.left() && at.x() <= inside.right()) {
+        const int y = std::clamp(at.y(), inside.top(), inside.bottom());
+        // The row first, and then the page in it: what is right of the last page belongs to that row.
+        std::pair<int, int> nearest;
+        const auto off = [](int point, int from, int to) { return std::max({from - point, point - to, 0}); };
+        const auto [first, last] = inSight();
+        for (int one = first; one < last; ++one) {
+            const QRect cell = visualRect(model()->index(one, 0));
+            const std::pair<int, int> far(off(y, cell.top(), cell.bottom()),
+                                          off(at.x(), cell.left(), cell.right()));
+            if (row < 0 || far < nearest) {
+                nearest = far;
+                row = one;
+                behind = across() > 1 ? at.x() > cell.center().x() : y > cell.center().y();
+            }
+        }
+    }
+    many_ = dragged(row, behind);
+    dropRow_ = many_ > 0 ? row : -1;
+    dropBehind_ = behind;
+    viewport()->update();
+}
+
+void PageListView::showTheCut(const std::vector<int>& rows)
+{
+    if (cut_ != rows) {
+        cut_ = rows;
+        viewport()->update();
+    }
+}
+
+void PageListView::paintEvent(QPaintEvent* event)
+{
+    QListView::paintEvent(event);
+    if (cut_.empty() && many_ == 0) {
+        return;
+    }
+    QPainter painter(viewport());
+    painter.setRenderHint(QPainter::Antialiasing);
+    QColor veil = palette().color(QPalette::Base);
+    veil.setAlphaF(0.6F);
+    for (const int row : cut_) {
+        painter.fillRect(visualRect(model()->index(row, 0)), veil);
+    }
+    if (many_ == 0) {
+        return;
+    }
+    const QColor colour = palette().color(QPalette::Highlight);
+    constexpr int kThick = 4;
+    if (dropRow_ >= 0) {
+        const QRect cell = visualRect(model()->index(dropRow_, 0));
+        QRect line;
+        if (across() > 1) {
+            const int x = dropBehind_ ? cell.right() + 1 : cell.left();
+            line = QRect(std::clamp(x - kThick / 2, 0, viewport()->width() - kThick), cell.top(), kThick,
+                         cell.height());
+        } else {
+            const int y = dropBehind_ ? cell.bottom() + 1 : cell.top();
+            line = QRect(cell.left(), std::clamp(y - kThick / 2, 0, viewport()->height() - kThick),
+                         cell.width(), kThick);
+        }
+        // It may stand between two pages that are chosen.
+        painter.fillRect(line.adjusted(-1, -1, 1, 1), palette().color(QPalette::HighlightedText));
+        painter.fillRect(line, colour);
+    }
+    // Right of the pointer and below it, as far as the list goes.
+    const QString number = QString::number(many_);
+    QFont bold = font();
+    bold.setBold(true);
+    painter.setFont(bold);
+    const QFontMetrics letters(bold);
+    const int high = letters.height() + 4;
+    const QSize size(std::max(high, letters.horizontalAdvance(number) + 14), high);
+    const QPoint at = viewport()->mapFromGlobal(QCursor::pos()) + QPoint(14, 14);
+    const QRect round(QPoint(std::clamp(at.x(), 0, std::max(0, viewport()->width() - size.width())),
+                             std::clamp(at.y(), 0, std::max(0, viewport()->height() - size.height()))),
+                      size);
+    painter.setPen(palette().color(QPalette::HighlightedText));
+    painter.setBrush(colour);
+    painter.drawRoundedRect(round, high / 2.0, high / 2.0);
+    painter.setPen(palette().color(QPalette::HighlightedText));
+    painter.drawText(round, Qt::AlignCenter, number);
+}
+
 void PageListView::keyPressEvent(QKeyEvent* event)
 {
-    int across = 1;
     int down = 1;
     const QModelIndex first = indexAt(QPoint(viewport()->width() / 2, viewport()->height() / 2));
     const QModelIndex one = first.isValid() ? first : model()->index(0, 0);
     const QRect cell = visualRect(one);
     if (cell.height() > 0) {
         down = std::max(1, viewport()->height() / (cell.height() + spacing()));
-        for (int row = one.row() + 1;
-             row < model()->rowCount() && visualRect(model()->index(row, 0)).top() == cell.top(); ++row) {
-            ++across;
-        }
-        for (int row = one.row() - 1;
-             row >= 0 && visualRect(model()->index(row, 0)).top() == cell.top(); --row) {
-            ++across;
-        }
     }
-    if (key(*event, across, down)) {
+    if (key(*event, across(), down)) {
         event->accept();
+        if (carrying_) {
+            // Escape calls it off; any other key may have moved the list under the pointer.
+            carry();
+        }
     } else {
         // The window's own table has the rest, which a list would search its rows by.
         event->ignore();
