@@ -1,6 +1,9 @@
 //! *Make Smaller…*: what takes the room in a document, three ways to take less, each with the size it
 //! really comes to, and the one that is saved (ADRs 11056, 11586).
 //!
+//! Under the ways stand the pages that look different in the file that is chosen, each to be looked at before
+//! it is saved ([`crate::before_and_after`], ADR 11739).
+//!
 //! [`Making`] is the whole of it: it asks `quorra-transform-worker` one thing after another
 //! (`runner`), keeps the files that come back, and says at any moment what a dialogue shows
 //! ([`Making::shown`]): rows from the top, each with what it is called, what it holds and what it does. A
@@ -17,6 +20,7 @@ mod shown;
 
 use std::time::{Duration, Instant};
 
+use pdf_difference_worker::{Announced, Expected, One};
 use pdf_transform::smaller::DOTS;
 use pdf_transform::smaller::at_most::Tried;
 use pdf_transform::smaller::facts::Fact;
@@ -24,6 +28,7 @@ use pdf_transform::weigh::{Share, Weighed};
 use viewer_core::{DocumentId, Secret};
 
 use crate::archiving::Wake;
+use crate::before_and_after::BeforeAndAfter;
 use crate::errand::ending::{Made, Written};
 use crate::locked::Told;
 use crate::message_line::{Saying, about};
@@ -196,12 +201,12 @@ struct HeavyPage {
 }
 
 /// What a way came to.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 enum Came {
     /// A file of `size` bytes, kept where it is smaller and there is room for it.
     To {
         size: usize,
-        file: Option<Vec<u8>>,
+        file: Option<pdf_syntax::FileBytes>,
         /// What became of the heavy pages, where they were to be drawn.
         heavy: Vec<HeavyPage>,
         /// The pages whose numbers stay, and why.
@@ -233,6 +238,8 @@ pub struct Making {
     broken: Option<String>,
     came: Vec<(Way, Came)>,
     running: Option<Running>,
+    /// The file made the one way, held against the document.
+    beside: Option<(Way, BeforeAndAfter)>,
     /// The person wants no more to be worked out, until they do something else.
     stopped: bool,
     choice: Choice,
@@ -265,6 +272,7 @@ impl Making {
             broken: None,
             came: Vec::new(),
             running: None,
+            beside: None,
             stopped: false,
             choice: Choice::Nothing,
             grey: false,
@@ -283,10 +291,16 @@ impl Making {
 
     /// Takes in what a person did.
     pub fn did(&mut self, did: Did) {
+        if let Some((_, beside)) = &mut self.beside {
+            beside.did(&did);
+        }
         match did {
             Did::Stopped => {
                 self.running = None;
                 self.stopped = true;
+                if let Some((_, beside)) = &mut self.beside {
+                    beside.stop();
+                }
                 return;
             }
             Did::Pressed(id) => match id {
@@ -352,17 +366,58 @@ impl Making {
                 Ok(running) => self.running = Some(running),
                 Err(why) => self.broken = Some(why),
             }
-            moved = true;
+            return true;
         }
-        moved
+        if let Some((_, beside)) = &mut self.beside {
+            moved |= beside.look();
+        }
+        moved | self.compare(wake)
+    }
+
+    /// Begins to hold the file that is chosen against the document, where there is one that is not yet;
+    /// whether anything moved. What was compared of another file says nothing of this one and goes.
+    fn compare(&mut self, wake: impl FnOnce() -> Wake) -> bool {
+        let Some((way, file, announced)) = self.to_compare() else {
+            let way = self.way();
+            return self.beside.take_if(|(of, _)| Some(*of) != way).is_some();
+        };
+        let password = || self.password.as_ref().map(crate::password::copy);
+        let was = One {
+            bytes: self.bytes.clone(),
+            password: password(),
+        };
+        let is = One {
+            bytes: file,
+            password: password(),
+        };
+        let beside = BeforeAndAfter::of(was, is, announced, wake());
+        self.beside = Some((way, beside));
+        true
+    }
+
+    /// The file that is chosen, which way it was made and how it was said to look different, where it is not
+    /// compared yet.
+    fn to_compare(&self) -> Option<(Way, pdf_syntax::FileBytes, Announced)> {
+        let way = self.way().filter(|_| !self.stopped)?;
+        if self.beside.as_ref().is_some_and(|(of, _)| *of == way) {
+            return None;
+        }
+        let (file, came) = self.ready()?;
+        Some((way, file.clone(), announced(way, came)))
+    }
+
+    /// Goes back from a page that is looked at to the rows; whether one was.
+    pub fn goes_back(&mut self) -> bool {
+        (self.beside.as_mut()).is_some_and(|(_, beside)| beside.goes_back())
     }
 
     /// How long to wait before looking again, or `None` where nothing is worked out.
     #[must_use]
     pub fn interval(&self) -> Option<Duration> {
         let settling = self.typed.1.is_some();
-        (self.running.is_some() || settling || !self.wanted().is_empty())
-            .then_some(crate::submit::LOOK)
+        let beside = (self.beside.as_ref()).is_some_and(|(_, beside)| beside.is_at_work());
+        let asks = || !self.wanted().is_empty() || self.to_compare().is_some();
+        (self.running.is_some() || settling || beside || asks()).then_some(crate::submit::LOOK)
     }
 
     /// Every question whose answer is wanted and not there, the first to be asked first: what takes the
@@ -505,7 +560,7 @@ impl Making {
         Came::To {
             size,
             // Nobody is offered a file that is not smaller.
-            file: (size < self.bytes.len()).then_some(file),
+            file: (size < self.bytes.len()).then(|| file.into()),
             heavy,
             keeps,
             taken,
@@ -544,7 +599,7 @@ impl Making {
     }
 
     /// The file that is chosen, where it is there and smaller: what is saved.
-    fn ready(&self) -> Option<(&[u8], &Came)> {
+    fn ready(&self) -> Option<(&pdf_syntax::FileBytes, &Came)> {
         match self.came_of(self.way()?)? {
             came @ Came::To {
                 file: Some(file), ..
@@ -568,7 +623,7 @@ impl Making {
                 None,
             );
         };
-        match crate::saving::copied(place, file) {
+        match crate::saving::copied_whole(place, file) {
             Ok(_) => {
                 let written = Written {
                     path: place.to_owned(),
@@ -581,6 +636,31 @@ impl Making {
             }
             Err(why) => (about::not_smaller(&why), None),
         }
+    }
+}
+
+/// What was said of how the pages of a file made `way` look: pictures with fewer dots, and pages drawn as
+/// pictures. *Lose nothing* said that there is nothing to see.
+fn announced(way: Way, came: &Came) -> Announced {
+    let Came::To { heavy, taken, .. } = came else {
+        return Announced::default();
+    };
+    let for_a_size = || (taken.as_ref()).is_some_and(|tried| tried.setting.is_some());
+    let pictures = way.loss.pictures().is_some() || for_a_size();
+    let fewer = |everything| Expected::FewerDots {
+        everything,
+        grey: way.grey,
+    };
+    Announced {
+        everywhere: if pictures {
+            fewer(false)
+        } else {
+            Expected::Nothing
+        },
+        on: (heavy.iter())
+            .filter(|page| page.stays.is_none())
+            .filter_map(|page| Some((page.page.checked_sub(1)?, fewer(true))))
+            .collect(),
     }
 }
 

@@ -432,3 +432,74 @@ fn a_document_in_place_of_another_does_not_wait_for_its_page() {
         assert_eq!((page(confined), shown(confined)), (1, vec![1]));
     });
 }
+
+/// A page the window's size of so many marks that it crosses as pixels (ADR 0607).
+fn a_page_of_many_marks() -> Vec<u8> {
+    use std::fmt::Write as _;
+
+    let marks = "1 0 0 rg 100 100 200 200 re f\n0 0 1 rg 300 400 1 1 re f\n".repeat(60_000);
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        "<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents 4 0 R >>".to_owned(),
+        format!("<< /Length {} >>\nstream\n{marks}endstream", marks.len()),
+    ];
+    let mut out = String::from("%PDF-2.0\n");
+    let mut table = String::from("0000000000 65535 f \n");
+    for (number, object) in (1..).zip(&objects) {
+        let _ = writeln!(table, "{:010} 00000 n ", out.len());
+        let _ = writeln!(out, "{number} 0 obj\n{object}\nendobj");
+    }
+    let xref = out.len();
+    let _ = write!(
+        out,
+        "xref\n0 5\n{table}trailer << /Size 5 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF"
+    );
+    out.into_bytes()
+}
+
+/// The width and height of the pixels the one page of the frame crossed as, and of the page as it is
+/// placed now.
+fn pixels_and_page(confined: &mut Confined) -> ((u32, u32), (u32, u32)) {
+    let Reply::Frame(frames) = confined.query(Query::Frame).expect("a frame crosses") else {
+        panic!("a frame");
+    };
+    let [shown] = frames.as_slice() else {
+        panic!("one page, not {}", frames.len());
+    };
+    let viewer_confined::Payload::Raster(raster) = &shown.payload else {
+        panic!("the page crosses as pixels");
+    };
+    let pixels = (raster.width, raster.height);
+    let Reply::Geometry(page) = confined.query(Query::PageGeometry(0)).expect("it crosses") else {
+        panic!("the page is placed");
+    };
+    (pixels, (page.width, page.height))
+}
+
+/// **A zoom of a page that crosses as pixels is answered before the page is drawn** (ADR 11716): with where
+/// the page is now and the pixels of before, which a window shows there meanwhile. A second zoom takes the
+/// place of the first one's drawing, and the page comes at the size that stands.
+#[test]
+fn a_page_drawn_as_pixels_holds_no_answer_back() {
+    on(a_page_of_many_marks(), |confined, _| {
+        let (before, page) = pixels_and_page(confined);
+        assert_eq!(before, page, "the first frame was waited for");
+        let zoom = Command::Zoom {
+            zoom: Zoom::In,
+            at: None,
+        };
+        let mut placed = page;
+        for _ in 0..2 {
+            beside(confined, &zoom);
+            assert!(confined.is_reading(), "the page is on its way");
+            let (pixels, page) = pixels_and_page(confined);
+            assert_eq!(pixels, before, "the pixels of before");
+            assert!(page.0 > placed.0, "placed as the page is now");
+            placed = page;
+        }
+        confined.read_to_the_end().expect("the page is drawn");
+        assert!(!confined.is_reading());
+        assert_eq!(pixels_and_page(confined), (placed, placed));
+    });
+}

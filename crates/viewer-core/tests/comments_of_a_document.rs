@@ -13,7 +13,7 @@ use pdf_model::view::{CommentState, Markup};
 use pdf_syntax::ObjectId;
 use viewer_core::{
     Answer, Command, CommentDeed, CommentOnPage, CommentsOfPage, CommentsReader, DocumentId, Edit,
-    Event, MOST_COMMENTS_AT_ONCE, PageTarget, Query, Thing, Viewer,
+    Event, MOST_COMMENTS_AT_ONCE, PageTarget, PageWork, Query, Thing, Viewer, WhichPages,
 };
 
 /// The number of the first annotation of [`file`].
@@ -280,6 +280,28 @@ fn an_edit_moves_its_own_page_alone() {
         CommentDeed::State(CommentState::Completed),
     );
     assert_eq!(moved(&viewer), [true, false]);
+}
+
+/// Two pages that change places take their comments with them, though there are as many pages as before.
+#[test]
+fn a_page_that_moved_is_read_where_it_went() {
+    let mut viewer = opened(file(&[note(100, "/F 4 /Contents (asked)")]));
+    let before = reader(&viewer);
+    let pages: Vec<_> = (0..2).filter_map(|page| before.read(page)).collect();
+    does(
+        &mut viewer,
+        Command::Edit(Edit::Pages {
+            which: WhichPages::These(vec![0]),
+            work: PageWork::Down,
+        }),
+    );
+    let now = reader(&viewer);
+    assert!(pages.iter().all(|page| now.has_moved(&before, page)));
+    let many: Vec<_> = (0..2)
+        .filter_map(|page| now.read(page))
+        .map(|page| page.comments.len())
+        .collect();
+    assert_eq!(many, [0, 1]);
 }
 
 #[test]

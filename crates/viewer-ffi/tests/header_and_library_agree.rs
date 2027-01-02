@@ -920,7 +920,6 @@ fn the_keyboard(expected: &mut BTreeMap<String, i64>) {
         ("LOCKED_COPY", ActKind::LockedCopy),
         ("UNLOCKED_COPY", ActKind::UnlockedCopy),
         ("OPEN_RECENT", ActKind::OpenRecent),
-        ("TAKE_OUT", ActKind::TakeOut),
         ("COPY_FOR_PEOPLE", ActKind::CopyForPeople),
         ("MAKE_SMALLER", ActKind::MakeSmaller),
         ("NEXT_ERRAND", ActKind::NextErrand),

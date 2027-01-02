@@ -117,13 +117,11 @@ pub(crate) struct Beside<'a> {
 /// What one exchange of the window's came to: what it caused, and the pages it left.
 pub(crate) type Exchanged = (Vec<Event>, Vec<Framed>);
 
-/// Sends `commands` and asks everything a window reads off the answer: the most complete confined
-/// window's own list, question by question.
+/// Sends `commands` and asks everything a window reads off the answer, question by question.
 ///
-/// **Copied out of `viewer-gtk`'s `confined/courier.rs` and `confined/heard.rs`**, which a test
-/// outside that crate cannot call. So a question added to that window alone is not counted here;
-/// what is held is the boundary under the list, until one interface stands in every window and this
-/// function is a call of it (`doc/questions/Q2871`, ADR 10428).
+/// **A list of its own**: a window asks through `viewer-seat`, whose answers say nothing of what one
+/// question cost. So a question added there alone is not counted here; what is held is the boundary
+/// under the list (ADR 10428).
 ///
 /// **The questions go down behind the commands**, in one wait ([`Confined::ask_behind`], ADR 11197).
 pub(crate) fn exchange(

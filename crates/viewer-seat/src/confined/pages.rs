@@ -5,7 +5,7 @@
 //! window draws them as it draws every page, and what it hands back is held here as the pixels are: a
 //! viewer in the window's own process does no other.
 
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 
 use pdf_render::{DisplayList, Point, Rect, TargetSpec};
 use viewer_confined::{Framed, Payload};
@@ -24,28 +24,65 @@ struct Marks {
     asked: Option<RenderToken>,
 }
 
+/// Which part of its page a picture is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PagePart {
+    /// The picture's first column and row on the page, in the page's pixels.
+    pub corner: (u32, u32),
+    /// How wide and how high the page is where the picture is a part of it.
+    pub page: (u32, u32),
+}
+
+/// A picture of a page that the window did not draw and has not been told of before.
+#[derive(Debug, Clone, Copy)]
+pub struct Arrived<'a> {
+    /// Of which document.
+    pub document: DocumentId,
+    /// Of which page.
+    pub page: usize,
+    /// The pixels.
+    pub raster: &'a PagePixels,
+    /// Which part of the page they are, where they are not the whole.
+    pub part: Option<PagePart>,
+    /// What [`RenderRequest::ink`] would say of a page the window draws.
+    pub ink: u64,
+}
+
+/// The pixels of a page.
+#[derive(Debug)]
+struct Pixels {
+    raster: Arc<PagePixels>,
+    /// Which part of the page they are: a page past what a raster may hold crosses as the part the
+    /// viewport shows ([`Payload::Window`]).
+    part: Option<PagePart>,
+    /// Whether the window has still to be told that they came.
+    is_news: bool,
+}
+
 /// One page on the screen.
 #[derive(Debug)]
 struct Shown {
     page: usize,
     /// Where the page's corner is in the viewport.
     origin: (f32, f32),
-    /// The pixels, and how far into the page their first one is: a page past what a raster may hold
-    /// crosses as the part the viewport shows ([`Payload::Window`]). While marks are being drawn these
-    /// are the ones of before.
-    pixels: Option<(Arc<PagePixels>, (f32, f32))>,
+    /// The pixels. While marks are being drawn these are the ones of before.
+    pixels: Option<Pixels>,
     /// The marks, where the page crossed as those.
     marks: Option<Marks>,
+    /// The ink they were made under.
+    ink: u64,
 }
 
-/// The ink of the marks of a page seen before ([`RenderRequest::ink`]).
+/// An ink as the worker counts them, and the number it has here ([`RenderRequest::ink`]).
 #[derive(Debug)]
 struct Ink {
     document: DocumentId,
-    page: usize,
-    list: Weak<DisplayList>,
+    of_the_worker: u64,
     number: u64,
 }
+
+/// How many inks are remembered: a document is at the newest, or a person looks at an older state of it.
+const INKS: usize = 16;
 
 /// The pages on the screen.
 #[derive(Debug, Default)]
@@ -56,7 +93,7 @@ pub(super) struct Pages {
     /// What the requests and the inks are numbered by, so that no two documents of a window give one
     /// number to two things it draws.
     count: Count,
-    /// The marks somebody still holds, with the ink each was given.
+    /// The newest inks, the newest last.
     inks: Vec<Ink>,
     /// The window draws onto its own surface and hands no pixels back ([`Rendered::Presented`]).
     presents: bool,
@@ -91,7 +128,8 @@ impl Pages {
             if let Some(marks) = one.marks.as_mut()
                 && (self.presents || marks.asked.is_some())
             {
-                let request = self.request(document, one.page, &marks.list, marks.target);
+                let request =
+                    self.request((document, one.page, one.ink), &marks.list, marks.target);
                 marks.asked = Some(request.token);
                 events.push(Event::NeedsRender(request));
             }
@@ -122,24 +160,33 @@ impl Pages {
                 bytes: _,
                 again: _,
                 declined: _,
+                ink,
             } = framed;
+            let ink = self.ink_of(document, ink);
             let old = before
                 .iter()
                 .position(|shown| shown.page == page)
                 .map(|at| before.swap_remove(at));
+            let came = |raster: Arc<PagePixels>, part| {
+                let known = old.as_ref().and_then(|old| old.pixels.as_ref());
+                let is_news = known.is_none_or(|known| {
+                    known.is_news || !Arc::ptr_eq(&known.raster, &raster) || known.part != part
+                });
+                Some(Pixels {
+                    raster,
+                    part,
+                    is_news,
+                })
+            };
             let (pixels, marks) = match payload {
-                Payload::Raster(pixels) => (Some((pixels, (0.0, 0.0))), None),
+                Payload::Raster(raster) => (came(raster, None), None),
                 Payload::Window {
-                    target: _,
+                    target,
                     corner,
                     raster,
                 } => {
-                    #[expect(
-                        clippy::cast_precision_loss,
-                        reason = "a corner within a raster's extent, which an f32 holds exactly"
-                    )]
-                    let corner = (corner.0 as f32, corner.1 as f32);
-                    (Some((raster, corner)), None)
+                    let page = (target.width, target.height);
+                    (came(raster, Some(PagePart { corner, page })), None)
                 }
                 Payload::List { list, target } => {
                     let (pixels, drawn) = old.map_or((None, None), |old| (old.pixels, old.marks));
@@ -150,7 +197,7 @@ impl Pages {
                             marks
                         }
                         _ => {
-                            let request = self.request(document, page, &list, target);
+                            let request = self.request((document, page, ink), &list, target);
                             let asked = Some(request.token);
                             requests.push(Event::NeedsRender(request));
                             Marks {
@@ -168,51 +215,81 @@ impl Pages {
                 origin,
                 pixels,
                 marks,
+                ink,
             });
         }
         requests
     }
 
-    /// The request for `page` drawn from `list`.
+    /// The request for a page drawn from `list`, under the ink this side knows it by.
     fn request(
-        &mut self,
-        document: DocumentId,
-        page: usize,
+        &self,
+        (document, page, ink): (DocumentId, usize, u64),
         list: &Arc<DisplayList>,
         target: TargetSpec,
     ) -> RenderRequest {
-        let token = RenderToken::of_the_host(self.count.next());
         RenderRequest {
-            token,
+            token: RenderToken::of_the_host(self.count.next()),
             document,
             page,
             list: Arc::clone(list),
             target,
-            ink: self.ink_of(document, page, list),
+            ink,
             // The worker reads a page once and whole.
             first_look: false,
         }
     }
 
-    /// The ink of `list`: the one it had, where it is a list seen before, and one of its own where not.
-    /// The worker says that a page is unchanged by naming it, and then the list is the same one.
-    fn ink_of(&mut self, document: DocumentId, page: usize, list: &Arc<DisplayList>) -> u64 {
-        self.inks.retain(|ink| ink.list.strong_count() > 0);
-        if let Some(ink) = self.inks.iter().find(|ink| {
-            ink.document == document
-                && ink.page == page
-                && std::ptr::eq(ink.list.as_ptr(), Arc::as_ptr(list))
-        }) {
+    /// The number here of the ink the worker calls `of_the_worker`: the one it has, or one of its own.
+    fn ink_of(&mut self, document: DocumentId, of_the_worker: u64) -> u64 {
+        let known = self
+            .inks
+            .iter()
+            .find(|ink| ink.document == document && ink.of_the_worker == of_the_worker);
+        if let Some(ink) = known {
             return ink.number;
         }
         let number = self.count.next();
+        if self.inks.len() >= INKS {
+            self.inks.remove(0);
+        }
         self.inks.push(Ink {
             document,
-            page,
-            list: Arc::downgrade(list),
+            of_the_worker,
             number,
         });
         number
+    }
+
+    /// Another worker has the document, and counts its inks anew.
+    pub(super) fn counts_anew(&mut self) {
+        self.inks.clear();
+    }
+
+    /// Every picture the window did not draw and has not been told of.
+    pub(super) fn arrived(&mut self) -> Vec<Arrived<'_>> {
+        let Some(document) = self.document else {
+            return Vec::new();
+        };
+        self.shown
+            .iter_mut()
+            .filter_map(|shown| {
+                let pixels = shown.pixels.as_mut()?;
+                std::mem::take(&mut pixels.is_news).then_some(Arrived {
+                    document,
+                    page: shown.page,
+                    raster: &pixels.raster,
+                    part: pixels.part,
+                    ink: shown.ink,
+                })
+            })
+            .collect()
+    }
+
+    /// Which part of `page` its pixels are, where they are not the whole.
+    pub(super) fn part_of(&self, page: usize) -> Option<PagePart> {
+        let shown = self.shown.iter().find(|shown| shown.page == page)?;
+        shown.pixels.as_ref()?.part
     }
 
     /// Takes in what the window made of the request `token`, as a viewer in its own process does; one
@@ -237,7 +314,11 @@ impl Pages {
         shown.pixels = None;
         match rendered {
             Rendered::Raster(raster) => {
-                shown.pixels = Some((Arc::new(PagePixels::new(raster)), (0.0, 0.0)));
+                shown.pixels = Some(Pixels {
+                    raster: Arc::new(PagePixels::new(raster)),
+                    part: None,
+                    is_news: false,
+                });
                 vec![damage(viewport)]
             }
             Rendered::Presented => {
@@ -268,11 +349,17 @@ impl Pages {
             self.shown
                 .iter()
                 .filter_map(|shown| {
-                    let (raster, (right, down)) = shown.pixels.as_ref()?;
+                    let pixels = shown.pixels.as_ref()?;
+                    let (right, down) = pixels.part.map_or_default(|part| part.corner);
+                    #[expect(
+                        clippy::cast_precision_loss,
+                        reason = "a corner within a raster's extent, which an f32 holds exactly"
+                    )]
+                    let origin = (shown.origin.0 + right as f32, shown.origin.1 + down as f32);
                     Some(FrameView {
                         page: shown.page,
-                        raster,
-                        origin: (shown.origin.0 + right, shown.origin.1 + down),
+                        raster: &pixels.raster,
+                        origin,
                     })
                 })
                 .collect(),

@@ -114,6 +114,10 @@ pub(crate) struct Marks {
     /// the host can name them (ADR 2316). Forgotten with the page when it leaves the arrangement;
     /// a page drawn again when it comes back declines again.
     pub(super) declined: std::collections::BTreeSet<usize>,
+    /// The ink of the request each page was last drawn for, or handed over for
+    /// ([`viewer_core::RenderRequest::ink`]), which its frames say (ADR 11717). Not that of a page which is
+    /// on its way: what the frame carries meanwhile is of the one before.
+    inks: std::collections::BTreeMap<usize, u64>,
     /// What the last frame answer carried of each page, which the next one is told apart from (ADR
     /// 10210). The answering loop takes it out for the length of one answer.
     pub(crate) sent: Sent,
@@ -331,6 +335,16 @@ impl Marks {
         self.declined.insert(page);
     }
 
+    /// What is held of `page` from now on was made under `ink`.
+    pub(crate) fn made_under(&mut self, page: usize, ink: u64) {
+        self.inks.insert(page, ink);
+    }
+
+    /// The ink what is held of `page` was made under.
+    pub(super) fn ink(&self, page: usize) -> u64 {
+        self.inks.get(&page).copied().unwrap_or_default()
+    }
+
     /// A window of `page` the rasteriser refused: the page is let go, and the document it is of
     /// named for the sentence that says so.
     pub(crate) fn refused_window(&mut self, page: usize) -> Option<DocumentId> {
@@ -380,6 +394,7 @@ impl Marks {
         });
         self.routed.retain(|page, _| origin(*page).is_some());
         self.declined.retain(|page| origin(*page).is_some());
+        self.inks.retain(|page, _| origin(*page).is_some());
     }
 }
 

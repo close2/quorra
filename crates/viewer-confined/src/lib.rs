@@ -510,6 +510,10 @@ pub struct Framed {
     /// the worker's viewer has said and which the host names in its title as it names a page it
     /// drew itself. Always `false` for a page that crossed as marks, which the host draws.
     pub declined: bool,
+    /// Under which ink the worker's viewer had the page made ([`viewer_core::RenderRequest::ink`]), so that a
+    /// host which keeps a picture of it knows when that is no longer the page's (ADR 11717). Another
+    /// worker counts its own.
+    pub ink: u64,
 }
 
 /// What one page crossed the confinement as (ADR 0607).
@@ -1071,6 +1075,8 @@ pub struct Confined {
     opened: bool,
     /// What [`Self::is_reading`] answers.
     reading: bool,
+    /// What [`Self::is_drawing`] answers.
+    drawing: bool,
     /// What the person asked for that has an effect outside the window, which the worker's events
     /// are held against (ADR 10442).
     asked: asked::Asked,
@@ -1134,6 +1140,7 @@ impl Confined {
             memory: Memory::default(),
             opened: false,
             reading: false,
+            drawing: false,
             asked: asked::Asked::default(),
             saves: saves_named::SavesNamed::default(),
             behind: Vec::new(),
@@ -1289,6 +1296,13 @@ impl Confined {
         self.reading
     }
 
+    /// Whether, where [`Self::is_reading`] answers true, every page is read and only a picture of one is
+    /// still being drawn: whatever else is asked is then answered of the view as it stands (ADR 11716).
+    #[must_use]
+    pub const fn is_drawing(&self) -> bool {
+        self.drawing
+    }
+
     /// Gives the worker a few milliseconds to end the page it is reading, and returns what that caused:
     /// the page, drawn, where [`Self::is_reading`] answers false afterwards. Nothing is asked where
     /// nothing is being read.
@@ -1375,11 +1389,12 @@ impl Confined {
         let was_reading = self.reading;
         self.reading = match (kind, page) {
             (protocol::FRAME_EVENTS, _) => false,
-            (protocol::FRAME_EVENTS_READING, Page::Beside) => true,
+            (protocol::FRAME_EVENTS_READING | protocol::FRAME_EVENTS_DRAWING, Page::Beside) => true,
             // A refused message changed nothing of what the worker reads.
             (protocol::FRAME_REFUSAL, _) => return Err(refusal(payload)),
             _ => return Err(ConfinedError::UnrecognisedFrame),
         };
+        self.drawing = kind == protocol::FRAME_EVENTS_DRAWING;
         // Where nothing was being read, the answer's arrival has cleared it already.
         if was_reading && !self.reading {
             self.memory.answered();
@@ -1617,7 +1632,11 @@ impl Confined {
             let (kind, payload) = self.host.receive()?;
             if kind != protocol::FRAME_SCRIPT {
                 // While a page is being read the worker may yet end of it, whatever it answers.
-                if !self.reading && kind != protocol::FRAME_EVENTS_READING {
+                let ends = !matches!(
+                    kind,
+                    protocol::FRAME_EVENTS_READING | protocol::FRAME_EVENTS_DRAWING
+                );
+                if !self.reading && ends {
                     self.memory.answered();
                 }
                 return Ok((kind, payload));

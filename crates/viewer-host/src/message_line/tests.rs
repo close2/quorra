@@ -318,6 +318,7 @@ fn every_saying() -> Vec<Saying> {
         about::written(Err("the disk is full")),
         about::slow(Some(2)),
         about::slow(None),
+        about::slow_to_read(true),
         about::slower_way("page 3 on the processor"),
         about::only_the_view_is_turned("Only the view is turned, and the file stays as it is."),
         about::helper_missing("the sound helper was not found"),

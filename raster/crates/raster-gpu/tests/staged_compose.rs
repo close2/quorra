@@ -251,6 +251,7 @@ fn the_two_positions_that_already_stage_the_clause_refuse() {
                 clip: None,
                 knockout: true,
                 mask: None,
+                alpha_is_shape: false,
                 isolated: true,
                 compose: Compose::SrcOver,
             },
@@ -344,6 +345,7 @@ fn the_pair_inside_a_knockout_group_is_the_clause() {
         clip: None,
         knockout: true,
         mask: None,
+        alpha_is_shape: false,
         isolated: true,
         compose: Compose::SrcOver,
     };
@@ -465,6 +467,7 @@ fn a_group_can_be_one_stage_of_the_clause() {
         clip: None,
         knockout: false,
         mask: None,
+        alpha_is_shape: false,
         isolated: true,
         compose,
     };
@@ -533,6 +536,7 @@ fn a_group_refuses_the_stages_where_the_clause_does_not_put_them() {
         clip: None,
         knockout: false,
         mask: None,
+        alpha_is_shape: false,
         isolated,
         compose,
     };

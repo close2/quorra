@@ -1,7 +1,7 @@
 //! The dialogue of settings in GTK's own controls (ADR 11346).
 //!
 //! What it holds is `viewer_host::settings_dialogue`'s: this file makes a control of each row and hands
-//! back what a person did in it, for the window and for the confined window alike. A change holds as it
+//! back what a person did in it, for the window. A change holds as it
 //! is made, so there is no button to take them in.
 
 use std::cell::{Cell, RefCell};

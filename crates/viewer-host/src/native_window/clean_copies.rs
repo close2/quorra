@@ -69,6 +69,10 @@ pub(super) fn make(
         super::smaller::begin(window, document, bytes);
         return;
     }
+    if copying == Copying::BlackedOut {
+        super::smaller::begin_to_take_out(window, document, bytes);
+        return;
+    }
     let password = window.state().kept.lend(document);
     let started = bytes.and_then(|bytes| {
         window

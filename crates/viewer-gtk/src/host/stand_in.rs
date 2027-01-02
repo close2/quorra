@@ -66,10 +66,14 @@ impl Host {
             // 1930).
             _ => self.state.oversized.place(
                 self.state.retained.fill(
-                    self.state.hold.placed(
-                        std::time::Instant::now(),
-                        focused,
-                        viewer_host::drawing::over_frames(frames, partial, focused, geometry),
+                    viewer_host::stand_in::parts(
+                        self.state.hold.placed(
+                            std::time::Instant::now(),
+                            focused,
+                            viewer_host::drawing::over_frames(frames, partial, focused, geometry),
+                            geometry,
+                        ),
+                        &self.state.viewer,
                         geometry,
                     ),
                     focused,

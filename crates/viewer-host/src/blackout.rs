@@ -7,7 +7,7 @@
 //!
 //! The removal is `pdf_transform`'s, in the process of the clean copy ([`crate::clean`]) and from the bytes
 //! a save would write, so the marks of this session and every other change are in what it reads.
-//! [`TakingOut`] is what is said before, and `message_line::taken_out` has what is said after.
+//! [`TakingOut`] is what is said before, [`Making`] the dialogue with the new file in it, and `message_line::taken_out` has what is said after.
 //!
 //! What a mark is and how it looks is `pdf_model`'s; the tool in the hand is [`crate::Annotating`]'s. What
 //! is here is what a window remembers of one document's marks, and [`in_a_window`] is what each command
@@ -15,6 +15,7 @@
 
 pub mod every_place;
 pub mod in_a_window;
+mod seen;
 mod taking_out;
 
 #[cfg(test)]
@@ -29,6 +30,7 @@ use crate::answering::Answering;
 use crate::clean::{CopyTo, Copying};
 use crate::message_line::{Messages, Subject, about};
 use every_place::{Came, Found, Search};
+pub use seen::Making;
 pub use taking_out::TakingOut;
 
 /// A command about the places to be blacked out.

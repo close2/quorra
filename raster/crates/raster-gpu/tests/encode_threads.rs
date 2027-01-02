@@ -183,6 +183,7 @@ fn grouped(builder: &mut SceneBuilder, small: OutlineId, index: u32, shade: f32)
                 clip: None,
                 knockout: false,
                 mask: None,
+                alpha_is_shape: false,
                 isolated: true,
                 compose: Compose::SrcOver,
             },

@@ -17,6 +17,7 @@ use super::NO_DEPARTURE;
 use super::edit::{decode_edit, encode_edit};
 use super::error::{ProtocolError, Uncarried};
 use super::frame::as_u64;
+use super::links::{read_link, write_link};
 use super::panels;
 use super::script_dialogues::{read_script_answer, write_script_answer};
 use super::view_fields::{
@@ -241,6 +242,10 @@ pub(super) mod command_kind {
     pub(in crate::protocol) const DRAW_PALE: u8 = 82;
     /// `Command::AsSigned`.
     pub(in crate::protocol) const AS_SIGNED: u8 = 83;
+    /// `Command::OpensElsewhere`.
+    pub(in crate::protocol) const OPENS_ELSEWHERE: u8 = 84;
+    /// `Command::ReachedBy`.
+    pub(in crate::protocol) const REACHED_BY: u8 = 85;
 }
 
 /// How [`Command::Open`]'s document is held, on the wire.
@@ -698,6 +703,13 @@ pub(crate) fn encode_command(command: &Command) -> Result<Vec<u8>, Uncarried> {
                 .document(*id)
                 .document(*of)
                 .usize(*signature);
+        }
+        Command::OpensElsewhere(name) => {
+            writer.u8(k::OPENS_ELSEWHERE).document(*name);
+        }
+        Command::ReachedBy { id, link } => {
+            writer.u8(k::REACHED_BY).document(*id);
+            write_link(&mut writer, link)?;
         }
         Command::OpenEarlierState { id, of, state } => {
             writer
@@ -1469,6 +1481,11 @@ pub(crate) fn decode_command_holding(
             id: reader.document("an earlier state's identity")?,
             of: reader.document("the document whose state it is")?,
             state: reader.usize("which state")?,
+        },
+        k::OPENS_ELSEWHERE => Command::OpensElsewhere(reader.document(what)?),
+        k::REACHED_BY => Command::ReachedBy {
+            id: reader.document("the name a link's file opens under")?,
+            link: Box::new(read_link(&mut reader)?),
         },
         k::REPORT => Command::Report,
         k::FIND => Command::Find(match reader.u8("a find step")? {

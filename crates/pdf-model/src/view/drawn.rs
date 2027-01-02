@@ -336,7 +336,8 @@ impl Drawn {
     pub fn moved_to(&self, now: &Self) -> Reach {
         let mut reach = Reach {
             content: self.content != now.content,
-            annotations: self.output != now.output,
+            // Where pages changed places, the annotations at an index are another page's.
+            annotations: self.output != now.output || self.content.pages != now.content.pages,
             ..Reach::default()
         };
         self.own.moved_to(&now.own, &mut reach);

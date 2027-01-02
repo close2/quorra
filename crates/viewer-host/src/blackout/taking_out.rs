@@ -3,16 +3,15 @@
 use viewer_core::MarkedPage;
 
 use crate::clean::Copying;
-use crate::list_dialogue::ListAsked;
 use crate::locked::Told;
 
 /// What the dialogue is called.
-const TITLE: &str = "Take Out What Is Marked";
+pub(super) const TITLE: &str = "Take Out What Is Marked";
 
 /// How many pages the dialogue names. The rest are counted.
 const PAGES_NAMED: usize = 6;
 
-/// The dialogue before the removal: where the marks are, and what the document is.
+/// Where the marks are, and what the document is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TakingOut {
     pages: Vec<MarkedPage>,
@@ -22,7 +21,7 @@ pub struct TakingOut {
 }
 
 impl TakingOut {
-    /// The dialogue for a document called `name`, marked on `pages`; `None` where nothing is marked.
+    /// What is said of a document at `path`, marked on `pages`; `None` where nothing is marked.
     #[must_use]
     pub fn of(pages: Vec<MarkedPage>, told: Told, path: &std::path::Path) -> Option<Self> {
         (!pages.is_empty()).then(|| Self {
@@ -32,9 +31,8 @@ impl TakingOut {
         })
     }
 
-    /// The dialogue as a window shows it. It has no list: its button asks for the place.
-    #[must_use]
-    pub fn asked(&self) -> ListAsked {
+    /// The sentences over the rows.
+    pub(super) fn about(&self) -> Vec<String> {
         let mut about = vec![
             self.places(),
             "What stands there is removed and not only covered: letters, pictures and lines. Each place \
@@ -62,15 +60,7 @@ impl TakingOut {
              give away. It is called {} unless you name it otherwise.",
             self.proposed
         ));
-        ListAsked {
-            title: TITLE.to_owned(),
-            about,
-            rows: Vec::new(),
-            go: crate::clean::GO.to_owned(),
-            other: None,
-            people: None,
-            pages: None,
-        }
+        about
     }
 
     /// How many places are marked and on which pages, those the file brought said apart.
@@ -135,8 +125,7 @@ mod tests {
             .collect();
         TakingOut::of(pages, told, std::path::Path::new("/home/ada/letter.pdf"))
             .expect("marks")
-            .asked()
-            .about
+            .about()
     }
 
     #[test]

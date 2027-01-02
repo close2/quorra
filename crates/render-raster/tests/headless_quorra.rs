@@ -229,6 +229,7 @@ fn quorra_states_what_it_will_not_stage() {
         knockout: false,
         mask: None,
         compose: raster_scene::Compose::DestOut,
+        alpha_is_shape: false,
         isolated,
     };
     let refusal = raster_scene::SceneBuilder::new()

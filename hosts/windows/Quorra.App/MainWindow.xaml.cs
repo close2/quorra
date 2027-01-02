@@ -1681,7 +1681,6 @@ public sealed partial class MainWindow : Window
             case Native.QUORRA_ACT_UNLOCKED_COPY:
             case Native.QUORRA_ACT_COPY_FOR_PEOPLE:
             case Native.QUORRA_ACT_OPEN_RECENT:
-            case Native.QUORRA_ACT_TAKE_OUT:
             case Native.QUORRA_ACT_NEXT_ERRAND:
             case Native.QUORRA_ACT_PAGE_RANGE:
                 Begin("a list to answer", () => AskAList(open, act));

@@ -256,6 +256,7 @@ fn group(isolated: bool, alpha: f32) -> GroupSpec {
         clip: None,
         knockout: false,
         mask: None,
+        alpha_is_shape: false,
         isolated,
         compose: Compose::SrcOver,
     }

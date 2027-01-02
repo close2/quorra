@@ -39,7 +39,7 @@ const DOCUMENT: DocumentId = DocumentId(1);
 /// The viewport every arm is driven in, in device pixels.
 const VIEWPORT: (u32, u32) = (1100, 1200);
 
-/// One wheel notch, in device pixels: what `viewer-gtk`'s confined window sends for one.
+/// One wheel notch, in device pixels: what a native window sends for one.
 const NOTCH: f32 = 48.0;
 
 /// More zoom notches than the magnification's bound admits from any fit, so that the run ends

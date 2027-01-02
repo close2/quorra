@@ -67,6 +67,7 @@ impl Encoder<'_> {
             mask: None,
             isolated: true,
             knockout: parts.knockout,
+            alpha_is_shape: parts.alpha_is_shape,
             blending: None,
         };
         let chromatic = self.submit_frame(elements)?;
@@ -109,6 +110,8 @@ impl Encoder<'_> {
             knockout: false,
             mask,
             compose,
+            // The conversion out of the space rewrote three channels and left the fourth.
+            alpha_is_shape: parts.alpha_is_shape,
             isolated: true,
         };
         self.place_pixels(builder, composited, |body, fill| body.group(spec, fill))
@@ -134,6 +137,7 @@ impl Encoder<'_> {
             mask: None,
             isolated: true,
             knockout: false,
+            alpha_is_shape: false,
             blending: None,
         };
         let chromatic = self.submit_frame(elements(&def.commands))?;

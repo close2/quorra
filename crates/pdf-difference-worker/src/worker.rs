@@ -153,11 +153,16 @@ fn answer(compared: &mut Opened, asked: Question) -> Result<(u8, Vec<u8>), Strin
             Ok((wire::FRAME_PAGES, wire::encode_pages(pages)))
         }
         wire::FRAME_BESIDE => {
-            let found = of_both(compared, &payload, pdf_difference::beside)?;
+            let (page, expected) =
+                wire::decode_beside(&payload).ok_or("a question that names no page")?;
+            let found = of_both(compared, page, |was, is, budget| {
+                pdf_difference::beside(was, is, expected, budget)
+            })?;
             Ok((wire::FRAME_FOUND, pdf_difference::wire::beside(&found)))
         }
         wire::FRAME_DRAW => {
-            let drawn = of_both(compared, &payload, pdf_difference::drawn)?;
+            let page = wire::decode_look(&payload).ok_or("a question that names no page")?;
+            let drawn = of_both(compared, page, pdf_difference::drawn)?;
             let drawn = drawn.map_or_else(Vec::new, |drawn| pdf_difference::wire::drawn(&drawn));
             Ok((wire::FRAME_DRAWN, drawn))
         }
@@ -168,13 +173,12 @@ fn answer(compared: &mut Opened, asked: Question) -> Result<(u8, Vec<u8>), Strin
 /// One page of two documents, each with the page itself.
 type Side<'a> = (&'a Document, &'a pdf_model::Page);
 
-/// What `of` finds on the page `payload` names of both documents.
+/// What `of` finds on page `page` of both documents.
 fn of_both<T: Send>(
     compared: &Opened,
-    payload: &[u8],
-    of: fn(Side<'_>, Side<'_>, &Budget) -> Option<T>,
+    page: usize,
+    of: impl FnOnce(Side<'_>, Side<'_>, &Budget) -> Option<T> + Send,
 ) -> Result<Option<T>, String> {
-    let page = wire::decode_look(payload).ok_or("a question that names no page")?;
     let Opened::Two(two) = compared else {
         return Err("a page was asked for before any document".to_owned());
     };

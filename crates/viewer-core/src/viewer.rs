@@ -429,6 +429,8 @@ pub struct Viewer {
     /// loud. Taken rather than read when one is opened under it, so a host offers a name per tab.
     /// ADR 1263.
     beside: Option<DocumentId>,
+    /// The same, for a document another viewer opens ([`Command::OpensElsewhere`]).
+    elsewhere: Option<DocumentId>,
     /// A document read whose processing §12.11.6 put to the reader, until [`Command::Answer`].
     ///
     /// Beside the open documents rather than among them: one may be open under the same name, and a
@@ -615,6 +617,7 @@ impl Viewer {
             shows_video_here: false,
             media_windows: pdf_model::media::Screens::default(),
             beside: None,
+            elsewhere: None,
             arriving: BTreeMap::new(),
             questions: crate::questions::Questions::default(),
             locked: None,
@@ -1104,6 +1107,14 @@ impl Viewer {
             // touched, because what this carries is what the window *could* do rather than
             // something it has been asked to do (ADR 1263).
             Command::Beside(name) => self.beside = name,
+            Command::OpensElsewhere(name) => self.elsewhere = Some(name),
+            Command::ReachedBy { id, link } => {
+                self.locked = Some(Hold {
+                    asked: id,
+                    source: id,
+                    locked: Box::new(interact::Locked::of_a_link(*link)),
+                });
+            }
             Command::Answer { document, proceed }
                 if settled == crate::questions::Settled::OfTheOpenFile =>
             {
@@ -1580,6 +1591,17 @@ impl Viewer {
     #[must_use]
     pub fn first_page_of(&self, document: DocumentId) -> Option<crate::StepPlaceReader> {
         crate::StepPlaceReader::of_the_first_page(self.documents.get(&document)?)
+    }
+
+    /// What `document` calls its pages (ISO 32000-2 §12.4.2), in the order they stand in now, each as
+    /// [`crate::Query::PageLabel`] answers it: an empty name where that answers nothing.
+    #[must_use]
+    pub fn page_names(&self, document: DocumentId) -> Vec<String> {
+        self.documents.get(&document).map_or_else(Vec::new, |open| {
+            (0..open.page_count)
+                .map(|page| open.label(page).unwrap_or_default())
+                .collect()
+        })
     }
 
     /// What reads the pages of `document`, as they stand now, for small pictures of them and for what each

@@ -31,8 +31,8 @@ thread_local! {
     static SHOWING: RefCell<Vec<Rc<dyn Fn() -> bool>>> = const { RefCell::new(Vec::new()) };
 }
 
-/// What a window that holds a clip's pictures up over its pages lends the functions that do it:
-/// the in-process window and the confined one (ADR 5357).
+/// What a window that holds a clip's pictures up over its pages lends the functions that do it
+/// (ADR 5357).
 pub(crate) trait ShowsPictures: Sized + 'static {
     /// The video player's pictures.
     fn pictures(&self) -> &viewer_host::video::Pictures;
@@ -497,21 +497,6 @@ struct HeldPoster {
 }
 
 impl HeldUp {
-    /// Whether any widget of a clip is up, so that a placement takes it down where its clip has
-    /// ended.
-    pub(crate) fn holds_anything(&self) -> bool {
-        self.widget.as_ref().is_some_and(WidgetExt::is_visible)
-            || self.bar.as_ref().is_some_and(WidgetExt::is_visible)
-            || !self.posters.is_empty()
-            || self.media_window.is_some()
-    }
-
-    /// The window of its own a clip is shown in, for a test.
-    #[cfg(test)]
-    pub(crate) fn media_toplevel(&self) -> Option<gtk4::Window> {
-        self.media_window.as_ref().map(|open| open.window().clone())
-    }
-
     /// The posters held up and shown, for a test.
     #[cfg(test)]
     pub(crate) fn posters_shown(&self) -> usize {

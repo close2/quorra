@@ -425,6 +425,22 @@ fn every_carried_event_round_trips() {
             document,
             went: vec![Some(1), None, Some(0)],
         },
+        // A named place, and a structure element's page with a view of its own (Table 203).
+        Event::ReachedElsewhere {
+            document,
+            into: DocumentId(8),
+            link: Box::new(pdf_model::action::RemoteGoTo {
+                file: pdf_model::action::TargetRoot::Url {
+                    url: "https://example.org/a.pdf".to_owned(),
+                    relative: false,
+                },
+                destination: pdf_syntax::Object::String(b"here".to_vec().into()),
+                structure_destination: Some(b"id".to_vec()),
+                structure_view: Some(pdf_model::destination::View::Fit),
+                new_window: None,
+                act: pdf_model::action::RemoteAct::Launch,
+            }),
+        },
         Event::LayersChanged { document },
         Event::PassedNoEdit { document },
         Event::HeldInPlace {

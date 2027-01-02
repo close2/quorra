@@ -105,7 +105,7 @@ use pdf_syntax::serialize::{Assembly, AssemblyError, Form, Options, Unsigning};
 use pdf_syntax::{Document, Version};
 use rayon::prelude::{IndexedParallelIterator, IntoParallelRefIterator, ParallelIterator};
 
-use crate::form_subset::FormSubset;
+use crate::form_subset::{FormFields, FormSubset};
 use crate::pattern::{Fill, Pattern};
 use crate::range::Selection;
 use crate::structure::{CarriedPage, Carry, Hierarchy, Host};
@@ -554,6 +554,7 @@ pub(crate) fn run(
     let outline = Outline::read(document, &pages);
     let name_trees = NameTrees::read(document, &indices);
     let hierarchy = Hierarchy::of(document);
+    let fields = Arc::new(FormFields::read(document));
     let shared = page_resources::Shared::of(
         document,
         &(0..pages.len())
@@ -621,6 +622,7 @@ pub(crate) fn run(
                 outline_pages: &landing,
                 name_trees: &name_trees,
                 hierarchy: &hierarchy,
+                fields: &fields,
                 shared: &shared,
                 version,
                 form,
@@ -680,6 +682,8 @@ struct Job<'a> {
     name_trees: &'a NameTrees,
     /// §14.7's hierarchy, read once for the whole split.
     hierarchy: &'a Hierarchy,
+    /// §12.7.4's field tree, read once for the whole split.
+    fields: &'a Arc<FormFields>,
     /// Which pages have their resources in common, read once for the whole split.
     shared: &'a page_resources::Shared,
     /// The header's version.
@@ -969,7 +973,9 @@ fn assemble<'a>(
         piece.mine.push((id, placed));
     }
     let carried: BTreeSet<ObjectId> = piece.mine.iter().map(|(source, _)| *source).collect();
-    piece.form = FormSubset::of(job.document, job.all_pages, &carried);
+    if !job.all_pages.is_subset(&carried) {
+        piece.form = FormSubset::holding(job.document, job.fields, &carried);
+    }
 
     piece.structure = plan_structure(&mut piece, job, warnings).map_err(|e| e.to_string())?;
 
@@ -2137,6 +2143,41 @@ mod tests {
         for _ in 0..pages {
             objects.push("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>".to_owned());
         }
+        file_of(&objects)
+    }
+
+    /// A document of `pages` pages with one field and its widget on each.
+    fn a_field_on_each_page(pages: usize) -> Vec<u8> {
+        let all = |first: usize| {
+            (0..pages)
+                .map(|page| format!("{} 0 R", first.saturating_add(page)))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let widgets = pages.saturating_add(3);
+        let mut objects = vec![
+            format!(
+                "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [{}] >> >>",
+                all(widgets)
+            ),
+            format!("<< /Type /Pages /Kids [{}] /Count {pages} >>", all(3)),
+        ];
+        for page in 0..pages {
+            objects.push(format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Annots [{} 0 R] >>",
+                widgets.saturating_add(page)
+            ));
+        }
+        for page in 0..pages {
+            objects.push(format!(
+                "<< /Type /Annot /Subtype /Widget /FT /Tx /T (f{page}) /V (v{page}) /Rect [0 0 9 9] >>"
+            ));
+        }
+        file_of(&objects)
+    }
+
+    /// The file that holds `objects`, the first of them its catalog.
+    fn file_of(objects: &[String]) -> Vec<u8> {
         let mut bytes = b"%PDF-1.7\n".to_vec();
         let mut offsets = Vec::new();
         for (index, object) in objects.iter().enumerate() {
@@ -2158,19 +2199,19 @@ mod tests {
         bytes
     }
 
-    /// `split --each-page` of a 200-page document with 2 000 named destinations reads each tree
-    /// and resolves each destination once, not once per piece (review 2500's W11, ADR 8832).
-    #[test]
-    fn the_name_trees_are_read_once_per_split() {
-        let (pages, dests) = (200, 2_000);
-        let bytes = named_destinations(pages, dests);
+    /// Every page of `bytes` as a piece, and what `count` says of the thread that wrote them all;
+    /// it starts over each time it is asked.
+    fn each_page_of<N: Send>(
+        bytes: Vec<u8>,
+        count: impl Fn() -> N + Sync,
+    ) -> (N, Vec<(String, Vec<u8>)>) {
         // One thread, so that every piece is written on the thread whose count is read.
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(1)
             .build()
             .expect("a pool of one thread");
-        let (readings, outputs) = pool.install(|| {
-            READINGS.with(|count| count.set((0, 0)));
+        pool.install(|| {
+            drop(count());
             let sinks = MemorySinks::new();
             apply(
                 &Plan::Split(SplitPlan {
@@ -2185,8 +2226,41 @@ mod tests {
                 &Budget::default(),
             )
             .expect("the split applies");
-            (READINGS.with(std::cell::Cell::get), sinks.into_outputs())
-        });
+            (count(), sinks.into_outputs())
+        })
+    }
+
+    /// The field tree is read once for all the pieces, and each holds the field its page shows and no
+    /// other (ADRs 11745, 4023).
+    #[test]
+    fn the_fields_of_a_form_are_read_once_per_split() {
+        let pages = 60;
+        let count = || crate::form_subset::READINGS.with(std::cell::Cell::take);
+        let (readings, outputs) = each_page_of(a_field_on_each_page(pages), count);
+        assert_eq!((readings, outputs.len()), (1, pages));
+        for (page, (_, piece)) in outputs.into_iter().enumerate() {
+            let piece = pdf_syntax::Document::open(piece).expect("a piece opens");
+            let catalog = piece.catalog().expect("a catalog");
+            let form = piece.get_key(&catalog, "AcroForm");
+            let fields = piece.get_key(form.as_dict().expect("a form"), "Fields");
+            let values: Vec<_> = (fields.as_array().expect("fields").iter())
+                .filter_map(|field| {
+                    let field = piece.resolve(field);
+                    Some(piece.get_key(field.as_dict()?, "V").as_string()?.to_vec())
+                })
+                .collect();
+            assert_eq!(values, [format!("v{page}").into_bytes()]);
+        }
+    }
+
+    /// `split --each-page` of a 200-page document with 2 000 named destinations reads each tree
+    /// and resolves each destination once, not once per piece (review 2500's W11, ADR 8832).
+    #[test]
+    fn the_name_trees_are_read_once_per_split() {
+        let (pages, dests) = (200, 2_000);
+        let bytes = named_destinations(pages, dests);
+        let (readings, outputs) =
+            each_page_of(bytes, || READINGS.with(|count| count.replace((0, 0))));
         assert_eq!(outputs.len(), pages);
         assert_eq!(readings, (crate::merge::NAME_TREES.len(), dests));
     }

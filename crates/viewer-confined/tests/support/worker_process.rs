@@ -5,11 +5,16 @@
 
 /// The process id of this process's worker.
 pub(crate) fn the_worker() -> u32 {
+    *workers().first().expect("a worker is running")
+}
+
+/// Those of all there are.
+pub(crate) fn workers() -> Vec<u32> {
     let me = std::process::id();
     std::fs::read_dir("/proc")
         .expect("/proc lists the processes")
         .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse::<u32>().ok())
-        .find(|pid| {
+        .filter(|pid| {
             // `pid (name) state parent …`.
             std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
                 let mut after = stat.rsplit(')').next().unwrap_or_default().split(' ');
@@ -18,7 +23,7 @@ pub(crate) fn the_worker() -> u32 {
                     && after.next() == Some(&me.to_string())
             })
         })
-        .expect("a worker is running")
+        .collect()
 }
 
 /// Ends it as a ceiling or a panic would: with no answer.

@@ -115,7 +115,7 @@ fn the_ticks_are_flags() {
 }
 
 /// Two words on a page, and a mark over the first of them; `more` is in the content too.
-fn marked(more: &str) -> Vec<u8> {
+pub(crate) fn marked(more: &str) -> Vec<u8> {
     use std::fmt::Write as _;
 
     let content = format!("BT {more} /F1 16 Tf 20 100 Td (Miller) Tj 0 60 Td (Dear) Tj ET");

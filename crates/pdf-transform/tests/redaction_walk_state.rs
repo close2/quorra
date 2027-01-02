@@ -274,8 +274,9 @@ fn a_font_still_shown_after_a_restore_keeps_what_describes_it() {
     );
 }
 
-/// §9.4.3's `"` sets the word and character spacing it is given, which stay in force after it:
-/// a removal under them is refused as it is after `Tc` and `Tw`.
+/// §9.4.3's `"` sets the word and character spacing it is given, which stay in force after it: §9.4.4
+/// moves the pen by `Tc` after every code, so the A taken out took five points with it that the B
+/// keeps its distance by.
 #[test]
 fn the_spacing_a_quote_operator_set_is_in_force_after_it() {
     let source = page(
@@ -284,13 +285,38 @@ fn the_spacing_a_quote_operator_set_is_in_force_after_it() {
         "18 130 26 145",
         &[HELVETICA],
     );
-    let (report, out) = redact(&source);
-    assert!(out.is_none(), "{:?}", report.outputs);
-    assert!(
-        report.refused[0].detail.contains("spacing is in force"),
-        "{:?}",
-        report.refused
+    let (_, out) = redacted(&source);
+    b_stands_and_a_is_gone(&source, &out);
+}
+
+/// §9.4.4's `tx = ((w0 − Tj/1000) × Tfs + Tc + Tw) × Th`: both spacings, a code 32 taken with the A,
+/// and a horizontal scale.
+#[test]
+fn what_is_shown_after_a_removed_word_keeps_its_place_under_both_spacings() {
+    let source = page(
+        "BT /F1 12 Tf 3 Tc 7 Tw 80 Tz 20 150 Td (A  B) Tj ET",
+        "/Font << /F1 6 0 R >>",
+        "18 148 34 170",
+        &[HELVETICA],
     );
+    let (_, out) = redacted(&source);
+    b_stands_and_a_is_gone(&source, &out);
+}
+
+/// Table 107 makes `aw ac string "` the same as the two spacings set and the string shown by `'`, which
+/// moves to the next line first. Both spacings outlast it.
+#[test]
+fn a_quote_operator_loses_a_letter_and_keeps_its_line_and_its_spacings() {
+    for (string, after) in [("(AB)", ""), ("(Ax)", " (B) Tj")] {
+        let source = page(
+            &format!("BT /F1 12 Tf 14 TL 20 164 Td 2 5 {string} \"{after} ET"),
+            "/Font << /F1 6 0 R >>",
+            "18 148 26 160",
+            &[HELVETICA],
+        );
+        let (_, out) = redacted(&source);
+        b_stands_and_a_is_gone(&source, &out);
+    }
 }
 
 /// §8.4.5's Table 57 gives a graphics state dictionary's `/Font` the font and size: "These two
@@ -1447,7 +1473,7 @@ fn a_shading_pattern_a_form_inherits_is_cut_where_its_page_names_it() {
 fn a_stroke_in_a_colour_the_page_named_is_not_restated_by_a_forms_name() {
     let form = stream(
         "/Type /XObject /Subtype /Form /BBox [0 0 100 100] /Resources << >>",
-        "40 w 0 40 m 100 40 l S",
+        "1 J 40 w 0 40 m 100 40 l S",
     );
     for (colour, resources) in [
         (
@@ -2056,5 +2082,63 @@ fn an_image_marked_at_two_placements_leaves_nothing_of_it() {
         }
         // What the second placement kept is there, so the traces were looked for where they are.
         assert!(kept.windows(4).any(|bytes| bytes == b"RRRR"), "{name}");
+    }
+}
+
+/// §8.4.3.5 lets a mitre reach the miter limit times half the line width, which is 155 points for this line of 31,
+/// and a straight one with butt caps has no join: it paints 15.5 points to each side and no further. The mark is
+/// beside what it paints, so the line stays in the producer's own words; a second one, which the mark cuts,
+/// does not.
+#[test]
+fn a_wide_line_no_mark_reaches_is_left_as_it_was_written() {
+    let source = page(
+        "31 w 100 100 m 180 100 l S 20 40 m 60 40 l S",
+        "",
+        "40 20 80 60",
+        &[],
+    );
+    let (_, out) = redacted(&source);
+    let document = open(&out);
+    let page = pdf_model::Pages::new(&document).get(0).expect("page one");
+    let content = String::from_utf8_lossy(&page.content(&document)).into_owned();
+    assert!(content.contains("100 100 m 180 100 l S"), "{content}");
+    assert!(!content.contains("20 40 m 60 40 l S"), "{content}");
+}
+
+/// §10.7.5's stroke adjustment gives a line the dots every line of its width gets, and a filled area has no such
+/// thing, so what a mark leaves of a rule, of a frame and of dashes is stroked as the rest of the table is: cut
+/// off square at the mark's edge, a hundredth of a point past it. A mark that covers half the width of a line,
+/// and a line that crosses its edge at a slant, leave areas no line has.
+#[test]
+fn what_is_left_of_a_line_a_mark_crosses_is_still_a_line() {
+    let left_of = |content: &str| {
+        let source = page(content, "", "40 20 80 60", &[]);
+        let (_, out) = redacted(&source);
+        let document = open(&out);
+        let page = pdf_model::Pages::new(&document).get(0).expect("page one");
+        String::from_utf8_lossy(&page.content(&document)).into_owned()
+    };
+    let stroked = left_of("2 w 20 40 m 100 40 l S");
+    for end in ["39.99 40 l", "80.01 40 m"] {
+        assert!(stroked.contains(end), "{stroked}");
+    }
+    // The frame's two corners outside the mark keep their mitres, its lower left one where it was started too.
+    let frame = left_of("2 w 20 40 100 100 re S");
+    assert!(
+        frame.contains("80.01 40 m\n120 40 l\n") && frame.contains("\n20 40 l\n39.99 40 l\nS"),
+        "{frame}"
+    );
+    let dashes = left_of("2 w [10 5] 0 d 20 40 m 100 40 l S");
+    assert!(
+        dashes.contains("[] 0 d") && dashes.contains("39.99 40 l"),
+        "{dashes}"
+    );
+    for area in [
+        "2 w 20 60 m 100 60 l S",
+        "2 w 20 30 m 100 50 l S",
+        "1 J 2 w 20 40 m 100 40 l S",
+    ] {
+        let left = left_of(area);
+        assert!(left.contains("f\nQ"), "{left}");
     }
 }

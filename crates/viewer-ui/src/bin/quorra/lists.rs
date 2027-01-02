@@ -148,7 +148,7 @@ impl App {
             self.page_range_chosen(of, &answer);
         } else if let ListOf::Next(written) = &asks {
             if let Some(errand) = written.next_chosen(&answer)
-                && let Err(why) = hands::begin(errand, &written.path)
+                && let Err(why) = hands::begin(errand, &written.path, &[])
             {
                 self.raise(about::why_not(&why));
             }
@@ -189,6 +189,10 @@ impl App {
         };
         if copying == clean::Copying::Smaller {
             self.begin_the_smaller(copy.document, bytes);
+            return;
+        }
+        if copying == clean::Copying::BlackedOut {
+            self.begin_to_take_out(copy.document, bytes);
             return;
         }
         let password = self.kept.lend(copy.document);

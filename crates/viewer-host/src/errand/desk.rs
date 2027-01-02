@@ -14,8 +14,7 @@ use std::time::Duration;
 use pdf_model::restriction::Operation;
 use pdf_model::view::WidgetAppearances;
 use pdf_syntax::FileBytes;
-use viewer_core::{Archiving, Command, Event, QuestionNumber, Secret};
-use viewer_seat::Seat;
+use viewer_core::{Allowed, Archiving, Command, Event, QuestionNumber, Secret};
 
 use super::Errand;
 use super::ending::Written;
@@ -28,8 +27,9 @@ use crate::message_line::{Act, Saying, about};
 use crate::native_window::{DOCUMENT, opening_commands, standing};
 use crate::password::{Ask, Asking, CANCELLED, EXHAUSTED, Supplied};
 use crate::restriction::GO_AHEAD;
+use crate::side::Waited;
 use crate::smaller::{Did, InRows, Making, Shown};
-use crate::{Loading, Settings};
+use crate::{Loading, Settings, Side};
 
 /// What a button says that gives up what is being made.
 pub const STOP: &str = "Stop";
@@ -71,15 +71,41 @@ enum About {
     Unconfined,
 }
 
-/// What the thread that opens the file brings back: the document, what opening it came to, and whether it
-/// is signed.
-type Opened = (Seat, Vec<Event>, bool);
+/// What the thread brings back that speaks with the document: the document, what came of what it was sent,
+/// and what an errand asks of one before it begins.
+#[derive(Debug)]
+struct Spoken {
+    seat: Waited,
+    events: Vec<Event>,
+    signed: bool,
+    /// What the document and the reader's level make of changing it; `None` where nobody is left to say.
+    may_be_changed: Option<Allowed>,
+}
+
+impl Spoken {
+    /// Sends `commands` to `seat` and waits until everything they caused is heard.
+    fn with(mut seat: Waited, commands: impl IntoIterator<Item = Command>) -> Self {
+        let mut events = Vec::new();
+        for command in commands {
+            events.extend(seat.viewer.handle(command));
+        }
+        events.extend(seat.hears());
+        let signed = seat.settled(crate::clean::is_signed, &mut events);
+        let allowed = seat.settled(|viewer| viewer.allowed(Operation::Modify), &mut events);
+        Self {
+            seat,
+            events,
+            signed,
+            may_be_changed: allowed.ok(),
+        }
+    }
+}
 
 #[derive(Debug, Default)]
 enum Doing {
     #[default]
     Nothing,
-    Reading(Loading<Opened>),
+    Reading(Loading<Spoken>),
     Asks(About, ListAsked),
     InRows(Box<InRows>),
     /// The archive is made without the steps, which its missing worker ended (ADR 4443).
@@ -95,8 +121,9 @@ struct File {
     password: Option<Secret>,
     asking: Asking,
     /// The document, once it was read.
-    seat: Option<Seat>,
+    seat: Option<Waited>,
     signed: bool,
+    may_be_changed: Option<Allowed>,
 }
 
 impl File {
@@ -110,6 +137,8 @@ impl File {
 #[derive(Debug, Default)]
 pub struct Desk {
     settings: Settings,
+    /// Who reads the documents.
+    side: Side,
     doing: Doing,
     file: Option<File>,
     number: u64,
@@ -134,6 +163,12 @@ impl Desk {
         }
     }
 
+    /// The same desk, whose documents are read by whom `side` says.
+    #[must_use]
+    pub fn read_by(self, side: Side) -> Self {
+        Self { side, ..self }
+    }
+
     /// Begins `errand` with the file at `path`, in the place of what was begun before.
     pub fn begin(&mut self, errand: Errand, path: &Path) {
         if self.converter.is_running() {
@@ -154,6 +189,7 @@ impl Desk {
                     asking: Asking::new(),
                     seat: None,
                     signed: false,
+                    may_be_changed: None,
                 });
                 self.read(None);
             }
@@ -162,12 +198,6 @@ impl Desk {
                 self.ends_with(&about::not_opened(&name, &error.to_string()));
             }
         }
-    }
-
-    /// `errand` is not begun, since documents are read by workers and the desk would read one here.
-    pub fn refuses(&mut self, errand: Errand) {
-        self.written = None;
-        self.ends_with(&about::why_not(&super::not_over_workers(errand)));
     }
 
     /// Opens the file on a thread of its own, with `password` where one was typed.
@@ -185,16 +215,54 @@ impl Desk {
         );
         file.password = password;
         READING.clone_into(&mut self.says);
+        let side = self.side.clone();
         self.turns_to(Doing::Reading(Loading::start(move || {
             // No extent, so no page is drawn.
-            let mut seat = crate::loading::viewer((0, 0));
-            let mut events = Vec::new();
-            for command in commands {
-                events.extend(seat.handle(command));
-            }
-            let signed = crate::clean::is_signed(&seat);
-            (seat, events, signed)
+            Spoken::with(side.waited((0, 0)), commands)
         })));
+    }
+
+    /// Sends `command` to the document that is open: on the spot where this process reads it, and where a
+    /// worker does on the thread that waits for one, whose answer is taken with the next look.
+    fn send(&mut self, command: Command) {
+        let Some(mut seat) = self.file.as_mut().and_then(|file| file.seat.take()) else {
+            return;
+        };
+        if seat.viewer.answers_later() {
+            READING.clone_into(&mut self.says);
+            let spoken = Loading::start(move || Spoken::with(seat, [command]));
+            self.turns_to(Doing::Reading(spoken));
+            return;
+        }
+        let events = seat.viewer.handle(command);
+        if let Some(file) = &mut self.file {
+            file.seat = Some(seat);
+        }
+        self.take(events);
+    }
+
+    /// The thread has come back.
+    fn heard(&mut self, spoken: Spoken) {
+        let Spoken {
+            seat,
+            events,
+            signed,
+            may_be_changed,
+        } = spoken;
+        let Some(file) = &mut self.file else {
+            return;
+        };
+        let gone = seat.viewer.ended().map(ToString::to_string);
+        file.seat = Some(seat);
+        file.signed = signed;
+        file.may_be_changed = may_be_changed;
+        self.says.clear();
+        self.take(events);
+        // A worker that is missing, or has ended for good, causes no event.
+        if let (Some(why), Some(file), Doing::Nothing) = (gone, &self.file, &self.doing) {
+            let name = file.name();
+            self.ends_with(&about::not_opened(&name, &why));
+        }
     }
 
     /// `next` is what is done now, and another thing to show.
@@ -287,12 +355,7 @@ impl Desk {
         };
         match file.errand {
             Errand::Smaller => {
-                // A document read in this process has answered when it is asked.
-                let allowed = file
-                    .seat
-                    .as_ref()
-                    .map(|seat| seat.allowed(Operation::Modify));
-                let Some(Ok(allowed)) = allowed else {
+                let Some(allowed) = file.may_be_changed.clone() else {
                     return;
                 };
                 match Told::of(file.signed, file.password.is_some(), allowed) {
@@ -309,11 +372,7 @@ impl Desk {
             Errand::Archive => {
                 self.says.clear();
                 // The steps need the document's bytes, which come with the grant of the reader's level.
-                let asks = Command::Archive(Choosing::new().chosen());
-                if let Some(seat) = &mut file.seat {
-                    let events = seat.handle(asks);
-                    self.take(events);
-                }
+                self.send(Command::Archive(Choosing::new().chosen()));
             }
             // It is done in the document's own window ([`Errand::needs_the_pages`]).
             Errand::BlackOut => self.turns_to(Doing::Nothing),
@@ -410,15 +469,12 @@ impl Desk {
                 let Doing::Reading(reading) = std::mem::take(&mut self.doing) else {
                     return false;
                 };
-                match (reading.join(), &mut self.file) {
-                    (Ok((seat, events, signed)), Some(file)) => {
-                        file.seat = Some(seat);
-                        file.signed = signed;
-                        self.says.clear();
-                        self.take(events);
-                    }
+                match reading.join() {
+                    Ok(spoken) => self.heard(spoken),
                     // The thread has said on the terminal where it ended.
-                    _ => self.ends_with(&about::not_opened("The file", "Reading it ended early.")),
+                    Err(_) => {
+                        self.ends_with(&about::not_opened("The file", "Reading it ended early."));
+                    }
                 }
                 true
             }
@@ -450,19 +506,16 @@ impl Desk {
     }
 
     fn goes_ahead(&mut self, question: QuestionNumber, proceed: bool) {
-        let Some(seat) = self.file.as_mut().and_then(|file| file.seat.as_mut()) else {
+        if !proceed {
+            // The document is let go of, and the question with it.
+            self.ends_with(&about::why_not("Nothing was done with the file."));
             return;
-        };
+        }
         let answer = Command::Answer {
             document: DOCUMENT,
             proceed,
         };
-        let events = seat.handle(answer.in_answer_to(question));
-        if proceed {
-            self.take(events);
-        } else {
-            self.ends_with(&about::why_not("Nothing was done with the file."));
-        }
+        self.send(answer.in_answer_to(question));
     }
 
     /// The dialogue of this stage was closed without an answer.
@@ -482,6 +535,11 @@ impl Desk {
         }
     }
 
+    /// Whether this process may read a document, which it does not where workers do.
+    const fn reads_here(&self) -> bool {
+        matches!(self.side, Side::Here)
+    }
+
     /// The three steps over `bytes`, which the reader's level has granted.
     fn begins_the_steps(&mut self, bytes: FileBytes) {
         let Some(file) = &self.file else {
@@ -493,7 +551,7 @@ impl Desk {
             password: file.password.as_ref().map(crate::password::copy),
             unsaved: false,
             path: file.path.clone(),
-            is_read_here: true,
+            is_read_here: self.reads_here(),
         };
         let kept = self.kept.clone().map(|(path, kept)| {
             if path == file.path {
@@ -612,6 +670,13 @@ impl Desk {
                 crate::tell!("note: {said}");
                 ARCHIVING.clone_into(&mut self.says);
                 self.turns_to(Doing::Converting);
+            }
+            Err(NotStarted::WorkerMissing(question)) if !self.reads_here() => {
+                // The yes would read the document in this process, which a worker reads so that this one
+                // does not (ADR 11701).
+                let _said_below = self.converter.answer_unconfined(false, None);
+                let why = crate::archiving::not_converted_here(&question);
+                self.ends_with(&about::no_archive_copy(&why));
             }
             Err(NotStarted::WorkerMissing(question)) => {
                 self.ask(About::Unconfined, yes_or_no(&question));

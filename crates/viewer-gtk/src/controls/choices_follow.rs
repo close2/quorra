@@ -293,8 +293,8 @@ fn an_editable_combo_box_shows_the_text_and_the_row_the_field_holds_now() {
     );
 }
 
-/// A change the person made that the answer does not hold yet stays on its control: the confined
-/// window's worker is still at the batch before it.
+/// A change the person made that the answer does not hold yet stays on its control: the
+/// worker of a confined document is still at the batch before it.
 #[gtk4::test]
 fn a_control_changed_since_the_answer_keeps_what_the_person_did() {
     let field = a_choice(&combo_box(), &[0]);

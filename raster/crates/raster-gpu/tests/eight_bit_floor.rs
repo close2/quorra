@@ -255,6 +255,7 @@ fn a_transparency_group_does_not_widen_the_accumulation() {
                 clip: None,
                 knockout: false,
                 mask: None,
+                alpha_is_shape: false,
                 isolated: false,
                 compose: Compose::SrcOver,
             },

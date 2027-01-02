@@ -189,7 +189,10 @@ impl App {
             WhichOnes::SameSize => LookFor::TheSizeOf(choice.at().unwrap_or(0)),
             WhichOnes::Empty => LookFor::Empty,
             _ => {
-                let of = by_name(&self.viewer);
+                let Ok(of) = by_name(&self.viewer, self.documents.focused()) else {
+                    self.say_of_the_pages(viewer_host::answering::NOT_ANSWERED_YET);
+                    return;
+                };
                 let asked = of.asked();
                 self.put_up_the_list(ListOf::PageRange(of), asked);
                 return;

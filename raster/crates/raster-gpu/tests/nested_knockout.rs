@@ -117,6 +117,7 @@ fn group(knockout: bool, alpha: f32, compose: Compose) -> GroupSpec {
         clip: None,
         knockout,
         mask: None,
+        alpha_is_shape: false,
         isolated: true,
         compose,
     }

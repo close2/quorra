@@ -6,8 +6,7 @@
 //! `viewer_host::dropped`'s, so this window and `viewer-qt` author and open alike. What is GTK's is
 //! each dialogue and the drop target.
 //!
-//! A text box is typed into where it stands ([`super::text_box`]); the confined window, whose page is
-//! in another process, puts [`free_text_editor`] up instead.
+//! A text box is typed into where it stands ([`super::text_box`]).
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -19,7 +18,7 @@ use viewer_core::PointerAction;
 use viewer_host::answering::NOT_ANSWERED_YET;
 use viewer_host::attaching::{self, Files};
 use viewer_host::native_window::{NativeWindow, saves};
-use viewer_host::{OpenedOver, Pointed, annotating, c_text};
+use viewer_host::{OpenedOver, Pointed, annotating};
 
 use super::questions::closes_on_escape;
 use super::{Host, with};
@@ -237,8 +236,8 @@ pub(crate) fn choose_a_place(
 /// `gtk4::FileDialog` for a file to attach — to a page where `to_page`, else to the document —
 /// opening in `directory` where there is one, and the path a person chose handed to `chosen`.
 ///
-/// The dialogue is this process's in both GTK windows: in the confined one it is the broker's, and
-/// the worker is given the file's bytes rather than its path (CLAUDE.md principle 3, ADR 8429).
+/// The dialogue is this process's whoever reads the document: a worker is given the file's bytes rather
+/// than its path (CLAUDE.md principle 3, ADR 8429).
 pub(crate) fn choose_a_file_to_attach(
     parent: &gtk4::Window,
     to_page: bool,
@@ -268,9 +267,6 @@ pub(crate) fn choose_a_file_to_attach(
 
 /// A list of `names`, the attached files `viewer_host::attaching::names_of` listed, whose choice
 /// is handed to `chosen`, which sends `Edit::Detach` (ADRs 4147, 8493).
-///
-/// Both GTK windows put up this one: the in-process window over its viewer's list, the confined
-/// window over its worker's.
 pub(crate) fn choose_a_file_to_remove(
     parent: &gtk4::Window,
     names: &[String],
@@ -301,49 +297,6 @@ pub(crate) fn choose_a_file_to_remove(
     dialog.set_child(Some(&column));
     closes_on_escape(&dialog);
     dialog.present();
-}
-
-/// A `GtkTextView` on `text`, what a free text annotation says now, in a window of its own; what is in it
-/// as the window closes is handed to `typed` where it is something else, which sends
-/// `Edit::SetFreeText`.
-///
-/// *Done*, Escape and the window's own close button are one thing: what a person typed is never thrown
-/// away by the key that ends the typing, and *Undo* takes it back (ADR 11313).
-pub(crate) fn free_text_editor(
-    parent: &gtk4::Window,
-    text: &str,
-    typed: impl Fn(String) + 'static,
-) {
-    let dialog = gtk4::Window::new();
-    dialog.set_title(Some("Text Box"));
-    dialog.set_modal(true);
-    dialog.set_transient_for(Some(parent));
-    dialog.set_default_size(420, 220);
-    let column = framed();
-    let view = gtk4::TextView::new();
-    column.append(&prompt(&view, "What the text box says:"));
-    view.set_wrap_mode(gtk4::WrapMode::WordChar);
-    view.set_vexpand(true);
-    view.buffer().set_text(&c_text::shown(text));
-    column.append(&view);
-    let done = gtk4::Button::with_label("Done");
-    done.add_css_class("suggested-action");
-    done.set_halign(gtk4::Align::End);
-    let dialogue = dialog.clone();
-    done.connect_clicked(move |_| dialogue.close());
-    column.append(&done);
-    dialog.set_child(Some(&column));
-    let (held, buffer) = (text.to_owned(), view.buffer());
-    dialog.connect_close_request(move |_| {
-        let now = c_text::typed_over(&held, &super::notes::all_of(&buffer));
-        if now != held {
-            typed(now);
-        }
-        glib::Propagation::Proceed
-    });
-    closes_on_escape(&dialog);
-    dialog.present();
-    view.grab_focus();
 }
 
 /// The label `words` above `control`, named as the control's label for a screen reader too, as

@@ -334,6 +334,7 @@ mod tests {
             again: false,
             origin: (0.0, 0.0),
             declined: false,
+            ink: 0,
         }
     }
 
@@ -357,6 +358,7 @@ mod tests {
             again: false,
             origin: (0.0, 0.0),
             declined: false,
+            ink: 0,
         }
     }
 

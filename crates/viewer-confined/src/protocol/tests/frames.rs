@@ -44,7 +44,7 @@ fn a_frame_carrying(
     writer.usize(page).u8(PAYLOAD_LIST).u32(width).u32(height);
     display_list::write_transform(&mut writer, Transform::IDENTITY);
     writer.bytes(&display_list::encode(list).expect("a hand-built page encodes"));
-    writer.point((1.5, -2.5)).bool(false);
+    writer.point((1.5, -2.5)).bool(false).u64(0);
     writer.finish()
 }
 
@@ -136,7 +136,7 @@ fn a_page_that_stops_crossing_as_marks_is_forgotten() {
     writer.u8(answer_kind::FRAME).u64(1).usize(1);
     writer.usize(0).u8(PAYLOAD_RASTER).u32(2).u32(2).u8(0);
     writer.bytes(&[0u8; 16]);
-    writer.point((0.0, 0.0)).bool(false);
+    writer.point((0.0, 0.0)).bool(false).u64(0);
     let pixels = decode_answer_reusing(&writer.finish(), &mut held).expect("a frame");
     assert!(matches!(
         &pixels,
@@ -332,8 +332,9 @@ fn a_memo_budget_of_nothing_keeps_no_page_left() {
     ));
 }
 
-/// A page the worker drew as pixels says whether its draw declined a mark, after its origin, so
-/// the host can name it in its title; the payload's bytes are the payload's alone (ADR 2316).
+/// A page the worker drew as pixels says whether its draw declined a mark, after its origin, and
+/// the ink it was made under, so the host can name it in its title and knows an older picture; the
+/// payload's bytes are the payload's alone (ADRs 2316, 11717).
 #[test]
 fn a_page_drawn_as_pixels_says_its_draw_declined_a_mark() {
     for declined in [true, false] {
@@ -341,7 +342,7 @@ fn a_page_drawn_as_pixels_says_its_draw_declined_a_mark() {
         writer.u8(answer_kind::FRAME).u64(1).usize(1);
         writer.usize(3).u8(PAYLOAD_RASTER).u32(2).u32(2).u8(0);
         writer.bytes(&[0u8; 16]);
-        writer.point((4.0, 5.0)).bool(declined);
+        writer.point((4.0, 5.0)).bool(declined).u64(3);
         let Reply::Frame(frames) = decode_answer(&writer.finish()).expect("a frame") else {
             panic!("a frame answer decodes as one");
         };
@@ -349,8 +350,8 @@ fn a_page_drawn_as_pixels_says_its_draw_declined_a_mark() {
             panic!("one page was written")
         };
         assert_eq!(
-            (shown.page, shown.origin, shown.declined),
-            (3, (4.0, 5.0), declined)
+            (shown.page, shown.origin, shown.declined, shown.ink),
+            (3, (4.0, 5.0), declined, 3)
         );
     }
 }
@@ -615,7 +616,7 @@ fn a_window_no_worker_could_have_drawn_is_refused() {
             .u32(size.1)
             .u8(0)
             .bytes(&pixels);
-        writer.point((0.0, 0.0)).bool(false);
+        writer.point((0.0, 0.0)).bool(false).u64(0);
         writer.finish()
     };
     // A host that never said it places a window refuses one of a page under the bound, and
@@ -719,7 +720,12 @@ fn a_frame_payload_this_build_does_not_define_is_refused() {
 /// how long a page is read on is one of two things (ADR 10620).
 #[test]
 fn a_page_read_beside_the_answers_crosses_and_how_long_round_trips() {
-    for kind in [FRAME_COMMAND_BESIDE, FRAME_READ_ON, FRAME_EVENTS_READING] {
+    for kind in [
+        FRAME_COMMAND_BESIDE,
+        FRAME_READ_ON,
+        FRAME_EVENTS_READING,
+        FRAME_EVENTS_DRAWING,
+    ] {
         let header = confined_transport::frame::header(kind, 0);
         assert_eq!(parse_frame_header(header), Some((kind, 0)));
     }
@@ -1544,7 +1550,7 @@ fn named_again(page: usize, kind: u8) -> Vec<u8> {
         writer.u32(50).u32(100);
         display_list::write_transform(&mut writer, pdf_render::Transform::IDENTITY);
     }
-    writer.point((7.0, 8.0)).bool(false);
+    writer.point((7.0, 8.0)).bool(false).u64(0);
     writer.finish()
 }
 
@@ -1554,7 +1560,7 @@ fn a_raster_frame(level: u8) -> Vec<u8> {
     writer.u8(answer_kind::FRAME).u64(1).usize(1);
     writer.usize(0).u8(PAYLOAD_RASTER).u32(2).u32(2).u8(0);
     writer.bytes(&[level; 16]);
-    writer.point((0.0, 0.0)).bool(false);
+    writer.point((0.0, 0.0)).bool(false).u64(0);
     writer.finish()
 }
 
@@ -1828,7 +1834,7 @@ fn a_box_that_is_not_a_part_of_the_page_is_refused() {
             }
             writer.bytes(&vec![1; *bytes]);
         }
-        writer.point((0.0, 0.0)).bool(false);
+        writer.point((0.0, 0.0)).bool(false).u64(0);
         decode_answer_reusing(&writer.finish(), &mut held)
     };
     assert!(read(0, &[([1, 1, 1, 1], 4)]).is_ok(), "control");
@@ -1917,7 +1923,7 @@ fn an_answer_read_twice_is_two_pictures_alike() {
     let mut crossed = vec![14, 0, 255, 255, 255, 16, 0, 0, 2];
     crossed.extend(1_u64.to_be_bytes());
     crossed.extend([0xc2, 0x20]);
-    crossed.resize(52, 0);
+    crossed.resize(60, 0);
     let read = || match decode_answer(&crossed).expect("it reads") {
         Reply::Frame(pages) => match pages.into_iter().next().map(|page| page.payload) {
             Some(crate::Payload::Raster(pixels)) => pixels,

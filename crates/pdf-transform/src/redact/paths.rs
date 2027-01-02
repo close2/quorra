@@ -216,9 +216,12 @@ pub(super) fn subtract(
         .cloned()
         .collect();
     for region in regions {
-        let mut next: Vec<SubPath> = Vec::new();
+        // What the region does not reach stays one piece, in the numbers it was stated in.
+        let (reached, mut next): (Vec<SubPath>, Vec<SubPath>) = polygons
+            .into_iter()
+            .partition(|polygon| reaches(polygon, *region, to_display));
         for cell in outer_cells(*region) {
-            for polygon in &polygons {
+            for polygon in &reached {
                 let clipped = clip_to_cell(polygon, &cell, to_display);
                 if encloses_area(&clipped) {
                     next.push(clipped);
@@ -404,6 +407,24 @@ fn control_points_with_values(path: &SubPath) -> Vec<((u64, u64), Point)> {
         }
     }
     out
+}
+
+/// Whether the box around a subpath reaches into a region as wide as it is cut ([`REGION_PAD`]). Where it does
+/// not, no mark of the subpath is under the region.
+pub(super) fn reaches(path: &SubPath, region: [f64; 4], to_display: Mapping) -> bool {
+    let mut points = control_points_with_values(path)
+        .into_iter()
+        .map(|(_, point)| to_display.apply(point));
+    let Some(first) = points.next() else {
+        return false;
+    };
+    let around = points.fold(kurbo::Rect::from_points(first, first), |around, point| {
+        around.union_pt(point)
+    });
+    around.x0 <= region[2] + REGION_PAD
+        && around.x1 >= region[0] - REGION_PAD
+        && around.y0 <= region[3] + REGION_PAD
+        && around.y1 >= region[1] - REGION_PAD
 }
 
 /// The eight convex cells that tile the complement of a region, each as the half-planes whose

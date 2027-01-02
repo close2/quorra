@@ -1244,7 +1244,8 @@ answers in two places"
                 self.endings.forget(document);
                 self.signatures.changes.stop(document);
             }
-            Event::PassedNoEdit { .. } => {}
+            // This window has one viewer for every document and offers no name to another.
+            Event::PassedNoEdit { .. } | Event::ReachedElsewhere { .. } => {}
             Event::HeldInPlace { document, by } => {
                 let said = viewer_host::past::held(by, &self.viewer.past(document));
                 viewer_host::say!("{said}");

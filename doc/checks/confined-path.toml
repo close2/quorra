@@ -59,6 +59,11 @@
 # bands at 914f4d8b6, the tree round 3544 started from, and inside them at 89f37504d; between the two stand the
 # rounds of the window's seat. Which of them it is, and why, is not traced.
 #
+# **Byte rows went up on 2027-01-02**, by their upper edges alone, widened as the others are: `pointer_kib` and `find_kib`
+# on every document it is judged on but bug1815476, and `back_received_kib` on the first three. Each is eight bytes for
+# every page shown, the ink a picture was made under, which a window needs to know whether an old picture may stand in
+# for a new one (ADR 11717).
+#
 # **A round that moves a figure on purpose moves its band here and says why.** A round trip taken away is
 # a win to write down: a figure below its band fails too, so that the next change cannot give it back.
 # A figure with no line fails as well; `none` is a line that says it is not judged.
@@ -90,7 +95,7 @@ turn_worker_kinstructions = 21987 .. 22441
 # back: sent 0.087, received 0.390, host 22.635, worker 406.390 to 406.814.
 back_round_trips = 1
 back_sent_kib = 0.086 .. 0.088
-back_received_kib = 0.386 .. 0.394
+back_received_kib = 0.386 .. 0.411
 back_host_kinstructions = 21.6 .. 23.7
 back_worker_kinstructions = 402.3 .. 410.9
 # ahead: sent 0.087, received 148.886, host 1803.889 to 1804.335, worker 2450.632 to 2451.951.
@@ -103,10 +108,10 @@ ahead_worker_kinstructions = 2426 .. 2477
 beside_worker_kinstructions = 11508 .. 11750
 # pointer: bytes 0.434.
 pointer_round_trips = 1
-pointer_kib = 0.429 .. 0.439
+pointer_kib = 0.429 .. 0.456
 # find: bytes 1.133.
 find_round_trips = 1
-find_kib = 1.121 .. 1.145
+find_kib = 1.121 .. 1.162
 # peak: anon 7.160 to 7.168.
 peak_anon_mib = 6.8 .. 7.8
 
@@ -135,7 +140,7 @@ turn_worker_kinstructions = 7366 .. 7517
 # back: sent 0.087, received 0.308, host 18.639, worker 531.002 to 531.526.
 back_round_trips = 1
 back_sent_kib = 0.086 .. 0.088
-back_received_kib = 0.304 .. 0.312
+back_received_kib = 0.304 .. 0.32
 back_host_kinstructions = 17.6 .. 19.7
 back_worker_kinstructions = 525.6 .. 536.9
 # ahead: sent 0.087, received 115.141, host 1233.439 to 1233.713, worker 1244.661 to 1245.479.
@@ -148,10 +153,10 @@ ahead_worker_kinstructions = 1232 .. 1258
 beside_worker_kinstructions = 22330 .. 22803
 # pointer: bytes 0.385.
 pointer_round_trips = 1
-pointer_kib = 0.381 .. 0.389
+pointer_kib = 0.381 .. 0.399
 # find: bytes 0.545.
 find_round_trips = 1
-find_kib = 0.539 .. 0.551
+find_kib = 0.539 .. 0.561
 # peak: anon 7.484 to 7.676.
 peak_anon_mib = 7.1 .. 8.3
 
@@ -180,7 +185,7 @@ turn_worker_kinstructions = 39326 .. 40123
 # back: sent 0.087, received 0.350, host 20.427 to 20.491, worker 711.351 to 711.632.
 back_round_trips = 1
 back_sent_kib = 0.086 .. 0.088
-back_received_kib = 0.346 .. 0.354
+back_received_kib = 0.346 .. 0.37
 back_host_kinstructions = 19.4 .. 21.8
 back_worker_kinstructions = 704.2 .. 718.8
 # ahead: sent 0.087, received 129.257, host 1171.755 to 1171.859, worker 828.415 to 829.384.
@@ -193,10 +198,10 @@ ahead_worker_kinstructions = 820.1 .. 837.7
 beside_worker_kinstructions = 67219 .. 68578
 # pointer: bytes 0.438.
 pointer_round_trips = 1
-pointer_kib = 0.433 .. 0.443
+pointer_kib = 0.433 .. 0.46
 # find: bytes 0.559.
 find_round_trips = 1
-find_kib = 0.553 .. 0.565
+find_kib = 0.553 .. 0.582
 # peak: anon 22.906 to 23.406.
 peak_anon_mib = 21.7 .. 25.3
 
@@ -253,10 +258,10 @@ frame_anon_mib = 2.7 .. 3.5
 beside_worker_kinstructions = 369.6 .. 377.1
 # pointer: bytes 0.516.
 pointer_round_trips = 1
-pointer_kib = 0.510 .. 0.522
+pointer_kib = 0.510 .. 0.532
 # find: bytes 1.027.
 find_round_trips = 1
-find_kib = 1.016 .. 1.038
+find_kib = 1.016 .. 1.049
 # peak: anon 2.879 to 2.883.
 peak_anon_mib = 2.7 .. 3.5
 
@@ -280,10 +285,10 @@ frame_anon_mib = 2.8 .. 3.6
 beside_worker_kinstructions = 9.4 .. 11.5
 # pointer: bytes 1.213.
 pointer_round_trips = 1
-pointer_kib = 1.200 .. 1.226
+pointer_kib = 1.200 .. 1.244
 # find: bytes 1.412.
 find_round_trips = 1
-find_kib = 1.397 .. 1.427
+find_kib = 1.397 .. 1.446
 # peak: anon 2.949 to 2.953.
 peak_anon_mib = 2.8 .. 3.6
 
@@ -307,10 +312,10 @@ frame_anon_mib = 2.2 .. 2.9
 beside_worker_kinstructions = 9.3 .. 11.4
 # pointer: bytes 0.502.
 pointer_round_trips = 1
-pointer_kib = 0.496 .. 0.508
+pointer_kib = 0.496 .. 0.519
 # find: bytes 0.623.
 find_round_trips = 1
-find_kib = 0.616 .. 0.630
+find_kib = 0.616 .. 0.641
 # key: bytes 5.750.
 key_round_trips = 1
 key_kib = 5.692 .. 5.808

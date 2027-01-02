@@ -314,6 +314,9 @@ impl Events {
                 "the files of document {} or of its page in view changed; read the panel again",
                 document.0
             ),
+            Event::ReachedElsewhere { into, link, .. } => {
+                format!("{} opens as document {}", link.file.name(), into.0)
+            }
             Event::PagesRearranged { document, .. } => format!(
                 "the pages of document {} changed; read the outline and the pages again",
                 document.0
@@ -454,6 +457,7 @@ impl Events {
             | Event::LayersChanged { document }
             | Event::PassedNoEdit { document }
             | Event::PagesRearranged { document, .. }
+            | Event::ReachedElsewhere { document, .. }
             | Event::HeldInPlace { document, .. }
             | Event::Submit { document, .. }
             | Event::Copied { document, .. }

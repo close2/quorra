@@ -155,6 +155,8 @@ const fn spares_the_read(command: &Command) -> bool {
         | Command::ShowsVideoHere(_)
         | Command::OpensMediaWindows(_)
         | Command::Beside(_)
+        | Command::OpensElsewhere(_)
+        | Command::ReachedBy { .. }
         | Command::PolicyCopy { .. }
         | Command::RevocationMaterial { .. } => false,
     }

@@ -1,7 +1,4 @@
-//! §12.5.6.14's popups placed over the page, and a note's editor.
-
-use std::cell::RefCell;
-use std::rc::Rc;
+//! §12.5.6.14's popups placed over the page.
 
 use gtk4::glib;
 use gtk4::prelude::*;
@@ -10,7 +7,7 @@ use viewer_core::Command;
 use viewer_host::c_text;
 use viewer_host::trace::Topic;
 
-use super::rich_text::{rich_note, run_face, run_tag};
+use super::rich_text::rich_note;
 use super::window::logical;
 use super::{Host, POPUP_PADDING};
 
@@ -31,16 +28,20 @@ impl Host {
             return;
         }
         for placed in self.popups.drain(..) {
-            self.ui.popups.remove(&placed.widget);
+            self.ui.popups.remove(&placed);
         }
         let scale = self.scale;
         let placed = viewer_host::popup::windows(popups);
         for window in &placed {
-            let (x, y, ..) = window.place;
-            let placed = PlacedPopup::new(window, scale);
+            let (x, y, width, height) = window.place;
+            let placed = popup_window(window);
+            placed.set_size_request(
+                logical(f64::from(width), scale),
+                logical(f64::from(height), scale),
+            );
             self.ui
                 .popups
-                .put(&placed.widget, f64::from(x) / scale, f64::from(y) / scale);
+                .put(&placed, f64::from(x) / scale, f64::from(y) / scale);
             self.popups.push(placed);
         }
         // On what the *answer* held rather than on what was placed, so that a window the page
@@ -80,333 +81,6 @@ impl Host {
     }
 }
 
-/// The byte of a note's `/Contents` that a press at `at`, in logical pixels of `layer`, the layer
-/// its window was put in, is on, for the confined window's editor of a
-/// note (ADR 5165). `windows` are the windows as answered and `placed` as put up.
-pub(crate) fn note_place(
-    layer: &impl IsA<gtk4::Widget>,
-    windows: &[viewer_core::PopupWindow],
-    placed: &[PlacedPopup],
-    note: pdf_syntax::ObjectId,
-    at: (f64, f64),
-) -> Option<usize> {
-    let window = windows.iter().find(|window| window.note == Some(note))?;
-    let contents = window.text.as_deref().unwrap_or_default();
-    let placed = placed.iter().find(|placed| placed.note == Some(note))?;
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "a pointer position inside a window is far inside f32's exact integer range"
-    )]
-    let point = gtk4::graphene::Point::new(at.0 as f32, at.1 as f32);
-    placed.texts.iter().find_map(|text| {
-        let inside = layer.compute_point(&text.label, &point)?;
-        if !text
-            .label
-            .contains(f64::from(inside.x()), f64::from(inside.y()))
-        {
-            return None;
-        }
-        let layout = text.label.layout();
-        let (left, top) = text.label.layout_offsets();
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "a point inside a label, in Pango units, is far inside i32's range"
-        )]
-        let (_, index, trailing) = layout.xy_to_index(
-            ((f64::from(inside.x()) - f64::from(left)) * f64::from(pango::SCALE)) as i32,
-            ((f64::from(inside.y()) - f64::from(top)) * f64::from(pango::SCALE)) as i32,
-        );
-        let shown = layout.text();
-        let shown = shown.as_str();
-        let at = usize::try_from(index).ok()?;
-        // Pango answers the character a point is on and whether it is on its trailing half,
-        // which puts the caret after it.
-        let byte = match usize::try_from(trailing).ok().filter(|count| *count > 0) {
-            Some(count) => shown
-                .get(at..)?
-                .char_indices()
-                .nth(count)
-                .map_or(shown.len(), |(after, _)| at.saturating_add(after)),
-            None => at,
-        };
-        match text.paragraph {
-            None => contents.is_char_boundary(byte).then_some(byte),
-            Some(paragraph) => {
-                let rich = window.rich.as_ref()?;
-                let runs: String = rich
-                    .paragraphs
-                    .get(paragraph)?
-                    .runs
-                    .iter()
-                    .map(|run| run.text.as_str())
-                    .collect();
-                // A list item's tag stands before its runs in the label and is no part of
-                // `/Contents`.
-                let prefix = shown.strip_suffix(runs.as_str())?.len();
-                let within = byte.saturating_sub(prefix).min(runs.len());
-                let tables = viewer_host::popup::rich_offsets(contents, rich)?;
-                tables.get(paragraph)?.get(within).copied()
-            }
-        }
-    })
-}
-
-/// A note's window being typed into: which note, and the editor placed where its window is
-/// (ADR 1726) — the in-process window's and the confined window's one editor (ADR 5165).
-///
-/// A `GtkTextView` over the window, holding Table 166's `/Contents` as the window shows it, every
-/// change handed to the window that opened it as the whole text, as a field's value is sent.
-/// Where the window draws the note from Table 172's `/RC`, the editor sets each run's face over
-/// the characters of `/Contents` it is, and says under the text what of the paragraphs it does not
-/// draw; where a retyping makes the window plain — its characters no longer `/Contents`' (ADR
-/// 1721) — the editor is plain too, so a person types into what the window shows (ADR 1782).
-#[derive(Debug)]
-pub(crate) struct NoteEditor {
-    /// The text note `Edit::SetNoteText` names.
-    pub(crate) note: pdf_syntax::ObjectId,
-    /// The scrolled `GtkTextView` and the sentence under it, in the controls' layer.
-    pub(crate) frame: gtk4::Box,
-    /// The text view, which takes the keyboard.
-    view: gtk4::TextView,
-    /// The runs' faces over the editor's text.
-    styled: NoteStyle,
-    /// The note's text the editor stands for, which it shows as [`c_text::shown`] has it.
-    text: Rc<RefCell<String>>,
-    /// The handler that sends what is typed, held while the editor is written into.
-    sends: glib::SignalHandlerId,
-}
-
-impl NoteEditor {
-    /// An editor over `window`, the open window of `note`, with the caret at `place`, the byte of
-    /// `/Contents` a press was on (the text's end where there is none); `typed` is given the whole
-    /// text after every change and `escaped` is called for Escape. Returned with its corner in
-    /// logical pixels at `scale` and the sentence the window says, which names the note and where
-    /// the caret starts as `quorra` says it.
-    pub(crate) fn open(
-        window: &viewer_core::PopupWindow,
-        note: pdf_syntax::ObjectId,
-        place: Option<usize>,
-        scale: f64,
-        typed: impl Fn(String) + 'static,
-        escaped: impl Fn() + 'static,
-    ) -> (Self, (f64, f64), String) {
-        let (x, y, width, height) = viewer_host::bounds(window.quad);
-        let text = window.text.clone().unwrap_or_default();
-        // Before the handler is connected, so that putting the text in sends no edit.
-        let (view, styled) = NoteStyle::editor(&text, window.rich.as_ref());
-        let (buffer, said) = (styled.buffer.clone(), styled.said.clone());
-        // A text buffer counts its offsets in characters, the place is a byte of the same text.
-        let caret = place
-            .and_then(|byte| text.get(..byte))
-            .and_then(|before| i32::try_from(before.chars().count()).ok());
-        buffer
-            .place_cursor(&caret.map_or_else(|| buffer.end_iter(), |at| buffer.iter_at_offset(at)));
-        let stands_for = Rc::new(RefCell::new(text.clone()));
-        let held = Rc::clone(&stands_for);
-        let sends = buffer.connect_changed(move |buffer| {
-            let now = c_text::typed_over(&held.borrow(), &all_of(buffer));
-            held.replace(now.clone());
-            typed(now);
-        });
-        let keys = gtk4::EventControllerKey::new();
-        keys.connect_key_pressed(move |_, key, _, _| {
-            if key != gtk4::gdk::Key::Escape {
-                return glib::Propagation::Proceed;
-            }
-            escaped();
-            glib::Propagation::Stop
-        });
-        view.add_controller(keys);
-        let scroller = gtk4::ScrolledWindow::new();
-        scroller.set_child(Some(&view));
-        scroller.set_vexpand(true);
-        let frame = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
-        frame.append(&scroller);
-        frame.append(&said);
-        frame.set_overflow(gtk4::Overflow::Hidden);
-        frame.set_size_request(
-            logical(f64::from(width), scale),
-            logical(f64::from(height), scale),
-        );
-        // Where the caret starts, as the byte of `/Contents` it stands before.
-        let start = place
-            .filter(|byte| text.is_char_boundary(*byte))
-            .unwrap_or(text.len());
-        let said = format!(
-            "typing into the text note {} {} at {start} of {}",
-            note.number,
-            note.generation,
-            text.len()
-        );
-        let editor = Self {
-            note,
-            frame,
-            view,
-            styled,
-            text: stands_for,
-            sends,
-        };
-        (editor, (f64::from(x) / scale, f64::from(y) / scale), said)
-    }
-
-    /// The editor drawn as its window, now answered as `window`, would draw the note, and sized to
-    /// it: its corner in logical pixels at `scale` is returned for the window to move it to.
-    ///
-    /// The window's text is the note's, so where it is not what the editor shows — an undo, a
-    /// redo, a script's words, an edit refused — the editor shows it, with the caret as near where
-    /// it was as the text allows, and sends nothing: the next key would write the old words back
-    /// (ADR 10546). `waits` where something typed here is not in the answer yet, which then says
-    /// what the note held before it, and the editor keeps its own.
-    pub(crate) fn follow(
-        &mut self,
-        window: &viewer_host::Window<'_>,
-        scale: f64,
-        waits: bool,
-    ) -> (f64, f64) {
-        let (x, y, width, height) = window.place;
-        if !waits && !self.shows(window.text) {
-            window.text.clone_into(&mut self.text.borrow_mut());
-            let buffer = &self.styled.buffer;
-            let caret = buffer.cursor_position();
-            buffer.block_signal(&self.sends);
-            buffer.set_text(&c_text::shown(window.text));
-            buffer.unblock_signal(&self.sends);
-            // An offset past the end is the end.
-            buffer.place_cursor(&buffer.iter_at_offset(caret));
-        }
-        self.styled.style(window.text, window.rich);
-        self.frame.set_size_request(
-            logical(f64::from(width), scale),
-            logical(f64::from(height), scale),
-        );
-        (f64::from(x) / scale, f64::from(y) / scale)
-    }
-
-    /// Whether the editor shows `text`, a break between lines being one however it is spelt: the
-    /// editor's is a line feed, and the note it is written into has a carriage return there.
-    fn shows(&self, text: &str) -> bool {
-        use pdf_model::popup::as_written;
-        as_written(&all_of(&self.styled.buffer)) == as_written(&c_text::shown(text))
-    }
-
-    /// Whether the editor shows what `popups` answers of its note, or they answer nothing of it.
-    pub(crate) fn shows_what(&self, popups: &[viewer_core::PopupWindow]) -> bool {
-        popups
-            .iter()
-            .find(|window| window.note == Some(self.note))
-            .is_none_or(|window| self.shows(window.text.as_deref().unwrap_or_default()))
-    }
-
-    /// The keyboard into the editor, from an idle: after GTK's own handling of the press that
-    /// opened it, which would otherwise move the focus again.
-    pub(crate) fn take_the_keyboard(&self) {
-        let view = self.view.clone();
-        glib::idle_add_local_once(move || {
-            view.grab_focus();
-        });
-    }
-
-    /// The editor's text, which a test types into as a person's keys would.
-    #[cfg(test)]
-    pub(crate) fn buffer(&self) -> gtk4::TextBuffer {
-        self.view.buffer()
-    }
-}
-
-/// The faces a rich note's runs are set in over the characters of `/Contents` its editor holds,
-/// and the sentence under it (ADR 1782).
-///
-/// **Set again whenever the window's answer changes**, from nothing: a run's characters move as a
-/// person types, and the window goes plain once they are no longer `/Contents`' (ADR 1721), so the
-/// spans are [`viewer_host::popup::run_spans`] of the text as it now stands. A buffer's tags are
-/// no text, so setting them sends no edit and is not a step a person undoes. Pango states no glyph
-/// scale for a tag either, so a font scale is said here as the label says it.
-#[derive(Debug)]
-struct NoteStyle {
-    /// The editor's text.
-    buffer: gtk4::TextBuffer,
-    /// The tags set over it, one per run, taken out of the buffer's table before the next.
-    tags: Vec<gtk4::TextTag>,
-    /// What the editor does not draw of the note, under its text.
-    said: gtk4::Label,
-    /// The editor's own size in points, which a run's relative size is of.
-    base: f32,
-    /// The editor's context, which measures a share of a space for a run's letter spacing.
-    context: pango::Context,
-}
-
-impl NoteStyle {
-    /// A text view holding `text`, a note's `/Contents`, set in the runs of `rich` where the window
-    /// draws them, and the sentence that goes under it.
-    fn editor(text: &str, rich: Option<&pdf_model::popup::RichNote>) -> (gtk4::TextView, Self) {
-        let view = gtk4::TextView::new();
-        view.set_wrap_mode(gtk4::WrapMode::WordChar);
-        view.set_left_margin(POPUP_PADDING);
-        view.set_right_margin(POPUP_PADDING);
-        view.set_top_margin(POPUP_PADDING);
-        view.set_vexpand(true);
-        let buffer = view.buffer();
-        buffer.set_text(&c_text::shown(text));
-        let said = gtk4::Label::new(None);
-        said.set_xalign(0.0);
-        said.set_wrap(true);
-        said.add_css_class("dim-label");
-        said.set_margin_start(POPUP_PADDING);
-        said.set_margin_end(POPUP_PADDING);
-        let mut styled = Self {
-            buffer,
-            tags: Vec::new(),
-            said,
-            base: label_size(&view),
-            context: view.pango_context(),
-        };
-        styled.style(text, rich);
-        (view, styled)
-    }
-
-    /// Sets the runs of `rich`, the window's note as the core now answers it, over `text`, its
-    /// `/Contents`; nothing where the window is plain or the editor's text is not that text yet.
-    fn style(&mut self, text: &str, rich: Option<&pdf_model::popup::RichNote>) {
-        let table = self.buffer.tag_table();
-        for tag in self.tags.drain(..) {
-            table.remove(&tag);
-        }
-        let held = all_of(&self.buffer);
-        let spans = rich
-            .filter(|_| held.as_str() == c_text::shown(text))
-            .and_then(|note| Some((note, viewer_host::popup::run_spans(text, note)?)));
-        let Some((note, spans)) = spans else {
-            self.said.set_visible(false);
-            return;
-        };
-        // A text buffer counts in characters, a span in bytes of the same text.
-        let at = |byte: usize| {
-            text.get(..byte)
-                .and_then(|before| i32::try_from(before.chars().count()).ok())
-        };
-        for span in &spans {
-            let run = note
-                .paragraphs
-                .get(span.paragraph)
-                .and_then(|paragraph| paragraph.runs.get(span.run));
-            let (Some(run), Some(from), Some(to)) = (run, at(span.start), at(span.end)) else {
-                continue;
-            };
-            let tag = run_tag(&run_face(run, self.base, &self.context));
-            table.add(&tag);
-            self.buffer.apply_tag(
-                &tag,
-                &self.buffer.iter_at_offset(from),
-                &self.buffer.iter_at_offset(to),
-            );
-            self.tags.push(tag);
-        }
-        let sentence = viewer_host::popup::editor_not_drawn(note, false);
-        self.said.set_text(sentence.as_deref().unwrap_or_default());
-        self.said.set_visible(sentence.is_some());
-    }
-}
-
 /// Everything a buffer holds.
 pub(super) fn all_of(buffer: &gtk4::TextBuffer) -> glib::GString {
     let (start, end) = buffer.bounds();
@@ -428,43 +102,6 @@ pub(super) fn label_size(widget: &impl IsA<gtk4::Widget>) -> f32 {
         .unwrap_or(10.0)
 }
 
-/// A popup window placed over the page, and the labels that set its text (ADR 1770).
-#[derive(Debug)]
-pub(crate) struct PlacedPopup {
-    /// The window.
-    pub(crate) widget: gtk4::Overlay,
-    /// [`viewer_core::PopupWindow::note`]: the note a press on this window retypes.
-    note: Option<pdf_syntax::ObjectId>,
-    /// The labels that set the note's own text, in order.
-    texts: Vec<NoteText>,
-}
-
-impl PlacedPopup {
-    /// The widgets of `window`, sized to it at `scale`, for a layer to put at its corner.
-    pub(crate) fn new(window: &viewer_host::Window<'_>, scale: f64) -> Self {
-        let (_, _, width, height) = window.place;
-        let (widget, texts) = popup_window(window);
-        widget.set_size_request(
-            logical(f64::from(width), scale),
-            logical(f64::from(height), scale),
-        );
-        Self {
-            widget,
-            note: window.note,
-            texts,
-        }
-    }
-}
-
-/// One label that sets a note window's text, and which of it.
-#[derive(Debug)]
-pub(super) struct NoteText {
-    /// The label, whose Pango layout says which character a point is on.
-    pub(super) label: gtk4::Label,
-    /// The rich note's paragraph it sets, or `None` for Table 166's `/Contents` in one label.
-    pub(super) paragraph: Option<usize>,
-}
-
 /// One of §12.5.6.14's popup windows, as the widgets GTK draws it with.
 ///
 /// The clause gives a popup "no appearance stream", so there is nothing on the page to show and a
@@ -472,7 +109,7 @@ pub(super) struct NoteText {
 /// this is a real [`gtk4::Frame`] rather than a rectangle painted on the chrome layer. What is
 /// this host's is only the *look*: the border, the fonts and the two style classes below.
 /// The three texts and the box are `viewer_host::popup`'s, shared with the other two hosts.
-fn popup_window(window: &viewer_host::Window<'_>) -> (gtk4::Overlay, Vec<NoteText>) {
+fn popup_window(window: &viewer_host::Window<'_>) -> gtk4::Overlay {
     // The paper and the one-pixel edge are the three windows' one choice (ADR 1466): opaque, so
     // the page's words do not show through the note's, and not the page's white, so the window's
     // extent can be seen. Painted under the content rather than asked of a `GtkFrame`, whose theme
@@ -561,7 +198,7 @@ fn popup_window(window: &viewer_host::Window<'_>) -> (gtk4::Overlay, Vec<NoteTex
     // — "[a] rich text string … that shall be displayed in the popup window when the annotation is
     // opened" — and Table 166's `/Contents` otherwise. Wrapped by Pango either way, which is the
     // whole reason a native host places labels here instead of breaking lines for itself.
-    let (body, texts) = popup_body(window);
+    let body = popup_body(window);
     column.append(&body);
 
     // §12.5.6.2's thread, under the note it answers. Table 172: "[i]nteractive PDF processors
@@ -586,7 +223,7 @@ fn popup_window(window: &viewer_host::Window<'_>) -> (gtk4::Overlay, Vec<NoteTex
             comment.append(&author);
         }
         if let Some(rich) = reply.rich.as_ref() {
-            comment.append(&rich_note(rich).0);
+            comment.append(&rich_note(rich));
         } else {
             let said = gtk4::Label::new(Some(&c_text::shown(
                 reply.text.as_deref().unwrap_or_default(),
@@ -612,15 +249,14 @@ fn popup_window(window: &viewer_host::Window<'_>) -> (gtk4::Overlay, Vec<NoteTex
     held.set_child(Some(&column));
     frame.add_overlay(&held);
     frame.set_measure_overlay(&held, true);
-    (frame, texts)
+    frame
 }
 
 /// The window's text: [`rich_note`] where the note states a rich text string this program reads,
-/// and Table 166's `/Contents` in one wrapped label otherwise; with the labels that set it.
-fn popup_body(window: &viewer_host::Window<'_>) -> (gtk4::Widget, Vec<NoteText>) {
+/// and Table 166's `/Contents` in one wrapped label otherwise.
+fn popup_body(window: &viewer_host::Window<'_>) -> gtk4::Widget {
     if let Some(rich) = window.rich {
-        let (body, texts) = rich_note(rich);
-        return (body.upcast(), texts);
+        return rich_note(rich).upcast();
     }
     let note = gtk4::Label::new(Some(&c_text::shown(window.text)));
     note.set_xalign(0.0);
@@ -631,16 +267,12 @@ fn popup_body(window: &viewer_host::Window<'_>) -> (gtk4::Widget, Vec<NoteText>)
     note.set_margin_start(POPUP_PADDING);
     note.set_margin_end(POPUP_PADDING);
     note.set_margin_top(POPUP_PADDING);
-    let texts = vec![NoteText {
-        label: note.clone(),
-        paragraph: None,
-    }];
-    (note.upcast(), texts)
+    note.upcast()
 }
 
 /// The keyboard's Shift and Control, read off the display's keyboard, with whether an arrow key is
-/// making a choice field's selection: what [`Host::tell_keys_with`] and the confined window tell
-/// their viewers as `Command::Keys` (ADRs 1762, 1786, 5141). `None` where the display has no
+/// making a choice field's selection: what [`Host::tell_keys_with`] tells
+/// the viewer as `Command::Keys` (ADRs 1762, 1786, 5141). `None` where the display has no
 /// keyboard to read.
 pub(crate) fn keys_held(arrows: bool) -> Option<pdf_model::view::Keys> {
     let held = gtk4::gdk::Display::default()

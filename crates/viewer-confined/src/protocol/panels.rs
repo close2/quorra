@@ -205,6 +205,11 @@ fn encode_destination(writer: &mut Writer, destination: Destination) {
             writer.u8(1).i64(number);
         }
     }
+    encode_view(writer, view);
+}
+
+/// Table 149's view of a page.
+pub(super) fn encode_view(writer: &mut Writer, view: View) {
     match view {
         View::Xyz { left, top, zoom } => {
             writer
@@ -244,8 +249,16 @@ fn decode_destination(reader: &mut Reader<'_>) -> Result<Destination, ProtocolEr
         1 => Target::Number(reader.i64(what)?),
         value => return Err(unrecognised(what, value)),
     };
+    Ok(Destination {
+        target,
+        view: decode_view(reader)?,
+    })
+}
+
+/// [`encode_view`]'s inverse.
+pub(super) fn decode_view(reader: &mut Reader<'_>) -> Result<View, ProtocolError> {
     let what = "a destination's view";
-    let view = match reader.u8(what)? {
+    Ok(match reader.u8(what)? {
         0 => View::Xyz {
             left: reader.option_f32(what)?,
             top: reader.option_f32(what)?,
@@ -269,8 +282,7 @@ fn decode_destination(reader: &mut Reader<'_>) -> Result<Destination, ProtocolEr
             left: reader.option_f32(what)?,
         },
         value => return Err(unrecognised(what, value)),
-    };
-    Ok(Destination { target, view })
+    })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1036,7 +1048,7 @@ fn decode_collection_item(reader: &mut Reader<'_>) -> Result<CollectionItem, Pro
 /// So the scalars are what this carries; an array, a dictionary, a stream or a reference is a file
 /// that has written something the clause does not describe, and it is **refused by name** rather
 /// than flattened into a string that would then be indistinguishable from one the file wrote.
-fn encode_collection_data(writer: &mut Writer, data: &Object) -> Result<(), Uncarried> {
+pub(super) fn encode_collection_data(writer: &mut Writer, data: &Object) -> Result<(), Uncarried> {
     match data {
         Object::Null => {
             writer.u8(0);
@@ -1068,7 +1080,7 @@ fn encode_collection_data(writer: &mut Writer, data: &Object) -> Result<(), Unca
     Ok(())
 }
 
-fn decode_collection_data(reader: &mut Reader<'_>) -> Result<Object, ProtocolError> {
+pub(super) fn decode_collection_data(reader: &mut Reader<'_>) -> Result<Object, ProtocolError> {
     let what = "a collection value";
     Ok(match reader.u8(what)? {
         0 => Object::Null,
@@ -3226,7 +3238,7 @@ mod control_kind {
 }
 
 /// A discriminant this build does not define.
-fn unrecognised(what: &'static str, value: u8) -> ProtocolError {
+pub(super) fn unrecognised(what: &'static str, value: u8) -> ProtocolError {
     ProtocolError::Unrecognised {
         what,
         value: u32::from(value),

@@ -119,7 +119,7 @@ enum Content {
     HalfOpaque,
     /// The same rectangle under a soft mask worth 1.0 at every pixel: an opacity input
     /// (ADR 0066) whose *value* changes nothing and whose presence the encoder cannot
-    /// value, so the group falls back to the product.
+    /// value, so the group falls back to the product unless its caller says more.
     MaskedByOne,
 }
 
@@ -192,6 +192,7 @@ fn group(clip: Option<ClipId>) -> GroupSpec {
         knockout: false,
         mask: None,
         compose: Compose::SrcOver,
+        alpha_is_shape: false,
         isolated: true,
     }
 }
@@ -350,6 +351,36 @@ fn a_group_whose_opacity_cannot_be_valued_keeps_the_product() {
         "a mask worth 1.0 everywhere leaves the clause's answer at 153 and takes the \
          product route: 0.6 × 0.6 = 0.36, which is 92 of 255"
     );
+}
+
+/// **A caller that knows more says so** (`GroupSpec::alpha_is_shape`, the caller's ADR 11744).
+///
+/// Of the mask of ones it says what the encoder cannot see, and the clause's 153 comes out. Of the
+/// half-opaque mark it says what ISO 32000-2 §11.6.4.4 means under the alpha source *shape*: the
+/// constant 0.5 is shape, the group's shape on the edge is 0.6 × 0.5 = 0.3, and its intersection
+/// with a clip of 0.6 is 0.3, which is 76.5 of 255; the product is 0.18, or 46.
+#[test]
+fn a_group_its_caller_calls_a_shape_is_intersected_with_its_clip() {
+    let mut device = common::headless::device();
+    for (content, expected) in [
+        (Content::MaskedByOne, 153..=153),
+        (Content::HalfOpaque, 76..=77),
+    ] {
+        let mut builder = SceneBuilder::new();
+        let clip = rect_clip(&mut device, &mut builder, SIX_TENTHS);
+        let spec = GroupSpec {
+            alpha_is_shape: true,
+            ..group(Some(clip))
+        };
+        builder
+            .group(spec, |body| {
+                mark(body, SIX_TENTHS, content);
+                Ok(())
+            })
+            .unwrap();
+        let drawn = edge_alpha(&render(&mut device, &builder.finish()));
+        assert!(expected.contains(&drawn), "{drawn} is not in {expected:?}");
+    }
 }
 
 /// The two routes agree where the clip has no fractional edge to argue about.

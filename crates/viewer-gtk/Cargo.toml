@@ -48,8 +48,8 @@ thiserror.workspace = true
 [dev-dependencies]
 # A viewer that has not answered yet, for the tests of this window's waiting (ADR 11567).
 viewer-seat = { workspace = true, features = ["unheard"] }
-# `tools/conformance/test-support/gpu_lock_hook.rs`, which the confined window's device test
-# installs as `raster_gpu`'s section hook so that a hardware device holds the shared lock (ADR 2675).
+# `tools/conformance/test-support/gpu_lock_hook.rs`, which the test of a worker's page on the
+# device installs as `raster_gpu`'s section hook so that a hardware device holds the shared lock (ADR 2675).
 raster-gpu.workspace = true
 # `tests/launch_path.rs` prints each launch figure beside its band and the distance to its nearer
 # edge, in the shape every other band in this tree prints (ADR 2125).
@@ -63,12 +63,6 @@ pdf-sandbox.workspace = true
 # `src/host/shown_here.rs` plays `pdf-media-worker`'s hand-built `I_PCM` clip, whose builder is
 # that crate's test support, and decodes it with that crate's worker program (ADR 3545).
 pdf-media-worker.workspace = true
-# `tools/conformance/test-support/keyed_on_no_id.rs`, which the confined window's copy encrypted
-# afresh saves into, keys the file by §7.6.4.3.2 Algorithm 2's MD5 (ADR 5414).
-md-5.workspace = true
-# `src/confined/tests/form_scripts.rs` runs a form's calculations under a runner whose deadline and
-# wall are out of the way, so that its verdict is not a measure of the machine (ADRs 5014, 7333).
-pdf-script-worker.workspace = true
 
 [lints]
 workspace = true

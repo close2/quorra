@@ -14,7 +14,7 @@ use pdf_signature::signature::Modification;
 use pdf_syntax::ObjectId;
 
 use crate::baselines::{Found, Seen, Since};
-use crate::beside::{Beside, Drawn};
+use crate::beside::{Beside, Drawn, Expected};
 use crate::elsewhere::{Elsewhere, Property, WhatHappened};
 use crate::pages::Gap;
 use crate::place::{FoundBy, On, Place};
@@ -74,6 +74,21 @@ pub fn beside(beside: &Option<Beside>) -> Vec<u8> {
 ///
 /// [`Malformed`] as [`read_survey`].
 pub fn read_beside(bytes: &[u8]) -> Result<Option<Beside>, Malformed> {
+    whole(bytes)
+}
+
+/// How a page may look different, as bytes.
+#[must_use]
+pub fn expected(expected: &Expected) -> Vec<u8> {
+    written(expected)
+}
+
+/// How a page may look different, from `bytes`.
+///
+/// # Errors
+///
+/// [`Malformed`] as [`read_survey`].
+pub fn read_expected(bytes: &[u8]) -> Result<Expected, Malformed> {
     whole(bytes)
 }
 
@@ -273,7 +288,7 @@ fields_cross! {
     FoundBy { marks, words, dots }
     Place { area, was, is, on, by, picture }
     Found { place, differs_from, since }
-    Beside { places, reshaped, unread }
+    Beside { places, unexpected, reshaped, unread }
     Seen { places, undrawn, stored_again, written_anew, reshaped }
     Version { signature, allows }
     InTheFile { what, differs_from, since }
@@ -310,6 +325,12 @@ macro_rules! variants_cross {
 }
 
 variants_cross! {
+    Expected {
+        0 => Nothing,
+        1 => Anything,
+        2 => FewerDots { everything, grey },
+        3 => BlackedOut,
+    }
     Modification {
         0 => None,
         1 => FormFilling,
@@ -402,12 +423,25 @@ mod tests {
     #[test]
     fn a_page_of_two_documents_is_read_as_it_was_written() {
         let found = Some(Beside {
-            places: vec![area()],
+            places: vec![area(), area()],
+            unexpected: vec![area()],
             reshaped: true,
             unread: false,
         });
         assert_eq!(read_beside(&beside(&found)), Ok(found));
         assert_eq!(read_beside(&beside(&None)), Ok(None));
+        let fewer = Expected::FewerDots {
+            everything: false,
+            grey: true,
+        };
+        for one in [
+            Expected::Nothing,
+            Expected::Anything,
+            Expected::BlackedOut,
+            fewer,
+        ] {
+            assert_eq!(read_expected(&expected(&one)), Ok(one));
+        }
         let two = Drawn {
             width: 2,
             height: 1,

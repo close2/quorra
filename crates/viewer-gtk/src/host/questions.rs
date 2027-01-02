@@ -180,8 +180,7 @@ pub(crate) fn closes_on_escape(dialog: &gtk4::Window) {
 }
 
 /// `app.beep` sounded on the display GTK holds, and the line that says which of the reference's
-/// five was asked for — or, with no display, the line that says none was played (ADR 1702). Both
-/// windows sound a script's beep here, the confined one for the worker's viewer (ADR 5445).
+/// five was asked for — or, with no display, the line that says none was played (ADR 1702).
 pub(crate) fn beep(document: &str, sound: pdf_model::view::Sound) -> String {
     if let Some(display) = gtk4::gdk::Display::default() {
         display.beep();
@@ -214,9 +213,6 @@ fn look_for_the_withdrawal(me: std::rc::Weak<std::cell::RefCell<Host>>, settled:
 /// answered as [`viewer_core::ScriptAnswer::dismissed`] (ADR 1628). `answer` is called once, with
 /// whatever the person gave; the flag answered beside the window is what a withdrawal sets before
 /// it closes the window, so that the close does not answer again (ADR 1643).
-///
-/// A free function rather than [`Host`]'s, because the confined window puts a script's question
-/// that its worker's viewer raised (ADR 5398): one dialogue, whichever window asks.
 pub(crate) fn script_window(
     parent: &impl IsA<gtk4::Window>,
     name: &str,
@@ -371,9 +367,6 @@ fn script_choices(
 /// text field — and what a dismissed window means, which is [`viewer_host::restriction::DO_NOT`] for the
 /// reason `viewer_host::restriction` records: going ahead on a question nobody answered would
 /// be the *off* level under another name.
-///
-/// A free function rather than [`Host`]'s, because the confined window puts the same question
-/// about a §12.6.4.8 link (ADR 5102): one dialogue, whichever window asks.
 pub(crate) fn question_window(
     parent: &impl IsA<gtk4::Window>,
     title: &str,
@@ -476,8 +469,7 @@ pub(crate) fn question_window_with(
 ///
 /// The words are [`viewer_host::password`]'s so that three hosts ask the same question; the
 /// `gtk4::PasswordEntry` is this toolkit's answer to *what a password entry is* and is the
-/// whole of what this function adds. A free function rather than [`Host`]'s, because the confined
-/// window puts the same prompt (ADR 5103).
+/// whole of what this function adds.
 pub(crate) fn password_window(
     parent: &impl IsA<gtk4::Window>,
     asked_about: &str,

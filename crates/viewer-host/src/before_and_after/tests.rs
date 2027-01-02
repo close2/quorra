@@ -4,6 +4,7 @@
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
+use pdf_difference_worker::Expected;
 use pdf_render::{Point, Rect};
 
 use super::*;
@@ -13,7 +14,7 @@ use super::*;
     clippy::arithmetic_side_effects,
     reason = "a few hundred objects are counted"
 )]
-fn document(pages: &[&str]) -> Vec<u8> {
+pub(crate) fn document(pages: &[&str]) -> Vec<u8> {
     let mut kids = String::new();
     for at in 0..pages.len() {
         write!(kids, "{} 0 R ", 3 + at * 2).expect("a string takes it");
@@ -78,7 +79,12 @@ fn until_done(held: &mut BeforeAndAfter) {
 
 /// Of three pages the first and the last lose their square, and the last was not announced.
 fn held() -> BeforeAndAfter {
-    let mut held = BeforeAndAfter::of(one(&[SQUARE, SQUARE, SQUARE]), one(&["", SQUARE, ""]), None);
+    let announced = Announced {
+        everywhere: Expected::Nothing,
+        on: [(0, Expected::Anything)].into(),
+    };
+    let (was, is) = (one(&[SQUARE, SQUARE, SQUARE]), one(&["", SQUARE, ""]));
+    let mut held = BeforeAndAfter::of(was, is, announced, None);
     until_done(&mut held);
     held
 }
@@ -97,9 +103,7 @@ fn page(held: &BeforeAndAfter) -> (Vec<Shows>, Picture) {
 }
 
 fn press(held: &mut BeforeAndAfter, title: &str) {
-    let rows = held
-        .page()
-        .map_or_else(|| held.rows(|_| true), |page| page.0);
+    let rows = held.page().map_or_else(|| held.rows(), |page| page.0);
     let row = rows.iter().find(|row| row.title == title);
     held.did(&Did::Pressed(
         row.unwrap_or_else(|| panic!("no {title}")).id,
@@ -110,7 +114,7 @@ fn press(held: &mut BeforeAndAfter, title: &str) {
 #[test]
 fn what_looks_different_is_a_list_and_what_nobody_announced_is_marked() {
     let held = held();
-    let rows = held.rows(|page| page == 1);
+    let rows = held.rows();
     assert_eq!(
         titles(&rows),
         [
@@ -125,11 +129,18 @@ fn what_looks_different_is_a_list_and_what_nobody_announced_is_marked() {
         ("in 1 place", "")
     );
     assert_eq!(rows[3].sentence, "Nothing above says so.");
-    assert!(
-        held.rows(|_| true)
-            .iter()
-            .all(|row| row.sentence.is_empty())
-    );
+}
+
+/// What nobody announced is one press away, however far down the list it stands, and one goes through those
+/// pages alone.
+#[test]
+fn what_nobody_announced_is_opened_from_its_row() {
+    let mut held = held();
+    press(&mut held, "Of one of them nothing above says so");
+    until_done(&mut held);
+    let rows = page(&held).0;
+    assert_eq!(rows[1].title, "Page 3 as it will be");
+    assert!(!titles(&rows).contains(&"Previous page of the list"));
 }
 
 /// A page is opened as it will be; the key held down, or the tick, shows it as it is now.
@@ -180,7 +191,7 @@ fn the_pages_of_the_list_are_gone_through() {
     assert!(held.goes_back());
     assert!(!held.goes_back());
     let from = held.came_from().expect("a row");
-    let rows = held.rows(|_| true);
+    let rows = held.rows();
     assert_eq!(
         rows.iter().find(|row| row.id == from).unwrap().title,
         "Page 1"
@@ -190,10 +201,15 @@ fn the_pages_of_the_list_are_gone_through() {
 /// What is stopped says how much of it is not known, and what was added is not called different.
 #[test]
 fn what_is_not_known_is_said() {
-    let mut held = BeforeAndAfter::of(one(&[SQUARE; 300]), one(&[SQUARE; 302]), None);
+    let mut held = BeforeAndAfter::of(
+        one(&[SQUARE; 300]),
+        one(&[SQUARE; 302]),
+        Announced::default(),
+        None,
+    );
     held.stop();
     until_done(&mut held);
-    let sum = held.rows(|_| false).remove(0);
+    let sum = held.rows().remove(0);
     assert!(sum.title.ends_with("looks different so far"), "{sum:?}");
     assert!(sum.sentence.contains("not compared."), "{sum:?}");
     assert!(
@@ -206,10 +222,11 @@ fn what_is_not_known_is_said() {
             bytes: b"no document".to_vec().into(),
             password: None,
         },
+        Announced::default(),
         None,
     );
     until_done(&mut nothing);
-    let rows = nothing.rows(|_| false);
+    let rows = nothing.rows();
     assert_eq!(titles(&rows), ["The pages could not be compared"]);
 }
 

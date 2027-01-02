@@ -38,11 +38,21 @@ use viewer_core::{Command, Event, Rendered, Viewer};
 
 use crate::protocol;
 
+mod drawing;
 mod readings;
 mod turning;
 
+use drawing::{Drawing, Drawn};
 use readings::Readings;
 use turning::{Turning, Until};
+
+/// What the worker keeps beside its viewer, as the answer to a frame uses it.
+type Beside<'a> = (
+    &'a mut protocol::Marks,
+    &'a mut Preparing,
+    &'a mut Turning,
+    &'a mut Drawing,
+);
 
 /// The viewport the worker starts with, in device pixels.
 ///
@@ -81,11 +91,12 @@ const RASTERISING_STACK: usize = 2 << 20;
 const BESIDE_STACK: usize = 2 << 20;
 
 /// What the threads beside the pool claim at most: a drawer on [`RASTERISING_STACK`], and one
-/// preparation, one read of the page on the screen, one read ahead and one read for a list beside the
-/// page ([`Readings`]) on [`BESIDE_STACK`] each — one of each, because a page's read joins its drawer and [`Turning`] begins none while one is alive, let
+/// preparation, one read of the page on the screen, one read ahead, one read for a list beside the
+/// page ([`Readings`]) and one page that crosses as pixels ([`Drawing`], which draws one at a time) on
+/// [`BESIDE_STACK`] each — one of each, because a page's read joins its drawer and [`Turning`] begins none while one is alive, let
 /// go or not, [`Preparing::start`] starts none while one runs, and no read ahead starts while one is
 /// out.
-const BESIDE_STACKS: usize = RASTERISING_STACK + 4 * BESIDE_STACK;
+const BESIDE_STACKS: usize = RASTERISING_STACK + 5 * BESIDE_STACK;
 
 /// How many copies of a message live at once, at the moment the peak is reached.
 ///
@@ -322,6 +333,7 @@ fn answer_every_frame(
     let mut marks = protocol::Marks::default();
     let mut preparing = Preparing::default();
     let mut turning = Turning::telling(progress.clone());
+    let mut drawing = Drawing::default();
     let mut readings = Readings::default();
 
     while let Some(incoming) = read_frame(&mut input, limits.message_budget)? {
@@ -400,7 +412,7 @@ fn answer_every_frame(
                                 answer(
                                     &mut viewer,
                                     &mut rasterizer,
-                                    (&mut marks, &mut preparing, &mut turning),
+                                    (&mut marks, &mut preparing, &mut turning, &mut drawing),
                                     (kind, payload, descriptors),
                                 )
                             });
@@ -532,7 +544,7 @@ fn read_frame(input: &mut impl Source, budget: u64) -> Result<Option<Incoming>, 
 fn answer(
     viewer: &mut Viewer,
     rasterizer: &mut CpuRasterizer,
-    (marks, preparing, turning): (&mut protocol::Marks, &mut Preparing, &mut Turning),
+    (marks, preparing, turning, drawing): Beside<'_>,
     (kind, payload, mut descriptors): (u8, Vec<u8>, Vec<ReceivedDescriptor>),
 ) -> (u8, Vec<u8>) {
     preparing.look(viewer);
@@ -550,7 +562,7 @@ fn answer(
                 Ok(command) => perform(
                     viewer,
                     rasterizer,
-                    (marks, preparing, turning),
+                    (marks, preparing, turning, drawing),
                     Some(command),
                     until,
                 ),
@@ -560,7 +572,13 @@ fn answer(
         protocol::FRAME_READ_ON => match protocol::decode_read_on(&payload) {
             Ok(to_its_end) => {
                 let until = if to_its_end { Until::End } else { Until::Slice };
-                perform(viewer, rasterizer, (marks, preparing, turning), None, until)
+                perform(
+                    viewer,
+                    rasterizer,
+                    (marks, preparing, turning, drawing),
+                    None,
+                    until,
+                )
             }
             Err(error) => refuse(&error.to_string()),
         },
@@ -611,7 +629,8 @@ fn answer(
 /// Performs one command, drawing whatever it asked for, or with no command goes on with the page that
 /// is being read, for as long as `until` says.
 ///
-/// Where the page is still being read at the end, the answer says so ([`protocol::FRAME_EVENTS_READING`], ADR 10620).
+/// Where the page is still being read at the end, the answer says so ([`protocol::FRAME_EVENTS_READING`],
+/// ADR 10620), and where it is still being drawn likewise ([`protocol::FRAME_EVENTS_DRAWING`], ADR 11716).
 ///
 /// # What this decides about each page, and why it is decided here
 ///
@@ -632,7 +651,7 @@ fn answer(
 fn perform(
     viewer: &mut Viewer,
     rasterizer: &mut CpuRasterizer,
-    (marks, preparing, turning): (&mut protocol::Marks, &mut Preparing, &mut Turning),
+    (marks, preparing, turning, drawing): Beside<'_>,
     command: Option<Command>,
     until: Until,
 ) -> (u8, Vec<u8>) {
@@ -665,62 +684,36 @@ fn perform(
             match event {
                 Event::NeedsRender(request) => {
                     let ahead = turning.take_for(&request);
+                    drawing.forget(&request);
                     let origin = placement(viewer, request.page);
+                    let crosses = marks.decide(&request, origin);
                     let mut declined = Vec::new();
-                    let rendered = match marks.decide(&request, origin) {
-                        // **The render that does not happen.** The host is being handed this
-                        // page's own display list, so pixels of it would be drawn, held and
-                        // thrown away — or, for a page past the bound the host asked for as
-                        // windows, its window is drawn after this command (ADR 2017).
-                        protocol::Carries::Marks | protocol::Carries::Window => Rendered::Listed,
-                        // A page past the bound whose marks cannot cross is drawn here as the
-                        // window shows it, after this command, and crosses as that window: its
-                        // raster would be the allocation the ceiling kills (ADR 1986).
-                        protocol::Carries::Pixels if past_the_bound(request.target) => {
-                            if let Some(origin) = origin {
-                                marks.hold_window(&request, origin);
-                                Rendered::Listed
-                            } else {
-                                // A page the viewer does not place has no window to show.
-                                Rendered::Failed(format!(
-                                    "this page cannot be drawn at this size: {}",
-                                    pdf_render::BackendError::TargetTooLarge {
-                                        requested: pixels(request.target),
-                                        limit: viewer_core::MAX_PIXELS,
-                                    }
-                                ))
+                    let rendered =
+                        match in_place_of_its_pixels(marks, &request, crosses, origin, || {
+                            turning.draws_a_window_of(&request)
+                        }) {
+                            Some(rendered) => rendered,
+                            // The view as it now stands goes to the host first, and the page after it
+                            // (ADR 11716).
+                            None if Drawing::is_for(&request, until) => {
+                                drawing.ask(rasterizer, request, ahead);
+                                continue;
                             }
-                        }
-                        // And a page under it is drawn here as the window shows it where the
-                        // toolkit windows would draw it so, for a host that places a window
-                        // (ADRs 1994, 2016); every other page is drawn whole.
-                        protocol::Carries::Pixels => {
-                            if let Some(origin) =
-                                origin.filter(|_| turning.draws_a_window_of(&request))
-                            {
-                                marks.hold_window(&request, origin);
-                                Rendered::Listed
-                            } else {
+                            None => {
                                 let (rendered, said) = drawn_whole(rasterizer, &request, ahead);
                                 declined = said;
                                 rendered
                             }
-                        }
-                    };
-                    // Popped after the answer, so the page is told of its draw once it holds it;
-                    // and its frames say it, so the host's title names the page (ADR 2316).
-                    if !declined.is_empty() {
-                        marks.declined_here(request.page);
-                        pending.push(Command::Declined {
-                            document: request.document,
-                            page: request.page,
-                            declined,
-                        });
-                    }
-                    pending.push(Command::RenderReady {
+                        };
+                    let drawn = Drawn {
                         token: request.token,
+                        document: request.document,
+                        page: request.page,
+                        ink: request.ink,
                         rendered,
-                    });
+                        declined,
+                    };
+                    take_the_drawn(drawn, marks, &mut pending);
                 }
                 other => outgoing.push(other),
             }
@@ -729,10 +722,24 @@ fn perform(
         // 10406), whatever brought it; one still being read is taken in once this host waits no more.
         raised = match pending.pop() {
             Some(command) => turning.carry_out(viewer, rasterizer, command, until),
-            None => match turning.land(viewer, rasterizer, until) {
-                Some(more) => more,
-                None => break,
-            },
+            None => {
+                if let Some(more) = turning.land(viewer, rasterizer, until) {
+                    more
+                } else {
+                    drawing.let_go_of_what_left(viewer);
+                    // One wait is enough for an answer.
+                    let until = if turning.is_waited_for(viewer) {
+                        Until::Now
+                    } else {
+                        until
+                    };
+                    let Some(drawn) = drawing.land(rasterizer, until) else {
+                        break;
+                    };
+                    take_the_drawn(drawn, marks, &mut pending);
+                    Vec::new()
+                }
+            }
         };
     }
 
@@ -762,6 +769,8 @@ fn perform(
 
     let kind = if turning.is_waited_for(viewer) {
         protocol::FRAME_EVENTS_READING
+    } else if drawing.is_waited_for() {
+        protocol::FRAME_EVENTS_DRAWING
     } else {
         protocol::FRAME_EVENTS
     };
@@ -769,6 +778,67 @@ fn perform(
         Ok(encoded) => (kind, encoded),
         Err(uncarried) => refuse(&uncarried.to_string()),
     }
+}
+
+/// What the viewer is told of a page that crosses otherwise than as its whole pixels, or cannot; `None`
+/// where those are to be drawn. `windowed` says that the toolkit windows would draw `request` as the
+/// window shows it.
+fn in_place_of_its_pixels(
+    marks: &mut protocol::Marks,
+    request: &viewer_core::RenderRequest,
+    crosses: protocol::Carries,
+    origin: Option<(f32, f32)>,
+    windowed: impl FnOnce() -> bool,
+) -> Option<Rendered> {
+    match crosses {
+        // **The render that does not happen.** The host is being handed this page's own display list, so
+        // pixels of it would be drawn, held and thrown away — or, for a page past the bound the host asked
+        // for as windows, its window is drawn after this command (ADR 2017).
+        protocol::Carries::Marks | protocol::Carries::Window => Some(Rendered::Listed),
+        // A page past the bound whose marks cannot cross is drawn here as the window shows it, after this
+        // command, and crosses as that window: its raster would be the allocation the ceiling kills
+        // (ADR 1986).
+        protocol::Carries::Pixels if past_the_bound(request.target) => {
+            let Some(origin) = origin else {
+                // A page the viewer does not place has no window to show.
+                return Some(Rendered::Failed(format!(
+                    "this page cannot be drawn at this size: {}",
+                    pdf_render::BackendError::TargetTooLarge {
+                        requested: pixels(request.target),
+                        limit: viewer_core::MAX_PIXELS,
+                    }
+                )));
+            };
+            marks.hold_window(request, origin);
+            Some(Rendered::Listed)
+        }
+        // And a page under it is drawn here as the window shows it where the toolkit windows would draw it
+        // so, for a host that places a window (ADRs 1994, 2016); every other page is drawn whole.
+        protocol::Carries::Pixels => {
+            let origin = origin.filter(|_| windowed())?;
+            marks.hold_window(request, origin);
+            Some(Rendered::Listed)
+        }
+    }
+}
+
+/// Leaves what the viewer is to be told of `drawn` in `pending`.
+fn take_the_drawn(drawn: Drawn, marks: &mut protocol::Marks, pending: &mut Vec<Command>) {
+    marks.made_under(drawn.page, drawn.ink);
+    // Popped after the answer, so the page is told of its draw once it holds it; and its frames say it,
+    // so the host's title names the page (ADR 2316).
+    if !drawn.declined.is_empty() {
+        marks.declined_here(drawn.page);
+        pending.push(Command::Declined {
+            document: drawn.document,
+            page: drawn.page,
+            declined: drawn.declined,
+        });
+    }
+    pending.push(Command::RenderReady {
+        token: drawn.token,
+        rendered: drawn.rendered,
+    });
 }
 
 /// A page drawn whole: the page drawn while it was read, finished from where its read ended, or a

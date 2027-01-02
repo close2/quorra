@@ -325,7 +325,10 @@ pub(crate) fn encode_answer_after(
                             .u32(crossed.target.width)
                             .u32(crossed.target.height);
                         display_list::write_transform(&mut writer, crossed.target.transform);
-                        writer.point(crossed.origin).bool(false);
+                        writer
+                            .point(crossed.origin)
+                            .bool(false)
+                            .u64(marks.ink(page));
                     }
                     Placed::Pixels(viewer_core::FrameView { origin, .. })
                     | Placed::Window(super::windowed::Windowed { origin, .. }, ..)
@@ -334,7 +337,8 @@ pub(crate) fn encode_answer_after(
                         writer
                             .u8(PAYLOAD_PIXELS_AGAIN)
                             .point(*origin)
-                            .bool(marks.declined.contains(&page));
+                            .bool(marks.declined.contains(&page))
+                            .u64(marks.ink(page));
                     }
                     Placed::Pixels(viewer_core::FrameView { origin, .. })
                     | Placed::Window(super::windowed::Windowed { origin, .. }, ..)
@@ -344,7 +348,10 @@ pub(crate) fn encode_answer_after(
                         if let Some(((_, raster), patches)) = pixels.zip(changed.as_deref()) {
                             changes::write(&mut writer, raster, patches);
                         }
-                        writer.point(*origin).bool(marks.declined.contains(&page));
+                        writer
+                            .point(*origin)
+                            .bool(marks.declined.contains(&page))
+                            .u64(marks.ink(page));
                     }
                     // The target is written out rather than left to be rebuilt from the list's
                     // page size and a scale: it carries the y flip and any tile offset, and
@@ -357,7 +364,10 @@ pub(crate) fn encode_answer_after(
                             .u32(crossed.target.height);
                         display_list::write_transform(&mut writer, crossed.target.transform);
                         writer.bytes(&crossed.bytes);
-                        writer.point(crossed.origin).bool(false);
+                        writer
+                            .point(crossed.origin)
+                            .bool(false)
+                            .u64(marks.ink(page));
                     }
                     // `RasterFormat` is written out rather than assumed, because a second format
                     // would otherwise be read as the first. Exhaustive since ADR 0247: it is no
@@ -377,7 +387,8 @@ pub(crate) fn encode_answer_after(
                             .bytes(&frame.raster.data);
                         writer
                             .point(frame.origin)
-                            .bool(marks.declined.contains(&page));
+                            .bool(marks.declined.contains(&page))
+                            .u64(marks.ink(page));
                     }
                     // The whole target, then the window's corner in it and its pixels, so the
                     // host places the window where this process drew it (ADR 1986).
@@ -399,7 +410,8 @@ pub(crate) fn encode_answer_after(
                             .bytes(&raster.data);
                         writer
                             .point(held.origin)
-                            .bool(marks.declined.contains(&page));
+                            .bool(marks.declined.contains(&page))
+                            .u64(marks.ink(page));
                     }
                 }
             }
@@ -757,6 +769,7 @@ pub(crate) fn decode_answer_reusing(
                     origin: reader.point("an origin")?,
                     // After the origin, so `bytes` stays the payload's alone (ADR 2316).
                     declined: reader.bool("whether a draw of the page declined a mark")?,
+                    ink: reader.u64("the ink a page was drawn under")?,
                 })
             })?;
             held.retain(&listed, &shown);

@@ -631,6 +631,18 @@ pub enum Event {
         /// Which document.
         document: DocumentId,
     },
+    /// The file a link in `document` named opens under `into`, in another viewer, which is told
+    /// [`crate::Command::ReachedBy`] with this `link` and handed the file that was supplied.
+    ///
+    /// Raised only where [`crate::Command::OpensElsewhere`] offered the name (ADR 11718).
+    ReachedElsewhere {
+        /// The document the link is in.
+        document: DocumentId,
+        /// The name it opens under.
+        into: DocumentId,
+        /// The link: the file's name, and the place in it.
+        link: Box<pdf_model::action::RemoteGoTo>,
+    },
     /// The pages are in another order than they were, or are others: a number a host keeps for a page,
     /// a picture it drew of one and the outline it shows are of what was open before. Ask again. The
     /// page in front follows in [`Self::PageChanged`] (ADR 11675).

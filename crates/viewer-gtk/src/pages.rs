@@ -48,8 +48,8 @@ pub(crate) type Row = Rc<Held<gdk::MemoryTexture>>;
 pub(crate) enum Answer {
     /// The row's label and miniature.
     Row(Row),
-    /// The host cannot answer yet — it is held by a command, or the confined window has asked
-    /// the worker and its answer has not arrived (ADR 5294) — and can answer later.
+    /// The host cannot answer yet — it is held by a command, or a worker was asked
+    /// and its answer has not arrived (ADR 5294) — and can answer later.
     Busy,
     /// The host is gone, and no answer will come.
     Gone,

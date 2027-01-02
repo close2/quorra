@@ -24,7 +24,7 @@ use pdf_syntax::ObjectId;
 use viewer_confined::ConfinedError;
 use viewer_core::{
     Answer, Command, Edit, Event, Find, FindDirection, Holding, Matching, Moment, PageTarget,
-    PointerAction, Query, Selection,
+    PageWork, PointerAction, Query, Selection, WhichPages, Zoom,
 };
 use viewer_seat::{NotYet, Seat};
 
@@ -200,11 +200,15 @@ fn no_question_waits_for_a_worker_that_stands_still() {
     assert!(window.seat.waits());
     for query in every_question() {
         assert!(is_in_every_question(query));
+        let answer = window.seat.ask(query);
+        // That nothing has the focus is known where the worker said so: a turn of the page gives it to
+        // nothing (ADR 11724).
+        let nothing_has_the_focus = query == Query::Focus && matches!(answer, Ok(Answer::None));
         assert!(
-            matches!(window.seat.ask(query), Err(NotYet)),
+            nothing_has_the_focus || matches!(answer, Err(NotYet)),
             "{query:?} is not known"
         );
-        assert!(!window.seat.knows(query), "{query:?}");
+        assert_eq!(window.seat.knows(query), nothing_has_the_focus, "{query:?}");
         // Drawn as it was last, and not waited for.
         let _of_before = window.seat.query(query);
     }
@@ -284,9 +288,18 @@ fn a_page_without_end_holds_back_only_what_it_would_say() {
     window.hear_of(Query::CurrentPage);
     assert_eq!(window.seat.page_of(DOCUMENT), Some((1, 3)));
     assert!(window.seat.waits(), "the page is being read");
-    for query in [Query::Focus, Query::Fields, Query::Selection, Query::Frame] {
+    for query in [Query::Fields, Query::Selection, Query::Frame] {
         assert!(matches!(window.seat.ask(query), Err(NotYet)), "{query:?}");
     }
+    // Where it will stand is known, so that a window shows what it kept of it there, and no more of the one
+    // it leaves.
+    for (page, stands) in [(1, true), (0, false)] {
+        window.hear_of(Query::PageGeometry(page));
+        let geometry = window.seat.query(Query::PageGeometry(page));
+        assert_eq!(matches!(geometry, Answer::Geometry(_)), stands, "{page}");
+    }
+    // Nothing had the focus, and a turn gives it to nothing: an arrow key leaves the page.
+    assert!(matches!(window.seat.ask(Query::Focus), Ok(Answer::None)));
     assert!(window.seat.knows(Query::Dirty));
     window.send(PREVIOUS);
     window.settle();
@@ -561,4 +574,102 @@ fn asked_after_it(window: &mut Window) {
     ] {
         window.hear_of(query);
     }
+}
+
+/// Takes page one out.
+fn without_page_one() -> Command {
+    Command::Edit(Edit::Pages {
+        which: WhichPages::These(vec![0]),
+        work: PageWork::Delete,
+    })
+}
+
+/// **A file has the order its pages had when it was made**, though the person moved them before the file
+/// came: what is compared with that file is held to that order and not to the one on the screen.
+#[test]
+fn the_order_of_a_saved_file_is_not_that_of_what_was_done_since() {
+    let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut window = opened(false);
+    window.did(Command::Edit(Edit::SetField {
+        field: name(),
+        value: Entered::Text("before the save".to_owned()),
+    }));
+    assert_eq!(window.seat.pages_as_saved(DOCUMENT), None);
+    let worker = worker_process::the_worker();
+    signal(worker, "-STOP");
+    window.send(Command::Save);
+    window.send(without_page_one());
+    signal(worker, "-CONT");
+    window.settle();
+    window.hear_until(|window| window.seat.pages_put_in(DOCUMENT).is_some());
+    assert_eq!(window.seat.pages_as_saved(DOCUMENT), Some(0));
+    assert_ne!(window.seat.pages_put_in(DOCUMENT), Some(0));
+    window.did(Command::Save);
+    window.hear_until(|window| window.seat.pages_put_in(DOCUMENT).is_some());
+    assert_eq!(
+        window.seat.pages_as_saved(DOCUMENT),
+        window.seat.pages_put_in(DOCUMENT)
+    );
+}
+
+/// A page of a hundred thousand small marks, more than a page's pixels are, and under them enough large ones
+/// that it is drawn for some time.
+fn a_page_long_to_draw() -> Vec<u8> {
+    let mut marks = "0.9 0.9 1 rg 20 20 572 752 re f\n".repeat(4_000);
+    marks.push_str(&"0 0 1 rg 300 400 1 1 re f\n".repeat(100_000));
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        "<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> /Contents 4 0 R >>"
+            .to_owned(),
+        format!("<< /Length {} >>\nstream\n{marks}\nendstream", marks.len()),
+    ];
+    let mut out = String::from("%PDF-2.0\n");
+    let mut table = String::from("xref\n0 5\n0000000000 65535 f \n");
+    for (number, object) in (1..).zip(objects) {
+        writeln!(table, "{:010} 00000 n ", out.len()).expect("a string takes it");
+        write!(out, "{number} 0 obj\n{object}\nendobj\n").expect("a string takes it");
+    }
+    let at = out.len();
+    write!(
+        out,
+        "{table}trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n{at}\n%%EOF\n"
+    )
+    .expect("a string takes it");
+    out.into_bytes()
+}
+
+/// **A page that is still drawn is known to stand where it does**, so that a window shows its last picture
+/// there, at the size it will have, until the new one comes (ADR 11716).
+#[test]
+fn a_page_that_is_drawn_still_says_where_it_stands() {
+    let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut window = Window::confined();
+    window.open(a_page_long_to_draw());
+    window.settle();
+    window.hear_of(Query::PageGeometry(0));
+    let stands = |window: &Window| match window.seat.ask(Query::PageGeometry(0)) {
+        Ok(Answer::Geometry(geometry)) => Some((geometry.width, geometry.height)),
+        _ => None,
+    };
+    let picture = |window: &Window| match window.seat.query(Query::Frame) {
+        Answer::Frame(frames) => frames
+            .first()
+            .map(|frame| (frame.raster.width, frame.raster.height)),
+        _ => None,
+    };
+    let before = stands(&window).expect("it is known");
+    assert_eq!(picture(&window), Some(before));
+    window.send(Command::Zoom {
+        zoom: Zoom::In,
+        at: None,
+    });
+    window.hear_until(|window| stands(window).is_some());
+    let now = stands(&window).expect("it is known");
+    assert!(now.0 > before.0, "{now:?}");
+    assert!(window.seat.waits(), "its picture is still to come");
+    assert_eq!(picture(&window), Some(before));
+    window.settle();
+    assert_eq!(stands(&window), Some(now));
+    assert_eq!(picture(&window), Some(now));
 }

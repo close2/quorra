@@ -220,6 +220,39 @@ pub fn kept(
     }
 }
 
+/// `placed` with each picture that came as a part of its page put where that part is now ([`kept`]): a viewer
+/// whose documents are read by a worker may be given the part of a large page that the window shows
+/// (`viewer_seat::PagePart`). One that is held where it was stays.
+#[must_use]
+pub fn parts<'a>(
+    placed: Vec<Placed<'a>>,
+    viewer: &viewer_seat::Seat,
+    mut geometry: impl FnMut(usize) -> Option<PageGeometry>,
+) -> Vec<Placed<'a>> {
+    placed
+        .into_iter()
+        .map(|shown| {
+            let page = shown.frame.page;
+            let Some(part) = viewer.part_of(page).filter(|_| !shown.held) else {
+                return shown;
+            };
+            let Some(now) = geometry(page) else {
+                return shown;
+            };
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "a corner within a page's extent, which every origin here states as an f32"
+            )]
+            let offset = (part.corner.0 as f32, part.corner.1 as f32);
+            let frame = FrameView {
+                origin: now.origin,
+                ..shown.frame
+            };
+            kept(frame, offset, part.page, (now.width, now.height))
+        })
+        .collect()
+}
+
 /// Whether `now` is `was` scaled by one factor on both axes, to within each side's rounding up.
 fn same_shape(was: (u32, u32), now: (u32, u32)) -> bool {
     if was.0 == 0 || was.1 == 0 || now.0 == 0 || now.1 == 0 {
@@ -555,6 +588,13 @@ impl Retained {
     /// one of a page's first look: the page itself follows it under the same ink.
     pub fn landed(&mut self, request: &RenderRequest, raster: &Raster) -> bool {
         !request.first_look && self.keep(request.document, request.page, request.ink, raster)
+    }
+
+    /// A page came drawn, and the window asked nobody for it: the same as [`Self::asked`] and
+    /// [`Self::landed`] of one it did.
+    pub fn arrived(&mut self, came: &viewer_seat::Arrived<'_>) -> bool {
+        self.ink_is(came.document, came.ink);
+        came.part.is_none() && self.keep(came.document, came.page, came.ink, came.raster)
     }
 
     fn ink_is(&mut self, document: DocumentId, ink: u64) {

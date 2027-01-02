@@ -12,6 +12,10 @@ use super::{
     mapping, overlaps, paths, paths_again, plain_numbers, split_open, split_subpaths,
 };
 
+/// How far two areas of the page may be apart, in square points, and be reckoned one. It is a rounding of the
+/// sums and no mark: a line this area would be as thin as a hundred-thousandth of a point over a tenth of one.
+const SAME_AREA: f64 = 1e-6;
+
 /// Which transparency group §11.7.4.4 encloses a combined fill and stroke in.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Group {
@@ -240,7 +244,9 @@ impl Walk<'_> {
             bbox[2] + reach,
             bbox[3] + reach,
         ];
-        if !self.regions.iter().any(|region| overlaps(*region, widened)) {
+        if !self.regions.iter().any(|region| overlaps(*region, widened))
+            || !self.paints_under_a_region(path, fill.is_some(), stroked.then_some(closes))
+        {
             // The path is nowhere near a redaction: its bytes cross the output untouched, and a
             // pattern it paints in is drawn as the producer wrote it.
             if fill.is_some()
@@ -289,6 +295,27 @@ impl Walk<'_> {
         Ok(())
     }
 
+    /// Whether any mark of a path, or the clip it sets, may lie under a region: decided by the box around each
+    /// subpath of the area and of the stroke's own outline. The box the caller tests first counts every join as the
+    /// longest mitre, which for a wide line is many times what it paints.
+    fn paints_under_a_region(&self, path: &PathObject, fills: bool, stroke: Option<bool>) -> bool {
+        // A line of no width has no outline, and a mapping onto a line is for `admits_a_cut` to refuse.
+        let to_display = mapping(path.ctm);
+        if (stroke.is_some() && self.graphics.width <= 0.0) || to_display.norm() <= 0.0 {
+            return true;
+        }
+        let mut painted = Vec::new();
+        if fills || path.clips.is_some() {
+            painted.extend(path.filled_rings());
+        }
+        if let Some(closes) = stroke {
+            painted.extend(self.stroke_outline(path, closes));
+        }
+        self.region_bounds()
+            .iter()
+            .any(|region| (painted.iter()).any(|one| paths::reaches(one, *region, to_display)))
+    }
+
     /// What the regions leave of a path's marks, as the operators that paint it: the interior by
     /// the operator `fill`, and the outline where `stroke` says it is stroked, whether its current
     /// subpath is closed first.
@@ -329,7 +356,12 @@ impl Walk<'_> {
         } else if let Some(closes) = stroke {
             let outline = self.stroke_outline(path, closes);
             let cut = cut_to_complement(&outline, &regions, to_display)?;
-            if !cut.is_empty() {
+            let as_lines = (filled.is_none() && !cut.is_empty())
+                .then(|| self.cut_as_lines(path, closes, &cut))
+                .flatten();
+            if let Some(lines) = as_lines {
+                replacement.extend_from_slice(&lines);
+            } else if !cut.is_empty() {
                 if !self.stroking_colour_is_nameable() {
                     return Err(
                         "§8.10.1: a stroke meets the region in a colour an enclosing content \
@@ -586,18 +618,7 @@ impl Walk<'_> {
         regions: &[[f64; 4]],
         to_display: paths::Mapping,
     ) -> Result<(Vec<u8>, Option<kurbo::Rect>), String> {
-        let source = path.stroked_path(closes);
-        let subpaths = if self.graphics.dashes.is_empty() {
-            split_open(&source)
-        } else {
-            let dashed: kurbo::BezPath = kurbo::dash(
-                source.elements().iter().copied(),
-                self.graphics.dash_phase,
-                &self.graphics.dashes,
-            )
-            .collect();
-            split_open(&dashed)
-        };
+        let subpaths = self.lines_of(path, closes);
         let cut = paths::subtract_along(&subpaths, regions, to_display).ok_or_else(|| {
             "§12.5.6.23: cutting a zero-width stroke against these regions exceeds this build's \
              bound on the surviving pieces; the page is refused rather than truncated"
@@ -615,17 +636,71 @@ impl Walk<'_> {
             return Ok((Vec::new(), None));
         }
         let along = bounds(&cut.polygons);
+        Ok((self.stroked_again(&cut.polygons), along))
+    }
+
+    /// The lines a stroke follows, each dash one of its own.
+    fn lines_of(&self, path: &PathObject, closes: bool) -> Vec<paths::SubPath> {
+        let source = path.stroked_path(closes);
+        if self.graphics.dashes.is_empty() {
+            return split_open(&source);
+        }
+        let dashed: kurbo::BezPath = kurbo::dash(
+            source.elements().iter().copied(),
+            self.graphics.dash_phase,
+            &self.graphics.dashes,
+        )
+        .collect();
+        split_open(&dashed)
+    }
+
+    /// `lines` stroked under the state in force, and solid: where that has dashes, each of them is a line here.
+    fn stroked_again(&self, lines: &[paths::SubPath]) -> Vec<u8> {
         let mut text = String::new();
         let dashed = !self.graphics.dashes.is_empty();
         if dashed {
             text.push_str("q\n[] 0 d\n");
         }
-        paths::write_open(&mut text, &cut.polygons);
+        paths::write_open(&mut text, lines);
         text.push_str("S\n");
         if dashed {
             text.push_str("Q\n");
         }
-        Ok((text.into_bytes(), along))
+        text.into_bytes()
+    }
+
+    /// What is left of a stroke as strokes, where lines cut off at the regions' edges mark exactly `cut`, which
+    /// is what is left of its outline: a rule or a frame a region goes across. `None` for the rest, whose cut runs
+    /// along the line or slants through it.
+    ///
+    /// The outline filled marks the same area, and is not drawn the same: §10.7.5's stroke adjustment gives
+    /// every line of one width the same dots, and a filled area has none of it, so that one rule of a table
+    /// would stand grey and twice as wide beside the others (ADR 11742).
+    fn cut_as_lines(
+        &self,
+        path: &PathObject,
+        closes: bool,
+        cut: &[paths::SubPath],
+    ) -> Option<Vec<u8>> {
+        let (regions, to_display) = (self.region_bounds(), mapping(path.ctm));
+        let lines = paths::subtract_along(&self.lines_of(path, closes), &regions, to_display)
+            .filter(paths::Cut::margin_holds)?
+            .polygons;
+        let solid = self.graphics.stroke_style().with_dashes(0.0, [0.0; 0]);
+        let tolerance = ARC_TOLERANCE / to_display.norm();
+        let options = kurbo::StrokeOpts::default();
+        let marked: Vec<paths::SubPath> = (lines.iter())
+            .flat_map(|line| {
+                let line = line.elements().iter().copied();
+                split_subpaths(&kurbo::stroke(line, &solid, &options, tolerance))
+            })
+            .collect();
+        let clear = paths::subtract(&marked, &regions, to_display)?.polygons;
+        let scale = to_display.norm() * to_display.norm();
+        let area = |all: &[paths::SubPath]| all.iter().map(kurbo::Shape::area).sum::<f64>() * scale;
+        let same = |one: f64, other: f64| (one - other).abs() < SAME_AREA;
+        (same(area(&marked), area(&clear)) && same(area(&clear), area(cut)))
+            .then(|| self.stroked_again(&lines))
     }
 
     /// The outline §8.5.3.2's stroke marks, as the subpaths a fill of it would paint.

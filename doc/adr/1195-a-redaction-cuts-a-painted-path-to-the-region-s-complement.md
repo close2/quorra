@@ -1,6 +1,6 @@
 # 1195 — A redaction cuts a painted path to the region's complement
 
-Status: accepted. Session 1179.
+Status: accepted. Session 1179. Amended by ADR 11742 for a stroke that stays a line.
 Context: `crates/pdf-transform/src/redact/paths.rs` (the whole module),
 `crates/pdf-transform/src/redact.rs` (`PathObject`, `begin_subpath`, `extend_subpath`,
 `curve_subpath`, `add_rectangle`, `close_subpath`, `open_path`, `paint_path`, `is_path_operator`,

@@ -10,6 +10,7 @@ use pdf_transform::weigh::Share;
 
 use super::runner::{Asked, LONGEST, NoAnswer};
 use super::{Came, Choice, DRAWN_AT, GO, HeavyPage, Loss, Making, Shares, TITLE, Way};
+use crate::before_and_after::BeforeAndAfter;
 use crate::untrusted;
 
 /// The most bytes of a name a document gives a font or a file.
@@ -399,6 +400,10 @@ impl Making {
     /// What a window shows now.
     #[must_use]
     pub fn shown(&self) -> Shown {
+        let beside = self.beside.as_ref().map(|(_, beside)| beside);
+        if let Some((rows, first)) = beside.and_then(BeforeAndAfter::page) {
+            return self.shown_of(Vec::new(), rows, first);
+        }
         let mut rows = Vec::new();
         if let Some(shares) = &self.shares {
             rows.extend(rows_of(shares));
@@ -406,6 +411,7 @@ impl Making {
         if self.broken.is_none() {
             rows.extend(self.rows_of_the_ways());
             rows.extend(self.rows_of_the_heavy());
+            rows.extend(beside.map_or_default(BeforeAndAfter::rows));
             rows.extend(self.rows_of_more());
         }
         let mut about = self.told.sentences(
@@ -418,15 +424,22 @@ impl Making {
                 "What you changed and have not saved is in the copy.".to_owned(),
             );
         }
+        let came_from = beside.and_then(BeforeAndAfter::came_from);
+        self.shown_of(about, rows, came_from.unwrap_or(Id::Choice(self.choice)))
+    }
+
+    /// The dialogue around `rows`.
+    fn shown_of(&self, about: Vec<String>, rows: Vec<Row>, first: Id) -> Shown {
+        let compares = (self.beside.as_ref()).is_some_and(|(_, beside)| beside.compares());
         Shown {
             title: TITLE,
             about,
             rows,
             says: self.says(),
             go: GO,
-            first: Id::Choice(self.choice),
+            first,
             good: self.is_ready(),
-            works: self.running.is_some(),
+            works: self.running.is_some() || compares,
         }
     }
 

@@ -165,25 +165,6 @@ impl Beside {
         }
     }
 
-    /// The switches and the list, which a window that cannot serve them shows dimmed with the reason.
-    fn cannot(&self) {
-        for (button, why) in [
-            (
-                self.whole_words.upcast_ref::<gtk4::Button>(),
-                find_list::CONFINED_SWITCHES,
-            ),
-            (
-                self.same_capitals.upcast_ref(),
-                find_list::CONFINED_SWITCHES,
-            ),
-            (&self.list, find_list::CONFINED),
-        ] {
-            button.set_sensitive(false);
-            button.set_tooltip_text(Some(why));
-            button.update_property(&[gtk4::accessible::Property::Description(why)]);
-        }
-    }
-
     pub(super) fn listen(&self, bar: &gtk4::SearchBar, me: &Weak<RefCell<Host>>) {
         for switch in [&self.whole_words, &self.same_capitals] {
             let (to, beside) = (me.clone(), self.clone());
@@ -260,12 +241,4 @@ pub(super) fn find_bar() -> (gtk4::SearchBar, gtk4::SearchEntry, Beside) {
         slides.set_transition_duration(0);
     }
     (bar, entry, beside)
-}
-
-/// The bar of a window whose pages' words are in another process: the switches and the list stand in it
-/// dimmed, with the reason.
-pub(crate) fn find_bar_without_a_list() -> (gtk4::SearchBar, gtk4::SearchEntry) {
-    let (bar, entry, beside) = find_bar();
-    beside.cannot();
-    (bar, entry)
 }

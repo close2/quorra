@@ -144,6 +144,7 @@ pub fn artwork_page(device: &mut Device) -> Scene {
                 clip: Some(clip),
                 knockout: false,
                 mask: None,
+                alpha_is_shape: false,
                 isolated: true,
                 compose: Compose::SrcOver,
             },

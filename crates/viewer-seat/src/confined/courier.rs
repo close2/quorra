@@ -109,14 +109,17 @@ pub(super) struct Said {
     pub(super) by_method: Vec<Made>,
     /// The number of the last command that was performed before these answers were given.
     pub(super) through: u64,
-    /// Whether a page of the screen is still being read, by the worker's word.
-    pub(super) reading: bool,
+    /// What of a page of the screen is still to come, by the worker's word.
+    pub(super) coming: Coming,
     /// Whether the worker is gone and another is on its way to where that one was.
     pub(super) reopening: bool,
     /// Whether one took a dead one's place.
     pub(super) replaced: bool,
     /// The file that is open, where another one opened than was handed over first.
     pub(super) file: Option<FileBytes>,
+    /// The number of the order the pages have in the last file that was made to be saved
+    /// ([`viewer_core::Viewer::pages_put_in`]): the document may have gone on since.
+    pub(super) pages_as_saved: Option<usize>,
     /// What the worker would not do or answer, in its own words.
     pub(super) refusals: Vec<String>,
     /// What confines the worker, said once, when it runs.
@@ -125,6 +128,18 @@ pub(super) struct Said {
     pub(super) traffic: Option<Traffic>,
     /// Why there will be no more, where the worker is gone.
     pub(super) ended: Option<ConfinedError>,
+}
+
+/// What of the pages on the screen a worker has still to say.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Coming {
+    /// Nothing.
+    #[default]
+    Nothing,
+    /// The picture of one that is being drawn. Every other answer is of the view as it stands.
+    Picture,
+    /// One that is being read, so that nothing is known of it.
+    Page,
 }
 
 /// A page that was being read is there: what was answered of it before is not known any longer.
@@ -182,23 +197,25 @@ impl Inbox {
             *held = Some(said);
             return;
         };
+        let unread = said.coming == Coming::Page;
         before.events.extend(said.events);
         before.refusals.extend(said.refusals);
-        if before.reading && !said.reading {
+        if before.coming == Coming::Page && !unread {
             a_page_came(&mut before.answers);
         }
         for answer in said.answers {
-            put_in_place(&mut before.answers, answer, said.reading);
+            put_in_place(&mut before.answers, answer, unread);
         }
         for made in said.by_method {
             before.by_method.retain(|old| old.method != made.method);
             before.by_method.push(made);
         }
         before.through = said.through;
-        before.reading = said.reading;
+        before.coming = said.coming;
         before.reopening = said.reopening;
         before.replaced |= said.replaced;
         before.file = said.file.or(before.file.take());
+        before.pages_as_saved = said.pages_as_saved.or(before.pages_as_saved);
         before.confinement = said.confinement.or(before.confinement);
         before.traffic = said.traffic.or(before.traffic);
         before.ended = said.ended.or(before.ended.take());
@@ -348,6 +365,8 @@ pub(super) fn run(
 trait Worker {
     /// [`Confined::is_reading`].
     fn is_reading(&self) -> bool;
+    /// [`Confined::is_drawing`].
+    fn is_drawing(&self) -> bool;
     /// Performs `commands`, with `questions` behind them.
     fn perform(
         &mut self,
@@ -375,6 +394,10 @@ trait Worker {
 impl Worker for Confined {
     fn is_reading(&self) -> bool {
         Self::is_reading(self)
+    }
+
+    fn is_drawing(&self) -> bool {
+        Self::is_drawing(self)
     }
 
     fn perform(
@@ -1082,6 +1105,7 @@ impl<'a> Courier<'a> {
         commanded: bool,
     ) -> Result<Said, Over> {
         let events = std::mem::take(&mut brought.events);
+        let pages_as_saved = pages_as_saved(&events, &brought.by_method);
         let heard = self.heard(events, &brought.answers, commanded, brought.was_refused);
         self.on_the_way.extend(heard.events);
         let mut file = heard.file;
@@ -1099,7 +1123,12 @@ impl<'a> Courier<'a> {
             by_method: brought.by_method,
             refusals: brought.refusals,
             file,
-            reading: worker.is_reading(),
+            pages_as_saved,
+            coming: match (worker.is_reading(), worker.is_drawing()) {
+                (false, _) => Coming::Nothing,
+                (true, true) => Coming::Picture,
+                (true, false) => Coming::Page,
+            },
             traffic: Some(self.crossed.and(&worker.traffic())),
             ..Said::default()
         })
@@ -1187,6 +1216,17 @@ impl<'a> Courier<'a> {
         self.tell(said);
         Ok(())
     }
+}
+
+/// How the pages stand in the file `events` hand over, where they do: a save goes down alone, so that what
+/// is answered behind it is of that file.
+fn pages_as_saved(events: &[Event], answers: &[Made]) -> Option<usize> {
+    let saved = |event| matches!(event, &Event::Saved { .. } | &Event::Appended { .. });
+    events.iter().any(saved).then_some(())?;
+    answers.iter().find_map(|made| match &made.answer {
+        Some(ByMethod::Standing(standing)) => Some(standing.pages_put_in),
+        _ => None,
+    })
 }
 
 /// Of the pages that showed on the way the window hears of the last, which is the one that stands.

@@ -3,10 +3,12 @@
 
 use std::time::Duration;
 
-use viewer_core::{Answer, DocumentId, Query};
+use viewer_core::DocumentId;
+use viewer_seat::Seat;
 
 use super::looking::{LookFor, Looking};
 use super::{Came, PageChoice, PagesByName, Rows, WhichOnes};
+use crate::answering::NotYet;
 use crate::keys::{Key, Modifiers};
 use crate::list_dialogue::{ListAnswer, ListOf};
 use crate::native_window::{NativeWindow, WindowState};
@@ -17,31 +19,33 @@ pub const NOT_LOOKED_AT: &str = "The pages could not be looked at. Nothing was c
 /// What is said where the document changed while its pages were looked at.
 pub const OTHERS_NOW: &str = "The pages are others now. Nothing was chosen.";
 
+/// What a window waits for that was told to choose pages.
+#[derive(Debug)]
+pub enum Waited {
+    /// Each page is looked at.
+    Looked(Looking),
+    /// The names of this document's pages, for the dialogue of *Page Range…*: in a worker they are read there.
+    Names(DocumentId),
+}
+
 /// The choice of the document in front, which is given the number of pages there are.
 pub fn choice(state: &mut WindowState) -> &mut PageChoice {
-    let front = match state.viewer.query(Query::CurrentPage) {
-        Answer::Page { index, .. } => index,
-        _ => 0,
-    };
-    if let Answer::Count(count) = state.viewer.query(Query::PageCount) {
+    // Not the answer to a question, which over a worker may be of before the pages moved.
+    if let Some((front, count)) = state.viewer.page_of(state.documents.focused()) {
         state.showing.choice.of(count, front);
     }
     &mut state.showing.choice
 }
 
-/// What the document in front calls its pages, for *Page Range…*.
-#[must_use]
-pub fn by_name(viewer: &dyn crate::answering::Answering) -> PagesByName {
-    let count = match viewer.query(Query::PageCount) {
-        Answer::Count(count) => count,
-        _ => 0,
-    };
-    PagesByName::of(
-        (0..count).map(|page| match viewer.query(Query::PageLabel(page)) {
-            Answer::Label(label) => label,
-            _ => String::new(),
-        }),
-    )
+/// What `document` calls its pages, for *Page Range…*.
+///
+/// # Errors
+///
+/// [`NotYet`] where the viewer has not said it. A range of pages without their names would choose others: *5*
+/// is the page called so before it is the fifth.
+pub fn by_name(viewer: &Seat, document: DocumentId) -> Result<PagesByName, NotYet> {
+    let names = viewer.page_names(document)?;
+    Ok(PagesByName::of(names.into_iter()))
 }
 
 /// One of the commands of *Choose Pages*: the list that is asked first, where there is one.
@@ -56,7 +60,15 @@ pub fn choose<W: NativeWindow + ?Sized>(window: &mut W, which: WhichOnes) -> Opt
     let what = match which {
         WhichOnes::SameSize => LookFor::TheSizeOf(choice.at().unwrap_or(0)),
         WhichOnes::Empty => LookFor::Empty,
-        _ => return Some(ListOf::PageRange(by_name(&state.viewer))),
+        _ => {
+            let front = state.documents.focused();
+            if let Ok(pages) = by_name(&state.viewer, front) {
+                return Some(ListOf::PageRange(pages));
+            }
+            state.choosing = Some(Waited::Names(front));
+            window.look_for_answers();
+            return None;
+        }
     };
     let document = state.documents.focused();
     let begun = state
@@ -66,7 +78,7 @@ pub fn choose<W: NativeWindow + ?Sized>(window: &mut W, which: WhichOnes) -> Opt
     let said = begun
         .as_ref()
         .map_or_else(|| NOT_LOOKED_AT.to_owned(), Looking::says);
-    state.choosing = begun;
+    state.choosing = begun.map(Waited::Looked);
     window.say(&said);
     window.look_for_answers();
     None
@@ -93,8 +105,22 @@ pub fn interval(state: &WindowState) -> Option<Duration> {
 /// Chooses the pages that were looked for, once they are found.
 pub(crate) fn look<W: NativeWindow + ?Sized>(window: &mut W) {
     let state = window.state_mut();
-    let Some(looking) = &state.choosing else {
-        return;
+    let looking = match &state.choosing {
+        None => return,
+        Some(Waited::Looked(looking)) => looking,
+        Some(Waited::Names(document)) => {
+            let document = *document;
+            let is_gone =
+                state.documents.focused() != document || state.viewer.ended_of(document).is_some();
+            let names = by_name(&state.viewer, document).ok();
+            if is_gone || names.is_some() {
+                state.choosing = None;
+            }
+            if let Some(names) = names.filter(|_| !is_gone) {
+                window.offer_the_next(ListOf::PageRange(names));
+            }
+            return;
+        }
     };
     let said = match looking.found() {
         Ok(None) => looking.says(),
@@ -130,21 +156,14 @@ pub(crate) fn rearranged<W: NativeWindow + ?Sized>(
     // What was looked at is where it was no more.
     state.choosing = None;
     if state.documents.focused() == document {
-        let count = match state.viewer.query(Query::PageCount) {
-            Answer::Count(count) => count,
-            _ => went.len(),
-        };
+        let (front, count) = state.viewer.page_of(document).unwrap_or((0, went.len()));
         state.showing.choice.follow(went, count);
-        if let Answer::Page { index, .. } = state.viewer.query(Query::CurrentPage) {
-            state.showing.choice.turned_to(index);
+        state.showing.choice.turned_to(front);
+    } else {
+        let count = state.viewer.page_of(document).map(|(_, count)| count);
+        if let Some((showing, count)) = state.documents.parked_mut(document).zip(count) {
+            showing.choice.follow(went, count);
         }
-    } else if let Some(showing) = state.documents.parked_mut(document) {
-        let count = went
-            .iter()
-            .flatten()
-            .max()
-            .map_or(0, |last| last.saturating_add(1));
-        showing.choice.follow(went, count);
     }
 }
 
