@@ -188,7 +188,7 @@ impl Window {
 
     /// The three steps of an archive copy of the document that is shown, once the level its reader set
     /// grants it: the dialogue is then up, or a sentence or a question is owed. They come in the place of the
-    /// chooser that an [`Owed::Archive`](super::Owed::Archive) speaks of.
+    /// chooser that [`OwedKind::Archive`](crate::OwedKind::Archive) speaks of.
     pub fn archive_steps_open(&mut self) {
         self.choosing = None;
         self.state.archive_over = None;
