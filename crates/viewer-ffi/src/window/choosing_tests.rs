@@ -10,7 +10,7 @@ use crate::Status;
 
 const ROWS: Rows = Rows { across: 1, down: 3 };
 
-/// A window over a document of four pages.
+/// A window over a document of four pages, the first of them on the screen.
 fn four_pages() -> (tempfile::TempDir, Window) {
     let scratch = tempfile::tempdir().expect("a directory");
     let path = scratch.path().join("four.pdf");
@@ -18,7 +18,14 @@ fn four_pages() -> (tempfile::TempDir, Window) {
     let mut window =
         Window::open(&path, None, viewer_host::policy::Words::default()).expect("open");
     window.resize(600, 400, 1.0).expect("resize");
-    window.presented();
+    // A page is read beside the window, so a caller presents again with every frame until one shows it.
+    let begun = std::time::Instant::now();
+    while !window.state.presented {
+        assert!(begun.elapsed().as_secs() < 60, "the first page is read");
+        window.tick();
+        window.presented();
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
     (scratch, window)
 }
 
