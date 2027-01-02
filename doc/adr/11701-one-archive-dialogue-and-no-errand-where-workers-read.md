@@ -17,6 +17,12 @@ that was written, and an errand that would have read a document in the program's
 **Where workers read the documents, no errand is done in this process.** `--errand`, a tile and *Next…* are refused there, with the sentence `errand::not_over_workers`, which says to open the file and choose it in the menu there. The archive's steps do work in such a window: the conversion is a worker's in every window, and what the
 first step would read of the document itself, whether it is tagged, is not read and not claimed. Without that worker the conversion is not offered in the window's own process, which ADR 4443 allows only where the document is read there anyway.
 
+**The commands on pages work there.** Deleting, moving, turning and duplicating are edits like any other: they go to the worker, are kept in the window and are sent again to the worker that replaces a dead one. The number by which a window knows that the pages were put in another order since
+the signatures were compared comes back with what the worker says of its document after each command (`Standing::pages_put_in`), so a flag for a changed place does not stand beside another page.
+
+***Make Smaller…* keeps the answer it asked with.** What the reader may do is asked when the command is given, and the dialogue opens when the document's bytes have come. A worker asked to save says nothing of its document meanwhile, so the answer is kept with the request (`WindowState::smaller_told`) rather
+than asked a second time.
+
 **The two former confined windows draw no chooser.** There, *Shift + A* converts to what a profile beside the document states, and where nothing is stated the line says how the command line is told.
 
 ## Not chosen
