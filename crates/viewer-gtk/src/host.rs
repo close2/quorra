@@ -534,6 +534,10 @@ pub struct Host {
     /// binds a row with reaches it while the host may itself be borrowed — the same reason
     /// [`Host::chrome`] is an [`Rc<RefCell<Chrome>>`].
     miniatures: Rc<RefCell<Miniatures<gtk4::gdk::MemoryTexture>>>,
+    /// The list of pages, once its panel is filled.
+    page_list: Option<Rc<crate::pages::PageList>>,
+    /// The document whose pages it holds.
+    pages_of: Option<DocumentId>,
     /// §12.3.6's preview pictures, decoded when a collection row is bound and bounded by
     /// [`viewer_host::panel::Previews`].
     ///
@@ -727,6 +731,8 @@ impl Host {
                 me: me.clone(),
                 scale: 1.0,
                 miniatures: Rc::new(RefCell::new(Miniatures::new())),
+                page_list: None,
+                pages_of: None,
                 previews: Rc::new(RefCell::new(panel::Previews::new())),
                 layer_switches: crate::tree::Switches::default(),
                 changes: None,
@@ -1067,6 +1073,10 @@ impl NativeWindow for Host {
     /// GTK's main context, invoked from the video player's decoding thread (ADR 3545).
     fn picture_wake(&self) -> viewer_host::sound::Wake {
         pictures::wake(self.me.clone())
+    }
+
+    fn show_the_choice(&mut self) {
+        self.show_what_is_chosen();
     }
 
     fn look_at_the_pictures(&mut self) {

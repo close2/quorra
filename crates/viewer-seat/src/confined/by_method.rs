@@ -140,6 +140,7 @@ const fn is_asked_ahead(method: &Method) -> bool {
         Method::Allowed(_)
         | Method::MarkedPages(_)
         | Method::EarlierStates(_)
+        | Method::PageNames(_)
         | Method::Under(_)
         | Method::MatchAs(_)
         | Method::Words(_)

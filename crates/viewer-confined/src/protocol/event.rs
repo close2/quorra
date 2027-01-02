@@ -388,8 +388,14 @@ pub(super) fn encode_event(event: &Event) -> Result<Vec<u8>, Uncarried> {
                 .u8(operation_code(*operation))
                 .strings(notes);
         }
-        Event::PagesRearranged { document } => {
-            writer.u8(k::PAGES_REARRANGED).document(*document);
+        Event::PagesRearranged { document, went } => {
+            writer
+                .u8(k::PAGES_REARRANGED)
+                .document(*document)
+                .usize(went.len());
+            for place in went {
+                writer.option_usize(*place);
+            }
         }
         Event::ReachedElsewhere {
             document,
@@ -816,6 +822,9 @@ fn read_event(reader: &mut Reader<'_>) -> Result<Event, ProtocolError> {
         },
         k::PAGES_REARRANGED => Event::PagesRearranged {
             document: reader.document(what)?,
+            went: reader.list("where the pages went", |reader| {
+                reader.option_usize("where a page went")
+            })?,
         },
         k::REACHED_ELSEWHERE => Event::ReachedElsewhere {
             document: reader.document(what)?,

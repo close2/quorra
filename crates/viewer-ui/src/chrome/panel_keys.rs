@@ -248,6 +248,9 @@ impl Sidebar {
     /// said nowhere else.
     #[must_use]
     pub fn aloud(&self, content: Content<'_>) -> Option<viewer_accessibility::Asked> {
+        if self.has_the_keyboard() && self.shows_pages() {
+            return self.pages_aloud(content);
+        }
         if !self.has_the_keyboard() || !self.shows_the_changes() {
             return None;
         }

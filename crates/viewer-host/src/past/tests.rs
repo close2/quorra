@@ -228,6 +228,7 @@ fn long_words_are_cut_at_a_word() {
 #[test]
 fn undo_says_what_and_its_neighbour_only_its_name() {
     let steps = Steps {
+        pages: 1,
         undo: Some(sentence(&step(Deed::Deleted(Thing::Note)))),
         redo: None,
     };
@@ -240,6 +241,7 @@ fn undo_says_what_and_its_neighbour_only_its_name() {
     assert_eq!(other.label_with(&steps), other.label);
     // What is somebody's keeps its letters.
     let steps = Steps {
+        pages: 1,
         undo: None,
         redo: Some(sentence(&filled("", "Ada"))),
     };
@@ -256,6 +258,7 @@ fn undo_says_what_and_its_neighbour_only_its_name() {
 #[test]
 fn the_list_of_commands_says_it_beneath_the_name() {
     let steps = Steps {
+        pages: 1,
         undo: Some("Note on page 2".to_owned()),
         redo: None,
     };
@@ -403,4 +406,27 @@ fn a_copied_list_is_counted() {
     assert!(copied("").contains("no list"));
     assert_eq!(copied("a\n"), "The list is copied: one change.");
     assert_eq!(copied("a\nb\n"), "The list is copied: 2 changes.");
+}
+
+/// A command says for how many pages it is, wherever its name stands.
+#[test]
+fn a_command_about_pages_says_how_many() {
+    let entry = |label: &str| {
+        ENTRIES
+            .iter()
+            .find(|entry| entry.label == label)
+            .expect("it is in the table")
+    };
+    let (one, three) = (Steps::default().for_pages(1), Steps::default().for_pages(3));
+    for (label, many) in [
+        ("Delete Pages", "Delete 3 Pages"),
+        ("Duplicate Page", "Duplicate 3 Pages"),
+        ("Move Page Up", "Move 3 Pages Up"),
+        ("Quarter Left", "Quarter Left (3 Pages)"),
+        ("Empty Pages", "Empty Pages"),
+        ("Save", "Save"),
+    ] {
+        assert_eq!(entry(label).label_with(&one), label);
+        assert_eq!(entry(label).label_with(&three), many);
+    }
 }

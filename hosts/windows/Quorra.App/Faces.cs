@@ -96,6 +96,8 @@ internal static class Faces
             {
                 button.ContentTemplate = words;
                 button.SizeChanged += (_, _) => Level(buttons);
+                // One that says something else by now can need another height at the same width.
+                button.RegisterPropertyChangedCallback(ContentControl.ContentProperty, (_, _) => Level(buttons));
             }
             Level(buttons);
         }

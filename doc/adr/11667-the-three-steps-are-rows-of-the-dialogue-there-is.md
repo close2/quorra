@@ -1,6 +1,6 @@
 # 11667 — The three steps of an archive are rows of the dialogue there is
 
-Status: accepted and built, the Windows window excepted. Session 3556. Carries out points 1 to 4 of ADR 11053. Amends ADRs 1966, 1985 and 2001: the chooser of a
+Status: accepted and built, in the Windows window by ADR 11725. Session 3556. Carries out points 1 to 4 of ADR 11053. Amends ADRs 1966, 1985 and 2001: the chooser of a
 target and a profile is gone from GTK, Qt and quorra's own window.
 Code: `crates/viewer-host/src/archiving/steps.rs`, `crates/viewer-host/src/smaller/either.rs`.
 Clauses: ISO 32000-2 §7.6.4.2 Table 22.

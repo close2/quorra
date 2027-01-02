@@ -189,11 +189,12 @@ pub use tabs::{TABS, number as number_of_a_tab};
 pub use tools::{FieldTextKind, PlaceKind, ToolsKind, ToolsTextKind, WindowTools};
 pub use window::{
     Accessible, AccessibleActKind, AccessibleElement, AccessibleTextKind, AccessibleUnitKind,
-    AskedKind, AskedList, BarKind, BoxButtonKind, BoxTextKind, Comment, CommentAct, CommentActKind,
-    CommentTextKind, Comments, CommentsTextKind, ErrandTextKind, FindBarTextKind, FindTextKind,
-    Finds, FindsTextKind, FoundRow, HAND_GOES_ON, HAND_SENDS, HAND_SHOWS, ListTextKind, Listed,
-    ListedKind, MessageKind, MessageTextKind, NoteBox, NoticeTextKind, Notices, OwedKind, Owing,
-    PictureInfo, Repainted, Run, Said, Signatures, SignaturesLine, SignaturesLineKind,
-    SignaturesTextKind, Smaller, SmallerRow, SmallerTextKind, WheelKind, Window, WindowChrome,
-    WindowExtents, WindowPlacement, WorkKind,
+    AskedKind, AskedList, BarKind, BoxButtonKind, BoxTextKind, CameKind, Chosen, Comment,
+    CommentAct, CommentActKind, CommentTextKind, Comments, CommentsTextKind, ErrandTextKind,
+    FindBarTextKind, FindTextKind, Finds, FindsTextKind, FoundRow, HAND_GOES_ON, HAND_SENDS,
+    HAND_SHOWS, ListTextKind, Listed, ListedKind, MessageKind, MessageTextKind, NoteBox,
+    NoticeTextKind, Notices, OwedKind, Owing, PictureInfo, PrintDocument, PrintWishes, Repainted,
+    Run, Said, Signatures, SignaturesLine, SignaturesLineKind, SignaturesTextKind, Smaller,
+    SmallerRow, SmallerTextKind, WheelKind, Window, WindowChrome, WindowExtents, WindowPlacement,
+    WorkKind, pages_named,
 };

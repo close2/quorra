@@ -24,8 +24,7 @@ impl Host {
         let mut lines = found(SYSTEM, typed, &self.state.recent_commands, &|entry| {
             entry.dimmed(&self.state)
         });
-        viewer_host::past::Steps::of(&self.state.viewer, self.state.documents.focused())
-            .beneath(&mut lines);
+        viewer_host::past::Steps::now(&self.state).beneath(&mut lines);
         lines
     }
 

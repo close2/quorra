@@ -850,6 +850,8 @@ pub mod ffi {
         popups: bool,
         /// Whether the box of a note is to be asked for again.
         note_box: bool,
+        /// The choice in the list of pages is another: `pages_chosen`, `page_at` and `pages_say` are what it is.
+        choice: bool,
         /// What becomes of the bar at the marked words: 0 nothing, 1 it comes, 2 it goes, 3 the keyboard
         /// goes into it.
         marked: u8,
@@ -1679,8 +1681,33 @@ pub mod ffi {
         fn say_row(self: &mut Host, tree: u8, index: usize, words: &str);
         /// §8.11.4.3's switch on row `index` of panel `tree` was moved.
         fn toggle_row(self: &mut Host, tree: u8, index: usize, on: bool);
-        /// §12.3.4: a person clicked a page's miniature, so that page is the one to show.
-        fn show_page(self: &mut Host, index: usize);
+        /// §12.3.4: a page was pressed in the list of them, with these keys held.
+        fn page_pressed(self: &mut Host, index: usize, shift: bool, ctrl: bool);
+        /// The button came up; `dragged` where it had moved away meanwhile.
+        fn page_released(self: &mut Host, dragged: bool);
+        /// A rectangle touches these pages now, and is finished where it `ends`.
+        fn pages_round(self: &mut Host, pages: &[usize], shift: bool, ctrl: bool, ends: bool);
+        /// A key was pressed in the list: `0` it is not the list's, `1` it was, `2` it was and the keyboard
+        /// goes back to the page.
+        fn page_key(
+            self: &mut Host,
+            code: u32,
+            shift: bool,
+            ctrl: bool,
+            alt: bool,
+            across: usize,
+            down: usize,
+        ) -> u8;
+        /// The list of pages came on the screen, or went from it.
+        fn pages_seen(self: &mut Host, seen: bool);
+        /// The chosen pages, from the first to the last.
+        fn pages_chosen(self: &Host) -> Vec<usize>;
+        /// The page the keyboard is on in the list, or -1.
+        fn page_at(self: &Host) -> i32;
+        /// How many pages are chosen, in words, or nothing.
+        fn pages_say(self: &Host) -> String;
+        /// The list is about to be filled: whether its pages are another document's than before.
+        fn pages_are_another_s(self: &mut Host) -> bool;
         /// A control's value was typed into.
         fn set_control(self: &mut Host, index: usize, value: &str);
         /// Which of the panels is the list of all comments (ADR 11378).

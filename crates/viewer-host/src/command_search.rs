@@ -192,6 +192,9 @@ fn fits(entry: &Entry, whole: &str, words: &[&str]) -> Option<(usize, Option<&'s
             })
         {
             2
+        } else if entry.is_about_pages() && word.chars().all(|one| one.is_ascii_digit()) {
+            // A menu calls it *Delete 3 Pages* while three are chosen; the line says how many are.
+            2
         } else if word.chars().count() > 2 && name.contains(word) {
             3
         } else {
@@ -359,6 +362,14 @@ mod tests {
         assert_eq!(lines.len(), all.len());
         let first: Vec<_> = lines.iter().take(6).map(|line| line.entry).collect();
         assert_eq!(first, [7, 6, 5, 4, 3, 0]);
+    }
+
+    /// A menu says *Delete 3 Pages* while three are chosen, and who types that is understood.
+    #[test]
+    fn a_command_about_pages_is_found_by_the_name_that_says_how_many() {
+        assert_eq!(names("delete 3 pages").first(), Some(&"Delete Pages"));
+        assert_eq!(names("move 12 pages down").first(), Some(&"Move Page Down"));
+        assert_eq!(names("3 bookmarks"), Vec::<&str>::new());
     }
 
     /// Every command is the first line for its own name, in either case and with or without its dots.

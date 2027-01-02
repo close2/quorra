@@ -226,6 +226,7 @@ fn a_page_is_seen_beside_its_archive_through_the_interface() {
     let (at, loss) = row_of(&read, 10).expect("a loss that opens");
     assert!(!loss.on);
     assert_eq!(read.picture(at), Err(Status::WrongKind));
+    assert_ne!(read.first(), loss.id, "the step's own row");
     window.smaller_pressed(loss.id).expect("a row");
     until(&mut window, "the page", |window| {
         let read = window.smaller().expect("up");
@@ -247,7 +248,9 @@ fn a_page_is_seen_beside_its_archive_through_the_interface() {
     assert_ne!(now, dots, "smoothed, and not");
     window.smaller_held(page.id, false).expect("let go");
     assert_eq!(window.smaller_back(), Ok(true));
-    assert!(row_of(&window.smaller().expect("up"), 11).is_none());
+    let list = window.smaller().expect("up");
+    assert!(row_of(&list, 11).is_none());
+    assert_eq!(list.first(), loss.id, "where one came from");
     assert_eq!(window.smaller_back(), Ok(false));
     std::fs::remove_dir_all(directory).expect("removed");
 }

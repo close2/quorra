@@ -7,11 +7,12 @@ use pdf_signature::revocation::wanted::Wanted;
 use pdf_syntax::{FileBytes, ObjectId};
 use viewer_confined::{About, Answered, Method, Past, Standing, Under};
 use viewer_core::{
-    CommentsReader, DocumentId, Holding, Listed, PictureOf, PlaceInTheFile, SignatureMark,
-    StepPlaceReader, WordsReader,
+    CommentsReader, DocumentId, Holding, Listed, PagesReader, PictureOf, PlaceInTheFile,
+    SignatureMark, StepPlaceReader, WordsReader,
 };
 
 use super::Across;
+use crate::NotYet;
 
 impl Across {
     /// The counts and the yes and no of `document`.
@@ -80,6 +81,15 @@ impl Across {
         }
     }
 
+    /// [`Seat::page_names`](crate::Seat::page_names).
+    pub(crate) fn page_names(&self, document: DocumentId) -> Result<Vec<String>, NotYet> {
+        let one = self.documents.get(&document).ok_or(NotYet)?;
+        match one.ask_by_method(&Method::PageNames(document))? {
+            Answered::PageNames(names) => Ok(names.to_vec()),
+            _ => Err(NotYet),
+        }
+    }
+
     /// [`Seat::shown_at`](crate::Seat::shown_at).
     pub(crate) fn shown_at(&self, place: PlaceInTheFile) -> Option<[f32; 8]> {
         match self.of(self.front?, &Method::ShownAt(place))? {
@@ -144,6 +154,13 @@ impl Across {
     pub(crate) fn picture(&self, document: DocumentId, what: PictureOf) -> Option<StepPlaceReader> {
         let there = self.documents.get(&document)?.reads_there();
         Some(StepPlaceReader::elsewhere(there, what))
+    }
+
+    /// [`Seat::pages_reader`](crate::Seat::pages_reader), once the worker has said how many pages there are.
+    pub(crate) fn pages_reader(&self, document: DocumentId) -> Option<PagesReader> {
+        let one = self.documents.get(&document)?;
+        let (_, pages) = one.page()?;
+        Some(PagesReader::elsewhere(one.reads_there(), document, pages))
     }
 
     /// The last answer of the worker of `document` to `method`.

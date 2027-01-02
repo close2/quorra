@@ -57,6 +57,8 @@ pub enum Thing {
     Field,
     /// A signature somebody made, by its place among the document's ([`viewer_core::SignedBy::place`]).
     Signature(usize),
+    /// The pages chosen in the list of them ([`crate::page_choice`]).
+    Pages,
     /// The tab of a document, by its place in the strip.
     Tab(usize),
 }
@@ -72,6 +74,7 @@ impl Thing {
             Self::Link(_) => "For this link",
             Self::Field => "For this field",
             Self::Signature(_) => "For this signature",
+            Self::Pages => "For the chosen pages",
             Self::Tab(_) => "For this document",
         }
     }
@@ -279,6 +282,19 @@ const fn wanted(thing: Thing) -> (&'static [&'static [&'static str]], usize) {
         Thing::Link(_) => (&[&["Follow the Link"], &["Delete"]], 0),
         Thing::Field => (&[&["Fit Fields"]], 0),
         Thing::Signature(_) => (&[&["Show the Signed Version"], &["Notices"]], 0),
+        Thing::Pages => (
+            &[
+                &["Quarter Left", "Quarter Right"],
+                &[
+                    "Move Page Up",
+                    "Move Page Down",
+                    "Duplicate Page",
+                    "Delete Pages",
+                ],
+                &["Every Page", "The Other Pages"],
+            ],
+            0,
+        ),
         Thing::Tab(_) => (&[&["Close Tab"], &["Reopen Closed Tab", "Open Recent…"]], 0),
     }
 }
@@ -431,6 +447,8 @@ pub enum Asked {
     WithTheKeyboard,
     /// In a form field whose own control has a menu, for the lines that stand beneath that one's.
     InAField,
+    /// In the list of pages, for the pages chosen there.
+    InThePages,
     /// At the tab at this place in the strip.
     AtTab(usize),
 }
@@ -472,6 +490,7 @@ pub fn open(window: &WindowState, asked: Asked, has: &dyn Fn(&Entry) -> bool) ->
         Asked::At(at) => (under(&window.viewer, at), None),
         Asked::WithTheKeyboard => focused(&window.viewer, window.showing.annotating.held()),
         Asked::InAField => (Thing::Field, None),
+        Asked::InThePages => (Thing::Pages, None),
         Asked::AtTab(tab) => (Thing::Tab(tab), None),
     };
     // What a window has not to hand is left out as what cannot be done at the place is.
@@ -480,8 +499,8 @@ pub fn open(window: &WindowState, asked: Asked, has: &dyn Fn(&Entry) -> bool) ->
         Needs::ListOfFiles => window.files.has_a_list() && has(entry),
         _ => has(entry),
     };
-    // Beneath a menu that is there already, the page's lines would be out of place.
-    let offer = if matches!(asked, Asked::InAField) {
+    // Beneath a menu that is there already and beside the list, the page's lines would be out of place.
+    let offer = if matches!(asked, Asked::InAField | Asked::InThePages) {
         offer(&window.viewer, thing, &has)
     } else {
         offer_or_the_page(&window.viewer, thing, &has)

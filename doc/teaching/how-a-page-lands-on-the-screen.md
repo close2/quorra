@@ -656,6 +656,7 @@ a **vocabulary and not a trait** (ADR 0116, `doc/ui-boundary.md`): a host sends 
 that of a step in *What I Changed* and that of a remembered document's first page are read and drawn by the
 processor on a thread of the host, over the same immutable document (`crates/viewer-core/src/step_place.rs`,
 ADRs 11535, 11536), or, where a worker has the document, read there and drawn here (`crates/viewer-core/src/elsewhere.rs`).
+The pages that *Choose Pages* looks at, for their size or for whether anything is on them, are read in the same two ways (`crates/viewer-core/src/pages_reader.rs`, ADR 11705).
 
 1. A person scrolls, zooms or turns the view; the host sends `Command::…` to
    `crates/viewer-core/src/viewer.rs::handle` (a method of `Viewer`). A window does not hold that `Viewer`: it
@@ -810,7 +811,7 @@ ADR 11568, ADR 11569, ADR 11572, ADR 11593, ADR 11597, ADR 11639, ADR 11640, ADR
 `crates/viewer-ui/src/bin/quorra/dispatch.rs`,
 `crates/viewer-confined/src/lib.rs`, `crates/viewer-confined/src/protocol.rs` with `crates/viewer-confined/src/protocol/`,
 `doc/ui-boundary.md`, ADR 2256, ADR 0116, ADR 0391, ADR 0461, ADR 0607,
-ADR 1831, ADR 1855, ADR 1892, ADR 2070, ADR 1986, ADR 3285, ADR 8365, ADR 11214, ADR 11241, ADR 11248, ADR 11264, ADR 11283, ADR 11509, ADR 11535, ADR 11536, ADR 11565 and ADR 11574, `crates/viewer-host/src/before_the_document.rs`, `crates/viewer-core/src/step_place.rs`, `crates/viewer-core/src/viewer/looking.rs`. Redraw it when another window than GTK's holds the confined side of a `Seat`, when a host stops answering a `Rendered` it answered, when the render thread's
+ADR 1831, ADR 1855, ADR 1892, ADR 2070, ADR 1986, ADR 3285, ADR 8365, ADR 11214, ADR 11241, ADR 11248, ADR 11264, ADR 11283, ADR 11509, ADR 11535, ADR 11536, ADR 11565, ADR 11574 and ADR 11705, `crates/viewer-core/src/pages_reader.rs`, `crates/viewer-host/src/before_the_document.rs`, `crates/viewer-core/src/step_place.rs`, `crates/viewer-core/src/viewer/looking.rs`. Redraw it when another window than GTK's holds the confined side of a `Seat`, when a host stops answering a `Rendered` it answered, when the render thread's
 duties move, or when `Command` or `Event` gain a variant on the path from `NeedsRender` to a
 present. This is the stage that changed most often, and the one to check first.
 

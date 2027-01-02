@@ -142,6 +142,7 @@ public sealed partial class MainWindow : Window
         menus = new WindowMenus(Menu, FromAMenu, ShowCommands);
         Style Look(string name) => (Style)Root.Resources[name];
         panels = new WindowPanels(Navigation, PanelChoice, PanelRows, PanelEmpty,
+            new PagesPanel(PagesRoom, Look, () => InFront, Guard, Commit, PressHeld, OpenThePagesMenu, ToThePage),
             new CommentsPanel(CommentsRoom, Look, () => InFront, Guard, Commit, Say, ToThePage),
             new FindsPanel(FindsRoom, Look, () => InFront, Guard, Commit, ToTheWords, ToThePage),
             () => InFront, Guard, Commit, ToThePage);
@@ -182,7 +183,8 @@ public sealed partial class MainWindow : Window
                 (field, on) => Commit("a button clicked", open => open.ToggleField(field.Number, field.Generation, on)),
                 (field, chosen) => Commit("an option chosen", open => open.SetFieldOptions(field.Field, chosen)),
                 field => Commit("a drop-down list asked for", open => open.OpeningList(field.Field)),
-                field => Commit("a drop-down list displayed", open => open.OpenedList(field.Field))),
+                field => Commit("a drop-down list displayed", open => open.OpenedList(field.Field)),
+                field => Begin("a file for a field", () => ChooseForField(field.Field))),
             () => Area.Focus(FocusState.Programmatic));
         telling = new PageTelling(Area, () => InFront, () => scale, controls.Over, Guard, Commit);
         Area.Telling = telling;
@@ -253,7 +255,11 @@ public sealed partial class MainWindow : Window
         AppWindow.Closing += (_, closing) => Guard("the window's close", () =>
         {
             tabCloses = false;
-            if (window is QuorraWindow open && !open.Closing())
+            if (StaysForThePrint())
+            {
+                closing.Cancel = true;
+            }
+            else if (window is QuorraWindow open && !open.Closing())
             {
                 closing.Cancel = true;
                 Settle();
@@ -450,6 +456,10 @@ public sealed partial class MainWindow : Window
                 }
                 atRest = sized && interval < 0 && !presentOwed;
                 telling.Look();
+                if (InFront is QuorraWindow shown)
+                {
+                    panels.ThePagesChosen(shown);
+                }
                 ShowTheWork();
                 ShowCommands();
                 return;
@@ -649,19 +659,24 @@ public sealed partial class MainWindow : Window
                 break;
             case Native.QUORRA_OWED_PASSWORD:
             case Native.QUORRA_OWED_QUESTION:
-            case Native.QUORRA_OWED_ARCHIVE:
             case Native.QUORRA_OWED_SCRIPT:
-            case Native.QUORRA_OWED_PRINT:
             case Native.QUORRA_OWED_FRESH_COPY:
             case Native.QUORRA_OWED_TYPING_LANGUAGE:
             case Native.QUORRA_OWED_FREE_TEXT:
                 dialogs.Enqueue(owed);
+                break;
+            case Native.QUORRA_OWED_PRINT:
+                PrintGrant granted = owed.Print ?? throw new QuorraException("a print without its pages");
+                Begin("a print", () => Print(open, granted));
                 break;
             case Native.QUORRA_OWED_PREFERENCES:
                 Begin("the settings", () => ShowSettings(open, Native.QUORRA_ACT_PREFERENCES));
                 break;
             case Native.QUORRA_OWED_SETTINGS:
                 settingsUp?.Heard(open);
+                break;
+            case Native.QUORRA_OWED_ARCHIVE:
+                open.OpenArchiveSteps();
                 break;
             case Native.QUORRA_OWED_SMALLER:
                 ChangeTheSmaller(open);
@@ -905,6 +920,32 @@ public sealed partial class MainWindow : Window
         return items.OfType<StorageFile>().Select(file => file.Path).Where(path => path.Length > 0).ToList();
     }
 
+    // §12.7.5.3's file field: the path chosen goes in as typed text does and is committed at once, where
+    // the library reads the file. Dismissed, the field keeps what it held. The dialogue stays open while
+    // the window goes on, so a path chosen for a document no longer in front goes nowhere (ADR 11756).
+    private async Task ChooseForField(string field)
+    {
+        if (window is not QuorraWindow over)
+        {
+            return;
+        }
+        ulong shown = over.DocumentShown();
+        if (await ChosenFile("*") is not string path)
+        {
+            return;
+        }
+        if (!ReferenceEquals(window, over) || over.DocumentShown() != shown)
+        {
+            Say("The file was chosen for a document that is no longer in front, and its field is as it was.");
+            return;
+        }
+        Commit("a file chosen for a field", open =>
+        {
+            open.SetFieldText(field, path);
+            open.CommitField(field);
+        });
+    }
+
     // Save a Copy…: where the person says, by the system's own dialogue, which asks before it names a
     // file that is there. The document is the one in front as the dialogue opened, and no other.
     private async Task SaveCopy(QuorraWindow over)
@@ -939,7 +980,8 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    // The dialogue of Make Smaller… as the library has it now: put up, changed, or taken down.
+    // The dialogue of Make Smaller… or of an archive's three steps as the library has it now: put up, changed, or
+    // taken down.
     private void ChangeTheSmaller(QuorraWindow open)
     {
         if (open.Smaller() is not SmallerShown shown)
@@ -954,7 +996,7 @@ public sealed partial class MainWindow : Window
         }
         else
         {
-            Begin("the dialogue for a smaller copy", () => ShowSmaller(open, shown));
+            Begin("the dialogue for a copy", () => ShowSmaller(open, shown));
         }
     }
 
@@ -966,7 +1008,7 @@ public sealed partial class MainWindow : Window
             if (Area.XamlRoot is not null)
             {
                 up = new SmallerDialogue(Area.XamlRoot, shown, name => (Style)Root.Resources[name],
-                    () => system.TextScaleFactor, Guard, Commit, () => Begin("a smaller copy", () => SaveTheSmaller(over)));
+                    () => system.TextScaleFactor, Guard, Commit, asksWhere => GoOn(over, asksWhere));
                 smallerUp = up;
                 await dialogs.Alone(up.Show);
             }
@@ -977,18 +1019,27 @@ public sealed partial class MainWindow : Window
             if (ReferenceEquals(smallerUp, up))
             {
                 smallerUp = null;
-                Commit("the dialogue for a smaller copy closed", open => open.CloseSmaller());
+                Commit("the dialogue for a copy closed", open => open.CloseSmaller());
             }
         }
         ToThePage();
     }
 
-    private async Task SaveTheSmaller(QuorraWindow over)
+    // The button that goes on, which is to the place for the file or to the next step.
+    private void GoOn(QuorraWindow over, bool asksWhere)
     {
-        if (over.SmallerGoes())
+        if (!asksWhere)
         {
-            await SaveCopy(over);
+            Commit("the next step", open => open.SmallerGoes());
+            return;
         }
+        Begin("a copy from a dialogue", async () =>
+        {
+            if (over.SmallerGoes())
+            {
+                await SaveCopy(over);
+            }
+        });
     }
 
     // The dialogue that is a list, and what its answer leaves this window to do: the place of a copy that is made,
@@ -1631,6 +1682,7 @@ public sealed partial class MainWindow : Window
             case Native.QUORRA_ACT_OPEN_RECENT:
             case Native.QUORRA_ACT_TAKE_OUT:
             case Native.QUORRA_ACT_NEXT_ERRAND:
+            case Native.QUORRA_ACT_PAGE_RANGE:
                 Begin("a list to answer", () => AskAList(open, act));
                 return;
             case Native.QUORRA_ACT_MAKE_SMALLER:
@@ -1804,13 +1856,27 @@ public sealed partial class MainWindow : Window
         });
     }
 
+    // The menu for the pages chosen in the list of them. The keyboard goes back to the list, where the next
+    // pages are chosen.
+    private void OpenThePagesMenu(FrameworkElement beside, Point? at)
+    {
+        if (InFront?.OpenMenu(Native.QUORRA_ASKED_IN_THE_PAGES) is OfferedMenu offered)
+        {
+            pointerMenu.Show(offered, beside, at, row => FromAMenuUnderThePointer(row, () => panels.ToThePages()));
+        }
+    }
+
     // From the list of finds, which is made before the bar is.
     private void ToTheWords() => find.Open();
 
     // A line of that menu, once it has closed and the keyboard is the page's.
-    private void FromThePointersMenu(int row) => DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+    private void FromThePointersMenu(int row) => FromAMenuUnderThePointer(row, ToThePage);
+
+    // A line of a menu under the pointer, and where the keyboard goes: a command that opens a dialogue moves it
+    // after that.
+    private void FromAMenuUnderThePointer(int row, Action keyboard) => DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
     {
-        ToThePage();
+        keyboard();
         Guard("a command", () =>
         {
             if (window is QuorraWindow open && open.ChooseInMenu(row, out float by) is uint act)

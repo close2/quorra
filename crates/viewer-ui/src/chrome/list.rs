@@ -83,7 +83,7 @@ struct Up {
     asked: ListAsked,
     /// The row the keys are on.
     at: usize,
-    /// What is typed, a line for each [`Role::Password`] row.
+    /// What is typed, a line for each row that is typed in.
     typed: Typed,
     /// Whether what is typed can be read.
     shows: bool,
@@ -106,10 +106,10 @@ impl Up {
 
     /// Which of the lines row `row` is.
     fn line(&self, row: usize) -> Option<usize> {
-        let password = |row: &ListRow| row.role == Role::Password;
-        self.asked.rows.get(row).filter(|row| password(row))?;
+        let typed = |row: &ListRow| row.role.is_typed();
+        self.asked.rows.get(row).filter(|row| typed(row))?;
         let before = self.asked.rows.iter().take(row);
-        Some(before.filter(|row| password(row)).count())
+        Some(before.filter(|row| typed(row)).count())
     }
 
     /// The line the keys are on.
@@ -146,7 +146,7 @@ impl Up {
             Some(Role::Tick(ticked)) => Mark::Tick(ticked),
             Some(Role::Shows) => Mark::Tick(self.shows),
             Some(Role::More) => Mark::More(self.more),
-            Some(Role::Password) => Mark::Line,
+            Some(Role::Password | Role::Line) => Mark::Line,
             Some(Role::Choice | Role::Gone) | None => match self.pictures.get(row) {
                 None | Some(Room::None) => Mark::Nothing,
                 Some(Room::Empty | Room::Picture(_) | Room::Command(_)) => Mark::Picture,
@@ -158,7 +158,8 @@ impl Up {
     /// caret where the keys are on it.
     fn shown(&self, row: usize) -> String {
         let typed = self.line(row).map_or("", |line| self.typed.line(line));
-        let mut shown: String = if self.shows {
+        let read = self.asked.rows.get(row).map(|row| row.role) == Some(Role::Line);
+        let mut shown: String = if self.shows || read {
             typed.to_owned()
         } else {
             typed.chars().map(|_| '\u{2022}').collect()
@@ -192,7 +193,7 @@ impl ListCard {
 
     /// Puts the card up, with the keys on its first row.
     pub fn show(&mut self, asked: ListAsked) {
-        let lines = asked.rows.iter().filter(|row| row.role == Role::Password);
+        let lines = asked.rows.iter().filter(|row| row.role.is_typed());
         let typed = Typed(lines.map(|_| viewer_core::Secret::new()).collect());
         self.up = Some(Up {
             asked,
@@ -352,7 +353,9 @@ impl ListCard {
             Some(Role::Tick(ticked)) => *ticked = !*ticked,
             Some(Role::Shows) => up.shows = !up.shows,
             Some(Role::More) => up.more = !up.more,
-            Some(Role::Choice | Role::Gone | Role::Password) | None => return ListPress::Nothing,
+            Some(Role::Choice | Role::Gone | Role::Password | Role::Line) | None => {
+                return ListPress::Nothing;
+            }
         }
         ListPress::Moved
     }
@@ -387,6 +390,8 @@ impl ListCard {
             }
         } else if asked.people.is_some() && asked.is_a_choice() {
             "↑ ↓ row   ·   Delete takes off the list   ·   Enter goes back   ·   Escape closes"
+        } else if asked.pages.is_some() {
+            "Enter chooses   ·   Escape closes"
         } else if asked.has_passwords() {
             "↑ ↓ line   ·   Space ticks   ·   Enter goes on   ·   Escape closes"
         } else if asked.is_a_choice() && asked.other.is_some() {
@@ -848,6 +853,7 @@ mod tests {
 
     fn asked(many: usize, role: Role) -> ListAsked {
         ListAsked {
+            pages: None,
             title: "A list".to_owned(),
             about: vec!["What it is for, in a sentence that a narrow window breaks.".to_owned()],
             rows: (0..many)
@@ -944,6 +950,7 @@ mod tests {
         let chrome = Chrome::new().expect("the faces are compiled in");
         let window = (320, 480, 1.0);
         let gone = || ListAsked {
+            pages: None,
             go: "Open".to_owned(),
             other: Some("Forget This File".to_owned()),
             ..asked(2, Role::Gone)

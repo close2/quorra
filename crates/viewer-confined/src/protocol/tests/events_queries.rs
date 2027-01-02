@@ -421,7 +421,10 @@ fn every_carried_event_round_trips() {
             notes: Vec::new(),
         },
         Event::AttachmentsChanged { document },
-        Event::PagesRearranged { document },
+        Event::PagesRearranged {
+            document,
+            went: vec![Some(1), None, Some(0)],
+        },
         // A named place, and a structure element's page with a view of its own (Table 203).
         Event::ReachedElsewhere {
             document,

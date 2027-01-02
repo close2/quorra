@@ -144,6 +144,8 @@ impl App {
             self.ask_for_a_copy(Some(copying));
         } else if let ListOf::Recent(listed) = &asks {
             self.recent_chosen(listed, &answer);
+        } else if let ListOf::PageRange(of) = &asks {
+            self.page_range_chosen(of, &answer);
         } else if let ListOf::Next(written) = &asks {
             if let Some(errand) = written.next_chosen(&answer)
                 && let Err(why) = hands::begin(errand, &written.path, &[])

@@ -22,7 +22,7 @@ use std::rc::Weak;
 
 use gtk4::prelude::*;
 use gtk4::{gio, glib};
-use viewer_host::menu::{ENTRIES, Entry, Heading, Needs};
+use viewer_host::menu::{ENTRIES, Entry, Heading};
 
 use super::input::{SYSTEM, keyval};
 use super::{Host, with};
@@ -286,15 +286,15 @@ impl Host {
         self.ui.commands.furnish(&self.ui.window, &self.me);
     }
 
-    /// Has *Undo* and *Redo* in `menu` say what they would do now. A `GMenu` item cannot be changed,
+    /// Has *Undo* and *Redo* in `menu` say what they would do now, and the commands about pages for how many
+    /// they are. A `GMenu` item cannot be changed,
     /// so one with another name takes its place; every other item stays the one it is.
     pub(super) fn say_what_is_undone(&self, menu: &gio::MenuModel) {
-        let steps =
-            viewer_host::past::Steps::of(&self.state.viewer, self.state.documents.focused());
+        let steps = viewer_host::past::Steps::now(&self.state);
         let named: Vec<_> = ENTRIES
             .iter()
             .enumerate()
-            .filter(|(_, entry)| matches!(entry.needs, Needs::ToUndo | Needs::ToRedo))
+            .filter(|(_, entry)| entry.is_renamed())
             .map(|(index, entry)| {
                 let new = item(index, entry);
                 // An underscore of the document's is no letter to press.

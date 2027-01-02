@@ -421,6 +421,18 @@ internal static class ListDialogue
                     }
                     words.Children.Add(line);
                     return words;
+                case Native.QUORRA_LISTED_TEXT:
+                    var text = new TextBox { Header = Words(row.Title), Description = row.Sentence };
+                    Say(text, row);
+                    text.TextChanged += (_, _) =>
+                    {
+                        if (Judged is not null)
+                        {
+                            asked.Type(at, text.Text);
+                            Judge();
+                        }
+                    };
+                    return text;
                 case Native.QUORRA_LISTED_SHOWS:
                     var shows = new CheckBox { Content = Words(row.Title) };
                     Say(shows, row);

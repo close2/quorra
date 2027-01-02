@@ -42,7 +42,7 @@ const COMMENT: ObjectId = ObjectId {
     generation: 0,
 };
 
-const THINGS: [Thing; 6] = [
+const THINGS: [Thing; 7] = [
     Thing::Page,
     Thing::MarkedWords,
     Thing::Comment(COMMENT),
@@ -51,6 +51,7 @@ const THINGS: [Thing; 6] = [
         annotation: Some(COMMENT),
     }),
     Thing::Field,
+    Thing::Pages,
     Thing::Tab(0),
 ];
 

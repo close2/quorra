@@ -14,9 +14,9 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::{
-    Delivered, Loss, Output, Prepared, PrintJob, Question, Restriction, Route, Scaling, Settings,
-    Stage, Status, Stop, Tray, TrayAsked, Treatment, pages_per_sheet, paper_named, scaling_named,
-    tray_named,
+    Delivered, LayerAsked, Loss, Output, Prepared, PrintJob, Question, Restriction, Route, Scaling,
+    Settings, Stage, Status, Stop, Tray, TrayAsked, Treatment, pages_per_sheet, paper_named,
+    scaling_named, tray_named,
 };
 use crate::confined::wire::{
     WireError, bins_from, bins_to, number, shape, spooled_from, spooled_to, text, texts,
@@ -452,6 +452,7 @@ fn settings_to(settings: &Settings) -> Result<Value, WireError> {
         collate,
         tray,
         paper_by_page,
+        layers,
     } = settings;
     Ok(json!({
         "printer": printer,
@@ -500,6 +501,10 @@ fn settings_to(settings: &Settings) -> Result<Value, WireError> {
             Some(TrayAsked::Keyword(tray)) => json!({ "keyword": tray_word(tray)? }),
         },
         "paper_by_page": paper_by_page,
+        "layers": layers
+            .iter()
+            .map(|layer| json!([layer.group.0, layer.group.1, layer.on]))
+            .collect::<Vec<_>>(),
     }))
 }
 
@@ -576,6 +581,18 @@ fn settings_from(value: &Value) -> Result<Settings, WireError> {
         },
         tray: tray_from(&value["tray"])?,
         paper_by_page: flag("paper_by_page")?,
+        layers: list(&value["layers"], "the layers", |layer| {
+            match layer.as_array().map(Vec::as_slice) {
+                Some([number_of, generation, Value::Bool(on)]) => Ok(LayerAsked {
+                    group: (
+                        number(number_of, "a layer")?,
+                        number(generation, "a layer's generation")?,
+                    ),
+                    on: *on,
+                }),
+                _ => Err(shape("a layer and its state")),
+            }
+        })?,
     })
 }
 
@@ -761,6 +778,16 @@ mod tests {
             collate: Some(false),
             tray: Some(TrayAsked::Keyword(Tray::SheetFeeder)),
             paper_by_page: true,
+            layers: vec![
+                LayerAsked {
+                    group: (12, 0),
+                    on: false,
+                },
+                LayerAsked {
+                    group: (70_000, 3),
+                    on: true,
+                },
+            ],
         };
         let back =
             settings_from(&settings_to(&settings).expect("it is written")).expect("it reads back");

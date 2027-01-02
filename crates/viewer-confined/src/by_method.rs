@@ -42,6 +42,8 @@ pub enum Method {
     Past(DocumentId),
     /// The states its file was saved in ([`viewer_core::Viewer::earlier_states`]).
     EarlierStates(DocumentId),
+    /// What it calls its pages ([`viewer_core::Viewer::page_names`]).
+    PageNames(DocumentId),
     /// Where a place of the file is on the screen ([`viewer_core::Viewer::shown_at`]).
     ShownAt(PlaceInTheFile),
     /// Where the signatures stand ([`viewer_core::Viewer::signature_marks`]).
@@ -90,6 +92,8 @@ pub enum Answered {
     Past(Arc<Past>),
     /// To [`Method::EarlierStates`].
     EarlierStates(Arc<Listed>),
+    /// To [`Method::PageNames`].
+    PageNames(Arc<[String]>),
     /// To [`Method::ShownAt`].
     ShownAt(Option<[f32; 8]>),
     /// To [`Method::SignatureMarks`].

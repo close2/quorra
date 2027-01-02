@@ -95,6 +95,8 @@ mod arrivals;
 mod blackout;
 #[path = "quorra/cadence.rs"]
 mod cadence;
+#[path = "quorra/choosing.rs"]
+mod choosing;
 #[path = "quorra/commands.rs"]
 mod commands;
 #[path = "quorra/comments.rs"]

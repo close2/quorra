@@ -537,6 +537,9 @@ pub enum WindowAct {
     EarlierStates,
     /// One of the commands about the files that are remembered ([`crate::remembered`]).
     Remembered(crate::remembered::Wants),
+    /// *Choose Pages*: the list of pages is shown, and these are chosen in it
+    /// ([`crate::page_choice::in_a_window::choose`]).
+    ChoosePages(crate::page_choice::WhichOnes),
     /// Show or hide the panel of trees — §12.3.3's outline, §8.11.4.3's layers, §7.11.4's files.
     Panel,
     /// Show the levels this reader has set for what a document asserts over them

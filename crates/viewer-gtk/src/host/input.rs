@@ -252,6 +252,7 @@ impl Host {
                 true
             }
             viewer_host::Decided::Send(command) => {
+                let command = self.state.showing.choice.aimed(command);
                 let walked = matches!(command, Command::Focused(_));
                 let marked = matches!(command, Command::Select(viewer_core::Selection::All));
                 self.dispatch(command);
@@ -549,6 +550,12 @@ impl Host {
             viewer_host::WindowAct::EarlierStates => self.ask_for_an_earlier_state(),
             viewer_host::WindowAct::Remembered(wants) => {
                 if let Some(of) = self.remembered(wants) {
+                    self.ask_a_list(of);
+                }
+            }
+            viewer_host::WindowAct::ChoosePages(which) => {
+                self.show_the_panel(viewer_host::Tab::Pages);
+                if let Some(of) = viewer_host::page_choice::in_a_window::choose(self, which) {
                     self.ask_a_list(of);
                 }
             }

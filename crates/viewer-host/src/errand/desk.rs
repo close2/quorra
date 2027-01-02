@@ -332,6 +332,7 @@ impl Desk {
                     go: "Open".to_owned(),
                     other: None,
                     people: None,
+                    pages: None,
                 };
                 self.ask(About::Password, asked);
             }
@@ -757,5 +758,6 @@ fn yes_or_no(question: &crate::Question) -> ListAsked {
         go: GO_AHEAD.to_owned(),
         other: None,
         people: None,
+        pages: None,
     }
 }

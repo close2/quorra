@@ -36,6 +36,7 @@ fn every_method() -> Vec<Method> {
         Method::About(DOCUMENT),
         Method::Past(DOCUMENT),
         Method::EarlierStates(DOCUMENT),
+        Method::PageNames(DOCUMENT),
         Method::ShownAt(PlaceInTheFile::Area(3, area)),
         Method::ShownAt(PlaceInTheFile::Page(2)),
         Method::ShownAt(PlaceInTheFile::Box(object(9))),
@@ -57,6 +58,7 @@ fn every_method() -> Vec<Method> {
         },
         Method::Comments(6),
         Method::Picture(PictureOf::FirstPage(DOCUMENT)),
+        Method::Picture(PictureOf::Page(DOCUMENT, 4)),
         Method::Picture(PictureOf::Step(DOCUMENT, Moment { edits: 3, acts: 1 })),
     ]
 }
@@ -232,6 +234,10 @@ fn answers() -> Vec<(Method, Answered)> {
                 }],
                 older: 3,
             })),
+        ),
+        (
+            Method::PageNames(DOCUMENT),
+            Answered::PageNames(Arc::from(["iii".to_owned(), String::new()])),
         ),
         (
             Method::ShownAt(PlaceInTheFile::Page(0)),

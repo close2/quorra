@@ -103,6 +103,7 @@ fn explicit_outline_rgb_is_visible_in_the_panel_and_default_remains_black() {
     assert_eq!(outline.items[1].colour, [0.0, 0.0, 0.0]);
 
     let content = Content {
+        choice: None,
         outline: &outline,
         layers: &[],
         attachments: &[],

@@ -220,6 +220,13 @@ impl Readings {
             }
             Method::Picture(what) => {
                 let reader = match what {
+                    PictureOf::Page(document, page) => {
+                        let (reader, page) = (viewer.pages_reader(*document)?, *page);
+                        return Some((
+                            reader.stop(),
+                            Box::new(move || Answered::Picture(reader.read(page).map(Arc::new))),
+                        ));
+                    }
                     PictureOf::Step(document, at) => match viewer.step_place(*document, *at) {
                         StepPlace::At(reader) => *reader,
                         StepPlace::Nowhere | StepPlace::Gone => return None,
@@ -326,6 +333,7 @@ fn at_once(viewer: &mut Viewer, method: &Method) -> Option<Answered> {
         Method::EarlierStates(document) => {
             Answered::EarlierStates(Arc::new(viewer.earlier_states(*document)))
         }
+        Method::PageNames(document) => Answered::PageNames(viewer.page_names(*document).into()),
         Method::ShownAt(place) => Answered::ShownAt(viewer.shown_at(*place)),
         Method::SignatureMarks => Answered::SignatureMarks(viewer.signature_marks().into()),
         Method::Refuses(operation, annotation) => {

@@ -53,6 +53,7 @@ fn item(title: &str, page: u32, children: Vec<Item>) -> Item {
 /// A sidebar showing nothing but this outline, which is what the outline tests need.
 fn only(outline: &Outline) -> Content<'_> {
     Content {
+        choice: None,
         outline,
         layers: &[],
         attachments: &[],
@@ -404,6 +405,7 @@ fn a_layer_switch_throws_unless_the_document_locked_it() {
     ];
     let outline = Outline::default();
     let content = Content {
+        choice: None,
         outline: &outline,
         layers: &layers,
         attachments: &[],
@@ -462,6 +464,7 @@ fn the_file_tab_names_what_is_embedded_and_says_when_nothing_is() {
     let chrome = Chrome::new().expect("§9.6.2.2's fourteen are compiled in");
     let outline = Outline::default();
     let empty = Content {
+        choice: None,
         outline: &outline,
         layers: &[],
         attachments: &[],
@@ -497,6 +500,7 @@ fn the_file_tab_names_what_is_embedded_and_says_when_nothing_is() {
     let files = pdf_model::attachment::attachments(&document);
     assert!(!files.is_empty(), "the fixture embeds a file");
     let listed = Content {
+        choice: None,
         outline: &outline,
         layers: &[],
         attachments: &files,
@@ -537,6 +541,7 @@ fn a_file_outside_the_document_is_drawn_in_the_file_tab_and_takes_nothing_out() 
         relationship: pdf_model::attachment::Relationship::Data,
     }];
     let content = Content {
+        choice: None,
         outline: &outline,
         layers: &[],
         attachments: &[],
@@ -560,6 +565,7 @@ fn a_file_outside_the_document_is_drawn_in_the_file_tab_and_takes_nothing_out() 
     let listed = ink(&panel.draw(&chrome, content, HEIGHT, 1.0), 26..46);
     assert!(listed > 40, "the file outside the document is a row");
     let empty = Content {
+        choice: None,
         external_files: &[],
         ..content
     };
@@ -647,6 +653,7 @@ fn a_collection_puts_its_files_in_folders_with_the_schemas_columns() {
         attachment("readme.txt", 12),
     ];
     let content = Content {
+        choice: None,
         attachments: &files,
         collection: Some(viewer_ui::chrome::Presentation {
             collection: &collection,
@@ -684,6 +691,7 @@ fn a_collection_puts_its_files_in_folders_with_the_schemas_columns() {
     // And with no collection the same files are a flat list, which is the case every corpus
     // document is in.
     let flat = Content {
+        choice: None,
         collection: None,
         ..content
     };
@@ -717,6 +725,7 @@ fn no_embedded_file_is_lost_because_its_key_names_a_folder_that_is_not_there() {
     ];
     let both = |collection: &Collection| {
         let content = Content {
+            choice: None,
             outline: &outline,
             layers: &[],
             attachments: &files,
@@ -792,6 +801,7 @@ fn a_collections_initial_document_is_the_row_set_in_bold() {
 
     let drawn = |initial: &Initial| {
         let content = Content {
+            choice: None,
             outline: &outline,
             layers: &[],
             attachments: &files,
@@ -855,6 +865,7 @@ fn a_collections_initial_document_is_the_row_set_in_bold() {
     // preview window" — a sentence rather than a blank panel, which is this file's own habit for
     // a list that is empty because the document said so.
     let empty = Content {
+        choice: None,
         outline: &outline,
         layers: &[],
         attachments: &[],
@@ -918,6 +929,7 @@ fn the_read_tab_lists_a_thread_and_a_click_follows_it() {
     let chrome = Chrome::new().expect("§9.6.2.2's fourteen are compiled in");
     let outline = Outline::default();
     let empty = Content {
+        choice: None,
         outline: &outline,
         layers: &[],
         attachments: &[],
@@ -958,6 +970,7 @@ fn the_read_tab_lists_a_thread_and_a_click_follows_it() {
         },
     ];
     let listed = Content {
+        choice: None,
         outline: &outline,
         layers: &[],
         attachments: &[],
@@ -1072,6 +1085,7 @@ fn the_document_tab_shows_table_349_and_the_xmp_beside_it() {
         ..pdf_model::metadata::Information::default()
     };
     let stated = Content {
+        choice: None,
         outline: &outline,
         layers: &[],
         attachments: &[],
@@ -1113,6 +1127,7 @@ fn the_document_tab_shows_table_349_and_the_xmp_beside_it() {
                                pdf:Producer="Another exporter"/></rdf:RDF>"#,
     );
     let with_xmp = Content {
+        choice: None,
         metadata: Some(&packet),
         page_count: 0,
         pages: None,
@@ -1130,6 +1145,7 @@ fn the_document_tab_shows_table_349_and_the_xmp_beside_it() {
     let refused: Result<pdf_model::xmp::Xmp, _> = pdf_model::xmp::Xmp::parse(b"<a></b>");
     assert!(refused.is_err(), "the fixture is unbalanced XML");
     let broken = Content {
+        choice: None,
         metadata: Some(&refused),
         page_count: 0,
         pages: None,
@@ -1144,6 +1160,7 @@ fn the_document_tab_shows_table_349_and_the_xmp_beside_it() {
 
     // A document that states nothing says so, rather than showing an empty list.
     let silent = Content {
+        choice: None,
         information: &NOTHING,
         metadata: None,
         page_count: 0,
@@ -1196,6 +1213,7 @@ fn the_pages_tab_draws_a_thumbnail_and_a_click_goes_to_its_page() {
         picture: None,
     }));
     let content = Content {
+        choice: None,
         outline: &outline,
         layers: &[],
         attachments: &[],
@@ -1982,6 +2000,7 @@ fn a_free_form_thumbnail_is_where_the_click_finds_it() {
     let files = vec![attachment("readme.txt", 12), attachment("report.pdf", 4096)];
     let previews = viewer_host::panel::Previews::new();
     let content = Content {
+        choice: None,
         outline: &outline,
         layers: &[],
         attachments: &files,
@@ -2243,4 +2262,50 @@ fn the_row_the_keyboard_is_on_is_in_sight() {
         at.is_some_and(|at| (44..52).contains(&at)),
         "a page of this list is a dozen rows, and it moved to {at:?}"
     );
+}
+
+/// A press in the list of pages is on a page or beside it, a drag past the foot of the list scrolls it, and the
+/// page the keyboard goes to comes into sight.
+#[test]
+fn the_list_of_pages_knows_what_is_pressed_and_keeps_the_keyboard_in_sight() {
+    let none = Outline::default();
+    let pages = Content {
+        page_count: 40,
+        ..only(&none)
+    };
+    let mut panel = Sidebar::default();
+    panel.show(Tab::Pages);
+    let middle = panel
+        .page_at((180.0, 250.0), pages, 1.0)
+        .expect("a page is there");
+    let edge = panel
+        .page_at((4.0, 250.0), pages, 1.0)
+        .expect("its row reaches the edge");
+    assert!(!middle.beside && edge.beside);
+    assert_eq!(middle.page, edge.page);
+
+    assert_eq!(
+        *panel.pages_to(edge.down, 250.0, pages, 600, 1.0).start(),
+        edge.page
+    );
+    let before = *panel.pages_to(edge.down, 599.0, pages, 600, 1.0).end();
+    for _ in 0..40 {
+        panel.pages_to(edge.down, 620.0, pages, 600, 1.0);
+    }
+    let after = panel.pages_to(edge.down, 599.0, pages, 600, 1.0);
+    assert!(*after.end() > before, "the list scrolled under the pointer");
+    assert_eq!(
+        *after.start(),
+        edge.page,
+        "where the drag began is where it was"
+    );
+
+    for page in [39, 0, 20] {
+        panel.bring_the_page(page, pages, 600, 1.0);
+        let seen: Vec<_> = (30..600_u16)
+            .filter_map(|y| panel.page_at((180.0, f32::from(y)), pages, 1.0))
+            .map(|on| on.page)
+            .collect();
+        assert!(seen.contains(&page), "{page} among {seen:?}");
+    }
 }

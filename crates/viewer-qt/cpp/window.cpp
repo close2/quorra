@@ -938,10 +938,20 @@ PageModel::PageModel(Fetch fetch, int kept, QObject* parent)
 
 void PageModel::setCount(int count)
 {
-    beginResetModel();
-    count_ = count > 0 ? count : 0;
+    const int has = std::max(count, 0);
     held_.clear();
-    endResetModel();
+    if (has > count_) {
+        beginInsertRows({}, count_, has - 1);
+        count_ = has;
+        endInsertRows();
+    } else if (has < count_) {
+        beginRemoveRows({}, has, count_ - 1);
+        count_ = has;
+        endRemoveRows();
+    }
+    if (count_ > 0) {
+        Q_EMIT dataChanged(index(0, 0), index(count_ - 1, 0));
+    }
 }
 
 int PageModel::rowCount(const QModelIndex& parent) const
@@ -2016,10 +2026,10 @@ MainWindow::MainWindow(rust::Box<Host> host)
             break;
         }
         if (which == pages) {
-            pageView_ = buildPages();
+            pagesPanel_ = buildPages();
             trees_.push_back(nullptr);
             models_.push_back(nullptr);
-            tabs_->addTab(pageView_, label);
+            tabs_->addTab(pagesPanel_, label);
         } else if (which == host_->comments_panel()) {
             comments_ = new CommentsPanel(
                 *host_,
@@ -2357,9 +2367,10 @@ ScatterView* MainWindow::buildScatter(unsigned char which)
 // for themselves — and `setUniformItemSizes` is what lets the view lay out a thousand rows without
 // measuring any of them, which is the half that makes the model's demand-driven `data` worth
 // having.
-QListView* MainWindow::buildPages()
+QWidget* MainWindow::buildPages()
 {
-    auto* view = new QListView;
+    auto* view = new PageListView;
+    pageView_ = view;
     view->setViewMode(QListView::IconMode);
     view->setFlow(QListView::TopToBottom);
     view->setWrapping(false);
@@ -2367,7 +2378,6 @@ QListView* MainWindow::buildPages()
     view->setUniformItemSizes(true);
     view->setIconSize(QSize(kMiniatureWidth, kMiniatureHeight));
     view->setSpacing(4);
-    view->setSelectionMode(QAbstractItemView::SingleSelection);
 
     // The fetch is guarded rather than unconditional: `data` can be called from a lay-out that a
     // call into the host started, and a second borrow of one `rust::Box` is what `busy_` exists to
@@ -2384,16 +2394,83 @@ QListView* MainWindow::buildPages()
     view->setModel(pageModel_);
 
     // §12.3.4's own sentence: "allowing the user to navigate to a page by clicking its thumbnail
-    // image". A page index rather than a destination — the thumbnail *is* the page.
-    connect(view, &QListView::clicked, this, [this](const QModelIndex& index) {
-        if (busy_ || !index.isValid()) {
-            return;
+    // image". What else a press and a key choose is the host's to say.
+    const auto tell = [this](const std::function<void()>& what) {
+        if (!busy_) {
+            Busy guard(busy_);
+            what();
+            applyUpdates();
         }
-        Busy guard(busy_);
-        host_->show_page(static_cast<std::size_t>(index.row()));
-        applyUpdates();
-    });
-    return view;
+    };
+    const auto shift = [](Qt::KeyboardModifiers held) { return held.testFlag(Qt::ShiftModifier); };
+    const auto ctrl = [](Qt::KeyboardModifiers held) { return held.testFlag(Qt::ControlModifier); };
+    view->pressed = [=, this](int row, Qt::KeyboardModifiers held) {
+        tell([&] { host_->page_pressed(static_cast<std::size_t>(row), shift(held), ctrl(held)); });
+    };
+    view->released = [=, this](bool dragged) { tell([&] { host_->page_released(dragged); }); };
+    view->round = [=, this](const std::vector<int>& rows, Qt::KeyboardModifiers held, bool ends) {
+        const std::vector<std::size_t> pages(rows.begin(), rows.end());
+        tell([&] {
+            host_->pages_round(rust::Slice<const std::size_t>(pages.data(), pages.size()), shift(held),
+                               ctrl(held), ends);
+        });
+    };
+    view->key = [=, this](const QKeyEvent& event, int across, int down) {
+        unsigned char came = 0;
+        const Qt::KeyboardModifiers held = event.modifiers();
+        tell([&] {
+            came = host_->page_key(static_cast<unsigned int>(event.key()), shift(held), ctrl(held),
+                                   held.testFlag(Qt::AltModifier), static_cast<std::size_t>(across),
+                                   static_cast<std::size_t>(down));
+        });
+        if (came == 2) {
+            page_->setFocus(Qt::OtherFocusReason);
+        }
+        return came != 0;
+    };
+    // Said once whatever put the panel up or away is done with.
+    view->seen = [this](bool) {
+        QTimer::singleShot(0, this, [this] {
+            if (!busy_) {
+                Busy guard(busy_);
+                host_->pages_seen(pageView_->isVisible());
+            }
+        });
+    };
+
+    auto* panel = new QWidget;
+    auto* column = new QVBoxLayout(panel);
+    column->setContentsMargins(0, 0, 0, 0);
+    column->setSpacing(0);
+    column->addWidget(view, 1);
+    pagesSay_ = plainLabel(QString(), panel);
+    pagesSay_->setWordWrap(true);
+    pagesSay_->setAlignment(Qt::AlignCenter);
+    pagesSay_->setMargin(4);
+    pagesSay_->hide();
+    column->addWidget(pagesSay_);
+    // Turning to the panel puts the keyboard in the list.
+    panel->setFocusProxy(view);
+    return panel;
+}
+
+void MainWindow::showTheChosenPages(bool follow)
+{
+    const rust::Vec<std::size_t> chosen = host_->pages_chosen();
+    std::vector<int> rows;
+    rows.reserve(chosen.size());
+    for (const std::size_t page : chosen) {
+        rows.push_back(static_cast<int>(page));
+    }
+    const int at = host_->page_at();
+    pageView_->showTheChoice(rows, at, follow && at != pageAt_);
+    pageAt_ = at;
+    const QString says = text(host_->pages_say());
+    pagesSay_->setText(says);
+    pagesSay_->setVisible(!says.isEmpty());
+    if (pageView_->accessibleDescription() != says) {
+        pageView_->setAccessibleDescription(says);
+    }
 }
 
 void MainWindow::closeEvent(QCloseEvent* event)
@@ -3364,7 +3441,9 @@ bool MainWindow::enterInAList(QObject* watched, QKeyEvent* event)
     }
     auto* view = qobject_cast<QAbstractItemView*>(watched);
     const auto lists = panelLists();
-    if (view == nullptr || std::find(lists.begin(), lists.end(), view) == lists.end()) {
+    // The list of pages hears its own keys.
+    if (view == nullptr || view == pageView_
+        || std::find(lists.begin(), lists.end(), view) == lists.end()) {
         return false;
     }
     event->accept();
@@ -3380,7 +3459,7 @@ bool MainWindow::enterInAList(QObject* watched, QKeyEvent* event)
         }
         return true;
     }
-    bool goes = view == pageView_;
+    bool goes = false;
     for (std::size_t which = 0; which < models_.size() && !goes; ++which) {
         if (models_[which] != nullptr && models_[which] == view->model()) {
             const int flat = models_[which]->flatRow(at);
@@ -3676,6 +3755,9 @@ void MainWindow::applyUpdates()
     }
     if (update.panels != 0) {
         rebuildPanels(update.panels);
+    }
+    if (update.choice) {
+        showTheChosenPages(true);
     }
     stepsSoon();
     // Taken whichever is done: a control that all of them are rebuilt with is not made again too.
@@ -4822,7 +4904,9 @@ void MainWindow::rebuildPanels(std::uint8_t asked)
     int pages = 0;
     if (pageModel_ != nullptr && isAsked(host_->pages_panel())) {
         pages = static_cast<int>(host_->page_count());
+        const bool follow = host_->pages_are_another_s() || pageView_->isInSight(pageAt_);
         pageModel_->setCount(pages);
+        showTheChosenPages(follow);
     }
     if (isAsked(filesPanel_)) {
         arrangeTheCollection();
@@ -6306,6 +6390,7 @@ rust::Vec<rust::String> window_checks(rust::Box<Host> host, rust::Str chosen)
                                          QStringLiteral("Tools"),
                                          QStringLiteral("Print Preview Aids"),
                                          QStringLiteral("Mark As"),
+                                         QStringLiteral("Choose Pages"),
                                          QStringLiteral("Rotate Pages"),
                                          QStringLiteral("Ask the Issuers")};
         if (inner != menusInside) {
@@ -6345,7 +6430,7 @@ rust::Vec<rust::String> window_checks(rust::Box<Host> host, rust::Str chosen)
             fail(QStringLiteral("the empty list of layers has the tip \"%1\"")
                      .arg(window.tabs_->tabToolTip(3)));
         }
-        const int pagesAt = window.tabs_->indexOf(window.pageView_);
+        const int pagesAt = window.tabs_->indexOf(window.pagesPanel_);
         if (!window.tabs_->tabToolTip(pagesAt).isEmpty()) {
             fail(QStringLiteral("the list of pages is dimmed: %1").arg(window.tabs_->tabToolTip(pagesAt)));
         }
@@ -6354,8 +6439,13 @@ rust::Vec<rust::String> window_checks(rust::Box<Host> host, rust::Str chosen)
         window.tabs_->setCurrentIndex(pagesAt);
         window.pageView_->setFocus();
         const QModelIndex first = window.pageView_->model()->index(0, 0);
-        window.pageView_->setCurrentIndex(first);
-        Q_EMIT window.pageView_->clicked(first);
+        const QPointF on = window.pageView_->visualRect(first).center();
+        for (const QEvent::Type type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
+            const bool down = type == QEvent::MouseButtonPress;
+            QMouseEvent click(type, on, window.pageView_->viewport()->mapToGlobal(on), Qt::LeftButton,
+                              down ? Qt::LeftButton : Qt::NoButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(window.pageView_->viewport(), &click);
+        }
         if (window.focusWidget() != window.pageView_) {
             fail(QStringLiteral("a click in the list of pages took the keyboard out of it"));
         }

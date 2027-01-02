@@ -1593,6 +1593,24 @@ impl Viewer {
         crate::StepPlaceReader::of_the_first_page(self.documents.get(&document)?)
     }
 
+    /// What `document` calls its pages (ISO 32000-2 §12.4.2), in the order they stand in now, each as
+    /// [`crate::Query::PageLabel`] answers it: an empty name where that answers nothing.
+    #[must_use]
+    pub fn page_names(&self, document: DocumentId) -> Vec<String> {
+        self.documents.get(&document).map_or_else(Vec::new, |open| {
+            (0..open.page_count)
+                .map(|page| open.label(page).unwrap_or_default())
+                .collect()
+        })
+    }
+
+    /// What reads the pages of `document`, as they stand now, for small pictures of them and for what each
+    /// of them is ([`crate::PagesReader`]). Nothing is read before the first page is asked of it.
+    #[must_use]
+    pub fn pages_reader(&self, document: DocumentId) -> Option<crate::PagesReader> {
+        self.documents.get(&document).map(crate::PagesReader::of)
+    }
+
     /// A number that is another one whenever [`Self::past`] may answer another list, and 0 while
     /// nothing was done: what a window compares before it asks for the list again.
     #[must_use]

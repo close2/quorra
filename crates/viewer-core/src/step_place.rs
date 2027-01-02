@@ -50,6 +50,8 @@ pub enum PictureOf {
     Step(DocumentId, Moment),
     /// The first page as its file has it ([`crate::Viewer::first_page_of`]).
     FirstPage(DocumentId),
+    /// This page as it stands ([`crate::Viewer::pages_reader`]).
+    Page(DocumentId, usize),
 }
 
 /// What a reading in this process holds.

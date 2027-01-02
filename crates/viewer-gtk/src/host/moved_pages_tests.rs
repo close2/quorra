@@ -15,7 +15,7 @@ use viewer_host::saving::SaveTo;
 use viewer_host::{comment_list, find_list};
 
 use super::Host;
-use super::chrome_tests::{a_window_on, turn_until};
+use super::chrome_tests::{a_window_on, click, descendant, dialogue, turn_until};
 use super::hearing::Later;
 use super::print_losses_tests::written;
 use super::worker_process;
@@ -77,7 +77,7 @@ fn stands(host: &Host) -> Option<(usize, usize)> {
 /// The items of the list that `tab` shows.
 fn listed(host: &Host, tab: Tab) -> Vec<gtk4::glib::Object> {
     let slot = &host.ui.slots[tab.index()];
-    let list = super::chrome_tests::descendant::<gtk4::ListView>(slot.upcast_ref(), &|_| true);
+    let list = descendant::<gtk4::ListView>(slot.upcast_ref(), &|_| true);
     let Some(model) = list.and_then(|list| list.model()) else {
         return Vec::new();
     };
@@ -256,4 +256,38 @@ fn moved_pages_outlive_their_worker() {
             stands(host).is_some_and(|(_, now)| now == pages)
         });
     }
+}
+
+/// A range is typed by the names the document gives its pages (ISO 32000-2 §12.4.2), which a worker reads.
+/// What was chosen is what is taken out, and what comes back is chosen.
+#[gtk4::test]
+fn pages_are_chosen_by_their_names_and_follow_the_document() {
+    let _later = Later::from_now_on();
+    let named_pages = String::from_utf8(three_words())
+        .expect("it is written in letters")
+        .replacen(
+            "/Type /Catalog ",
+            "/Type /Catalog /PageLabels << /Nums [0 << /S /r >> 1 << /S /D >>] >> ",
+            1,
+        );
+    let document = ScratchFile::holding("viewer-gtk-moved", "named.pdf", named_pages);
+    let host = a_window_on(&document);
+    turn_until(&host, "knew its pages", |host| stands(host) == Some((0, 3)));
+    let chosen = |host: &Host| host.state.showing.choice.chosen().collect::<Vec<_>>();
+    named(&host, "Page Range…");
+    let asks = dialogue(&host, "Choose a Page Range");
+    let line = descendant::<gtk4::Entry>(asks.upcast_ref(), &|_| true).expect("a line");
+    // The pages called 1 and 2 are the second and the third.
+    line.set_text("1-2");
+    click(&asks, "Choose");
+    turn_until(&host, "chose them", |host| chosen(host) == [1, 2]);
+    named(&host, "Delete Pages");
+    turn_until(&host, "took them out", |host| stands(host) == Some((0, 1)));
+    turn_until(&host, "chose the page that is left", |host| {
+        chosen(host) == [0]
+    });
+    key(&host, gtk4::gdk::Key::z);
+    turn_until(&host, "brought them back chosen", |host| {
+        stands(host).is_some_and(|(_, pages)| pages == 3) && chosen(host) == [1, 2]
+    });
 }

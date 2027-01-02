@@ -29,6 +29,7 @@ pub fn asked(listed: &Listed) -> ListAsked {
         go: OPEN.to_owned(),
         other: None,
         people: None,
+        pages: None,
     }
 }
 

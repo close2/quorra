@@ -231,6 +231,7 @@ impl Choosing {
             go: GO.to_owned(),
             other: None,
             people: None,
+            pages: None,
         }
     }
 

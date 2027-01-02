@@ -1266,6 +1266,7 @@ answers in two places"
                     section.as_deref(),
                 );
                 self.page_changed(document, caption);
+                self.choice_turns(document, index);
                 self.remember_the_page(document, index);
             }
             Event::NeedsRender(request) => {
@@ -1663,7 +1664,8 @@ answers in two places"
                 }
             }
             // Each list names pages by where they stood.
-            Event::PagesRearranged { document } => {
+            Event::PagesRearranged { document, went } => {
+                self.choice_follows(document, &went);
                 if document == self.documents.focused() {
                     self.take_the_lists();
                     self.redraw();

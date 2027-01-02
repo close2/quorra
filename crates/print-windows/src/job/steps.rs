@@ -13,6 +13,7 @@ use std::num::NonZeroU64;
 
 use pdf_model::restriction::Operation;
 use pdf_render::{BackendError, TargetSpec};
+use pdf_syntax::ObjectId;
 use print_job::capabilities::{self, InputBin};
 use print_job::job::{Decision, Level, Loss, Mode};
 use print_job::ticket::Tray;
@@ -22,7 +23,9 @@ use viewer_core::{
 };
 
 use super::arrange::{self, SheetPaper};
-use super::{Output, Question, Restriction, Route, Settings, Status, Stop, TrayAsked, Treatment};
+use super::{
+    LayerAsked, Output, Question, Restriction, Route, Settings, Status, Stop, TrayAsked, Treatment,
+};
 use crate::devmode::{Devmode, PaperSize, Seed, fallback_dpi};
 use crate::dialog::{Answer as DialogAnswer, chosen_ranges, offered_ranges};
 use crate::settings::{Chosen, Source, answered, choose as chosen_from};
@@ -302,6 +305,7 @@ pub(super) fn prepare(
     if !settings.operations.is_empty() {
         restrict(&mut viewer, &settings.operations);
     }
+    switch_layers(&mut viewer, &settings.layers);
     let Started {
         pages: page_count_started,
         asked,
@@ -616,6 +620,22 @@ fn restrict(viewer: &mut Viewer, operations: &[(Operation, Level)]) {
         .handle(Command::Restrict(RestrictionScope::Window(policy)))
         .collect();
     settle(viewer, events);
+}
+
+/// The groups put into the states asked for, those that go off first: of a set of which one alone
+/// may be on (Table 99's `/RBGroups`), one that comes on then finds the rest off as they were asked.
+fn switch_layers(viewer: &mut Viewer, layers: &[LayerAsked]) {
+    let off = layers.iter().filter(|layer| !layer.on);
+    for layer in off.chain(layers.iter().filter(|layer| layer.on)) {
+        let (number, generation) = layer.group;
+        let events: Vec<Event> = viewer
+            .handle(Command::SetGroup {
+                group: ObjectId::new(number, generation),
+                on: layer.on,
+            })
+            .collect();
+        settle(viewer, events);
+    }
 }
 
 /// The queue, named or the default, and what its `DEVMODE` states; `None` where the caller takes
@@ -2294,13 +2314,13 @@ mod tests {
                 .expect("the fixture opens");
         let mut assembly = Assembly::new(vec![&source]);
         for number in 1..=64 {
-            let id = pdf_syntax::ObjectId::new(number, 0);
+            let id = ObjectId::new(number, 0);
             if matches!(source.get(id), pdf_syntax::Object::Null) {
                 break;
             }
             assembly.copy(0, id).expect("the assembly takes it");
         }
-        assembly.set_root(pdf_syntax::ObjectId::new(1, 0));
+        assembly.set_root(ObjectId::new(1, 0));
         let mut out = Vec::new();
         pdf_syntax::serialize_encrypted(
             &assembly,

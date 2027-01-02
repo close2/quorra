@@ -193,6 +193,8 @@ WINDOW_STEPS+=(finds_counted)
 WINDOW_STEPS+=(made_smaller archive_in_steps archive_seen)
 # Pages taken out, brought back, moved and turned, saved and opened again (ADR 11675).
 WINDOW_STEPS+=(pages_in_order)
+# Several pages chosen in the panel: taken out together, brought back, moved, saved (ADR 11705).
+WINDOW_STEPS+=(pages_chosen)
 # A tile of the window without a document, the line at its end and what is next (ADRs 11657, 11658).
 WINDOW_STEPS+=(errand_tiles)
 in_list() { # name item…
@@ -6761,6 +6763,71 @@ PY
     launch "${copy%.pdf}.edited.pdf"
     expect_title "$step-opened-again" "page 1 of 41"
     shot "$step-opened-again"
+    rm -f "$copy" "${copy%.pdf}.edited.pdf"
+}
+
+# pages_chosen: several pages chosen in the panel by mouse, key and name, and what is done to them
+# together. The title says how many pages are left, the photographs say what is marked and that the panel
+# stays where it was, and the file says by itself which page stands where.
+pages_chosen() {
+    local step=pages-chosen copy="$FIXTURES/drive-chosen.pdf" seen row first third
+    coordinates
+    local wanted="39 pages: 1/0 5/0 6/0 last 42/0"
+    cp "$FIXTURES/drive-errands.pdf" "$copy"
+    rm -f "${copy%.pdf}.edited.pdf"
+    asked_for() { key alt+q; xdotool type --delay 100 "$1"; sleep 0.5; xdotool key --delay 300 Return; sleep 1.2; }
+    held_click() { xdotool keydown "$1"; click "$2" "$3"; xdotool keyup "$1"; sleep 0.5; }
+    launch "$copy"
+    # No outline and so no panel until it is asked for.
+    key o; sleep 1
+    asked PAGES_TAB "page tab" Pages
+    click $PAGES_TAB; sleep 1
+    asked PAGE_ROW3 '*' "Page 3"; third=$PAGE_ROW3
+    case "$WINDOW" in quorra) row=143 ;; quorra-gtk) row=54 ;; *) row=18 ;; esac
+    first="${third% *} $((${third#* } - row))"
+    click $first
+    expect_title "$step-clicked" "page 2 of 42"
+    held_click shift ${third% *} $((${third#* } + row)); shot "$step-shift"
+    if [ -z "$BUS" ]; then
+        verdict "$step-aloud" manual "no accessibility bus"
+    elif wait_for 10 named "" "3 of 42 pages chosen"; then
+        verdict "$step-aloud" works "a screen reader has how many are chosen"
+    else
+        verdict "$step-aloud" wrong "how many are chosen is not on the accessibility bus"
+    fi
+    asked_for "delete 3 pages"; shot "$step-deleted"
+    expect_title "$step-deleted" "of 39"
+    key ctrl+z; shot "$step-undone"
+    expect_title "$step-undone" "of 42"
+    asked_for "even pages"; shot "$step-even"
+    asked_for "delete 21 pages"; shot "$step-odd-left"
+    expect_title "$step-odd-left" "of 21"
+    key ctrl+z
+    click $first; held_click ctrl ${third% *} $((${third#* } + row)); shot "$step-ctrl"
+    key ctrl+a; shot "$step-all"
+    asked_for "page range"; xdotool type --delay 60 "2-4"; xdotool key Return; sleep 1; shot "$step-range"
+    asked_for "delete 3 pages"
+    key_then "$SAVED" ctrl+s
+    seen=$(python3 - "${copy%.pdf}.edited.pdf" 2>&1 <<'PY'
+import re
+import sys
+
+import pikepdf
+
+pdf = pikepdf.open(sys.argv[1])
+def said(page):
+    number = re.search(rb"Page (\d+)", page.Contents.read_bytes()).group(1).decode()
+    return f"{number}/{int(page.get('/Rotate', 0))}"
+print(len(pdf.pages), "pages:", *(said(page) for page in pdf.pages[:3]), "last", said(pdf.pages[-1]))
+PY
+    )
+    if [ "$seen" = "$wanted" ]; then
+        verdict "$step-saved" works "$seen"
+    else
+        verdict "$step-saved" wrong "$seen, wanted $wanted"
+    fi
+    launch "${copy%.pdf}.edited.pdf"
+    expect_title "$step-opened-again" "of 39"
     rm -f "$copy" "${copy%.pdf}.edited.pdf"
 }
 

@@ -519,7 +519,8 @@ extern "C" {
 #define QUORRA_ACT_COPY_FOR_PEOPLE    49u /* whom a copy is for put up, step by step, by the same call */
 #define QUORRA_ACT_MAKE_SMALLER       50u /* the dialogue of *Make Smaller* put up: quorra_window_smaller_open */
 #define QUORRA_ACT_NEXT_ERRAND        51u /* what is next with the file that was written put up: quorra_window_list_read */
-#define QUORRA_ACT_COUNT 52u
+#define QUORRA_ACT_PAGE_RANGE         52u /* the line a range of pages is typed in put up, by the same call */
+#define QUORRA_ACT_COUNT 53u
 
 /* What quorra_menu_text reads of a row of the menus (ADR 11172). */
 #define QUORRA_MENU_HEADING     0u
@@ -626,11 +627,12 @@ extern "C" {
 #define QUORRA_COMMANDS_KEYS    3u
 /* How a menu under the pointer is asked for (ADR 11232): at a point of the page, with the keyboard at
  * what has the focus, at the tab of a document, or in a field whose control has a menu of its own, for
- * the lines to put beneath that one's. */
+ * the lines to put beneath that one's; or in the list of pages, for the pages chosen there. */
 #define QUORRA_ASKED_AT_POINT          0u
 #define QUORRA_ASKED_WITH_THE_KEYBOARD 1u
 #define QUORRA_ASKED_AT_TAB            2u
 #define QUORRA_ASKED_IN_A_FIELD        3u
+#define QUORRA_ASKED_IN_THE_PAGES      4u
 
 /*
  * Which platform control a §12.7 field is — `viewer_host::ControlKind`, which is one variant per
@@ -2633,7 +2635,8 @@ typedef struct quorra_owed quorra_owed;
 #define QUORRA_OWED_STRIP     12u  /* the strip of open documents: one added, closed, or brought
                                     * to the front */
 #define QUORRA_OWED_ARCHIVE   13u  /* ISO 19005's chooser: its title, a line feed, its sentence;
-                                    * quorra_owed_archive; quorra_window_archive */
+                                    * quorra_owed_archive; quorra_window_archive, or the three steps
+                                    * in its place by quorra_window_archive_steps_open */
 #define QUORRA_OWED_SCRIPT    14u  /* app.alert or app.response for quorra_owed_document: the
                                     * dialogue's title; quorra_owed_script_question and
                                     * quorra_owed_script_text; quorra_window_answer_script */
@@ -3186,6 +3189,36 @@ int32_t quorra_window_change(quorra_window *window, uint32_t kind, uint32_t edit
 int32_t quorra_window_panel_act(quorra_window *window, const quorra_panel *panel, size_t row,
                                 const char *typed);
 int32_t quorra_window_articles_read(const quorra_window *window, quorra_panel **panel);
+/* Choosing pages in the list a caller draws of them (ADR 11705). The caller says what was done, draws which
+ * pages are chosen, and decides nothing: what a press, a key and a rectangle choose is every window's rule.
+ * quorra_window_pages_seen first: a choice in a list nobody sees does nothing, and with one in sight the
+ * commands about pages, *Delete Page* and the others, are for the pages chosen and say how many.
+ *
+ * The button went down on `page`, counted from zero, with these keys held; and it came up, `dragged` where it
+ * had moved away meanwhile. A press alone goes to the page. QUORRA_OUT_OF_RANGE past the last page. */
+int32_t quorra_window_pages_seen(quorra_window *window, bool seen);
+int32_t quorra_window_page_press(quorra_window *window, size_t page, bool shift, bool ctrl);
+int32_t quorra_window_page_release(quorra_window *window, bool dragged);
+/* A rectangle dragged from a place between the pages touches these `count` now, and is finished where it
+ * `ends`. With a key held they come to what was chosen before. QUORRA_OUT_OF_RANGE, and nothing is chosen,
+ * where one of them is past the last page. */
+int32_t quorra_window_pages_round(quorra_window *window, const size_t *pages, size_t count, bool shift,
+                                  bool ctrl, bool ends);
+/* Whose a key in the list was: not the list's, so that it goes to quorra_key_press's table as over
+ * the page; the list's; the list's, and the keyboard goes back to the page. */
+#define QUORRA_CAME_NOT_HERE         0u
+#define QUORRA_CAME_HERE             1u
+#define QUORRA_CAME_BACK_TO_THE_PAGE 2u
+/* `key`, a QUORRA_KEY_*, went down in the list, whose pages stand `across` beside one another with `down`
+ * whole rows in sight. QUORRA_WRONG_KIND for a key this build does not define. */
+int32_t quorra_window_page_key(quorra_window *window, uint32_t key, bool shift, bool ctrl, size_t across,
+                               size_t down, uint32_t *came);
+/* Whether `page` is chosen; how many are, the page the keyboard is on, and a number that is another one
+ * whenever what is to be drawn of the choice is, each of which may be null; and what stands under the list,
+ * *3 of 12 pages chosen*, which is QUORRA_NO_ANSWER where one is chosen or none. */
+int32_t quorra_window_page_is_chosen(const quorra_window *window, size_t page, bool *chosen);
+int32_t quorra_window_pages_chosen(quorra_window *window, size_t *count, size_t *at, uint64_t *times);
+int32_t quorra_window_pages_say(const quorra_window *window, char *out, size_t cap, size_t *needed);
 /* Why the list of a panel is empty, `tab` a QUORRA_TAB_*: what its tab is dimmed for and says to who
  * rests on it, and what stands in the list. QUORRA_NO_ANSWER where it is not empty, or is not known to
  * be while the outline is still read; QUORRA_OUT_OF_RANGE past the panels (ADR 11274). A row whose
@@ -3329,6 +3362,7 @@ int32_t quorra_tab_label(uint32_t tab, char *out, size_t cap, size_t *needed);
  * ------------------------------------------------------------------------------------------- */
 typedef struct quorra_print_job quorra_print_job;
 typedef struct quorra_print_loss_batch quorra_print_loss_batch;
+typedef struct quorra_print_document quorra_print_document;
 
 /* RFC 0017 section 4.2's exit statuses. */
 #define QUORRA_PRINT_PRINTED       0   /* spooled, or handed over, with no loss */
@@ -3358,6 +3392,33 @@ typedef struct quorra_print_loss_batch quorra_print_loss_batch;
 #define QUORRA_PRINT_FINDING_RESTRICTION_WARNED  1u
 #define QUORRA_PRINT_FINDING_RESTRICTION_ASKED   2u
 #define QUORRA_PRINT_FINDING_RESTRICTION_REFUSED 3u
+
+/* Printing what a quorra_window shows, after its QUORRA_OWED_PRINT (ADR 11757). The dialogue is the
+ * caller's: quorra_printers fills its list and quorra_window_print_wishes the rest. On its yes
+ * quorra_window_print_document hands over the document as it stands, and quorra_print_document_job
+ * opens the job, which is set, prepared and delivered with the calls below; quorra_window_print_finish
+ * ends the print however it came out. All but the two on the window may be made on another thread than
+ * the window's, one thread at a time for one handle.
+ *
+ * The document with everything done to it since it was opened, nothing of it saved, with the layers as
+ * they are on the screen and the levels the person set. QUORRA_NO_ANSWER where no print is standing;
+ * QUORRA_UNREADABLE where a change cannot be written into it, which the window says. */
+int32_t quorra_window_print_document(quorra_window *window, quorra_print_document **document);
+/* Its job. What the window asked before its PRINT record is not asked again; the one question is put
+ * where preparing finds a loss the window did not know of. */
+int32_t quorra_print_document_job(const quorra_print_document *document, quorra_print_job **job);
+void quorra_print_document_free(quorra_print_document *document);
+/* What a print dialogue opens with: at, the page on the screen, from one and 0 for none; and what the
+ * document in front asks for (§12.2, Table 147): copies, 0 for no number; sides, a QUORRA_DUPLEX_*
+ * or QUORRA_DUPLEX_INHERIT; pages as quorra_print_job_set_pages reads them, empty for all. */
+int32_t quorra_window_print_wishes(const quorra_window *window, size_t *at, uint32_t *copies,
+                                   uint32_t *sides, char *pages, size_t cap, size_t *needed);
+/* How many pages of a document of count pages the words name, 0 where they are of another form than
+ * quorra_print_job_set_pages takes or name none. */
+int32_t quorra_print_pages_named(const char *words, size_t count, size_t *named);
+/* This machine's printers, one a line, the default one first; it can wait for a print server.
+ * exit_status is 0 with the list, or QUORRA_PRINT_UNSENT with the sentence saying why there is none. */
+int32_t quorra_printers(char *out, size_t cap, size_t *needed, int32_t *exit_status);
 
 /* Opens bytes the caller owns (copied) as a job named name in the queue; password may be null. A
  * document that does not open is a job stopped at QUORRA_PRINT_UNOPENED. */
@@ -3657,13 +3718,17 @@ int32_t quorra_window_smaller_open(quorra_window *window);
 /* The three steps of an archive copy put up in the same dialogue (ADR 11667): for what, what may be lost, and
  * what will be lost, where the conversion runs. Each step is a QUORRA_SMALLER_KIND_MORE row, `on` while it is
  * open, and a press opens it. The document's level is asked first, so a question or a sentence can be owed
- * instead. A caller that does not call this has the chooser of quorra_window_archive as before. */
+ * instead. A caller that has the steps calls this for a QUORRA_OWED_ARCHIVE, whose chooser is then gone; one
+ * that does not has the chooser of quorra_window_archive as before. */
 int32_t quorra_window_archive_steps_open(quorra_window *window);
 int32_t quorra_window_smaller_read(const quorra_window *window, quorra_smaller **read);
 void quorra_smaller_free(quorra_smaller *read);
 /* Whether the button that goes on asks for the place of the file; otherwise quorra_window_smaller_goes opens
  * the next step and no place is to be asked for. */
 int32_t quorra_smaller_asks_where(const quorra_smaller *read, bool *asks);
+/* The `id` of the row that has the keyboard first: as the dialogue comes up, and where the row that had it has
+ * gone, which coming back from a page is. */
+int32_t quorra_smaller_first(const quorra_smaller *read, uint32_t *id);
 int32_t quorra_smaller_stands(const quorra_smaller *read, size_t *rows, bool *good, bool *works);
 /* `id` is the same for a row as long as it is there, so that a caller changes the controls it has and leaves
  * the keyboard where it is. */

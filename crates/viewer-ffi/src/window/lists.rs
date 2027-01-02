@@ -150,7 +150,7 @@ enum Asked {
         of: ListOf,
         asked: ListAsked,
         sitting: Sitting,
-        /// What stands in its lines, one for each [`Role::Password`] row from the top. It is wiped with
+        /// What stands in its lines, one for each row that is typed in from the top. It is wiped with
         /// the list.
         typed: Typed,
     },
@@ -305,6 +305,7 @@ fn asked_row(row: &ListRow) -> Listed {
         Role::Gone => (ListedKind::Gone, false),
         Role::Tick(ticked) => (ListedKind::Tick, ticked),
         Role::Password => (ListedKind::Password, false),
+        Role::Line => (ListedKind::Text, false),
         Role::Shows => (ListedKind::Shows, false),
         Role::More => (ListedKind::More, false),
     };
@@ -521,7 +522,8 @@ impl AskedList {
         }
     }
 
-    /// What stands in the line at `row`, in which a password is typed, as it is typed.
+    /// What stands in the line at `row`, a [`ListedKind::Password`] or a [`ListedKind::Text`], as it is
+    /// typed.
     ///
     /// # Errors
     ///
@@ -530,11 +532,16 @@ impl AskedList {
         let Asked::Once { asked, typed, .. } = &mut self.0 else {
             return Err(Status::WrongKind);
         };
-        if asked.rows.get(row).ok_or(Status::OutOfRange)?.role != Role::Password {
+        if !asked
+            .rows
+            .get(row)
+            .ok_or(Status::OutOfRange)?
+            .role
+            .is_typed()
+        {
             return Err(Status::WrongKind);
         }
-        let of_rows =
-            |rows: &[ListRow]| rows.iter().filter(|row| row.role == Role::Password).count();
+        let of_rows = |rows: &[ListRow]| rows.iter().filter(|row| row.role.is_typed()).count();
         let line = of_rows(asked.rows.get(..row).unwrap_or_default());
         typed
             .0
@@ -603,6 +610,7 @@ impl Window {
             | ActKind::CopyForPeople
             | ActKind::OpenRecent
             | ActKind::NextErrand
+            | ActKind::PageRange
             | ActKind::TakeOut => {}
             _ => return Err(Status::WrongKind),
         }
@@ -615,6 +623,13 @@ impl Window {
         let of = match act {
             ActKind::CleanCopy => self.clean_copy_of_the_front(),
             ActKind::EarlierStates => ListOf::EarlierStates,
+            ActKind::PageRange => {
+                let front = self.state.documents.focused();
+                let pages =
+                    viewer_host::page_choice::in_a_window::by_name(&self.state.viewer, front)
+                        .map_err(|_| Status::NoAnswer)?;
+                ListOf::PageRange(pages)
+            }
             ActKind::OpenRecent => {
                 let recent = self.remembered(viewer_host::remembered::Wants::List);
                 self.settle();
@@ -781,6 +796,8 @@ impl Window {
         } else if self.state.showing.sitting() == *sitting {
             if *of == ListOf::EarlierStates {
                 self.earlier_state_chosen(&answer);
+            } else if let ListOf::PageRange(pages) = of {
+                viewer_host::page_choice::in_a_window::range_chosen(self, pages, &answer);
             } else if let ListOf::Next(written) = of {
                 self.next_chosen(written, &answer);
             } else if let ListOf::ForPeople(choosing) = of {

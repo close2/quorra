@@ -56,6 +56,7 @@ static NOTHING: std::sync::LazyLock<pdf_model::metadata::Information> =
 
 fn content(outline: &Outline) -> Content<'_> {
     Content {
+        choice: None,
         outline,
         layers: &[],
         attachments: &[],

@@ -468,12 +468,19 @@ that the flows are being reviewed as mockups first; the C ABI has `quorra_attach
 because an ABI has no gestures.
 
 **The pages of an open document can be deleted, moved, turned and duplicated** (ADR 11675), in the menu, the ribbon's *Pages* and the search
-of commands, for the page in front: *Delete Pages* (Ctrl+Shift+D), *Rotate Pages*, *Duplicate Page*, *Move Page Up*, *Move Page Down*. Each is
+of commands, for the pages chosen in the side panel and else for the page in front: *Delete Pages* (Ctrl+Shift+D), *Rotate Pages*, *Duplicate Page*, *Move Page Up*, *Move Page Down*. Each is
 one step to undo. The page in front and the selection follow their page; what led to a deleted page is counted and told once, its bookmarks
 go with it and links stay. A page keeps its label, and labels that only count count on. A save writes the order as an update that moves
 the fewest pages, and the deleted page's bytes stay in the file until a clean copy is made. A page with form fields is not duplicated, and a
-document divided into §14.12's parts is only turned, each with a sentence. Choosing several pages in the panel and dragging them is not there
-yet; `Edit::Pages` takes a set.
+document divided into §14.12's parts is only turned, each with a sentence. Dragging them is not there yet,
+and the list of pages has no grid.
+
+**Pages are chosen in the list of pages** (ADR 11705): a press, Shift, Ctrl, Ctrl+A, the arrows with Shift, a drag round them, and *Pages ▸ Choose Pages*
+for the odd, the even, the empty ones, those of the same size, a range by the names the document gives its pages, and the others. The rules are
+`viewer_host::page_choice`'s. The commands say how many pages they are for, a line under the list says how many are chosen, and a screen reader
+has it. After a change the list stays where it was; after a deletion the page that stands there now is chosen, and after its undo the pages that
+came back. With the list put away a choice does nothing. The Windows window makes the same choices through the C interface
+(ADR 11755); a drag round the pages is not there.
 
 ### The tools beside the page
 
@@ -524,15 +531,14 @@ Layers hidden now stay in it, and so do attached files. Behind the C interface i
 ***Make Smaller…* shows what takes the room and what each way to take less comes to** (ADRs 11056, 11586): a bar with the shares, the largest ten of each with their page,
 three ways and *At most … MB*, each with the size of a file that is made already and is the one that is saved. A page whose painting is heavy is offered to be drawn as a picture, with what is
 lost, and is never drawn unasked. `quorra-transform-worker` makes them one after another while the dialogue is up, and stops with it. `viewer_host::smaller`; in GTK, Qt and `quorra`, and through
-the C interface in the Windows window (ADR 11591). No window shows a page old and new beside each other.
+the C interface in the Windows window (ADR 11591). It shows no page old and new beside each other.
 
 ***Make an Archive Copy…* goes in three steps** (ADRs 11053, 11667): for what, what may be lost, and what will be lost, which is the archive itself, made in memory by
 `quorra-transform-worker` and saved as it is shown. A kind the document cannot reach is grey with the reason. Where the profile stops, the third step asks what to do, with
 what each answer costs, and an answer runs it again. A press on a loss opens its page as it will be, and the space bar held, or the pointer, shows it as it is now; the pages
 that look different are listed while one reads, and one that no loss announced is marked (ADRs 11693, 11695). The answers can be kept as a profile of the person's own, and
 *Copy as a command* gives the line that writes the same bytes (ADR 11697). On the command line `archive --show-changes` names the pages that differ (ADR 11694).
-`viewer_host::archiving::steps`, drawn in the rows of *Make Smaller…* in GTK, Qt and `quorra`; the C interface has
-it, and the Windows window still has the chooser of a target and a profile.
+`viewer_host::archiving::steps`, drawn in the rows of *Make Smaller…* in GTK, Qt, `quorra` and, over the C interface, the Windows window (ADRs 11725, 11726).
 
 ***Save a Copy with a Password…* locks a copy, and *without a Password…* unlocks one** (ADRs 11370 to 11375): the password is typed twice, one sentence follows
 every key and says how long somebody would guess, and under *More* a second password lets the first hold something back. The worker writes the copy whole at revision 6
@@ -613,7 +619,8 @@ consulted at all because its own row says the annotation may be printed anyway �
 `Print` usage applications run over the reader's own layer switches for the duration and revert
 after, and §12.5.6.22's fixed print watermarks are placed against the sheet rather than against the
 media box. The window shows the same thing while the operation stands, so what a reader sees is
-what would print. **Two windows print.** `quorra-gtk` spools through `GtkPrintOperation` and
+what would print. **Every window prints, each its platform's way.** The WinUI window hands the document as it stands to
+`print-windows`, whose confined worker writes its pages as native XPS (ADR 11757). `quorra-gtk` spools through `GtkPrintOperation` and
 `quorra-qt` through a `QPrintDialog` and a `QPrinter` its own C++ names, each painting the page the
 processor backend drew — the same backend the oracle certifies — into the toolkit's context;
 `quorra-gtk` over workers runs the same GTK dialogue, the page sizes and Table 147
@@ -1280,12 +1287,14 @@ the compositor's first configure, so page one is asked for at the scale the wind
   toolkit windows commit it, the title and the status line, the keys, the pointer, the wheel and
   Control with the wheel (`quorra_window_zoom_wheel`, the fraction of a step carried by the
   library), each owed record copied into managed memory before the library frees it and answered on
-  a card — a password, a question, an archive's steps, a script's dialogue, a print
-  preview — one at a time, a withdrawn or replaced one never answered, the open panel's rows read and
+  a card — a password, a question, an archive's steps, a script's dialogue — one at a time, a withdrawn or replaced one never answered, the open panel's rows read and
   only its realised thumbnails, and the shared restriction menu, by its command or, where a document
   hides the menu bar, by a button (ADR 2185); the menus, the row of tools, the bar of a task and the
   find bar, each built from the library's one table over the C ABI, with the system's own dialogues for
-  *Open…* and *Save a Copy…*, and a window that opens without a document (ADRs 11172, 11173);
+  *Open…* and *Save a Copy…*, and a window that opens without a document (ADRs 11172, 11173); a button in a field for a file,
+  which asks Windows' own file dialogue (ADR 11756); *Print…*, which hands the document as it stands, its layers included, to a job
+  of `print-windows` on a thread of its own, after a dialogue for the printer, the pages, the copies and the sides, without a preview
+  (ADRs 11757 to 11759);
   the chrome the library says is in effect, read through the native window rather than from the
   document's preferences (ADR 2200), Table 29's `HideWindowUI` hiding the navigation toggle and the
   status line and never the document or its outline (ADR 2201); Table 29's full screen as the
