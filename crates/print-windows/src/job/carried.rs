@@ -14,9 +14,9 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::{
-    Delivered, LayerAsked, Loss, Output, Prepared, PrintJob, Question, Restriction, Route, Scaling,
-    Settings, Stage, Status, Stop, Tray, TrayAsked, Treatment, pages_per_sheet, paper_named,
-    scaling_named, tray_named,
+    AnnotationAsked, Delivered, LayerAsked, Loss, Output, Prepared, PrintJob, Question,
+    Restriction, Route, Scaling, Settings, Stage, Status, Stop, Tray, TrayAsked, Treatment,
+    pages_per_sheet, paper_named, scaling_named, tray_named,
 };
 use crate::confined::wire::{
     WireError, bins_from, bins_to, number, shape, spooled_from, spooled_to, text, texts,
@@ -453,6 +453,7 @@ fn settings_to(settings: &Settings) -> Result<Value, WireError> {
         tray,
         paper_by_page,
         layers,
+        hidden,
     } = settings;
     Ok(json!({
         "printer": printer,
@@ -504,6 +505,10 @@ fn settings_to(settings: &Settings) -> Result<Value, WireError> {
         "layers": layers
             .iter()
             .map(|layer| json!([layer.group.0, layer.group.1, layer.on]))
+            .collect::<Vec<_>>(),
+        "hidden": hidden
+            .iter()
+            .map(|one| json!([one.annotation.0, one.annotation.1, one.hidden]))
             .collect::<Vec<_>>(),
     }))
 }
@@ -591,6 +596,18 @@ fn settings_from(value: &Value) -> Result<Settings, WireError> {
                     on: *on,
                 }),
                 _ => Err(shape("a layer and its state")),
+            }
+        })?,
+        hidden: list(&value["hidden"], "the annotations", |one| {
+            match one.as_array().map(Vec::as_slice) {
+                Some([number_of, generation, Value::Bool(hidden)]) => Ok(AnnotationAsked {
+                    annotation: (
+                        number(number_of, "an annotation")?,
+                        number(generation, "an annotation's generation")?,
+                    ),
+                    hidden: *hidden,
+                }),
+                _ => Err(shape("an annotation and its state")),
             }
         })?,
     })
@@ -788,6 +805,10 @@ mod tests {
                     on: true,
                 },
             ],
+            hidden: vec![AnnotationAsked {
+                annotation: (70_001, 2),
+                hidden: true,
+            }],
         };
         let back =
             settings_from(&settings_to(&settings).expect("it is written")).expect("it reads back");

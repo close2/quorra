@@ -157,6 +157,7 @@ public sealed partial class MainWindow : Window
             tools.MakeAgain();
             ShowCommands();
             // The line above the page has another height.
+            messages!.Again();
             Resize();
             if (startPage!.Stands)
             {

@@ -86,6 +86,7 @@ const fn kind(query: Query<'_>) -> Kind {
         | Query::Articles
         | Query::Properties
         | Query::TitleOnThePage
+        | Query::HiddenAnnotations
         | Query::Opening
         | Query::Preferences
         | Query::TrustedListReferences
@@ -455,6 +456,7 @@ pub(super) fn lent(reply: &Reply) -> Answer<'_> {
         Reply::Highlighted(quads) => Answer::Highlighted(quads.clone()),
         Reply::Dirty(is) => Answer::Dirty(*is),
         Reply::SaveReadsTypingLanguage(is) => Answer::SaveReadsTypingLanguage(*is),
+        Reply::HiddenAnnotations(annotations) => Answer::HiddenAnnotations(annotations.clone()),
         Reply::TimerDue(due) => Answer::TimerDue(*due),
         Reply::Screen(quad) => Answer::Screen(*quad),
         Reply::Annotation { annotation, quad } => Answer::Annotation {

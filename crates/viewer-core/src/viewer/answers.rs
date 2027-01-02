@@ -218,6 +218,7 @@ impl Viewer {
                     metadata: about.metadata,
                 }
             }
+            Query::HiddenAnnotations => Answer::HiddenAnnotations(open.view.annotations_hidden()),
             Query::TitleOnThePage => open
                 .readback(0)
                 .and_then(|page| crate::select::largest_line(&page.text, &page.placed))

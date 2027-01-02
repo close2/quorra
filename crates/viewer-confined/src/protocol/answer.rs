@@ -94,6 +94,8 @@ pub(super) mod answer_kind {
     // `query_kind::ANNOTATION_AT`'s and `ANNOTATION_OBJECT`'s answer: the object and its
     // rectangle in device pixels.
     pub(in crate::protocol) const ANNOTATION: u8 = 46;
+    // `query_kind::HIDDEN_ANNOTATIONS`'s answer: objects, each with whether it is hidden.
+    pub(in crate::protocol) const HIDDEN_ANNOTATIONS: u8 = 47;
 }
 
 /// [`encode_answer_after`] to a host that holds nothing, for the callers that encode one message and
@@ -233,6 +235,12 @@ pub(crate) fn encode_answer_after(
         }
         Answer::SaveReadsTypingLanguage(reads) => {
             writer.u8(k::SAVE_READS_TYPING_LANGUAGE).bool(*reads);
+        }
+        Answer::HiddenAnnotations(annotations) => {
+            writer.u8(k::HIDDEN_ANNOTATIONS).usize(annotations.len());
+            for (annotation, hidden) in annotations {
+                writer.object(*annotation).bool(*hidden);
+            }
         }
         Answer::TimerDue(due) => {
             writer
@@ -677,6 +685,12 @@ pub(crate) fn decode_answer_reusing(
         k::DIRTY => Reply::Dirty(reader.bool("a dirty flag")?),
         k::SAVE_READS_TYPING_LANGUAGE => {
             Reply::SaveReadsTypingLanguage(reader.bool("whether a save reads the typing language")?)
+        }
+        k::HIDDEN_ANNOTATIONS => {
+            let what = "a hidden annotation";
+            Reply::HiddenAnnotations(reader.list(what, |reader| {
+                Ok((reader.object(what)?, reader.bool(what)?))
+            })?)
         }
         k::TIMER_DUE => {
             let held = reader.bool("whether a timer is held")?;

@@ -793,6 +793,8 @@ pub enum Reply {
     /// [`viewer_core::Answer::SaveReadsTypingLanguage`]: whether a save would read the typing
     /// language (ADR 5125).
     SaveReadsTypingLanguage(bool),
+    /// [`viewer_core::Answer::HiddenAnnotations`] (ADR 11802).
+    HiddenAnnotations(Vec<(ObjectId, bool)>),
     /// [`viewer_core::Answer::TimerDue`]'s milliseconds, or `None` where no timer is held.
     TimerDue(Option<u32>),
     /// The quadrilateral of the screen annotation a clip plays in (ADR 3538).

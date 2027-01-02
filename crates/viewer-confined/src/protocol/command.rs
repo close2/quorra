@@ -878,6 +878,10 @@ pub(crate) fn encode_command(command: &Command) -> Result<Vec<u8>, Uncarried> {
         // so all five numbers are the sender's and none is derived on this side.
         Command::Print(printing) => {
             let (tag, sheet) = match printing {
+                viewer_core::Printing::Hidden { annotation, hidden } => {
+                    writer.u8(k::PRINT).u8(4).object(*annotation).bool(*hidden);
+                    return Ok(writer.finish());
+                }
                 viewer_core::Printing::Start(sheet) => (1, Some(sheet)),
                 viewer_core::Printing::Paper(sheet) => (2, Some(sheet)),
                 viewer_core::Printing::Finish => (0, None),
@@ -1283,6 +1287,11 @@ pub(crate) fn decode_command_holding(
                 Command::Print(viewer_core::Printing::Finish)
             } else if tag == 3 {
                 Command::Print(viewer_core::Printing::OntoPress)
+            } else if tag == 4 {
+                Command::Print(viewer_core::Printing::Hidden {
+                    annotation: reader.object("an annotation of a print")?,
+                    hidden: reader.bool("whether a print hides it")?,
+                })
             } else {
                 let media = match reader.u8("whether the target media is known")? {
                     0 => None,

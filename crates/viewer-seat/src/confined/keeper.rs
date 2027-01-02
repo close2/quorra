@@ -227,6 +227,8 @@ impl Keeper {
                 Command::Print(printing) => match printing {
                     Printing::Start(_) => self.asks_to_print = Some(*printing),
                     Printing::Finish => self.prints.clear(),
+                    // Said by a job with a viewer of its own, which no keeper stands behind.
+                    Printing::Hidden { .. } => {}
                     Printing::Paper(_) | Printing::OntoPress => {
                         // Of each the last word is what stands.
                         let kind = std::mem::discriminant(printing);

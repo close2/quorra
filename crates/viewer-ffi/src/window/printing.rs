@@ -4,12 +4,13 @@
 //!
 //! The window and the job are two readers of one document. What the window asked — §7.6.4.2's bits 3
 //! and 12, the marks the paper would leave out — is not asked again by the job, and what the window
-//! holds that no file does — a change not saved, a layer switched — goes with it.
+//! holds that no file does — a change not saved, a layer switched, an annotation an action hid — goes
+//! with it.
 
 use pdf_model::restriction::Operation;
 use pdf_model::viewer_preferences::ViewerPreferences;
 use pdf_syntax::file::FileBytes;
-use print_windows::job::{LayerAsked, Level, PrintJob};
+use print_windows::job::{AnnotationAsked, LayerAsked, Level, PrintJob};
 use viewer_core::{Answer, Query, RestrictionLevel, Secret};
 use viewer_host::PrintDefaults;
 use viewer_host::native_window::NativeWindow as _;
@@ -17,7 +18,7 @@ use viewer_host::printing::{MIN_DPI, PrintLosses};
 
 use super::Window;
 use crate::Status;
-use crate::kinds::DuplexKind;
+use crate::kinds::{DuplexKind, PrintScalingKind};
 
 /// What a print let through has settled already.
 #[derive(Debug, Clone, Copy)]
@@ -38,6 +39,7 @@ pub struct PrintDocument {
     pub(super) operations: Vec<(Operation, Level)>,
     losses: Level,
     layers: Vec<LayerAsked>,
+    hidden: Vec<AnnotationAsked>,
     degraded: bool,
 }
 
@@ -51,6 +53,8 @@ pub struct PrintWishes {
     pub copies: u32,
     /// The sides, `None` where it states none.
     pub sides: Option<DuplexKind>,
+    /// How large the pages are to be on the paper.
+    pub scaling: PrintScalingKind,
     /// The pages as a person would type them; empty for all of them.
     pub pages: String,
 }
@@ -66,6 +70,7 @@ impl PrintDocument {
         let mut job = crate::printing::open_as_default(&self.name, bytes, self.password.as_ref());
         job.set_restriction_list(&self.operations, Some(self.losses));
         job.set_layers(self.layers.clone());
+        job.set_hidden(self.hidden.clone());
         job.set_interactive(true);
         if self.degraded {
             // Within DPI_RANGE, so the setter takes it.
@@ -89,6 +94,16 @@ impl Window {
         let LetThrough { degraded, agreed } = self.print_let_through.ok_or(Status::NoAnswer)?;
         let layers = match self.state.viewer.query(Query::Layers) {
             Answer::Layers(layers) => states(&layers),
+            _ => Vec::new(),
+        };
+        let hidden = match self.state.viewer.query(Query::HiddenAnnotations) {
+            Answer::HiddenAnnotations(hidden) => hidden
+                .into_iter()
+                .map(|(annotation, hidden)| AnnotationAsked {
+                    annotation: (annotation.number, annotation.generation),
+                    hidden,
+                })
+                .collect(),
             _ => Vec::new(),
         };
         let found = viewer_host::printing::as_it_stands(&mut self.state.viewer, document);
@@ -117,6 +132,7 @@ impl Window {
                 PrintLosses::Print => Level::Off,
             },
             layers,
+            hidden,
             degraded,
         })
     }
@@ -166,6 +182,7 @@ impl Window {
                 .copies
                 .map_or(0, |copies| u32::try_from(copies).unwrap_or(u32::MAX)),
             sides: wished.duplex.map(DuplexKind::of),
+            scaling: PrintScalingKind::of(wished.scaling),
             pages: wished
                 .page_range
                 .iter()

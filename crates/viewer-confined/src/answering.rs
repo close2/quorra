@@ -46,6 +46,10 @@ pub(crate) fn check(query: Query<'_>, reply: &Reply) -> Result<(), &'static str>
         Query::PageLabel(_) | Query::TitleOnThePage => {
             (matches!(reply, Reply::Label(_)), "Reply::Label")
         }
+        Query::HiddenAnnotations => (
+            matches!(reply, Reply::HiddenAnnotations(_)),
+            "Reply::HiddenAnnotations",
+        ),
         Query::Thumbnail(_) | Query::AttachmentPreview(_) => {
             (matches!(reply, Reply::Thumbnail(_)), "Reply::Thumbnail")
         }

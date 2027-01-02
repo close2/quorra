@@ -267,6 +267,15 @@ pub struct LayerAsked {
     pub on: bool,
 }
 
+/// One annotation an action hid or showed in the window, for [`PrintJob::set_hidden`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AnnotationAsked {
+    /// The number and the generation of the annotation's object.
+    pub annotation: (u32, u16),
+    /// Whether it is hidden.
+    pub hidden: bool,
+}
+
 /// What the job was told, one setter each (RFC 0017 section 4.1's `quorra_print_job_set_*`).
 #[derive(Debug, Clone, Default)]
 #[expect(
@@ -300,6 +309,7 @@ pub(crate) struct Settings {
     tray: Option<TrayAsked>,
     paper_by_page: bool,
     layers: Vec<LayerAsked>,
+    hidden: Vec<AnnotationAsked>,
 }
 
 impl Settings {
@@ -725,6 +735,12 @@ impl PrintJob {
     /// `Operation::SwitchLockedLayer`, as a person's own press is.
     pub fn set_layers(&mut self, layers: Vec<LayerAsked>) {
         self.settings.layers = layers;
+    }
+
+    /// The annotations that an action or a script has hidden or shown where the document is open
+    /// (ISO 32000-2 §12.6.4.11), which its file does not say: none prints the file's own.
+    pub fn set_hidden(&mut self, hidden: Vec<AnnotationAsked>) {
+        self.settings.hidden = hidden;
     }
 
     /// Follow the spooled job until it leaves the queue, fails, or `ceiling` passes (ADR 4543);

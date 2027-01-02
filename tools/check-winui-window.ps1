@@ -571,13 +571,13 @@ function Close-Dialogue([int]$process) {
 }
 # The buttons of the dialogue in front whose words have not the room to stand whole, on as many lines as they
 # take: the automation tree has the words of a button that is cut as those of one that is not.
-function Get-CutButtons([int]$process, [string]$look) {
+function Get-CutButtons([int]$process, [string]$look, [string[]]$called = @()) {
   # WinUI lets letters grow less the larger they are: at 200 % the 14 of a button become 25, on lines of 33.
   $size, $line = if ($look -eq 'large-text') { 25, 33 } else { 14, 19 }
   $font = [System.Drawing.Font]::new('Segoe UI', $size, [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Pixel)
   $flags = [System.Windows.Forms.TextFormatFlags]::NoPadding
   $wide = { param($words) [System.Windows.Forms.TextRenderer]::MeasureText($words, $font, [System.Drawing.Size]::Empty, $flags).Width }
-  $named = { $_.Kind -eq 'Button' -and $_.Element.Current.AutomationId -in 'PrimaryButton', 'SecondaryButton', 'CloseButton' }
+  $named = { $_.Kind -eq 'Button' -and ($_.Name -in $called -or $_.Element.Current.AutomationId -in 'PrimaryButton', 'SecondaryButton', 'CloseButton') }
   foreach ($button in Read-Elements $process | Where-Object $named) {
     $room = $button.Element.Current.BoundingRectangle
     $lines = 1
@@ -2154,7 +2154,7 @@ function Show-Smaller([string]$look, [switch]$Whole) {
         Type-Keys '0.15'
         Type-Keys '^a'
         $says = Get-Says $id '* becomes *' 90
-        $marked = ($line.Element.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern).GetSelection() | ForEach-Object { $_.GetText(-1) }) -join ''
+        $marked = ($line.Element.GetCurrentPattern([System.Windows.Automation.TextPattern]).GetSelection() | ForEach-Object { $_.GetText(-1) }) -join ''
         Verdict ($null -ne $says -and $marked -eq '0.15' -and (Get-Focus) -eq "Edit 'Megabytes'") `
           'a size that is typed is reached, and what is marked in its line stays marked' "'$($says.Name)', marked '$marked', the keyboard at $(Get-Focus)"
         Shoot "$look-smaller-at-most"
@@ -3844,6 +3844,12 @@ function Show-Pages([string]$look) {
       $line = (Get-Over $id 'PagesSay').Element.Current.BoundingRectangle
       $own = (Get-Window $id).Element.Current.BoundingRectangle
       Verdict ($said -eq '3 of 3 pages chosen' -and $line.Right -le $own.Right -and $line.Bottom -le $own.Bottom) 'the line under the list is whole in a narrow window' "'$said' at $line in $own"
+      $does = Get-Button $id 'What to Do'
+      $over = (Get-Over $id 'MessageLine').Element.Current.BoundingRectangle
+      $at = $does.Element.Current.BoundingRectangle
+      $cut = @(Get-CutButtons $id $look 'What to Do')
+      Verdict ($cut.Count -eq 0 -and $at.Left -ge $over.Left - 1 -and $at.Right -le $over.Right + 1 -and $at.Bottom -le $over.Bottom + 1) `
+        'and so is the button of the line above the page' "$($cut -join '; ') the button at $at, the line at $over"
       Shoot "$look-pages-narrow"
     }
   } finally { if (-not $held.HasExited) { Stop-Process -Id $id -Force } }
@@ -3876,6 +3882,15 @@ function Show-FileField([string]$look) {
         $asked = Give-Place $given 'file-field-chooser'
         $has = Read-Field $id $given
         Verdict ($asked.There -and $has -eq $given) 'it opens the system''s chooser, and the file chosen is in the field' "'$has', typed '$($asked.Typed)'"
+        # Past the field the keyboard is gone from it, and what is seen is the end of the path (ADR 11801).
+        Type-Keys '{TAB}{TAB}'
+        Start-Sleep -Milliseconds 700
+        $box = Wait-For $id { $_.Name -eq 'name' -and $_.Element.Current.ClassName -eq 'TextBox' }
+        $room = $box.Element.Current.BoundingRectangle
+        $named = (Get-Pattern $box ([System.Windows.Automation.TextPattern])).DocumentRange.FindText('quorra-given.txt', $true, $false)
+        $seen = @(if ($named) { $named.GetBoundingRectangles() })
+        Verdict ($seen.Count -gt 0 -and $seen[0].Width -gt 20 -and $seen[0].Left -ge $room.Left -and $seen[0].Right -le $room.Right + 1) `
+          'and the name of the file is what is seen of its path' "the name at $($seen -join ' '), the field at $room"
         Shoot 'file-field-chosen'
       }
     }
@@ -3914,6 +3929,12 @@ function Show-Printing([string]$look, [switch]$Whole) {
       $inside = Test-Inside $id
       Verdict ($cut.Count -eq 0 -and $inside.Whole) 'and all of it is whole in a narrow window' "$($cut -join '; '); $($inside.Found)"
       Shoot "$look-print"
+      $scale = Get-Over $id 'PrintScale'
+      $first = @((Get-Pattern $scale ([System.Windows.Automation.SelectionPattern])).Current.GetSelection() | ForEach-Object { $_.Current.Name }) -join ', '
+      (Get-Pattern $scale $expand).Expand()
+      $sizes = @(Read-Elements $id | Where-Object { $_.Kind -eq 'ListItem' -and $_.Name -in 'Actual size', 'Shrink to fit', 'Fit to page' } | ForEach-Object Name | Select-Object -Unique)
+      (Get-Pattern $scale $expand).Collapse()
+      Verdict ($scale.Name -eq 'Size on the paper' -and $first -eq 'Shrink to fit' -and $sizes.Count -eq 3) 'the size on the paper is chosen from three, as in the other windows' "'$($scale.Name)' on '$first' of $($sizes -join ', ')"
       (Get-Pattern (Get-Radio $id 'Some pages') $selection).Select()
       $line = Get-Over $id 'PrintPages'
       (Get-Pattern $line $value).SetValue('4')
@@ -3933,6 +3954,10 @@ function Show-Printing([string]$look, [switch]$Whole) {
         (Get-Pattern $list $expand).Expand()
         (Get-Pattern (Wait-For $id { $_.Name -eq $printer -and $_.Kind -eq 'ListItem' }) $selection).Select()
         (Get-Pattern $list $expand).Collapse()
+        $scale = Get-Over $id 'PrintScale'
+        (Get-Pattern $scale $expand).Expand()
+        (Get-Pattern (Wait-For $id { $_.Name -eq 'Fit to page' -and $_.Kind -eq 'ListItem' }) $selection).Select()
+        (Get-Pattern $scale $expand).Collapse()
         Press (Wait-For $id { $_.Name -eq 'Print' -and $_.Kind -eq 'Button' })
         $sent = Wait-For $id { $_.Name -eq "Sent to $printer." -or $_.Name -eq 'Nothing was printed' } 120
         Shoot 'printed'
@@ -3960,9 +3985,14 @@ function Show-Printing([string]$look, [switch]$Whole) {
         Remove-Printer -Name $printer
         Press (Wait-For $id { $_.Name -eq 'Print' -and $_.Kind -eq 'Button' })
         $up = Wait-Dialogue $id 'Nothing was printed'
-        $why = Get-Text $id "*$printer*"
+        $why = Get-Text $id "$printer did not take the document.*"
+        $calls = @(Read-Elements $id | Where-Object { $_.Name -match 'spooled|HRESULT|PrinterNotFound' })
         Shoot 'print-refused'
-        Verdict ($up -and $null -ne $why) 'it is said that nothing was printed, and why' "'$($why.Name)'"
+        Verdict ($up -and $null -ne $why -and $calls.Count -eq 0) 'it is said that nothing was printed, and why, in plain words' "'$($why.Name)', and $($calls.Count) lines of the job's own"
+        $detail = Get-Over $id 'PrintDetails'
+        (Get-Pattern $detail $expand).Expand()
+        $own = Wait-For $id { $_.Name -like '*spooled*' -and $_.Kind -eq 'Text' }
+        Verdict ($null -ne $own) 'and what the job itself said is behind Details' "'$($own.Name)'"
         $null = Close-Dialogue $id
       }
     }

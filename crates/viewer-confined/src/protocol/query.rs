@@ -99,6 +99,8 @@ mod query_kind {
     // Page one's largest line, which *About* offers as a title. It crosses because the worker holds the
     // letters of the page (ADR 11314).
     pub(in crate::protocol) const TITLE_ON_THE_PAGE: u8 = 48;
+    // What an action has hidden or shown, which a print has to be told (ADR 11802).
+    pub(in crate::protocol) const HIDDEN_ANNOTATIONS: u8 = 49;
 }
 
 /// What a host that asks for a frame holds already, which the answer may name instead of sending: the
@@ -275,6 +277,9 @@ pub(crate) fn encode_query(query: Query<'_>) -> Result<Vec<u8>, Uncarried> {
         Query::TitleOnThePage => {
             writer.u8(k::TITLE_ON_THE_PAGE);
         }
+        Query::HiddenAnnotations => {
+            writer.u8(k::HIDDEN_ANNOTATIONS);
+        }
         Query::Opening => {
             writer.u8(k::OPENING);
         }
@@ -377,6 +382,7 @@ pub(crate) enum PlainQuery {
     PrintSize(usize),
     Properties,
     TitleOnThePage,
+    HiddenAnnotations,
     Opening,
     Preferences,
     Popups,
@@ -438,6 +444,7 @@ impl OwnedQuery {
             Query::PrintSize(index) => PlainQuery::PrintSize(index),
             Query::Properties => PlainQuery::Properties,
             Query::TitleOnThePage => PlainQuery::TitleOnThePage,
+            Query::HiddenAnnotations => PlainQuery::HiddenAnnotations,
             Query::Opening => PlainQuery::Opening,
             Query::Preferences => PlainQuery::Preferences,
             Query::Popups => PlainQuery::Popups,
@@ -493,6 +500,7 @@ impl OwnedQuery {
                 PlainQuery::PrintSize(index) => Query::PrintSize(index),
                 PlainQuery::Properties => Query::Properties,
                 PlainQuery::TitleOnThePage => Query::TitleOnThePage,
+                PlainQuery::HiddenAnnotations => Query::HiddenAnnotations,
                 PlainQuery::Opening => Query::Opening,
                 PlainQuery::Preferences => Query::Preferences,
                 PlainQuery::Popups => Query::Popups,
@@ -581,6 +589,7 @@ pub(crate) fn decode_query(bytes: &[u8]) -> Result<OwnedQuery, ProtocolError> {
         k::PRINT_SIZE => OwnedQuery::Plain(PlainQuery::PrintSize(reader.usize("a page index")?)),
         k::PROPERTIES => OwnedQuery::Plain(PlainQuery::Properties),
         k::TITLE_ON_THE_PAGE => OwnedQuery::Plain(PlainQuery::TitleOnThePage),
+        k::HIDDEN_ANNOTATIONS => OwnedQuery::Plain(PlainQuery::HiddenAnnotations),
         k::OPENING => OwnedQuery::Plain(PlainQuery::Opening),
         k::PREFERENCES => OwnedQuery::Plain(PlainQuery::Preferences),
         k::POPUPS => OwnedQuery::Plain(PlainQuery::Popups),

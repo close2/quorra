@@ -48,6 +48,16 @@ impl Viewer {
                 events.push(damage(self.viewport));
                 return;
             }
+            Printing::Hidden { annotation, hidden } => {
+                if let Some(open) = self.documents.get_mut(&id)
+                    && open.view.annotation_hidden(annotation) != Some(hidden)
+                {
+                    open.view.hide_by_action(annotation, hidden);
+                    open.stale();
+                    events.push(damage(self.viewport));
+                }
+                return;
+            }
             // The device the job's pages are drawn for, which changes what a page that states
             // no blending space composites in, so every page read before it is superseded.
             Printing::OntoPress => {

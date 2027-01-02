@@ -159,6 +159,10 @@ fn every_carried_command_round_trips() {
         })),
         Command::Print(viewer_core::Printing::Finish),
         Command::Print(viewer_core::Printing::OntoPress),
+        Command::Print(viewer_core::Printing::Hidden {
+            annotation: ObjectId::new(12, 3),
+            hidden: true,
+        }),
         // §12.8.1's third question: the empty policy every host starts with, and a populated
         // one. Both, because the empty set is not a degenerate case — it is this program's
         // standing answer (ADR 1039) and a wire that lost it would turn *nobody named one*

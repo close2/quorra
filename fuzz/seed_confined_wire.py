@@ -166,6 +166,7 @@ QUERIES = {
     "THUMBNAIL": usize(0),
     "PROPERTIES": b"",
     "TITLE_ON_THE_PAGE": b"",
+    "HIDDEN_ANNOTATIONS": b"",
     "OPENING": b"",
     "PREFERENCES": b"",
     "POPUPS": b"",

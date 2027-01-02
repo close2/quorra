@@ -94,6 +94,7 @@ fn every_question() -> Vec<Query<'static>> {
         Query::TimerDue,
         Query::Properties,
         Query::TitleOnThePage,
+        Query::HiddenAnnotations,
         Query::Opening,
         Query::Preferences,
         Query::Find("alpha"),
@@ -148,6 +149,7 @@ const fn is_in_every_question(query: Query<'_>) -> bool {
         | Query::TimerDue
         | Query::Properties
         | Query::TitleOnThePage
+        | Query::HiddenAnnotations
         | Query::Opening
         | Query::Preferences
         | Query::Find(_)

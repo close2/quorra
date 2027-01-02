@@ -10,6 +10,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
@@ -595,6 +596,17 @@ internal sealed class PageControls
         // Escape abandons what was typed as it does in one line (ADRs 2756, 9751).
         box.LostFocus += (_, _) => Left(box, field, Takes);
         box.KeyDown += (_, pressed) => ToPageOnEnter(field, pressed, Takes, multiline);
+        if (!multiline)
+        {
+            // In the middle, where the page draws it: WinUI's box does not hear VerticalContentAlignment.
+            box.Loaded += (_, _) =>
+            {
+                if (CommentsPanel.Beneath<ScrollViewer>(box) is ScrollViewer room)
+                {
+                    room.VerticalAlignment = VerticalAlignment.Center;
+                }
+            };
+        }
         return Fitted(box);
     }
 
@@ -956,6 +968,12 @@ internal sealed class PageControls
             SetColumn(Choose, 1);
             Children.Add(box);
             Children.Add(Choose);
+            // The end of a path is the file's name, and that is what the other windows show of it too. Only what
+            // is in sight moves, and not under a hand that types (ADR 11801).
+            box.Loaded += (_, _) => ShowTheEnd();
+            box.TextChanged += (_, _) => ShowTheEnd();
+            box.SizeChanged += (_, _) => ShowTheEnd();
+            box.LostFocus += (_, _) => ShowTheEnd();
             AutomationProperties.SetName(Choose, $"Choose a file for {field}");
             AutomationProperties.SetAutomationId(Choose, "FieldChooseFile");
             ToolTipService.SetToolTip(Choose, "Choose the file this field submits");
@@ -968,6 +986,16 @@ internal sealed class PageControls
             // A font of no size is refused, and the rectangle can be next to nothing far out.
             folder.FontSize = Math.Clamp(Choose.Width * 0.7, 1, Folder);
         }
+
+        // From the queue: what the text needs is known once it is laid out.
+        private void ShowTheEnd() => DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+        {
+            if (Box.FocusState == FocusState.Unfocused && CommentsPanel.Beneath<ScrollViewer>(Box) is ScrollViewer room)
+            {
+                room.UpdateLayout();
+                _ = room.ChangeView(room.ScrollableWidth, null, null, disableAnimation: true);
+            }
+        });
 
         /// <summary>The text box the path is typed into.</summary>
         internal TextBox Box { get; }

@@ -116,6 +116,7 @@ fn what_each_panel_costs_to_cross() {
         for (label, query) in [
             ("outline", Query::Outline),
             ("layers", Query::Layers),
+            ("hidden annotations", Query::HiddenAnnotations),
             ("attachments", Query::Attachments),
             ("external files", Query::ExternalFiles),
             ("collection", Query::Collection),

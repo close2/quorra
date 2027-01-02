@@ -547,6 +547,9 @@ fn describe_printing(printing: viewer_core::Printing) -> String {
         viewer_core::Printing::Start(sheet) => ("start", sheet),
         viewer_core::Printing::Paper(sheet) => ("paper", sheet),
         viewer_core::Printing::Finish => return "print finish".to_owned(),
+        viewer_core::Printing::Hidden { annotation, hidden } => {
+            return format!("print with {annotation:?} hidden {hidden}");
+        }
         viewer_core::Printing::OntoPress => return "print onto the press".to_owned(),
     };
     format!(

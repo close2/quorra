@@ -408,6 +408,10 @@ pub enum Query<'a> {
     /// (ADR 11314): [`Answer::Label`], and [`Answer::None`] where page one is not in sight, has no
     /// letters or is not read yet.
     TitleOnThePage,
+    /// The annotations an action or a script has hidden or shown since the document was opened (ISO
+    /// 32000-2 §12.6.4.11), which no file says: what a print that reads the file again is told (ADR
+    /// 11802).
+    HiddenAnnotations,
     /// Table 29's `/PageMode` and `/PageLayout`: what the *catalog* asks of the window opening it.
     ///
     /// Beside [`Query::Preferences`] rather than folded into it, because they are two tables and
@@ -859,6 +863,8 @@ pub enum Answer<'a> {
     Dirty(bool),
     /// [`Query::SaveReadsTypingLanguage`]: whether the save reads the typing language.
     SaveReadsTypingLanguage(bool),
+    /// [`Query::HiddenAnnotations`]: each annotation, and whether it is hidden now.
+    HiddenAnnotations(Vec<(ObjectId, bool)>),
     /// [`Query::TimerDue`]'s milliseconds, or `None` where no open document holds a timer.
     TimerDue(Option<u32>),
     /// [`Query::Screen`]'s quadrilateral, `[x0, y0, … x3, y3]`, y downwards, in device pixels.

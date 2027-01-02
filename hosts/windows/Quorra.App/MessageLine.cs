@@ -32,6 +32,10 @@ internal sealed class MessageLine
     private const double RoomForButtons = 620;
     private const double RoomForAnother = 120;
 
+    // The narrowest in which its last button stands beside the words, at letters of their own size: large
+    // letters make both wider, and in less room the button stands beneath (ADR 11805).
+    private const double RoomBeside = 300;
+
     // A line of words beside buttons of WinUI's own height, before one was laid out.
     private const double WordsHigh = 20;
     private const double AroundThem = 28;
@@ -53,6 +57,7 @@ internal sealed class MessageLine
     private double scale = 1;
     private ulong saidAloud;
     private bool wide = true;
+    private bool beneath;
     private bool pointed;
     private bool held;
 
@@ -84,7 +89,7 @@ internal sealed class MessageLine
         over.LostFocus += (_, _) => Hold(pointed);
         room.SizeChanged += (_, _) =>
         {
-            if (all.Count > 0 && wide != IsWide())
+            if (all.Count > 0 && (wide != IsWide() || beneath != IsBeneath()))
             {
                 // From the queue: the line is not made again inside its own layout.
                 over.DispatcherQueue.TryEnqueue(Make);
@@ -126,6 +131,15 @@ internal sealed class MessageLine
         }
     }
 
+    /// <summary>The line made again for letters of another size.</summary>
+    internal void Again()
+    {
+        if (all.Count > 0)
+        {
+            Make();
+        }
+    }
+
     /// <summary>No line stands: the window they were of has gone.</summary>
     internal void PutAway()
     {
@@ -156,6 +170,8 @@ internal sealed class MessageLine
 
     private bool IsWide() => room.ActualWidth
         >= RoomForButtons + RoomForAnother * Math.Max(0, all[0].Acts.Count - 2);
+
+    private bool IsBeneath() => room.ActualWidth < RoomBeside * textScale();
 
     private void Hold(bool on)
     {
@@ -188,16 +204,32 @@ internal sealed class MessageLine
             return;
         }
         wide = IsWide();
+        beneath = IsBeneath();
         Message front = all[0];
         Grid line = Line(front, wide, out TextBlock words);
         AutomationProperties.SetName(line, front.Aloud);
         AutomationProperties.SetAutomationId(line, "MessageLine");
         if (front.More.Length > 0 || (!wide && front.Acts.Count > 0))
         {
-            var more = new Button { Content = front.More.Length > 0 ? front.More : "What to Do" };
+            string called = front.More.Length > 0 ? front.More : "What to Do";
+            var more = new Button
+            {
+                Content = beneath ? new TextBlock { Text = called, TextWrapping = TextWrapping.Wrap } : called,
+            };
+            AutomationProperties.SetName(more, called);
             // Made as it opens, of the lines that stand then.
             more.Click += (_, _) => ShowTheRest(more, withTheFirst: !wide);
             Put(line, more, 3);
+            if (beneath)
+            {
+                line.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                line.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                line.RowSpacing = 4;
+                more.HorizontalAlignment = HorizontalAlignment.Right;
+                Grid.SetRow(more, 1);
+                Grid.SetColumn(more, 0);
+                Grid.SetColumnSpan(more, line.ColumnDefinitions.Count);
+            }
         }
         over.Child = line;
         over.Visibility = Visibility.Visible;

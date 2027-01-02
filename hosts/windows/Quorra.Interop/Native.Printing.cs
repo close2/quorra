@@ -50,6 +50,7 @@ internal static unsafe partial class Native
         nuint* at,
         uint* copies,
         uint* sides,
+        uint* scaling,
         byte* pages,
         nuint cap,
         nuint* needed);

@@ -24,7 +24,8 @@ use viewer_core::{
 
 use super::arrange::{self, SheetPaper};
 use super::{
-    LayerAsked, Output, Question, Restriction, Route, Settings, Status, Stop, TrayAsked, Treatment,
+    AnnotationAsked, LayerAsked, Output, Question, Restriction, Route, Settings, Status, Stop,
+    TrayAsked, Treatment,
 };
 use crate::devmode::{Devmode, PaperSize, Seed, fallback_dpi};
 use crate::dialog::{Answer as DialogAnswer, chosen_ranges, offered_ranges};
@@ -306,6 +307,7 @@ pub(super) fn prepare(
         restrict(&mut viewer, &settings.operations);
     }
     switch_layers(&mut viewer, &settings.layers);
+    hide_annotations(&mut viewer, &settings.hidden);
     let Started {
         pages: page_count_started,
         asked,
@@ -633,6 +635,21 @@ fn switch_layers(viewer: &mut Viewer, layers: &[LayerAsked]) {
                 group: ObjectId::new(number, generation),
                 on: layer.on,
             })
+            .collect();
+        settle(viewer, events);
+    }
+}
+
+/// What an action hid or showed in the window hidden or shown here, before the print begins: what the
+/// print event then does to an annotation is done to the one the window had.
+fn hide_annotations(viewer: &mut Viewer, asked: &[AnnotationAsked]) {
+    for &AnnotationAsked { annotation, hidden } in asked {
+        let (number, generation) = annotation;
+        let events: Vec<Event> = viewer
+            .handle(Command::Print(Printing::Hidden {
+                annotation: ObjectId::new(number, generation),
+                hidden,
+            }))
             .collect();
         settle(viewer, events);
     }

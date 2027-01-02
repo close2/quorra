@@ -127,6 +127,15 @@ impl ViewState {
         }
     }
 
+    /// Every annotation an action or a script has hidden or shown, with whether it is hidden now: what
+    /// a second reader of the same file has to be told to draw the page as this view has it.
+    #[must_use]
+    pub fn annotations_hidden(&self) -> Vec<(ObjectId, bool)> {
+        let hidden = self.hidden.iter().map(|&annotation| (annotation, true));
+        let shown = self.shown.iter().map(|&annotation| (annotation, false));
+        hidden.chain(shown).collect()
+    }
+
     /// Whether the page is one a person fills in at a host with no controls of its own.
     fn is_operated(&self) -> bool {
         self.widget_appearances == super::WidgetAppearances::Operated

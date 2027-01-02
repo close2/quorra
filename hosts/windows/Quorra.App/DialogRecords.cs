@@ -9,7 +9,7 @@ internal sealed record ScriptQuestion(uint Kind, uint Icon, uint Buttons, uint D
     bool Password, string Message, string? Title, string Default, string? Label);
 
 /// <summary>The print the library let through: the pages, and whether the document holds the quality down.</summary>
-internal sealed record PrintGrant(nuint Pages, bool Degraded);
+internal sealed record PrintGrant(nuint Pages, bool Degraded, bool ScalingHeld);
 
 internal sealed unsafe partial class QuorraWindow
 {
@@ -34,7 +34,10 @@ internal sealed unsafe partial class QuorraWindow
         nuint pages = 0;
         byte degraded = 0;
         Library.Check("quorra_owed_print", Native.quorra_owed_print(owed, at, &pages, &degraded));
-        return new PrintGrant(pages, degraded != 0);
+        byte held = 0;
+        uint scaling = 0;
+        Library.Check("quorra_owed_print_scaling", Native.quorra_owed_print_scaling(owed, at, &held, &scaling));
+        return new PrintGrant(pages, degraded != 0, held != 0);
     }
 
     /// <summary>A script answer carrying the actual pressed button or typed response.</summary>

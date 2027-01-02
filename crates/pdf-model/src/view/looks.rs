@@ -162,8 +162,8 @@ impl ViewState {
         self.scripting.annotations.hidden.clear();
     }
 
-    /// §12.6.4.11's hide action on one annotation.
-    pub(super) fn hide_by_action(&mut self, annotation: ObjectId, hide: bool) {
+    /// §12.6.4.11's hide action on one annotation: performed here, or in the view a print is of.
+    pub fn hide_by_action(&mut self, annotation: ObjectId, hide: bool) {
         self.look(Saying::Hide(annotation, hide));
     }
 

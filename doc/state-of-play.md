@@ -620,7 +620,7 @@ consulted at all because its own row says the annotation may be printed anyway �
 after, and §12.5.6.22's fixed print watermarks are placed against the sheet rather than against the
 media box. The window shows the same thing while the operation stands, so what a reader sees is
 what would print. **Every window prints, each its platform's way.** The WinUI window hands the document as it stands to
-`print-windows`, whose confined worker writes its pages as native XPS (ADR 11757). `quorra-gtk` spools through `GtkPrintOperation` and
+`print-windows`, whose confined worker writes its pages as native XPS (ADR 11757). The job is told what no file says: the layers that are on and what an action hid (ADRs 11758, 11802). `quorra-gtk` spools through `GtkPrintOperation` and
 `quorra-qt` through a `QPrintDialog` and a `QPrinter` its own C++ names, each painting the page the
 processor backend drew — the same backend the oracle certifies — into the toolkit's context;
 `quorra-gtk` over workers runs the same GTK dialogue, the page sizes and Table 147

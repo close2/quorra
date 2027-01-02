@@ -3410,9 +3410,11 @@ int32_t quorra_print_document_job(const quorra_print_document *document, quorra_
 void quorra_print_document_free(quorra_print_document *document);
 /* What a print dialogue opens with: at, the page on the screen, from one and 0 for none; and what the
  * document in front asks for (§12.2, Table 147): copies, 0 for no number; sides, a QUORRA_DUPLEX_*
- * or QUORRA_DUPLEX_INHERIT; pages as quorra_print_job_set_pages reads them, empty for all. */
+ * or QUORRA_DUPLEX_INHERIT; scaling, a QUORRA_PRINT_SCALING_*, which quorra_owed_print_scaling says
+ * is held or not; pages as quorra_print_job_set_pages reads them, empty for all. */
 int32_t quorra_window_print_wishes(const quorra_window *window, size_t *at, uint32_t *copies,
-                                   uint32_t *sides, char *pages, size_t cap, size_t *needed);
+                                   uint32_t *sides, uint32_t *scaling, char *pages, size_t cap,
+                                   size_t *needed);
 /* How many pages of a document of count pages the words name, 0 where they are of another form than
  * quorra_print_job_set_pages takes or name none. */
 int32_t quorra_print_pages_named(const char *words, size_t count, size_t *named);

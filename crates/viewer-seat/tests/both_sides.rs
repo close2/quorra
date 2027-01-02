@@ -140,6 +140,7 @@ fn once() -> Vec<Query<'static>> {
         Query::Measure(&[[100.0, 100.0], [200.0, 200.0]]),
         Query::Properties,
         Query::TitleOnThePage,
+        Query::HiddenAnnotations,
         Query::Opening,
         Query::Preferences,
         Query::Find("the"),

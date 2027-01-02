@@ -2541,6 +2541,17 @@ pub enum Printing {
     /// four-component intent is drawn in that press and printed as its own components (ADR 9174).
     /// Does nothing where no operation is running; [`Self::Finish`] takes it back.
     OntoPress,
+    /// An annotation is hidden or shown in the window this print is of, by an action or a script
+    /// ([`crate::Query::HiddenAnnotations`]), which the file does not say. Said before
+    /// [`Self::Start`] by a job with a viewer of its own. §12.6.4.11's action works "by setting or
+    /// clearing their Hidden flags", and Table 167's `Hidden` counts on paper as on the screen (ADR
+    /// 11802).
+    Hidden {
+        /// The annotation.
+        annotation: ObjectId,
+        /// Whether it is hidden.
+        hidden: bool,
+    },
     /// The operation is over: §8.11.4.5's groups revert and the pages go back to the screen's
     /// reading of Table 167.
     ///

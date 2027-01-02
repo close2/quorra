@@ -1,5 +1,5 @@
 // Print…: the printer, the pages, the copies and the sides asked for in a dialogue of this window, and the job
-// made of them by the library (ADRs 11757 and 11758). Whether the document may be printed, and what the paper would
+// made of them by the library (ADRs 11757, 11758, 11803 and 11804). Whether the document may be printed, and what the paper would
 // leave out, the library has asked before it owes the PRINT record. What is printed is the document as it stands
 // here, read again in a worker of its own, so nothing on this page is drawn for the paper.
 using System;
@@ -19,15 +19,17 @@ namespace Quorra.App;
 /// <param name="At">The page on the screen, from one.</param>
 /// <param name="Copies">The copies the document asks for, 0 for no number.</param>
 /// <param name="Sides">The sides it asks for, a QUORRA_DUPLEX_*.</param>
+/// <param name="Scaling">The scaling it asks for, a QUORRA_PRINT_SCALING_*.</param>
 /// <param name="Pages">The pages it asks for, empty for all.</param>
-internal sealed record PrintWishes(int At, uint Copies, uint Sides, string Pages);
+internal sealed record PrintWishes(int At, uint Copies, uint Sides, uint Scaling, string Pages);
 
 /// <summary>What a person chose.</summary>
 /// <param name="Printer">The printer, by Windows' name for it.</param>
 /// <param name="Pages">The pages, as 1-3,7.</param>
 /// <param name="Copies">How many copies.</param>
 /// <param name="Sides">A QUORRA_DUPLEX_*.</param>
-internal sealed record PrintChoice(string Printer, string Pages, uint Copies, uint Sides);
+/// <param name="Scale">How large each page is, by quorra_print_job_set_scale's word.</param>
+internal sealed record PrintChoice(string Printer, string Pages, uint Copies, uint Sides, string Scale);
 
 /// <summary>How a print came out.</summary>
 /// <param name="Status">A QUORRA_PRINT_*.</param>
@@ -38,8 +40,23 @@ internal sealed record PrintOutcome(int Status, IReadOnlyList<string> Report)
     internal bool Sent => Status is Native.QUORRA_PRINT_PRINTED or Native.QUORRA_PRINT_WARNED
         or Native.QUORRA_PRINT_STILL_QUEUED;
 
-    /// <summary>Why it was not sent: a job that stops says so last.</summary>
-    internal string Why => Report.Count > 0 ? Report[^1] : $"the print ended with {Status}";
+    /// <summary>Why <paramref name="printer"/> has nothing, and what a person can do about it. A job's own last
+    /// line is for somebody who looks for the fault: it names the calls that failed.</summary>
+    internal string WhyNot(string printer) => Status switch
+    {
+        Native.QUORRA_PRINT_UNSENT =>
+            $"{printer} did not take the document. The printer may be switched off or out of reach, or it may no longer be there. Look for it in Windows' settings, and print again.",
+        Native.QUORRA_PRINT_SPOOL_TOO_LARGE =>
+            "The print is larger than what is sent to a printer in one piece. Print fewer pages at a time.",
+        Native.QUORRA_PRINT_RESTRICTED =>
+            "Your settings hold it back: the document does not allow a print, or the paper would leave something out.",
+        Native.QUORRA_PRINT_UNOPENED => "The document could not be read again for the print.",
+        Native.QUORRA_PRINT_REFUSED => "The paper would leave out something that the screen shows.",
+        _ => "The print could not be made.",
+    };
+
+    /// <summary>What the job itself said of it: a job that stops says so last.</summary>
+    internal string Detail => Report.Count > 0 ? Report[^1] : $"the print ended with {Status}";
 }
 
 internal sealed unsafe partial class QuorraWindow
@@ -48,16 +65,16 @@ internal sealed unsafe partial class QuorraWindow
     internal PrintWishes PrintWishes()
     {
         nuint at = 0;
-        uint copies = 0, sides = 0;
+        uint copies = 0, sides = 0, scaling = 0;
         string pages = Library.ReadText("quorra_window_print_wishes", (into, cap, needed) =>
         {
             nuint seen = 0;
-            uint many = 0, sided = 0;
-            int status = Native.quorra_window_print_wishes(handle, &seen, &many, &sided, into, cap, needed);
-            (at, copies, sides) = (seen, many, sided);
+            uint many = 0, sided = 0, scaled = 0;
+            int status = Native.quorra_window_print_wishes(handle, &seen, &many, &sided, &scaled, into, cap, needed);
+            (at, copies, sides, scaling) = (seen, many, sided, scaled);
             return status;
         });
-        return new PrintWishes(checked((int)at), copies, sides, pages);
+        return new PrintWishes(checked((int)at), copies, sides, scaling, pages);
     }
 
     /// <summary>The document the print that was let through is of, or null where the window said why it cannot be
@@ -121,6 +138,7 @@ internal sealed unsafe class PrintDocument : IDisposable
             Library.Check("quorra_print_job_set_pages", Native.quorra_print_job_set_pages(job, chosen.Pages));
             Library.Check("quorra_print_job_set_copies", Native.quorra_print_job_set_copies(job, chosen.Copies));
             Library.Check("quorra_print_job_set_duplex", Native.quorra_print_job_set_duplex(job, chosen.Sides));
+            Library.Check("quorra_print_job_set_scale", Native.quorra_print_job_set_scale(job, chosen.Scale));
             int exit = 0;
             Library.Check("quorra_print_job_prepare", Native.quorra_print_job_prepare(job, &exit));
             uint stage = 0;
@@ -192,6 +210,15 @@ internal sealed class PrintDialogue
     };
     private readonly ComboBox sides = new() { Header = "Sides", HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly List<uint> sided = new();
+
+    // In the order and the words of the other windows' dialogues, each with the job's word for it.
+    private static readonly (string Word, string Shown)[] Scales =
+    [
+        ("actual", "Actual size"),
+        ("shrink", "Shrink to fit"),
+        ("fit", "Fit to page"),
+    ];
+    private readonly ComboBox scale = new() { Header = "Size on the paper", HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly int at;
 
     private PrintDialogue(XamlRoot root, PrintGrant grant, PrintWishes wishes)
@@ -213,6 +240,13 @@ internal sealed class PrintDialogue
         Side(Native.QUORRA_DUPLEX_FLIP_LONG_EDGE, "Both sides, turned on the long edge");
         Side(Native.QUORRA_DUPLEX_FLIP_SHORT_EDGE, "Both sides, turned on the short edge");
         sides.SelectedIndex = Math.Max(0, sided.IndexOf(wishes.Sides));
+        foreach ((_, string shown) in Scales)
+        {
+            scale.Items.Add(shown);
+        }
+        // §12.2's Table 147: /PrintScaling None is no scaling, and AppDefault is this program's own.
+        scale.SelectedIndex = wishes.Scaling == Native.QUORRA_PRINT_SCALING_NONE ? 0 : 1;
+        scale.IsEnabled = !grant.ScalingHeld;
         // The group of the three is named for a screen reader as its heading is for the eye.
         AutomationProperties.SetName(which, "Pages");
         AutomationProperties.SetName(copies, "Copies");
@@ -221,6 +255,7 @@ internal sealed class PrintDialogue
         Name(pages, "PrintPages");
         Name(copies, "PrintCopies");
         Name(sides, "PrintSides");
+        Name(scale, "PrintScale");
         Name(counted, "PrintCounted");
         Name(noPrinter, "PrintNoPrinter");
         AutomationProperties.SetLiveSetting(counted, AutomationLiveSetting.Polite);
@@ -231,9 +266,13 @@ internal sealed class PrintDialogue
         {
             column.Children.Add(Words("The document allows a print of low quality only, and that is what the paper gets."));
         }
-        foreach (UIElement part in new UIElement[] { printers, noPrinter, which, pages, counted, copies, sides })
+        foreach (UIElement part in new UIElement[] { printers, noPrinter, which, pages, counted, copies, sides, scale })
         {
             column.Children.Add(part);
+        }
+        if (grant.ScalingHeld)
+        {
+            column.Children.Add(Words("The document sets the size on the paper, and your settings hold to it."));
         }
         card = new ContentDialog
         {
@@ -323,7 +362,8 @@ internal sealed class PrintDialogue
     };
 
     private PrintChoice? Chosen() => printers.SelectedItem is string printer
-        ? new PrintChoice(printer, Typed(), (uint)copies.Value, sided[Math.Max(0, sides.SelectedIndex)])
+        ? new PrintChoice(printer, Typed(), (uint)copies.Value, sided[Math.Max(0, sides.SelectedIndex)],
+            Scales[Math.Max(0, scale.SelectedIndex)].Word)
         : null;
 
     private void Side(uint code, string words)
@@ -389,8 +429,19 @@ public sealed partial class MainWindow
             }
             else
             {
-                Say($"Nothing was printed: {outcome.Why}");
-                await ShowACard("Nothing was printed", ReadWords(outcome.Why));
+                string why = outcome.WhyNot(chosen.Printer);
+                Say($"Nothing was printed: {why}");
+                var card = new StackPanel { Spacing = 12 };
+                card.Children.Add(ReadWords(why));
+                var detail = new Expander
+                {
+                    Header = "Details",
+                    Content = ReadWords(outcome.Detail),
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                };
+                AutomationProperties.SetAutomationId(detail, "PrintDetails");
+                card.Children.Add(detail);
+                await ShowACard("Nothing was printed", new ScrollViewer { Content = card });
             }
         }
         finally

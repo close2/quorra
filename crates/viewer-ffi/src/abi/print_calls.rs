@@ -69,8 +69,9 @@ pub unsafe extern "C" fn quorra_print_document_free(document: *mut PrintDocument
 
 /// What a print dialogue opens with: the page on the screen, from one and 0 where there is none; and
 /// what the document in front asks for (§12.2, Table 147), the copies, 0
-/// for no number; the sides, a `QUORRA_DUPLEX_*` or `QUORRA_DUPLEX_INHERIT`; and the pages as
-/// `quorra_print_job_set_pages` reads them, empty for all.
+/// for no number; the sides, a `QUORRA_DUPLEX_*` or `QUORRA_DUPLEX_INHERIT`; the scaling, a
+/// `QUORRA_PRINT_SCALING_*`; and the pages as `quorra_print_job_set_pages` reads them, empty for
+/// all.
 ///
 /// # Safety
 ///
@@ -81,15 +82,17 @@ pub unsafe extern "C" fn quorra_window_print_wishes(
     at: *mut usize,
     copies: *mut u32,
     sides: *mut u32,
+    scaling: *mut u32,
     pages: *mut c_char,
     cap: usize,
     needed: *mut usize,
 ) -> c_int {
-    let (Some(window), Some(at), Some(copies), Some(sides)) = (
+    let (Some(window), Some(at), Some(copies), Some(sides), Some(scaling)) = (
         window.as_ref(),
         at.as_mut(),
         copies.as_mut(),
         sides.as_mut(),
+        scaling.as_mut(),
     ) else {
         return Status::NullArgument.code();
     };
@@ -99,6 +102,7 @@ pub unsafe extern "C" fn quorra_window_print_wishes(
     *sides = wishes
         .sides
         .map_or(QUORRA_DUPLEX_INHERIT, |sides| sides as u32);
+    *scaling = wishes.scaling as u32;
     copy_out(&wishes.pages, pages, cap, needed)
 }
 
