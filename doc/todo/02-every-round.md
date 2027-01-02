@@ -115,6 +115,7 @@ beside the sweeps that find each. They are the highest-yield reading this projec
 cargo fmt --all --check
 RUSTFLAGS="-D warnings" cargo clippy --workspace --all-targets   # `RUSTFLAGS` is not optional
 cargo nextest run --workspace
+QUORRA_TESTS_CONFINED=1 cargo nextest run -p viewer-gtk --lib   # the GTK window's own suite again, its documents read by workers (ADR 11723)
 cargo test --workspace --doc                # the one doctest nextest does not run
 cargo fmt --manifest-path fuzz/Cargo.toml --check                            # `fuzz/` is not a workspace member
 RUSTFLAGS="-D warnings" cargo clippy --manifest-path fuzz/Cargo.toml --all-targets   # nor is it here

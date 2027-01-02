@@ -737,7 +737,11 @@ ADRs 11535, 11536), or, where a worker has the document, read there and drawn he
    and not the window's. A `Seat` over such workers, one for each document, keeps the window's thread from ever waiting on their
    pipes: a thread for each carries commands and questions over and brings back what was said, an answer that has not come is
    `NotYet`, what is only drawn stands as it was last said, and what a window makes out of an answer waits for it
-   (`crates/viewer-host/src/native_window/hearing.rs`, ADRs 11641, 11642); of a page that crossed as marks the seat makes an `Event::NeedsRender` of its own, which the window answers as
+   (`crates/viewer-host/src/native_window/hearing.rs`, ADRs 11641, 11642); two things do not wait, the question a close puts about
+   unsaved work and a key where no field can have the focus (ADR 11724). A page that crosses as pixels is drawn on a thread of the
+   worker's own: the answer before it says where the page stands and that it is still drawn, and the window shows its last
+   picture there meanwhile, if that was made under the same ink (`crates/viewer-confined/src/worker/drawing.rs`, ADRs 11716, 11717).
+   A worker that reads for long is said on the line above the page, and Escape ends it (ADR 11719). Of a page that crossed as marks the seat makes an `Event::NeedsRender` of its own, which the window answers as
    in item 3 (`crates/viewer-seat/src/confined.rs`, `crates/viewer-seat/src/confined/courier.rs`, ADRs 11568, 11569, 11593).
    Where a worker dies, another is sent the file, the edits and the view, and the window goes on
    (`crates/viewer-seat/src/confined/keeper.rs`, ADR 11572).
@@ -793,7 +797,7 @@ sequenceDiagram
 
 **Maintenance note.** Depends on: `crates/viewer-core/src/viewer.rs`, `crates/viewer-seat/src/lib.rs`,
 `crates/viewer-seat/src/confined.rs`, `crates/viewer-seat/src/confined/courier.rs`, `crates/viewer-seat/src/confined/keeper.rs`,
-ADR 11568, ADR 11569, ADR 11572, ADR 11593, ADR 11597, ADR 11639, ADR 11640, ADR 11641, ADR 11642, `crates/viewer-core/src/elsewhere.rs`, `crates/viewer-host/src/native_window/hearing.rs`,
+ADR 11568, ADR 11569, ADR 11572, ADR 11593, ADR 11597, ADR 11639, ADR 11640, ADR 11641, ADR 11642, ADR 11716, ADR 11717, ADR 11719, ADR 11724, `crates/viewer-confined/src/worker/drawing.rs`, `crates/viewer-core/src/elsewhere.rs`, `crates/viewer-host/src/native_window/hearing.rs`,
 `crates/viewer-core/src/command.rs`, `crates/viewer-core/src/event.rs`,
 `crates/viewer-core/src/layout.rs`, `crates/viewer-core/src/open.rs`, `crates/viewer-core/src/open/pages.rs`,
 `crates/viewer-core/src/viewer/layout.rs`, `crates/viewer-core/src/viewer/opening.rs`,

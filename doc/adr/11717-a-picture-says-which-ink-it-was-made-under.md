@@ -1,6 +1,6 @@
 # 11717 — A picture that crosses says which ink it was made under
 
-Status: accepted and built. The greeting of the protocol is `PDFVCF56`. Session 3562.
+Status: accepted and built. The greeting of the protocol is `PDFVCF57`. Session 3562.
 Clauses: none.
 
 ## Context
