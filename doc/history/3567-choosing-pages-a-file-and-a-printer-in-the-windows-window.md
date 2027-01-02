@@ -8,4 +8,9 @@
 - **Steps in `tools/check-winui-window.ps1`** for all three in every look; once, two pages are printed to a printer that writes a PDF, which is then opened, and a printer that went away is said.
 - The text of the snapshot release says what the window does now.
 
-**Gates.** Here: format, clippy of `viewer-ffi`, `viewer-host` and `print-windows`, the Windows lint, the .NET check and rustdoc pass; `viewer-ffi` and `print-windows` 551 of 551; the named tests of `viewer-host` pass.
+- **Seen in the photographs and mended**: *Choose Pages* left the keyboard on the page, so Ctrl+A did not reach the list; in large text the line that says why nothing can be printed was out of sight beneath the field.
+- **Read again and stamped**: the twelve stages of four walks that 7e998a237 and `quorra.h` made stale; two of them say something new.
+
+**Gates.** Here: format, clippy of `viewer-ffi`, `viewer-host` and `print-windows`, the Windows lint, the .NET check and rustdoc pass; 550 of the 551 tests of `viewer-ffi` and `print-windows` in one run, and the last, which found a C# type written wrong, once that was mended; the named tests of `viewer-host` pass; the conformance package passes.
+On GitHub run 53268887847, on b4d91727c, was green but for the teaching stamps and four lines of the window drive, the same in each of its four looks: the keyboard above, and the line under the list in a narrow window, which follows from it.
+The other two were the drive's own: it named the lines of the menu otherwise than the window does, and took the page's word for a field for the box that is typed into. Two pages were printed to a printer that writes a PDF, which opened with two pages, and a printer that had gone was said.

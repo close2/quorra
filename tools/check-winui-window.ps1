@@ -3803,7 +3803,8 @@ function Show-Pages([string]$look) {
     $null = Get-Spot $id 0 0
     Set-Size $id $wide 760
     Step "the pages chosen with the pointer in $look" {
-      Run-Command $id 'choose pages'
+      # The other word for Every Page, which no other command has.
+      Run-Command $id 'select all pages'
       $rows = Get-Pages $id
       $focus = Get-Focus
       Verdict ($rows.Count -eq 3 -and $focus -like "ListItem 'Page 1*") 'Choose Pages shows the pages and gives their list the keyboard' "$($rows.Count) pages, the keyboard at $focus"
@@ -3826,7 +3827,7 @@ function Show-Pages([string]$look) {
       Verdict ((Get-ChosenPages $id) -eq '1 2') 'an arrow moves, and with Shift it chooses' "pages $(Get-ChosenPages $id), the keyboard at $(Get-Focus)"
       Type-Keys '+{F10}'
       $menu = Read-Under $id 'For the chosen pages'
-      Verdict (Test-Lines $menu @('Quarter Right', 'Move Page Down', 'Duplicate Page', 'Delete 2 Pages', 'Every Page')) 'their menu says what it does, and to how many' $menu.Found
+      Verdict (Test-Lines $menu @('Rotate Pages Quarter Right (2 Pages)', 'Move 2 Pages Down', 'Duplicate 2 Pages', 'Delete 2 Pages', 'Choose Pages Every Page')) 'their menu says what it does, and to how many' $menu.Found
       Shoot "$look-pages-menu"
       Press (Get-Line $menu 'Delete 2 Pages')
       $title = Get-Title $id '*page 1 of 1*'
@@ -3837,7 +3838,7 @@ function Show-Pages([string]$look) {
     }
     Step "the pages in a narrow window in $look" {
       Set-Size $id 500 620
-      Run-Command $id 'choose pages'
+      Run-Command $id 'odd pages'
       Type-Keys '^a'
       $said = Wait-PagesSay $id '3 of 3 pages chosen'
       $line = (Get-Over $id 'PagesSay').Element.Current.BoundingRectangle
@@ -3859,10 +3860,12 @@ function Show-FileField([string]$look) {
       $field = Wait-For $id { $_.Name -eq 'name' -and $_.Kind -eq 'Edit' } 60
       Set-Size $id $wide 760
       $choose = Get-Over $id 'FieldChooseFile'
-      $room = (Wait-For $id { $_.Name -eq 'name' -and $_.Kind -eq 'Edit' }).Element.Current.BoundingRectangle
+      # The page tells of the field at its whole rectangle, and the box that is typed into stands over it.
+      $whole = $field.Element.Current.BoundingRectangle
+      $room = (Wait-For $id { $_.Name -eq 'name' -and $_.Element.Current.ClassName -eq 'TextBox' }).Element.Current.BoundingRectangle
       $at = $choose.Element.Current.BoundingRectangle
-      Verdict ($choose.Name -eq 'Choose a file for name' -and [Math]::Abs($at.Left - $room.Right) -le 2 -and [Math]::Abs($at.Height - $room.Height) -le 2) `
-        'the button stands in the field, after its text' "'$($choose.Name)' at $at, the text at $room"
+      Verdict ($choose.Name -eq 'Choose a file for name' -and [Math]::Abs($at.Left - $room.Right) -le 2 -and [Math]::Abs($at.Right - $whole.Right) -le 2 -and [Math]::Abs($at.Height - $room.Height) -le 2) `
+        'the button stands in the field, after its text' "'$($choose.Name)' at $at, the text at $room, the field at $whole"
       (Wait-For $id { $_.Name -eq 'name' -and $_.Kind -eq 'Edit' }).Element.SetFocus()
       Type-Keys '{TAB}'
       $focus = Get-Focus
@@ -3940,6 +3943,8 @@ function Show-Printing([string]$look, [switch]$Whole) {
         try {
           $title = Get-Title $paper.Id '*of 2*'
           Verdict ($title -like '*of 2*') 'what was printed opens, and has two pages' "'$title'"
+          Run-Command $paper.Id 'last page'
+          $null = Get-Title $paper.Id '*page 2 of 2*'
           Push-Paper $paper.Id
           Shoot 'printed-opened'
         } finally { if (-not $paper.HasExited) { Stop-Process -Id $paper.Id -Force } }

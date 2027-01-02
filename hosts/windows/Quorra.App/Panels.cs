@@ -330,6 +330,7 @@ internal sealed class WindowPanels
     {
         if (!available) return;
         SetAvailable(true, true, tab);
+        if (Lists(Native.QUORRA_TAB_PAGES)) pages.TakeTheKeyboard();
         if (Lists(Native.QUORRA_TAB_COMMENTS)) comments.TakeTheKeyboard();
         if (Lists(Native.QUORRA_TAB_FINDS)) finds.TakeTheKeyboard();
     }

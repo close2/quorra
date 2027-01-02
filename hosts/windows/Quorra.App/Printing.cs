@@ -306,6 +306,11 @@ internal sealed class PrintDialogue
             1 => "1 page",
             _ => $"{named} pages",
         };
+        if (some && counted.IsLoaded)
+        {
+            // Large text leaves the line beneath out of sight, and it says why nothing can be printed.
+            counted.StartBringIntoView();
+        }
         card.IsPrimaryButtonEnabled = printers.SelectedIndex >= 0 && named > 0 && copies.Value is >= 1 and <= MostCopies;
     }
 

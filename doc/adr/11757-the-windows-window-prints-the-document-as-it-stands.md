@@ -36,6 +36,3 @@ Opening it starts a worker and has a file read. The window stays usable, and a c
 ## Consequences
 
 What a view holds and no file does, except layers (ADR 11758), is not carried: an annotation that an action has hidden is printed as the file has it.
-
-The window's job on GitHub presses all of this in four looks. Its step took 39 minutes before, and is priced at ten more with a margin of a quarter: its
-ceiling is 64 minutes, and the job's 90.
