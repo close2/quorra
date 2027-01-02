@@ -1078,6 +1078,8 @@ caller through `crates/pdf-archive-convert/src/lib.rs::Converted`'s `conversion`
   The transfer functions carried in colours stand there whole (`carried_transfers`, ADR 11618), with where an XFA form's
   data went (`form_data`, ADR 11619) and, of a document that is a folder of files, what became of each (`collection`,
   ADR 11617).
+  Each ICC profile whose data its own filter refuses is named with the space written in its place
+  (`undecodable_profiles`, ADR 11649).
   Each signature removed is named with what its value stated of the certificate's issuer and the time,
   under words saying nobody verified it here (`stated_and_not_verified` in the JSON, ADR 11653).
   A document written as pictures says so before its pages, with how many there are, what they carry, how many
@@ -1098,7 +1100,7 @@ caller through `crates/pdf-archive-convert/src/lib.rs::Converted`'s `conversion`
   (a refused row's `because` word and `reason` instead, and its `cause` where a reader's own error
   stopped the step, ADR 6653; a `tolerated` object where the validator found a tolerance, ADR
   7789), `achieved`, `substituted_fonts`, `constructed_appearances`, `recorded_in_xmp_history`, `settled`,
-  `document_as_pictures`, `text_strings_restated`, `form_data`, `carried_transfer_functions`, `collection`, `unmapped_structure_types`, `unknown_characters`, `within_the_limits`, `inks_renamed`, `enveloped`, `opened_by_password_list_line`, `tried`, `redrawn_fonts`, and `cuts`, of the source beside them and of the output inside `achieved`.
+  `document_as_pictures`, `text_strings_restated`, `form_data`, `carried_transfer_functions`, `collection`, `unmapped_structure_types`, `unknown_characters`, `within_the_limits`, `inks_renamed`, `undecodable_profiles`, `enveloped`, `opened_by_password_list_line`, `tried`, `redrawn_fonts`, and `cuts`, of the source beside them and of the output inside `achieved`.
   Beside it, the seam's `Report` says what became of a PDF/UA claim: `accessibility`, each entry's
   `loss` the sentence the error stream prints after *accessibility:*, and where the claim was cut
   because the source did not meet its part, `unmet` with each finding and `tolerated` with what
@@ -1173,7 +1175,7 @@ flowchart TD
 `crates/pdf-model/src/xmp.rs`,
 `crates/quorra-transform/src/bin/quorra-transform.rs`, `crates/pdf-transform/src/executor.rs`,
 `crates/quorra-transform/src/bin/quorra-transform-worker.rs`, `crates/pdf-transform/src/lib.rs`
-(`Exit`, `Report::exit`, `Report::failure_to_json`, `Unopened`, `shortfall_json`), `crates/pdf-transform/src/mend.rs`, ADR 11065, `crates/pdf-archive-convert/src/profiles.rs`, ADR 0927, ADR 2140, ADR 6269, ADR 6653, ADR 7789, ADR 7853, ADR 9134, ADR 9167, ADR 9367, ADR 9391, ADR 9407, ADR 9431, ADR 9447, ADR 9471, ADR 9594, ADR 9595, ADR 9776, ADR 9813, ADR 9818, ADR 9870, ADR 10005, ADR 10224, ADR 10238, ADR 11577, ADR 11579, ADR 11653, ADR 11666, ADR 11667, ADR 11693 and ADR 11694, `crates/quorra-transform/src/bin/quorra-transform/changes.rs`,
+(`Exit`, `Report::exit`, `Report::failure_to_json`, `Unopened`, `shortfall_json`), `crates/pdf-transform/src/mend.rs`, ADR 11065, `crates/pdf-archive-convert/src/profiles.rs`, ADR 0927, ADR 2140, ADR 6269, ADR 6653, ADR 7789, ADR 7853, ADR 9134, ADR 9167, ADR 9367, ADR 9391, ADR 9407, ADR 9431, ADR 9447, ADR 9471, ADR 9594, ADR 9595, ADR 9776, ADR 9813, ADR 9818, ADR 9870, ADR 10005, ADR 10224, ADR 10238, ADR 11577, ADR 11579, ADR 11649, ADR 11653, ADR 11666, ADR 11667, ADR 11693 and ADR 11694, `crates/quorra-transform/src/bin/quorra-transform/changes.rs`,
 `crates/pdf-archive-convert/src/report/records.rs`, `crates/pdf-archive-convert/src/facts.rs`. Redraw it
 when an exit status joins or leaves, when a
 field joins the report without joining both its forms, when the statement page

@@ -18,9 +18,9 @@ use crate::smaller::{Did, InRows, Making};
 /// it is there with them ([`begin`]). Nothing is asked where the document is not to be changed, which has
 /// then been said (ADR 11373), and one that is open stays the one there is.
 pub(super) fn ask(window: &mut (impl NativeWindow + ?Sized)) {
-    if clean_copies::told_or_said(window).is_none() {
+    let Some(told) = clean_copies::told_or_said(window) else {
         return;
-    }
+    };
     let state = window.state_mut();
     let document = state.documents.focused();
     if state
@@ -31,6 +31,7 @@ pub(super) fn ask(window: &mut (impl NativeWindow + ?Sized)) {
         window.show_smaller();
         return;
     }
+    state.smaller_told = Some(told);
     state.copy_to = Some(CopyTo {
         document,
         place: std::path::PathBuf::new(),
@@ -57,7 +58,8 @@ pub(super) fn begin(
             return;
         }
     };
-    let Some(told) = clean_copies::told_or_said(window) else {
+    let asked = window.state_mut().smaller_told.take();
+    let Some(told) = asked.or_else(|| clean_copies::told_or_said(window)) else {
         return;
     };
     let first = !window.state().looking();
