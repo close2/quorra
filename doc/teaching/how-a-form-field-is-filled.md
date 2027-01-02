@@ -210,7 +210,7 @@ There are two shapes of window, and the difference is who draws the field.
   and the caret and the selection are asked of the core (`Query::Caret`, `Query::FieldSelection`)
   so that they sit on the glyphs stage 5 lays out. `crates/viewer-ui/src/bin/quorra/window.rs`'s
   `pressed_at` offers every key to the card it was pressed at — a question, a script's among them,
-  the print panel (ADR 8998), *Make Smaller…* (ADR 11586), or the three steps of an archive (ADR 11667) — then, where no card was up, to the box of a note and the bar beside marked words while the
+  the print panel (ADR 8998), *Make Smaller…* (ADR 11586), *Take Them Out…* (ADR 11741), or the three steps of an archive (ADR 11667) — then, where no card was up, to the box of a note and the bar beside marked words while the
   keyboard is in them (`crates/viewer-ui/src/bin/quorra/noting.rs`, ADRs 11354, 11355), then to the menu of a right click while it is open or
   where the key opens it (`crates/viewer-ui/src/bin/quorra/context_menu.rs`, ADR 11212), then to *Find a Command*'s list while it is up or where
   the key opens it (`crates/viewer-ui/src/bin/quorra/commands.rs`, ADR 11166), then to the strip that names the signatures, and what was changed after them, beside the
@@ -822,8 +822,9 @@ would leave out something the person did is refused whole and nothing is written
 6. **Where places are marked to be blacked out, the window asks first.** A mark is an annotation in the same
    update and takes nothing out of the file, so the save is held until the person says that the words may stay in it
    (`crates/viewer-host/src/blackout.rs`, ADR 11411). *Take Them Out…* is the other way: the same bytes,
-   the field's value among them, go to the confined worker of item 4, which writes a new file without what is
-   marked, and the unsaved mark stays (`crates/viewer-host/src/blackout/taking_out.rs`, ADR 11451).
+   the field's value among them, go to the confined worker of item 4, which makes a new file without what is
+   marked; its pages are held against these in the dialogue before a place for it is asked for, and the unsaved mark stays
+   (`crates/viewer-host/src/blackout/taking_out.rs`, ADRs 11451, 11741).
 
 **And the loop closes when the file is opened again.** §7.5.6 binds the reader too: "it shall build
 its cross-reference information in such a way that the most recent copy of each object shall be the
