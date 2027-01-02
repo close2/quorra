@@ -431,6 +431,9 @@ fn a_file_is_attached_and_removed_from_the_menu() {
 
 /// The text of the editor that lies over the text box.
 fn typing_into(host: &Rc<RefCell<Host>>) -> gtk4::TextBuffer {
+    turn_until(host, "typed into the box", |host| {
+        host.text_box_editor.is_some()
+    });
     host.borrow()
         .text_box_editor
         .as_ref()
@@ -445,20 +448,30 @@ fn typing_into(host: &Rc<RefCell<Host>>) -> gtk4::TextBuffer {
 fn a_text_box_is_made_and_typed_into_by_key_and_escape_keeps_its_words() {
     use viewer_core::{Answer, Query};
     let host = a_window();
-    let says = || match host.borrow().state.viewer.query(Query::Dirty) {
-        Answer::Dirty(true) => {
-            let host = host.borrow();
-            let (from, to) =
-                viewer_host::annotating::box_in_the_middle(&host.state.viewer, host.state.viewport)
-                    .expect("a page is shown");
-            // A box in the middle sends the next one below it, by a tenth of its height more.
-            let middle = (
-                f32::midpoint(from.0, to.0),
-                f32::midpoint(from.1, to.1) - (to.1 - from.1) * 1.1,
-            );
-            viewer_host::annotating::free_text_at(&host.state.viewer, middle).map(|(_, text)| text)
+    let says = || {
+        let is_dirty = matches!(
+            host.borrow().state.viewer.query(Query::Dirty),
+            Answer::Dirty(true)
+        );
+        if !is_dirty {
+            return None;
         }
-        _ => None,
+        let (from, to) = host
+            .borrow_mut()
+            .answered(|host| {
+                let state = &host.state;
+                viewer_host::annotating::box_in_the_middle(&state.viewer, state.viewport)
+            })
+            .expect("answered")
+            .expect("a page is shown");
+        // A box in the middle sends the next one below it, by a tenth of its height more.
+        let middle = (
+            f32::midpoint(from.0, to.0),
+            f32::midpoint(from.1, to.1) - (to.1 - from.1) * 1.1,
+        );
+        host.borrow_mut()
+            .answered(|host| viewer_host::annotating::free_text_at(&host.state.viewer, middle))
+            .map(|(_, text)| text)
     };
     let enter = || {
         host.borrow_mut()
@@ -496,12 +509,19 @@ fn a_text_box_is_made_and_typed_into_by_key_and_escape_keeps_its_words() {
         Some("kept"),
         "Escape lost what was typed"
     );
+    // `says` borrows the window itself, so it is not for `turn_until`.
+    let context = glib::MainContext::default();
+    let began = Instant::now();
     host.borrow_mut().dispatch(viewer_core::Command::Undo);
-    turn_until(&host, "took back the words", |_| {
-        says().is_some_and(|said| said.is_empty())
-    });
+    while says().is_none_or(|said| !said.is_empty()) {
+        assert!(began.elapsed() < Duration::from_mins(2), "the words stayed");
+        context.iteration(false);
+    }
     host.borrow_mut().dispatch(viewer_core::Command::Undo);
-    turn_until(&host, "took back the box", |_| says().is_none());
+    while says().is_some() {
+        assert!(began.elapsed() < Duration::from_mins(2), "the box stayed");
+        context.iteration(false);
+    }
 }
 
 /// **§12.5.6.6's annotation is drawn as a rectangle and typed into** in this window, where `t`
@@ -965,16 +985,14 @@ fn collect_password_entries(widget: &gtk4::Widget, into: &mut Vec<gtk4::Password
 fn a_print_job_holds_a_drop_a_press_and_a_tool_button_until_it_ends() {
     use viewer_core::{Answer, Command, PointerAction, Printing, Query, Sheet};
     let host = a_window();
-    let begun: Vec<_> = host
-        .borrow_mut()
-        .state
-        .viewer
-        .handle(Command::Print(Printing::Start(Sheet {
+    host.borrow_mut()
+        .told(Command::Print(Printing::Start(Sheet {
             media: None,
             scale: 1.0,
             page_scale: 1.0,
         })));
-    drop(begun);
+    host.borrow_mut()
+        .answered(|host| drop(host.state.viewer.query(Query::PrintPage(0))));
     let Answer::PrintPage(printed) = host.borrow().state.viewer.query(Query::PrintPage(0)) else {
         panic!("the core granted the print operation");
     };

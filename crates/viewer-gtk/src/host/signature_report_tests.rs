@@ -10,6 +10,11 @@ use super::chrome_tests::a_window_on;
 /// loop's thread digests none of the file.
 #[gtk4::test]
 fn the_report_is_made_beside_the_window_and_the_wait_is_said() {
+    if super::hearing::is_only_here(
+        "the worker checks the signatures, and the test waits until it has",
+    ) {
+        return;
+    }
     let host = a_window_on(std::path::Path::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../viewer-core/tests/fixtures/current_crl_report/current.pdf"

@@ -94,6 +94,8 @@ pub struct Launch {
     hearing: crate::sound::Hearing,
     /// How the reader had the window look, for its first size and its tools (ADR 11240).
     look: crate::kept_settings::Look,
+    /// Which process reads the document.
+    side: crate::Side,
 }
 
 impl Launch {
@@ -172,6 +174,7 @@ impl Launch {
         let trusting = reader.trusting();
         let preferences = crate::Preferences::stated(&reader);
         let look = reader.look;
+        let side = reader.side.clone();
         let (refusals, refused) = match refusals {
             Refusals::Held => {
                 let (sending, held) = std::sync::mpsc::channel();
@@ -182,10 +185,12 @@ impl Launch {
         let plays_here = hearing.plays_here();
         let shows_video = hearing.shows_video();
         let media_windows = hearing.media_windows();
+        let reads = side.clone();
         let anticipated = crate::Loading::start(move || {
             // No viewport: the window does not exist yet, and the core renders nothing into one
             // with no extent.
-            let mut viewer = crate::loading::viewer((0, 0));
+            let mut waited = reads.waited((0, 0));
+            let viewer = &mut waited.viewer;
             let mut events = Vec::new();
             let supply = reader.commands();
             for command in supply.commands {
@@ -216,8 +221,18 @@ impl Launch {
             // Page one read here as `Seat::anticipate` reads it, and drawn beside the read on a
             // thread of its own once the read has run `GLIMPSE_AFTER` (ADR 1855): the read keeps
             // the thread the launch placed it on (trap 154).
-            events.extend(drawing_ahead.anticipate(&mut viewer));
-            (viewer, events)
+            // A viewer that answers later has said how the document opened before the window takes it in,
+            // as one that answers at once has; the page is read beside whatever comes next.
+            events.extend(waited.hears());
+            if waited.viewer.answers_later() {
+                for refusal in waited.viewer.reference_refusals() {
+                    if !refusals.say(refusal.to_string()) {
+                        break;
+                    }
+                }
+            }
+            events.extend(drawing_ahead.anticipate(&mut waited.viewer));
+            (waited.viewer, events)
         });
         Self {
             bytes,
@@ -233,6 +248,7 @@ impl Launch {
             refused,
             hearing,
             look,
+            side,
         }
     }
 
@@ -266,6 +282,7 @@ impl Launch {
         .preferring(self.preferences)
         .heard_by(self.hearing)
         .with_look(self.look)
+        .read_by(&self.side)
         .refusing(self.refused)
         .opening(self.anticipated)
     }

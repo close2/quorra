@@ -4,7 +4,7 @@
 //! and runs only where somebody seeds the fuzzer. A question it did not know stopped it there, months
 //! after the question arrived, and the target ran over an empty corpus meanwhile (ADR 11200).
 
-use super::super::{decode_command, decode_query};
+use super::super::{decode_command, decode_method, decode_query};
 
 #[test]
 fn the_seeder_states_every_message_as_it_is_read() {
@@ -35,6 +35,7 @@ fn the_seeder_states_every_message_as_it_is_read() {
             .collect();
         let refused = match what {
             "question" => decode_query(&bytes).err(),
+            "method" => decode_method(&bytes).err(),
             "command" => decode_command(&bytes).err(),
             _ => panic!("{line}"),
         };

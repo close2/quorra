@@ -652,6 +652,11 @@ impl NativeWindow for Host {
             }
             Press::Click(at) => self.click_at(at),
             Press::Measure(at) => self.measure_now(at),
+            Press::Chosen(index) => self.choose_command(index),
+            Press::Type(at) => {
+                let pointed = viewer_host::annotating::type_at(self, at);
+                self.after_the_gesture(pointed);
+            }
             Press::Act(act) => self.window_act(act),
             // This window keeps none under a number.
             Press::Own(_) => {}

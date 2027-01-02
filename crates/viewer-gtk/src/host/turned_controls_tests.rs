@@ -73,11 +73,7 @@ fn a_check_box_turned_in_the_window_runs_its_action() {
     turn_until(&host, "turned the box", |host| stands(host).1);
     assert_eq!(stands(&host.borrow()), (String::new(), true));
     let mut host = host.borrow_mut();
-    host.state
-        .viewer
-        .handle(Command::Undo)
-        .into_iter()
-        .for_each(drop);
+    host.told(Command::Undo);
     assert_eq!(stands(&host), ("stated".to_owned(), false), "one step");
 }
 
@@ -213,11 +209,7 @@ fn a_window_with(
         .with(Operation::BreakCertification, RestrictionLevel::Off)
         .with(Operation::FillInForm, level);
     host.borrow_mut()
-        .state
-        .viewer
-        .handle(Command::Restrict(RestrictionScope::Window(level)))
-        .into_iter()
-        .for_each(drop);
+        .told(Command::Restrict(RestrictionScope::Window(level)));
     (host, control, path)
 }
 
@@ -243,12 +235,7 @@ fn a_check_box_clicked_with_the_mouse_runs_its_action_once() {
     let (host, control, _path) = a_window_with("box", RestrictionLevel::Off);
     click(&host, &control);
     assert_eq!(stands(&host.borrow()), (String::new(), true));
-    host.borrow_mut()
-        .state
-        .viewer
-        .handle(Command::Undo)
-        .into_iter()
-        .for_each(drop);
+    host.borrow_mut().told(Command::Undo);
     assert_eq!(
         stands(&host.borrow()),
         ("stated".to_owned(), false),
@@ -262,15 +249,10 @@ fn a_check_box_clicked_with_the_mouse_waits_for_the_reader_s_answer() {
     let (host, control, _path) = a_window_with("box", RestrictionLevel::Ask);
     click(&host, &control);
     assert_eq!(stands(&host.borrow()), ("stated".to_owned(), false));
-    host.borrow_mut()
-        .state
-        .viewer
-        .handle(Command::Answer {
-            document: viewer_core::DocumentId(1),
-            proceed: false,
-        })
-        .into_iter()
-        .for_each(drop);
+    host.borrow_mut().told(Command::Answer {
+        document: viewer_core::DocumentId(1),
+        proceed: false,
+    });
     assert_eq!(stands(&host.borrow()), ("stated".to_owned(), false));
 }
 

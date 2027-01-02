@@ -72,6 +72,8 @@ mod context_menu_tests;
 mod drawing;
 #[cfg(test)]
 mod early_zoom_tests;
+#[cfg(test)]
+mod late_answers_tests;
 pub(crate) mod lists;
 #[cfg(test)]
 mod note_box_tests;
@@ -94,10 +96,12 @@ mod undo_words_tests;
 #[cfg(test)]
 use crate::worker_programs;
 pub use drawing::device_lane;
+pub use hearing::confined_side;
 mod find;
 mod finds;
 mod forms;
 mod fresh_copy;
+mod hearing;
 pub(crate) use fresh_copy::fresh_copy_chooser;
 mod comments;
 mod input;
@@ -280,6 +284,11 @@ impl Opening {
         reader: viewer_host::ReaderWords,
         hearing: viewer_host::sound::Hearing,
     ) -> Result<Self, HostError> {
+        #[cfg(test)]
+        let reader = viewer_host::ReaderWords {
+            side: hearing::side_under_test(),
+            ..reader
+        };
         // Open on disk rather than read whole: the core reads what page one needs through the
         // handle, and the file's size stops being the launch's cost (ADR 0809).
         let bytes =
@@ -537,6 +546,14 @@ pub struct Host {
     /// The page of a print job drawing on a thread of its own while GTK's print operation waits
     /// for it, until it is painted (review 2392-Q04, ADR 4127).
     print_sheet: Option<viewer_host::printing::PrintingPage>,
+    /// The page that a worker reads is looked at, for a bar to go up where that is long.
+    looks_at_the_reading: bool,
+    /// The timer of [`Self::look_for_answers`] runs.
+    looks_for_answers: bool,
+    /// The page of a print job that is drawn once the worker that reads the document has answered for it.
+    print_awaits: Option<printing::Awaited>,
+    /// The menu a person asked for that opens once the worker has said what it is made out of.
+    menu_awaits: Option<context_menu::Awaited>,
     /// A print job waits for its pages to be counted, until they are or Escape ends it (ADR 10459).
     print_uncounted: bool,
     /// A print job on the press's route, from the dialogue's close until the printer has answered
@@ -728,7 +745,7 @@ impl Host {
                 path.display()
             ),
         );
-        Rc::new_cyclic(|me| {
+        let host = Rc::new_cyclic(|me| {
             let chrome = Rc::new(RefCell::new(Chrome {
                 scale: 1.0,
                 ..Chrome::default()
@@ -743,6 +760,10 @@ impl Host {
                 shown: pictures::HeldUp::default(),
                 drawing_armed: None,
                 print_sheet: None,
+                print_awaits: None,
+                menu_awaits: None,
+                looks_at_the_reading: false,
+                looks_for_answers: false,
                 print_uncounted: false,
                 press_print: None,
                 script_dialogue: None,
@@ -789,7 +810,9 @@ impl Host {
                 // the moment the document opens.
                 armed: None,
             })
-        })
+        });
+        hearing::wakes(&host);
+        host
     }
 
     /// This host, weakly, for a callback that has to reach it after the borrow that armed it ends.
@@ -850,7 +873,9 @@ impl NativeWindow for Host {
         use viewer_host::Press;
         match press {
             Press::Key(key, held) => {
-                self.decide_the_key(key, held, viewer_host::Keyboard::Page);
+                if self.key_of_a_tool(key, held).is_none() {
+                    self.decide_the_key(key, held, viewer_host::Keyboard::Page);
+                }
             }
             Press::Pointer(at, action) => {
                 let pointed = viewer_host::annotating::carry_out(self, at, action);
@@ -860,6 +885,11 @@ impl NativeWindow for Host {
             }
             Press::Click(at) => self.click_at(at),
             Press::Measure(at) => self.measure_now(at),
+            Press::Chosen(index) => self.choose_command(index),
+            Press::Type(at) => {
+                let pointed = viewer_host::annotating::type_at(self, at);
+                self.after_the_gesture(pointed);
+            }
             Press::Act(act) => {
                 self.window_act(act);
             }

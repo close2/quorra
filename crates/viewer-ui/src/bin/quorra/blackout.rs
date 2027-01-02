@@ -154,7 +154,7 @@ impl App {
         match self.arranging.key(&self.viewer, viewport, key, held) {
             None => return false,
             Some(Keyed::Framed { came: true }) => tell!("note: {FRAME_BY_KEY}"),
-            Some(Keyed::Framed { came: false }) => {}
+            Some(Keyed::Framed { came: false } | Keyed::NotYet) => {}
             Some(Keyed::Marks(command)) => self.dispatch(command),
         }
         self.redraw();

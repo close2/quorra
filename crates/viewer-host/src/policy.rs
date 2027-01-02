@@ -209,6 +209,10 @@ pub fn restrictions(
 /// that the faces are then parsed in an *unconfined* process, and that is a reader's to make.
 pub const MACHINE_FONTS: &str = "--machine-fonts";
 
+/// The word that takes the faces of this machine away from the workers of a window that lends them unless
+/// it is told otherwise (`doc/questions/A2871`).
+pub const NO_MACHINE_FONTS: &str = "--no-machine-fonts";
+
 /// The environment name for the same setting, for a window nobody typed a command line at.
 ///
 /// A window is usually started from a desktop entry or a file manager, so the flag above reaches

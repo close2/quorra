@@ -120,7 +120,7 @@ mod script_level;
 mod window_runners;
 mod worker;
 
-pub use by_method::{Answered, Method};
+pub use by_method::{About, Answered, Method, Past, Standing, Under};
 pub use memory::Memory;
 pub use printing::{CrossedPage, PageLoss};
 pub use protocol::display_list::{Crossing, RasterReason, Uncodable};
@@ -255,6 +255,28 @@ pub mod wire {
     /// See [`events`].
     pub fn query(bytes: &[u8]) -> Result<Question, ProtocolError> {
         protocol::decode_query(bytes).map(Question)
+    }
+
+    /// Reads a question [`viewer_core::Viewer`] answers by a method, as a confined worker reads it.
+    ///
+    /// # Errors
+    ///
+    /// See [`events`].
+    pub fn method(bytes: &[u8]) -> Result<crate::Method, ProtocolError> {
+        protocol::decode_method(bytes).map(|(method, _)| method)
+    }
+
+    /// Reads the answer to `method`, as a worker writes it; `None` where it says that the one before still
+    /// stands.
+    ///
+    /// # Errors
+    ///
+    /// See [`events`].
+    pub fn answered(
+        method: &crate::Method,
+        bytes: &[u8],
+    ) -> Result<Option<crate::Answered>, ProtocolError> {
+        protocol::decode_answered(method, bytes)
     }
 
     /// Reads one page's resolved marks, as a confined worker writes them (ADR 0607).
@@ -1056,6 +1078,8 @@ pub struct Confined {
     behind: Vec<(u8, Vec<u8>)>,
     /// What goes down behind those and is answered by a method ([`Self::ask_methods_behind`]).
     methods_behind: Vec<Method>,
+    /// The answers to those that the worker need not send again.
+    remembered: by_method::Remembered,
     /// The answers that came before they were asked for. Dropped by whatever may make them another's:
     /// every message that is no question. In the order they were asked, which is the order they are read
     /// in, so that the one looked for is nearly always the first.
@@ -1112,6 +1136,7 @@ impl Confined {
             saves: saves_named::SavesNamed::default(),
             behind: Vec::new(),
             methods_behind: Vec::new(),
+            remembered: by_method::Remembered::default(),
             early: VecDeque::new(),
         })
     }
@@ -1538,8 +1563,8 @@ impl Confined {
         let mut asked = std::mem::take(&mut self.behind);
         // Most windows ask none: `confined_path` counts what a turn back costs without.
         if !self.methods_behind.is_empty() {
-            let methods = self.methods_behind.drain(..);
-            asked.extend(methods.map(|method| (method.frame(), method.payload())));
+            let methods = std::mem::take(&mut self.methods_behind);
+            asked.extend(self.frames_of(&methods));
         }
         self.host.send_together(&asked)?;
         Ok(asked)

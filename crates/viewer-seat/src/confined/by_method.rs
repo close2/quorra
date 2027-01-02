@@ -4,12 +4,14 @@
 use std::cell::RefCell;
 
 use viewer_confined::{Answered, Method};
+use viewer_core::{Command, Holding};
 
 /// How many times the viewer is heard before a thing the window no longer asks is no longer asked ahead.
 const ASKED_AHEAD_FOR: u64 = 2;
 
-/// How many answers are held, newest kept: one of each kind for a document, and one for each operation.
-const MOST: usize = 32;
+/// How many answers are held, newest kept: one of each kind for a document, one for each operation, and
+/// one for each place, note and point a window draws something at.
+const MOST: usize = 256;
 
 /// One answer as the courier hands it over.
 #[derive(Debug)]
@@ -34,10 +36,10 @@ impl ByMethod {
     /// Notes that the window asks `method`, having heard its viewer `heard` times. Whether the courier is
     /// to be told: no exchange under way brings it.
     pub(super) fn is_wanted(&self, method: Method, heard: u64) -> bool {
-        if is_asked_ahead(method) {
+        if is_asked_ahead(&method) {
             let mut lately = self.lately.borrow_mut();
             lately.retain(|(asked, _)| *asked != method);
-            lately.push((method, heard));
+            lately.push((method.clone(), heard));
         }
         let mut coming = self.coming.borrow_mut();
         let sends = !coming.contains(&method);
@@ -47,14 +49,19 @@ impl ByMethod {
         sends
     }
 
-    /// What goes down behind the next command, everything before it being of another state from then on.
-    pub(super) fn behind(&mut self) -> Vec<Method> {
-        let methods: Vec<Method> = self
+    /// What goes down behind `command`, everything before it being of another state from then on. Where it
+    /// brings the pointer somewhere, what is there is asked too: a press with the other button opens a menu
+    /// of it at once.
+    pub(super) fn behind(&mut self, command: &Command) -> Vec<Method> {
+        let mut methods: Vec<Method> = self
             .lately
             .get_mut()
             .iter()
-            .map(|(asked, _)| *asked)
+            .map(|(asked, _)| asked.clone())
             .collect();
+        if let Command::Pointer { at, .. } = command.bare() {
+            methods.push(Method::Under(Holding::At(*at)));
+        }
         self.coming.get_mut().clone_from(&methods);
         methods
     }
@@ -75,8 +82,16 @@ impl ByMethod {
             .retain(|(_, at)| heard.saturating_sub(*at) < ASKED_AHEAD_FOR);
     }
 
+    /// Whether something is on its way that is of the state after command number `sent`.
+    pub(super) fn owes(&self, sent: u64) -> bool {
+        self.coming
+            .borrow()
+            .iter()
+            .any(|method| self.find(method).is_none_or(|made| made.through != sent))
+    }
+
     /// The answer to `method` as it stands after command number `sent`.
-    pub(super) fn current(&self, method: Method, sent: u64) -> Option<&Answered> {
+    pub(super) fn current(&self, method: &Method, sent: u64) -> Option<&Answered> {
         self.find(method)
             .filter(|made| made.through == sent)?
             .answer
@@ -84,22 +99,38 @@ impl ByMethod {
     }
 
     /// The last answer to it, whatever has been sent since.
-    pub(super) fn last(&self, method: Method) -> Option<&Answered> {
+    pub(super) fn last(&self, method: &Method) -> Option<&Answered> {
         self.find(method)?.answer.as_ref()
     }
 
-    fn find(&self, method: Method) -> Option<&Made> {
-        self.known.iter().find(|made| made.method == method)
+    fn find(&self, method: &Method) -> Option<&Made> {
+        self.known.iter().find(|made| made.method == *method)
     }
 }
 
 /// Whether a window that asks `method` asks it again after the next command: what *Undo* would do stands
-/// in its menu. The others are asked once, before something is begun, and one of them reads every page's
-/// list of annotations.
-const fn is_asked_ahead(method: Method) -> bool {
+/// in its menu, and what it draws stands at a place that moves with the view. The others are asked once,
+/// before something is begun, and some of them read every page's list of annotations or every state of
+/// the file.
+const fn is_asked_ahead(method: &Method) -> bool {
     match method {
-        Method::UndoAndRedo(_) => true,
-        Method::Allowed(_) | Method::MarkedPages(_) => false,
+        Method::UndoAndRedo(_)
+        | Method::Standing(_)
+        | Method::About(_)
+        | Method::Past(_)
+        | Method::ShownAt(_)
+        | Method::SignatureMarks
+        | Method::Refuses(..)
+        | Method::NoteSays(_) => true,
+        Method::Allowed(_)
+        | Method::MarkedPages(_)
+        | Method::EarlierStates(_)
+        | Method::Under(_)
+        | Method::MatchAs(_)
+        | Method::Words(_)
+        | Method::Places { .. }
+        | Method::Comments(_)
+        | Method::Picture(_) => false,
     }
 }
 
@@ -108,19 +139,22 @@ mod tests {
     use super::{ByMethod, Made};
     use pdf_model::restriction::Operation;
     use viewer_confined::{Answered, Method, Steps};
-    use viewer_core::{Allowed, DocumentId};
+    use viewer_core::{Allowed, Command, DocumentId};
 
     #[test]
     fn a_menu_s_undo_is_asked_ahead_and_a_question_before_an_act_is_not() {
         let undo = Method::UndoAndRedo(DocumentId(1));
         let copies = Method::Allowed(Operation::Extract);
         let mut by_method = ByMethod::default();
-        assert!(by_method.is_wanted(undo, 1));
-        assert!(!by_method.is_wanted(undo, 1), "it is on its way");
-        assert!(by_method.is_wanted(copies, 1));
-        assert_eq!(by_method.behind(), [undo]);
-        assert!(!by_method.is_wanted(undo, 1), "the command brings it");
-        assert!(by_method.is_wanted(copies, 1), "and not this");
+        assert!(by_method.is_wanted(undo.clone(), 1));
+        assert!(!by_method.is_wanted(undo.clone(), 1), "it is on its way");
+        assert!(by_method.is_wanted(copies.clone(), 1));
+        assert_eq!(by_method.behind(&Command::Presented), vec![undo.clone()]);
+        assert!(
+            !by_method.is_wanted(undo.clone(), 1),
+            "the command brings it"
+        );
+        assert!(by_method.is_wanted(copies.clone(), 1), "and not this");
         let steps = Answered::UndoAndRedo(Box::new(Steps {
             undo: None,
             redo: None,
@@ -132,17 +166,17 @@ mod tests {
         };
         by_method.take(
             vec![
-                made(undo, steps),
+                made(undo.clone(), steps),
                 made(copies, Answered::Allowed(Allowed::Freely)),
             ],
             2,
         );
-        assert!(by_method.current(undo, 4).is_some());
-        assert!(by_method.current(undo, 5).is_none());
-        assert!(by_method.last(undo).is_some());
+        assert!(by_method.current(&undo, 4).is_some());
+        assert!(by_method.current(&undo, 5).is_none());
+        assert!(by_method.last(&undo).is_some());
         by_method.take(Vec::new(), 3);
         assert!(
-            by_method.behind().is_empty(),
+            by_method.behind(&Command::Presented).is_empty(),
             "nobody has asked for a while"
         );
     }

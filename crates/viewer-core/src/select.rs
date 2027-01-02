@@ -917,7 +917,40 @@ pub(crate) struct Order {
     tagged: bool,
 }
 
+/// Runs of a readback that read from right to left, each with whether it is stored the way it is displayed.
+type Runs = Vec<(Range<usize>, bool)>;
+
 impl Order {
+    /// What [`Self::from_parts`] makes this of again: the runs, each with whether it is stored the way
+    /// it is displayed, what is hidden, and whether the document is tagged.
+    pub(crate) fn parts(&self) -> (Runs, Vec<Range<usize>>, bool) {
+        let runs = self
+            .runs
+            .iter()
+            .map(|(run, stored)| (run.clone(), *stored == Stored::Display))
+            .collect();
+        (runs, self.hidden.ranges.clone(), self.tagged)
+    }
+
+    /// [`Self::parts`] put together: `runs` in order, and `hidden` in order and apart.
+    pub(crate) fn from_parts(runs: Runs, hidden: Vec<Range<usize>>, tagged: bool) -> Self {
+        let stored = |display| {
+            if display {
+                Stored::Display
+            } else {
+                Stored::Reading
+            }
+        };
+        Self {
+            runs: runs
+                .into_iter()
+                .map(|(run, display)| (run, stored(display)))
+                .collect(),
+            hidden: Hidden { ranges: hidden },
+            tagged,
+        }
+    }
+
     /// The stored order of every right-to-left run `placed` shows of `text`, on a page of a
     /// document that does or does not claim §14.8.1's conventions (`tagged`).
     pub(crate) fn of(text: &str, placed: &[Placed], tagged: bool) -> Self {

@@ -85,16 +85,12 @@ fn printing(label: &str, bytes: &[u8], level: PrintLosses) -> Rc<RefCell<Host>> 
             std::thread::sleep(Duration::from_millis(2));
         }
     }
-    let granted: Vec<_> = host
-        .borrow_mut()
-        .state
-        .viewer
-        .handle(Command::Print(Printing::Start(Sheet {
+    host.borrow_mut()
+        .told(Command::Print(Printing::Start(Sheet {
             media: None,
             scale: 300.0 / 72.0,
             page_scale: 1.0,
         })));
-    drop(granted);
     host
 }
 
@@ -104,7 +100,9 @@ fn a_mark_the_page_cannot_draw_holds_the_job_at_ask_and_refuse_and_is_said_at_wa
     let host = printing("ask", &bytes, PrintLosses::Ask);
     let Ok(Held::Ask {
         question, declined, ..
-    }) = host.borrow().hold_the_job(&[0, 1])
+    }) = host
+        .borrow_mut()
+        .answered(|host| host.hold_the_job(&[0, 1]))
     else {
         panic!("ask holds the job for a question");
     };
@@ -115,19 +113,21 @@ fn a_mark_the_page_cannot_draw_holds_the_job_at_ask_and_refuse_and_is_said_at_wa
     );
     assert!(declined.starts_with("nothing was printed"), "{declined}");
     assert_eq!(
-        host.borrow().hold_the_job(&[1]),
+        host.borrow_mut().answered(|host| host.hold_the_job(&[1])),
         Ok(Held::Print { said: None }),
         "the page without the stamp loses nothing"
     );
 
     let host = printing("refuse", &bytes, PrintLosses::Refuse);
-    let Ok(Held::Refuse(said)) = host.borrow().hold_the_job(&[0]) else {
+    let Ok(Held::Refuse(said)) = host.borrow_mut().answered(|host| host.hold_the_job(&[0])) else {
         panic!("refuse holds the job");
     };
     assert!(said.contains("object 4"), "{said}");
 
     let host = printing("warn", &bytes, PrintLosses::Warn);
-    let Ok(Held::Print { said: Some(said) }) = host.borrow().hold_the_job(&[0]) else {
+    let Ok(Held::Print { said: Some(said) }) =
+        host.borrow_mut().answered(|host| host.hold_the_job(&[0]))
+    else {
         panic!("warn prints and says");
     };
     assert!(said.contains("object 4"), "{said}");
@@ -142,7 +142,7 @@ fn a_page_with_nothing_to_lose_prints_without_a_question() {
     ]);
     let host = printing("none", &bytes, PrintLosses::Ask);
     assert_eq!(
-        host.borrow().hold_the_job(&[0]),
+        host.borrow_mut().answered(|host| host.hold_the_job(&[0])),
         Ok(Held::Print { said: None })
     );
 }
@@ -191,7 +191,7 @@ fn the_level_chosen_in_the_settings_is_the_one_the_job_is_held_at() {
         host.borrow().state.restrictions.print_losses(),
         PrintLosses::Refuse
     );
-    let Ok(Held::Refuse(said)) = host.borrow().hold_the_job(&[0]) else {
+    let Ok(Held::Refuse(said)) = host.borrow_mut().answered(|host| host.hold_the_job(&[0])) else {
         panic!("the level the menu set refuses the job");
     };
     assert!(said.contains("object 4"), "{said}");

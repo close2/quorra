@@ -168,6 +168,11 @@ impl OnAPage {
         })
     }
 
+    /// Whether the viewer has said where the page is.
+    pub(super) fn is_known(self, viewer: &dyn Answering) -> bool {
+        viewer.knows(Query::PageGeometry(self.page))
+    }
+
     /// Where the point is now, in device pixels of the viewport; nothing where its page is out of
     /// sight or was turned.
     pub(super) fn now(self, viewer: &dyn Answering) -> Option<(f32, f32)> {

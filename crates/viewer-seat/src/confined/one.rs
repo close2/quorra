@@ -8,15 +8,18 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
 
+use pdf_model::progress::{Progress, Reading};
 use pdf_model::view::{QualifiedName, ShownValue};
 use pdf_sandbox::lockdown::Confinement;
 use pdf_syntax::FileBytes;
 use viewer_confined::wire::Question;
 use viewer_confined::{Answered as Made, Canceller, ConfinedError, Method, Reply, Traffic};
 use viewer_core::{
-    Answer, Command, DocumentId, Event, FileElsewhere, Matching, PointerAction, PrintPage, Query,
-    RenderToken, Rendered, RestrictionOverride, RestrictionScope, Secret, Viewing,
+    Answer, Command, DocumentId, Event, FileElsewhere, Matching, PointerAction, PrintPage,
+    Printing, Query, ReadsElsewhere, RenderToken, Rendered, RestrictionOverride, RestrictionScope,
+    Secret, Viewing,
 };
 
 use super::by_method::ByMethod;
@@ -25,6 +28,7 @@ use super::held::{self, Held, Lately};
 use super::keeper::{Earlier, Keeper};
 use super::numbered::{Count, Questions};
 use super::pages::Pages;
+use super::reads_there::ReadsThere;
 use super::window_wide::secret_again;
 use crate::NotYet;
 
@@ -94,7 +98,10 @@ pub(super) struct One {
     /// The document's name.
     document: DocumentId,
     /// The way to the thread that holds the worker.
-    asks: Sender<Ask>,
+    ///
+    /// Whoever reads its pages for a list holds this weakly ([`ReadsThere`]): the courier ends when the
+    /// window lets go of the document, and not when the last list does.
+    asks: Arc<Sender<Ask>>,
     /// The way back.
     inbox: Arc<Inbox>,
     /// The end of the worker, from outside.
@@ -107,6 +114,10 @@ pub(super) struct One {
     heard: u64,
     /// Whether a page of the screen was still being read when it was last heard.
     reading: bool,
+    /// Since when it has been waited for.
+    waits_since: Option<Instant>,
+    /// How far that page has got, which the courier's thread writes while it waits for the worker.
+    progress: Progress,
     /// Whether the worker is gone and another is on its way.
     reopening: bool,
     /// Whether another took its place since the window last asked.
@@ -126,6 +137,8 @@ pub(super) struct One {
     /// What each of them would leave out, of those that were read: a job asks this of all its pages before
     /// it draws the first, and no more is held of them.
     losses: BTreeMap<usize, Vec<String>>,
+    /// The size of each, likewise.
+    sizes: BTreeMap<usize, Reply>,
     /// The pages on the screen.
     pages: Pages,
     /// The document, once it is open.
@@ -161,10 +174,12 @@ impl One {
         if let Some(earlier) = earlier {
             keeper.is_earlier(earlier);
         }
+        let progress = Progress::new();
         let beginning = Beginning {
             keeper,
             questions: Questions::counted_by(shared.count.clone()),
             lends_faces: shared.lends_faces,
+            progress: progress.clone(),
         };
         let started = std::thread::Builder::new()
             .name("confined courier".to_owned())
@@ -178,13 +193,15 @@ impl One {
             });
         Self {
             document,
-            asks,
+            asks: Arc::new(asks),
             inbox,
             canceller,
             sent: 0,
             through: 0,
             heard: 0,
             reading: false,
+            waits_since: None,
+            progress,
             reopening: false,
             replaced: false,
             answers: Held::default(),
@@ -194,6 +211,7 @@ impl One {
             paper_since: 0,
             paper_coming: RefCell::default(),
             losses: BTreeMap::new(),
+            sizes: BTreeMap::new(),
             pages: Pages::counted_by(shared.count.clone()),
             opened: None,
             opening: false,
@@ -229,10 +247,17 @@ impl One {
             _ => {}
         }
         self.sent = self.sent.saturating_add(1);
+        self.waits_since.get_or_insert_with(Instant::now);
         if !leaves_paper_alone(&command) {
             self.paper_since = self.sent;
             self.paper_coming.get_mut().clear();
             self.losses.clear();
+            if !matches!(
+                command,
+                Command::Print(Printing::Paper(_) | Printing::OntoPress)
+            ) {
+                self.sizes.clear();
+            }
         }
         let fields = self.answers.last(Query::Fields);
         let held = |field: &QualifiedName| match fields {
@@ -246,7 +271,7 @@ impl One {
         };
         let questions = self.lately.get_mut().behind(&command, held);
         self.coming.get_mut().clone_from(&questions);
-        let methods = self.by_method.behind();
+        let methods = self.by_method.behind(&command);
         self.ask_the_courier(Ask::Perform {
             command: Some(Box::new(command)),
             number: self.sent,
@@ -285,6 +310,23 @@ impl One {
     /// the worker is on its way.
     pub(super) const fn waits(&self) -> bool {
         self.ended.is_none() && (self.through < self.sent || self.reading || self.reopening)
+    }
+
+    /// Since when the worker has been waited for, and how far the page is that it reads.
+    pub(super) fn being_read(&self) -> Option<(Instant, Reading)> {
+        self.waits_since.map(|since| (since, self.progress.read()))
+    }
+
+    /// Whether something that was asked has not been answered since the last command.
+    pub(super) fn owes_an_answer(&self) -> bool {
+        self.ended.is_none()
+            && (self
+                .coming
+                .borrow()
+                .iter()
+                .any(|asked| !self.answers.has_heard(asked.as_query(), self.sent))
+                || !self.paper_coming.borrow().is_empty()
+                || self.by_method.owes(self.sent))
     }
 
     /// Whether the document is on its way into the window or out of it.
@@ -327,6 +369,7 @@ impl One {
         if let (Some(open), Some(file)) = (self.opened.as_mut(), file) {
             open.bytes = Some(file);
         }
+        self.hands_over_the_file(&mut events);
         // Whatever ended the worker, or began it, says nothing of the document.
         let is_told = !answers.is_empty() || !by_method.is_empty() || !events.is_empty();
         if is_told || through > self.through {
@@ -339,8 +382,8 @@ impl One {
             }
             self.know_the_page(&answers);
             events.extend(self.take_the_pages(&mut answers));
-            self.take_the_paper(&answers);
-            let dropped = self.answers.take(answers, a_page_came);
+            self.take_the_paper(&mut answers);
+            let dropped = self.answers.take(answers, a_page_came, reading);
             self.coming
                 .get_mut()
                 .retain(|question| !dropped.contains(question));
@@ -358,7 +401,23 @@ impl One {
             self.ended = ended;
             self.reading = false;
         }
+        if !self.waits() {
+            self.waits_since = None;
+            // The next page begins at nothing.
+            self.progress.store(Reading::default());
+        }
         events
+    }
+
+    /// Puts the file of this document into each grant to convert it: the grant crosses without it, since
+    /// this process holds the file already (`viewer_confined`'s `Event::Archiving`).
+    fn hands_over_the_file(&self, events: &mut [Event]) {
+        let file = self.opened.as_ref().and_then(|open| open.bytes.as_ref());
+        for event in events {
+            if let (Event::Archiving { bytes, .. }, Some(file)) = (event, file) {
+                *bytes = file.clone();
+            }
+        }
     }
 
     /// What this process learns of its document from `event`.
@@ -429,10 +488,17 @@ impl One {
 
     /// Takes the frame out of `answers` into the pages on the screen.
     fn take_the_pages(&mut self, answers: &mut [Answered]) -> Vec<Event> {
-        let shown_of = answers.iter().find_map(|answer| match &answer.reply {
-            Reply::Page { document, .. } => Some(*document),
-            _ => None,
-        });
+        let shown_of = answers
+            .iter()
+            .find(|answer| answer.question.as_query() == Query::CurrentPage)
+            .map_or_else(
+                // The picture was asked for by itself, and is of what shows.
+                || self.pages.document(),
+                |answer| match &answer.reply {
+                    Reply::Page { document, .. } => Some(*document),
+                    _ => None,
+                },
+            );
         answers
             .iter_mut()
             .filter(|answer| answer.question.as_query() == Query::Frame)
@@ -446,9 +512,10 @@ impl One {
             .collect()
     }
 
-    /// Notes what each page of a print among `answers` would leave out.
-    fn take_the_paper(&mut self, answers: &[Answered]) {
-        for answer in answers {
+    /// Notes what each page of a print among `answers` would leave out, and takes the pages' sizes out of
+    /// them.
+    fn take_the_paper(&mut self, answers: &mut Vec<Answered>) {
+        for answer in answers.iter() {
             let query = answer.question.as_query();
             if !is_of_the_paper(query) || answer.through < Some(self.paper_since) {
                 continue;
@@ -467,6 +534,25 @@ impl One {
                 };
                 self.losses.insert(page, losses);
             }
+        }
+        let since = self.paper_since;
+        let sizes = answers.extract_if(.., |answer| {
+            matches!(answer.question.as_query(), Query::PrintSize(_))
+        });
+        for answer in sizes {
+            if let Query::PrintSize(page) = answer.question.as_query()
+                && answer.through >= Some(since)
+            {
+                self.sizes.insert(page, answer.reply);
+            }
+        }
+    }
+
+    /// What was answered of a page of a print, which stands until the document or the print changes.
+    fn of_the_paper(&self, query: Query<'_>) -> Option<&Reply> {
+        match query {
+            Query::PrintSize(page) => self.sizes.get(&page),
+            _ => self.answers.since(query, self.paper_since),
         }
     }
 
@@ -513,16 +599,13 @@ impl One {
     }
 
     /// [`Seat::ask`](crate::Seat::ask) of this document.
-    pub(super) fn ask(&self, query: Query<'_>, matching: Matching) -> Result<Answer<'_>, NotYet> {
-        if is_owed(query, matching) {
-            return Err(NotYet);
-        }
+    pub(super) fn ask(&self, query: Query<'_>) -> Result<Answer<'_>, NotYet> {
         self.is_wanted(query);
         if self.ended.is_some() || self.reopening || self.reading && held::is_of_the_page(query) {
             return Err(NotYet);
         }
         let reply = if is_of_the_paper(query) {
-            self.answers.since(query, self.paper_since)
+            self.of_the_paper(query)
         } else {
             self.answers.current(query, self.sent)
         }
@@ -532,14 +615,15 @@ impl One {
 
     /// [`Seat::query`](crate::Seat::query) of this document: the last answer, which is of the state the
     /// window shows.
-    pub(super) fn query(&self, query: Query<'_>, matching: Matching) -> Answer<'_> {
-        if is_owed(query, matching) {
-            return Answer::None;
-        }
+    pub(super) fn query(&self, query: Query<'_>) -> Answer<'_> {
         self.is_wanted(query);
-        self.answers
-            .last(query)
-            .map_or(Answer::None, |reply| self.lent(query, reply))
+        // A page of a print that is over, or of the document before the last change, is no page to print.
+        let last = if is_of_the_paper(query) {
+            self.of_the_paper(query)
+        } else {
+            self.answers.last(query)
+        };
+        last.map_or(Answer::None, |reply| self.lent(query, reply))
     }
 
     /// `reply` as the answer to `query`.
@@ -558,7 +642,7 @@ impl One {
         }
         self.lately.borrow_mut().asked(query, self.heard);
         let mut coming = if is_of_the_paper(query) {
-            if self.answers.since(query, self.paper_since).is_some() {
+            if self.of_the_paper(query).is_some() {
                 return;
             }
             self.paper_coming.borrow_mut()
@@ -572,8 +656,23 @@ impl One {
         }
     }
 
+    /// Words are looked for so from now on, and what was found the other way is no answer any more: the
+    /// courier has everything asked since the last command answered again.
+    pub(super) fn match_as(&mut self, matching: Matching) {
+        self.sent = self.sent.saturating_add(1);
+        self.ask_the_courier(Ask::MatchAs {
+            matching,
+            number: self.sent,
+        });
+    }
+
+    /// The way to the document's pages for a list beside the page.
+    pub(super) fn reads_there(&self) -> Arc<dyn ReadsElsewhere> {
+        Arc::new(ReadsThere(Arc::downgrade(&self.asks)))
+    }
+
     /// What the viewer answers to `method`, which is asked for where it has not been.
-    pub(super) fn ask_by_method(&self, method: Method) -> Result<&Made, NotYet> {
+    pub(super) fn ask_by_method(&self, method: &Method) -> Result<&Made, NotYet> {
         self.wants_by_method(method);
         if self.ended.is_some() || self.reopening {
             return Err(NotYet);
@@ -582,15 +681,15 @@ impl One {
     }
 
     /// What it answered last, likewise.
-    pub(super) fn by_method(&self, method: Method) -> Option<&Made> {
+    pub(super) fn by_method(&self, method: &Method) -> Option<&Made> {
         self.wants_by_method(method);
         self.by_method.last(method)
     }
 
     /// Has `method` asked where no exchange under way brings it.
-    fn wants_by_method(&self, method: Method) {
-        if self.ended.is_none() && self.by_method.is_wanted(method, self.heard) {
-            self.ask_the_courier(Ask::ByMethod(method));
+    fn wants_by_method(&self, method: &Method) {
+        if self.ended.is_none() && self.by_method.is_wanted(method.clone(), self.heard) {
+            self.ask_the_courier(Ask::ByMethod(method.clone()));
         }
     }
 
@@ -698,20 +797,6 @@ fn leaves_paper_alone(command: &Command) -> bool {
                 ..
             }
     )
-}
-
-/// Why a question is not put to the worker: nobody would get the answer.
-///
-/// - [`Query::Attachments`]: the answer in the viewer's shape has each file's stream, and what crosses
-///   has not, on purpose ([`viewer_confined::Attachment`]).
-/// - [`Query::Find`] read otherwise than the worker reads words: it is not told how they are to be
-///   matched, so its places would be another search's.
-fn is_owed(query: Query<'_>, matching: Matching) -> bool {
-    match query {
-        Query::Attachments => true,
-        Query::Find(_) => matching != Matching::default(),
-        _ => false,
-    }
 }
 
 impl Drop for One {

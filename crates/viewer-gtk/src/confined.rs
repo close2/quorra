@@ -1,6 +1,7 @@
 //! The GTK window on `viewer-confined`'s boundary: every page comes out of `pdf-view-worker`.
 //!
-//! `quorra-gtk --confined document.pdf` opens this window instead of [`crate::Host`]. **This
+//! `quorra-gtk --former-confined-window document.pdf` opens this window instead of [`crate::Host`],
+//! which reads through the same boundary where `--confined` says so (ADR 11640). **This
 //! process never reads a byte of the document**: the file crosses to the worker as a descriptor
 //! beside `Command::Open` (ADR 0812), the worker parses and interprets it under seccomp-BPF,
 //! Landlock and an address-space ceiling, and what comes back is a page's pixels or its marks,

@@ -47,6 +47,9 @@ fn pictures_are_where_the_page_is(host: &mut Host) {
 /// page at its new size none is left at the old one (ADR 10231).
 #[gtk4::test]
 fn a_zoom_before_the_first_frame_moves_what_is_shown_of_the_page() {
+    if super::hearing::is_only_here("the test waits until the page is read") {
+        return;
+    }
     let path =
         crate::scratch_dir::ScratchFile::holding("quorra-gtk-early-zoom", "it.pdf", a_heavy_page());
     let host = a_window_on(&path);

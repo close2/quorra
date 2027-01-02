@@ -608,7 +608,7 @@ media box. The window shows the same thing while the operation stands, so what a
 what would print. **Two windows print.** `quorra-gtk` spools through `GtkPrintOperation` and
 `quorra-qt` through a `QPrintDialog` and a `QPrinter` its own C++ names, each painting the page the
 processor backend drew — the same backend the oracle certifies — into the toolkit's context;
-`quorra-gtk --confined` runs the same GTK dialogue over its worker, the page sizes and Table 147
+`quorra-gtk` over workers runs the same GTK dialogue, the page sizes and Table 147
 crossing with the grant, the job held over the losses its courier counts at the first deferred page,
 and each page's marks drawn on this side (ADR 5261) — and it offers the press's route too, the
 worker sending each page's marks with the press its output intent names and this side, which holds
@@ -1059,7 +1059,7 @@ the close act at once, and every other key is held and done in order once the wo
 1827); a page that is what the worker last sent is named and does not cross again, which the host checks
 against what it holds (ADR 10210); a turn back onto a page of marks names it too (ADR 11198), an edit on a
 page of pixels sends the rows that differ (ADR 11199), and in `quorra-confined` what is asked after a
-command goes behind it, so that one act is one wait (ADR 11197); and in `quorra-gtk --confined` a page's last picture stands, scaled,
+command goes behind it, so that one act is one wait (ADR 11197); and in `quorra-gtk` over a worker a page's last picture stands, scaled,
 while its next draw is out — `quorra-confined` keeps its last frame until the next is whole, and Qt has
 no confined window (ADR 10211). **The page a person comes to next is read ahead of
 them**, at rest and beside a scroll, in the direction it goes; a page reached first goes on being read,
@@ -1171,10 +1171,9 @@ pass.
   device draws its pages on a render thread of the window's own, the CPU thread kept for the
   frames the device refuses and each said in the title (ADRs 0725, 1466), `--cpu` the window with
   no device; every request that can interpret a page goes to the worker as an errand on a thread
-  of its own, which wakes the loop with the answer (ADR 9086). `quorra-gtk --confined` is the same boundary in GTK, for pages, selecting all,
-  copying and find — asked through `viewer_host::answering`, the seam every window's decisions now
-  take (ADR 5069) — and off by default until the rest of what that window does crosses too (ADRs
-  5005, 5006). The three
+  of its own, which wakes the loop with the answer (ADR 9086). `quorra-gtk --confined` is the ordinary GTK window, everything it does included, with a worker for
+  each document (ADRs 11640 to 11642); it is off by default, and the former window over the same boundary stands
+  under `--former-confined-window` (ADR 5005). Without that word the three
   established windows stay in process; for `viewer-ui` the move is a change
   of tier whose number is measured (ADR 0597). ADRs 0218, 0223, 0235, 0241, 0889; `doc/todo/34`,
   `doc/todo/15`, `doc/todo/59`, `doc/todo/61`.

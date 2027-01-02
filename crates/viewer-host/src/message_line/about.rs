@@ -251,6 +251,21 @@ pub fn not_opened(name: &str, reason: &str) -> Saying {
     )
 }
 
+/// The process that reads `name` ended, for `reason`, and none takes its place.
+#[must_use]
+pub fn no_longer_read(name: &str, reason: &str) -> Saying {
+    saying(
+        Subject::NoLongerRead,
+        Kind::MayBeWrong,
+        format!(
+            "{} is no longer read: open it again to go on.",
+            said(name, NAME_BYTES)
+        ),
+        said(reason, crate::untrusted::SENTENCE_BYTES),
+        [Some(Act::notices("Why?")), None],
+    )
+}
+
 /// The document has no pages.
 #[must_use]
 pub fn no_pages() -> Saying {

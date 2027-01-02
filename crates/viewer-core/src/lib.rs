@@ -89,6 +89,7 @@ mod accessibility;
 mod awaited;
 mod command;
 mod comments;
+mod elsewhere;
 mod event;
 mod facts;
 mod history;
@@ -137,6 +138,7 @@ pub use command::{
     Sheet, TrustPolicy, ViewTurn, Viewing, Zoom,
 };
 pub use comments::{CommentOnPage, CommentsOfPage, CommentsReader};
+pub use elsewhere::ReadsElsewhere;
 pub use event::{
     Associated, Event, Extraction, Found, Media, MediaOperation, Recording, RenderRequest, Screen,
     SoundData,
@@ -181,7 +183,7 @@ pub use signature_marks::{LooksSigned, Marked, SignatureMark};
 pub use signed::{
     About as FindingAbout, Allows, Day, Finding, Outcome, SignedBy, SignedName, Since,
 };
-pub use step_place::{ReadPlace, StepPlace, StepPlaceReader};
+pub use step_place::{PictureOf, ReadPlace, StepPlace, StepPlaceReader};
 pub use told::{Told, Topic, Word};
 // §7.6.4.1's password is `pdf-syntax`'s type, named here for the hosts that hand it on
 // (`doc/adr/5680`).
@@ -194,4 +196,4 @@ pub use viewer::{
     FileElsewhere, Foreseen, InFront, Listed, MAX_PIXELS, NOTHING_TO_SAVE, ReadAhead, ReadOut,
     Reader, RenderToken, SIGNATURES_BEING_CHECKED, Viewer,
 };
-pub use words::{Around, PageWords, Unsearched, WordsReader};
+pub use words::{Around, PageWords, PageWordsParts, Unsearched, WordsReader};

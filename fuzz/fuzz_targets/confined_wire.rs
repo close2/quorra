@@ -1,4 +1,4 @@
-//! Fuzzes the five decoders of `viewer-confined`'s transport — the boundary's untrusted side.
+//! Fuzzes the decoders of `viewer-confined`'s transport — the boundary's untrusted side.
 //!
 //! **Why this target exists.** `pdf-view-worker` interprets hostile documents behind seccomp-BPF
 //! and Landlock, and then writes its answers down a pipe to a host that is *not* confined. So the
@@ -15,7 +15,7 @@
 //!
 //! Four properties are under test.
 //!
-//! **Nothing panics**, over any byte sequence, in any of the five. A panic here is the confined
+//! **Nothing panics**, over any byte sequence, in any of them. A panic here is the confined
 //! process reaching into the host: the one thing the boundary exists to prevent.
 //!
 //! **Nothing allocates from a claim.** The fuzz profile keeps overflow checks on, and a decoder
@@ -45,8 +45,11 @@
     reason = "a fuzz target states its properties by failing: `expect` and `panic!` are how a violated one reaches libFuzzer, and each message here names the property rather than the call"
 )]
 
+use std::sync::Arc;
+
 use libfuzzer_sys::fuzz_target;
-use viewer_confined::{Payload, Reply, wire};
+use viewer_confined::{Method, Payload, Reply, wire};
+use viewer_core::{DocumentId, Holding, Matching, PictureOf, PlaceInTheFile};
 
 /// The invariants a decoded answer must satisfy, whatever the bytes said.
 #[expect(
@@ -160,7 +163,71 @@ fn a_page_of_pixels() -> Vec<u8> {
     bytes
 }
 
+/// One question of each kind whose answer shares a frame with the others': what is asked says how the
+/// answer is read.
+fn what_a_window_asks() -> [Method; 14] {
+    let document = DocumentId(1);
+    [
+        Method::Standing(document),
+        Method::About(document),
+        Method::Past(document),
+        Method::EarlierStates(document),
+        Method::ShownAt(PlaceInTheFile::Page(0)),
+        Method::SignatureMarks,
+        Method::Refuses(pdf_model::restriction::Operation::Extract, None),
+        Method::Under(Holding::At((0.0, 0.0))),
+        Method::NoteSays(pdf_syntax::ObjectId::new(1, 0)),
+        Method::MatchAs(Matching::default()),
+        Method::Words(0),
+        Method::Places {
+            page: 0,
+            needle: Arc::from("a"),
+            matching: Matching::default(),
+        },
+        Method::Comments(0),
+        Method::Picture(PictureOf::FirstPage(document)),
+    ]
+}
+
+/// The questions a viewer answers by a method, and the answers to them.
+fn by_method(data: &[u8]) {
+    if let Ok(method) = wire::method(data) {
+        let again = wire::method(data).expect("bytes that decoded once decode again");
+        assert_eq!(
+            printed(&method),
+            printed(&again),
+            "the same question decoded twice gave two different questions"
+        );
+    }
+    for method in what_a_window_asks() {
+        if let Ok(answer) = wire::answered(&method, data) {
+            let again = wire::answered(&method, data).expect("bytes that decoded once");
+            assert_eq!(
+                printed(&answer),
+                printed(&again),
+                "the same answer decoded twice gave two different answers"
+            );
+        }
+    }
+}
+
+/// `value` as it prints, without the number each picture is given as it is made: two readings of one answer
+/// are two pictures.
+fn printed(value: &impl std::fmt::Debug) -> String {
+    const NUMBER: &str = "PixelSerial(";
+    let whole = format!("{value:?}");
+    let mut parts = whole.split(NUMBER);
+    let mut printed = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        printed.push_str(NUMBER);
+        printed.push_str(part.trim_start_matches(|digit: char| digit.is_ascii_digit()));
+    }
+    printed
+}
+
 fuzz_target!(|data: &[u8]| {
+    by_method(data);
+
     // Over the page before it as well as by itself: what a frame leaves out is read there alone.
     static BEFORE: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
     let before = BEFORE.get_or_init(|| {
@@ -173,7 +240,7 @@ fuzz_target!(|data: &[u8]| {
     }
 
     // Every decoder over the same bytes: a message is a payload without its frame header, and
-    // which of the four a payload is for is the header's business rather than the payload's.
+    // which of them a payload is for is the header's business rather than the payload's.
     let answer = wire::answer(data);
     let events = wire::events(data);
     let command = wire::command(data);
@@ -199,8 +266,8 @@ fuzz_target!(|data: &[u8]| {
         // whose page height was all ones. `Debug` is total where `PartialEq` is not, and what is
         // under test is that the bytes decide the answer.
         assert_eq!(
-            format!("{reply:?}"),
-            format!("{again:?}"),
+            printed(reply),
+            printed(&again),
             "the same answer decoded twice gave two different answers"
         );
     }
@@ -208,8 +275,8 @@ fuzz_target!(|data: &[u8]| {
     if let Ok(events) = &events {
         let again = wire::events(data).expect("bytes that decoded once decode again");
         assert_eq!(
-            format!("{events:?}"),
-            format!("{again:?}"),
+            printed(events),
+            printed(&again),
             "the same events decoded twice gave two different runs"
         );
     }
@@ -217,8 +284,8 @@ fuzz_target!(|data: &[u8]| {
     if let Ok(command) = &command {
         let again = wire::command(data).expect("bytes that decoded once decode again");
         assert_eq!(
-            format!("{command:?}"),
-            format!("{again:?}"),
+            printed(command),
+            printed(&again),
             "the same command decoded twice gave two different commands"
         );
     }
@@ -226,8 +293,8 @@ fuzz_target!(|data: &[u8]| {
     if let Ok(query) = &query {
         let again = wire::query(data).expect("bytes that decoded once decode again");
         assert_eq!(
-            format!("{query:?}"),
-            format!("{again:?}"),
+            printed(query),
+            printed(&again),
             "the same question decoded twice gave two different questions"
         );
     }

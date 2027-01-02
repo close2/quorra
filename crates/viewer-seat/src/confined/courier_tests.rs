@@ -2,6 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use pdf_model::progress::Progress;
 use viewer_confined::wire::Question;
 use viewer_confined::{Answered as ByMethod, ConfinedError, Method, Reply, Traffic};
 use viewer_core::{Command, DocumentId, Event, PageTarget, PointerAction, Query};
@@ -52,7 +53,7 @@ impl Worker for Talking {
 
     fn asks_methods(&mut self, _: &[Method]) {}
 
-    fn by_method(&mut self, _: Method) -> Result<ByMethod, ConfinedError> {
+    fn by_method(&mut self, _: &Method) -> Result<ByMethod, ConfinedError> {
         Ok(ByMethod::Allowed(viewer_core::Allowed::Freely))
     }
 
@@ -82,6 +83,7 @@ fn courier<'a>(asks: &'a mpsc::Receiver<Ask>, inbox: &'a Inbox, wake: &'a dyn Fn
         keeper: Keeper::of(DocumentId(1)),
         questions: Questions::default(),
         lends_faces: false,
+        progress: Progress::new(),
     };
     Courier::new(asks, inbox, wake, beginning)
 }

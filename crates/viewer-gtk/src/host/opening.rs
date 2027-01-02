@@ -106,6 +106,46 @@ impl Host {
         else {
             return;
         };
+        self.show_the_reading(reading);
+    }
+
+    /// A page one that a worker reads is looked at on every [`viewer_host::loading::TICK`] until it is
+    /// there, as a document still opening is: its bar goes up once the wait is long.
+    pub(super) fn look_at_the_reading(&mut self) {
+        if self.looks_at_the_reading || !self.state.first_page_is_read() {
+            return;
+        }
+        self.looks_at_the_reading = true;
+        let me = self.me.clone();
+        glib::timeout_add_local(viewer_host::loading::TICK, move || {
+            let Some(host) = me.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            let Ok(mut host) = host.try_borrow_mut() else {
+                return glib::ControlFlow::Continue;
+            };
+            if host.mind_the_reading() {
+                glib::ControlFlow::Continue
+            } else {
+                glib::ControlFlow::Break
+            }
+        });
+    }
+
+    /// One look at the page a worker reads; whether to look again.
+    fn mind_the_reading(&mut self) -> bool {
+        if let Some(reading) = self.state.first_page_being_read() {
+            self.show_the_reading(reading);
+        }
+        self.looks_at_the_reading = self.state.first_page_is_read();
+        if !self.looks_at_the_reading && self.take_down_the_bar() {
+            self.say(viewer_host::loading::READ);
+        }
+        self.looks_at_the_reading
+    }
+
+    /// The sentence and the bar of a page that is being read.
+    fn show_the_reading(&mut self, reading: pdf_model::progress::Reading) {
         let sentence = viewer_host::loading::reading(reading);
         if self.ui.status.text() != sentence.as_str() {
             // Not `say`: a sentence that changes every tick is not one for the terminal.

@@ -425,6 +425,10 @@ fn every_carried_command_round_trips() {
         }),
         Command::Find(Find::Continue),
         Command::Find(Find::Stop),
+        Command::Find(Find::Show {
+            page: 7,
+            range: (12, 18),
+        }),
         Command::Focused(FocusMove::Next),
         Command::Focused(FocusMove::Previous),
         Command::Focused(FocusMove::None),

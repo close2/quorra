@@ -4,7 +4,10 @@
 # opening caption's section and the one thing only it can show, a device refusal of a page its
 # sandboxed worker sent as marks.
 #
-#   tools/drive-windows.sh [--out DIR] [--window NAME]... [--step FUNCTION]... [--bin DIR] [--display :N]
+#   tools/drive-windows.sh [--out DIR] [--window NAME]... [--step FUNCTION]... [--bin DIR] [--display :N] [--confined]
+#
+# With `--confined` the windows that can have their documents read by a locked-down worker, which is
+# `quorra-gtk`, are started with that word, so that the same steps say what is otherwise there.
 #
 # The list is `doc/verify.md`'s **The drive list**, under its `tools/drive-windows.sh` line: open, §12.2's Table 147 entries, the
 # outline, page turns by key and wheel, zoom, find (a Latin word, an Arabic word, a word typed
@@ -139,6 +142,7 @@ TARGET=$(cargo metadata --format-version 1 --no-deps --manifest-path "$ROOT/Carg
 BIN="${TARGET:-$ROOT/target}/release"
 WINDOWS=()
 STEPS=()
+CONFINED=
 while [ $# -gt 0 ]; do
     case "$1" in
         --out) OUT=$2; shift 2 ;;
@@ -146,6 +150,7 @@ while [ $# -gt 0 ]; do
         --bin) BIN=$2; shift 2 ;;
         --display) DISPLAY_NUMBER=$2; shift 2 ;;
         --step) STEPS+=("$2"); shift 2 ;;
+        --confined) CONFINED=1; shift ;;
         *) echo "drive-windows: unknown argument $1" >&2; exit 2 ;;
     esac
 done
@@ -1410,9 +1415,9 @@ launch() { # file|- [arguments], - for a program started without one
     # Off every window: a pointer left where the step before had it enters whatever opens under it.
     xdotool mousemove 1395 1095 2>/dev/null
     if [ "$WINDOW" = quorra-qt ]; then
-        QT_XCB_NO_XI2=1 "$BIN/$WINDOW" --trace="$LAUNCH_TRACE" "$@" "${named[@]}" > "$LOG" 2>&1 &
+        QT_XCB_NO_XI2=1 "$BIN/$WINDOW" "${SIDE[@]}" --trace="$LAUNCH_TRACE" "$@" "${named[@]}" > "$LOG" 2>&1 &
     else
-        "$BIN/$WINDOW" --trace="$LAUNCH_TRACE" "$@" "${named[@]}" > "$LOG" 2>&1 &
+        "$BIN/$WINDOW" "${SIDE[@]}" --trace="$LAUNCH_TRACE" "$@" "${named[@]}" > "$LOG" 2>&1 &
     fi
     APP=$!
     # The window's own word that its first frame is up, in place of five seconds (ADR 1605). The
@@ -5202,9 +5207,9 @@ page_as_built_heavy() {
     [ -n "$APP" ] && { kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; }
     LOG="$OUT/$WINDOW.built.log"
     if [ "$WINDOW" = quorra-qt ]; then
-        env -u RAYON_NUM_THREADS QT_XCB_NO_XI2=1 "$BIN/$WINDOW" --trace=events,launch,frames "$HEAVY_FILE" > "$LOG" 2>&1 &
+        env -u RAYON_NUM_THREADS QT_XCB_NO_XI2=1 "$BIN/$WINDOW" "${SIDE[@]}" --trace=events,launch,frames "$HEAVY_FILE" > "$LOG" 2>&1 &
     else
-        env -u RAYON_NUM_THREADS "$BIN/$WINDOW" --trace=events,launch,frames "$HEAVY_FILE" > "$LOG" 2>&1 &
+        env -u RAYON_NUM_THREADS "$BIN/$WINDOW" "${SIDE[@]}" --trace=events,launch,frames "$HEAVY_FILE" > "$LOG" 2>&1 &
     fi
     APP=$!
     if wait_for "$HEAVY_CEILING" said_since 0 "shown as it stands\\|shown as it is read\\|$finished"; then
@@ -5308,9 +5313,9 @@ heavy_open() {
     declare -gA HEAVY_HWM=() HEAVY_ANON=()
     start=${EPOCHREALTIME/[.,]/}
     if [ "$WINDOW" = quorra-qt ]; then
-        env -u RAYON_NUM_THREADS QT_XCB_NO_XI2=1 "$BIN/$WINDOW" --trace=events,launch,frames "$HEAVY_FILE" > "$LOG" 2>&1 &
+        env -u RAYON_NUM_THREADS QT_XCB_NO_XI2=1 "$BIN/$WINDOW" "${SIDE[@]}" --trace=events,launch,frames "$HEAVY_FILE" > "$LOG" 2>&1 &
     else
-        env -u RAYON_NUM_THREADS "$BIN/$WINDOW" --trace=events,launch,frames "$HEAVY_FILE" > "$LOG" 2>&1 &
+        env -u RAYON_NUM_THREADS "$BIN/$WINDOW" "${SIDE[@]}" --trace=events,launch,frames "$HEAVY_FILE" > "$LOG" 2>&1 &
     fi
     APP=$!
     while :; do
@@ -5434,10 +5439,10 @@ bare_session_start() {
         LOG="$OUT/$WINDOW.bare-$start.log"
         if [ "$WINDOW" = quorra-qt ]; then
             env -u DBUS_SESSION_BUS_ADDRESS -u XDG_RUNTIME_DIR -u RAYON_NUM_THREADS QT_XCB_NO_XI2=1 \
-                "$BIN/$WINDOW" --trace="$LAUNCH_TRACE" "$file" > "$LOG" 2>&1 &
+                "$BIN/$WINDOW" "${SIDE[@]}" --trace="$LAUNCH_TRACE" "$file" > "$LOG" 2>&1 &
         else
             env -u DBUS_SESSION_BUS_ADDRESS -u XDG_RUNTIME_DIR -u RAYON_NUM_THREADS \
-                "$BIN/$WINDOW" --trace="$LAUNCH_TRACE" "$file" > "$LOG" 2>&1 &
+                "$BIN/$WINDOW" "${SIDE[@]}" --trace="$LAUNCH_TRACE" "$file" > "$LOG" 2>&1 &
         fi
         APP=$!
         if ! wait_for 10 first_frame; then
@@ -6547,7 +6552,7 @@ files_after_page_one() {
         calls="$OUT/$WINDOW.$step.$remember.strace"
         LOG="$OUT/$WINDOW.$step.log"
         QT_XCB_NO_XI2=1 strace -f -qq -s 400 -o "$calls" -e trace=%file,write,writev \
-            "$BIN/$WINDOW" --trace=launch "$FIXTURES/drive.pdf" > "$LOG" 2>&1 &
+            "$BIN/$WINDOW" "${SIDE[@]}" --trace=launch "$FIXTURES/drive.pdf" > "$LOG" 2>&1 &
         APP=$!
         if ! wait_for 90 grep -q "$frame" "$LOG"; then
             verdict "$step" wrong "no first frame under strace: $LOG"
@@ -6801,6 +6806,8 @@ for step in "${CONFINED_STEPS[@]}" "${WINDOW_STEPS[@]}" "${OUTSIDE_STEPS[@]}"; d
 done
 CLOCK=${EPOCHREALTIME/[.,]/}   # the drive's clock starts with the first window, after the fixtures
 for WINDOW in "${WINDOWS[@]}"; do
+    SIDE=()
+    [ -n "$CONFINED" ] && [ "$WINDOW" = quorra-gtk ] && SIDE=(--confined)
     if [ "$WINDOW" = quorra-confined ]; then list=("${CONFINED_STEPS[@]}"); else list=("${WINDOW_STEPS[@]}"); fi
     device_drawn_on
     # `--step FUNCTION` runs the named step functions alone, in each window asked for, and says one

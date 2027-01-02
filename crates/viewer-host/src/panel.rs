@@ -2265,6 +2265,12 @@ impl<T> Miniatures<T> {
         self.held.get(&index).map(std::rc::Rc::clone)
     }
 
+    /// Whether the row of the page at `index` is here to be shown again.
+    #[must_use]
+    pub fn holds(&self, index: usize) -> bool {
+        self.held.contains_key(&index)
+    }
+
     /// This row, decoding it with `make` if it is not held, and dropping the furthest rows if
     /// holding it puts the panel over [`KEPT_MINIATURES`].
     ///

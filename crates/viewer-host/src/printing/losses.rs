@@ -178,6 +178,10 @@ pub fn counted(
     Ok(losses)
 }
 
+/// For how many pages' sizes a viewer that answers later is asked at once: each asking is another way to
+/// its worker and back, and a job may have thousands of pages.
+const SIZES_AT_ONCE: usize = 64;
+
 /// ADR 4337 point 5 for a dialogue's job: the losses on `pages` counted, and the reader's `level`
 /// applied by `print_job::job::decide` — the decision the windowless printer takes — in its
 /// dialogue mode.
@@ -202,10 +206,10 @@ pub fn hold(
     level: PrintLosses,
 ) -> Result<Held, NotYet> {
     let pages: Vec<usize> = pages.into_iter().collect();
-    if !pages
+    let unknown = pages
         .iter()
-        .all(|page| viewer.knows(Query::PrintSize(*page)))
-    {
+        .filter(|page| !viewer.knows(Query::PrintSize(**page)));
+    if unknown.take(SIZES_AT_ONCE).count() > 0 {
         return Err(NotYet);
     }
     let losses = match level {
