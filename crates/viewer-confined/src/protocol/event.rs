@@ -181,7 +181,9 @@ pub(super) fn encode_event(event: &Event) -> Result<Vec<u8>, Uncarried> {
                 // section 5.1.1's boundary parameter, which no enumerator can stand for.
                 .str(&submission.media_type)
                 .usize(submission.fields)
-                .bytes(&submission.body);
+                .bytes(&submission.body)
+                // What the document asked for and was not made, which a person is told beside it.
+                .strings(&submission.owed);
         }
         Event::NeedsFile {
             document,
@@ -641,7 +643,7 @@ fn read_event(reader: &mut Reader<'_>) -> Result<Event, ProtocolError> {
                 media_type: reader.string("a submission's media type")?,
                 fields: reader.usize("a submission's field count")?,
                 body: reader.owned_bytes("a submission's body")?,
-                owed: Vec::new(),
+                owed: reader.strings("what a submission owes")?,
             }),
         },
         k::OPEN_URI => Event::OpenUri {

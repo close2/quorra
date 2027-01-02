@@ -171,6 +171,15 @@ struct Marks {
     ring: Result<[f32; 8], Status>,
 }
 
+/// `mark` as a caller draws it: one a worker has still to answer for draws nothing, as one that is not
+/// there, so that the silence between two equal answers is not a change.
+fn as_drawn<Mark>(mark: Result<Mark, Status>) -> Result<Mark, Status> {
+    mark.map_err(|status| match status {
+        Status::NotYet => Status::NoAnswer,
+        other => other,
+    })
+}
+
 impl Window {
     /// Owes a repaint that says what changed since the caller was last told, and none where
     /// nothing did — which is every required repaint of [`viewer_host::native_window::NativeWindow`]
@@ -221,13 +230,13 @@ impl Window {
         let picture = self.picture_now();
         let reads = self.reads();
         let marks = Marks {
-            selection: reads.selection_quads(),
-            matches: self.matches(),
-            highlight: reads.highlight_quads(),
-            focus: reads.focused_annotation(),
+            selection: as_drawn(reads.selection_quads()),
+            matches: as_drawn(self.matches()),
+            highlight: as_drawn(reads.highlight_quads()),
+            focus: as_drawn(reads.focused_annotation()),
             traced: self.state.showing.measuring.points().to_vec(),
-            held: self.held_annotation(),
-            ring: self.comment_ring(),
+            held: as_drawn(self.held_annotation()),
+            ring: as_drawn(self.comment_ring()),
         };
         let painted = &mut self.shown.painted;
         let fresh: Vec<bool> = pixels

@@ -181,7 +181,7 @@ internal sealed unsafe partial class QuorraWindow
         {
             status = Native.quorra_window_comment_ring(handle, quad);
         }
-        if (status == Native.QUORRA_NO_ANSWER)
+        if (Library.IsNothing(status))
         {
             return null;
         }

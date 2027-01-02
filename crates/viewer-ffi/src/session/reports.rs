@@ -9,6 +9,7 @@ use crate::kinds::{
     BoundaryKind, DirectionKind, DuplexKind, LayoutKind, PageModeKind, PreferenceKey,
     PrintScalingKind, ShortfallKind,
 };
+use crate::reads::asked;
 use crate::status::Status;
 use viewer_core::{Answer, Command, Query};
 
@@ -47,7 +48,7 @@ impl Session {
     /// [`Status::NoAnswer`] where no document is focused, [`Status::OutOfRange`] for an entry
     /// past [`Self::reported_pages`].
     pub fn reported_page(&self, entry: usize) -> Result<usize, Status> {
-        let Answer::Reports(pages) = self.viewer.query(Query::Reports) else {
+        let Answer::Reports(pages) = asked(&self.viewer, Query::Reports)? else {
             return Err(Status::NoAnswer);
         };
         pages
@@ -63,7 +64,7 @@ impl Session {
     /// [`Status::NoAnswer`] where no document is focused, [`Status::OutOfRange`] for an entry
     /// past [`Self::reported_pages`].
     pub fn reports(&self, entry: usize) -> Result<Vec<String>, Status> {
-        let Answer::Reports(pages) = self.viewer.query(Query::Reports) else {
+        let Answer::Reports(pages) = asked(&self.viewer, Query::Reports)? else {
             return Err(Status::NoAnswer);
         };
         pages
@@ -81,7 +82,7 @@ impl Session {
     ///
     /// [`Status::NoAnswer`] where no document is focused.
     pub fn trusted_list_references(&self) -> Result<Cow<'_, [String]>, Status> {
-        match self.viewer.query(Query::TrustedListReferences) {
+        match asked(&self.viewer, Query::TrustedListReferences)? {
             Answer::TrustedListReferences(locations) => Ok(locations),
             _ => Err(Status::NoAnswer),
         }
@@ -100,7 +101,7 @@ impl Session {
     ///
     /// [`Status::NoAnswer`] where no document is focused.
     pub fn revocation_locations(&self) -> Result<Vec<String>, Status> {
-        match self.viewer.query(Query::RevocationLocations) {
+        match asked(&self.viewer, Query::RevocationLocations)? {
             Answer::RevocationLocations(wanted) => {
                 Ok(viewer_host::revocation_fetch::RevocationLocations::of(&wanted).urls)
             }
@@ -115,7 +116,7 @@ impl Session {
     ///
     /// [`Status::NoAnswer`] where no document is focused.
     pub fn signatures(&self) -> Result<Vec<String>, Status> {
-        match self.viewer.query(Query::Signatures) {
+        match asked(&self.viewer, Query::Signatures)? {
             Answer::Signatures(named) => Ok(named),
             _ => Err(Status::NoAnswer),
         }
@@ -132,7 +133,7 @@ impl Session {
     ///
     /// [`Status::NoAnswer`] where no document is focused.
     pub fn opening(&self) -> Result<(PageModeKind, LayoutKind), Status> {
-        match self.viewer.query(Query::Opening) {
+        match asked(&self.viewer, Query::Opening)? {
             Answer::Opening(opening) => Ok((
                 PageModeKind::of(opening.mode),
                 LayoutKind::of(opening.layout),
@@ -155,7 +156,7 @@ impl Session {
     /// open and the document states none; [`Status::WrongKind`] for `/PrintPageRange`, which is a
     /// list and is read with [`Self::preference_ranges`].
     pub fn preference(&self, key: PreferenceKey) -> Result<i64, Status> {
-        let Answer::Preferences(preferences) = self.viewer.query(Query::Preferences) else {
+        let Answer::Preferences(preferences) = asked(&self.viewer, Query::Preferences)? else {
             return Err(Status::NoAnswer);
         };
         let boolean = |value: bool| Ok(i64::from(value));
@@ -214,7 +215,7 @@ impl Session {
     ///
     /// [`Status::NoAnswer`] where no document is focused.
     pub fn preference_ranges(&self) -> Result<Vec<(i64, i64)>, Status> {
-        match self.viewer.query(Query::Preferences) {
+        match asked(&self.viewer, Query::Preferences)? {
             Answer::Preferences(preferences) => Ok(preferences.print_page_range),
             _ => Err(Status::NoAnswer),
         }
@@ -234,7 +235,8 @@ impl Session {
     /// the path leaves the page it started on, and where the part asked for is one the document
     /// states nothing for. [`Status::OutOfRange`] for a `part` this build does not define.
     pub fn measure(&self, points: &[[f32; 2]], part: u32) -> Result<String, Status> {
-        let Answer::Measured { traced, located } = self.viewer.query(Query::Measure(points)) else {
+        let Answer::Measured { traced, located } = asked(&self.viewer, Query::Measure(points))?
+        else {
             return Err(Status::NoAnswer);
         };
         let Some(part) = crate::MeasurePart::from_code(part) else {
@@ -276,7 +278,7 @@ impl Session {
     /// where the attachment is not a PDF or its first page states no `/Thumb` — which is most
     /// attachments, and is a document being quiet rather than a failure.
     pub fn attachment_preview(&self, name: &str) -> Result<Miniature, Status> {
-        match self.viewer.query(Query::AttachmentPreview(name)) {
+        match asked(&self.viewer, Query::AttachmentPreview(name))? {
             Answer::Thumbnail(thumbnail) => Ok(Miniature::new(thumbnail)),
             _ => Err(Status::NoAnswer),
         }
@@ -302,7 +304,7 @@ impl Session {
     /// [`Status::NoAnswer`] where no document is focused, [`Status::OutOfRange`] for an entry past
     /// [`Self::readback_pages`].
     pub fn readback_page(&self, entry: usize) -> Result<usize, Status> {
-        let Answer::Readback(pages) = self.viewer.query(Query::Readback) else {
+        let Answer::Readback(pages) = asked(&self.viewer, Query::Readback)? else {
             return Err(Status::NoAnswer);
         };
         pages
@@ -324,7 +326,7 @@ impl Session {
     /// [`Status::NoAnswer`] where no document is focused, [`Status::OutOfRange`] for an entry past
     /// [`Self::readback_pages`].
     pub fn readback_count(&self, entry: usize, which: ShortfallKind) -> Result<usize, Status> {
-        let Answer::Readback(pages) = self.viewer.query(Query::Readback) else {
+        let Answer::Readback(pages) = asked(&self.viewer, Query::Readback)? else {
             return Err(Status::NoAnswer);
         };
         pages
@@ -353,7 +355,7 @@ impl Session {
     /// [`Status::NoAnswer`] where no document is focused, [`Status::OutOfRange`] for an entry past
     /// [`Self::text_pages`].
     pub fn text_page(&self, entry: usize) -> Result<usize, Status> {
-        let Answer::Text(pages) = self.viewer.query(Query::Text) else {
+        let Answer::Text(pages) = asked(&self.viewer, Query::Text)? else {
             return Err(Status::NoAnswer);
         };
         pages
@@ -378,7 +380,7 @@ impl Session {
     /// [`Status::NoAnswer`] where no document is focused, [`Status::OutOfRange`] for an entry past
     /// [`Self::text_pages`].
     pub fn page_text(&self, entry: usize) -> Result<Cow<'_, str>, Status> {
-        let Answer::Text(pages) = self.viewer.query(Query::Text) else {
+        let Answer::Text(pages) = asked(&self.viewer, Query::Text)? else {
             return Err(Status::NoAnswer);
         };
         pages
@@ -395,7 +397,7 @@ impl Session {
     /// [`Status::NoAnswer`] where no document is focused. A page with an **empty** node list is an
     /// untagged page, which is an answer rather than a silence.
     pub fn structure(&self) -> Result<Structure, Status> {
-        match self.viewer.query(Query::AccessibilityTree) {
+        match asked(&self.viewer, Query::AccessibilityTree)? {
             Answer::Accessibility(pages) => Ok(Structure::new(pages)),
             _ => Err(Status::NoAnswer),
         }
@@ -408,7 +410,7 @@ impl Session {
     /// [`Status::NoAnswer`] where no document is focused or it states no collection, which is
     /// every document in this project's corpora.
     pub fn collection(&self) -> Result<Collection, Status> {
-        match self.viewer.query(Query::Collection) {
+        match asked(&self.viewer, Query::Collection)? {
             Answer::Collection {
                 collection,
                 initial,

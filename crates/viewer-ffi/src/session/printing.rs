@@ -2,6 +2,7 @@
 
 use super::{PrintedPage, Session};
 use crate::events::Events;
+use crate::reads::asked;
 use crate::status::Status;
 use pdf_render::Rasterizer as _;
 use render_cpu::CpuRasterizer;
@@ -21,7 +22,7 @@ impl Session {
     ///
     /// [`Status::NoAnswer`] where no print operation is running or the document has no such page.
     pub fn print_size(&self, page: usize) -> Result<(f32, f32), Status> {
-        match self.viewer.query(Query::PrintSize(page)) {
+        match asked(&self.viewer, Query::PrintSize(page))? {
             Answer::PrintSize(size) => Ok((size.width, size.height)),
             _ => Err(Status::NoAnswer),
         }
@@ -43,7 +44,7 @@ impl Session {
     /// and [`Status::RenderRefused`] where this page's marks will not go onto a raster at the
     /// job's resolution — the reason is among the page's reports either way.
     pub fn print_page(&mut self, page: usize) -> Result<(u32, u32, usize), Status> {
-        let Answer::PrintPage(printed) = self.viewer.query(Query::PrintPage(page)) else {
+        let Answer::PrintPage(printed) = asked(&self.viewer, Query::PrintPage(page))? else {
             return Err(Status::NoAnswer);
         };
         let Some(target) = printed.target else {
@@ -117,24 +118,25 @@ impl Session {
     /// # Errors
     ///
     /// [`Status::WrongKind`] for a level that is none, and [`Status::NoAnswer`] where no print
-    /// operation is running, a page is not one of its document's, or the viewer has not answered for
-    /// one yet; nothing is held then, and the print stands, so the caller may ask again.
+    /// operation is running or a page is not one of its document's. [`Status::NotYet`] where the
+    /// viewer has not answered for one; nothing is held then, and the print stands, so the caller
+    /// asks again.
     pub fn print_hold(&mut self, pages: &[usize], level: u32) -> Result<u32, Status> {
         let level = usize::try_from(level)
             .ok()
             .and_then(|place| viewer_host::printing::PrintLosses::ALL.get(place).copied())
             .ok_or(Status::WrongKind)?;
         self.print_held = None;
-        if pages.iter().any(|&page| {
-            !matches!(
-                self.viewer.query(Query::PrintSize(page)),
+        for &page in pages {
+            if !matches!(
+                asked(&self.viewer, Query::PrintSize(page))?,
                 Answer::PrintSize(_)
-            )
-        }) {
-            return Err(Status::NoAnswer);
+            ) {
+                return Err(Status::NoAnswer);
+            }
         }
         let held = viewer_host::printing::hold(&self.viewer, pages.iter().copied(), level)
-            .map_err(|viewer_host::answering::NotYet| Status::NoAnswer)?;
+            .map_err(|viewer_host::answering::NotYet| Status::NotYet)?;
         let verdict = match held {
             viewer_host::printing::Held::Print { .. } => PrintHoldKind::Print,
             viewer_host::printing::Held::Ask { .. } => PrintHoldKind::Ask,

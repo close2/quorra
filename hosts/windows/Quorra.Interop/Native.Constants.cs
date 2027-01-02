@@ -20,6 +20,10 @@ internal static partial class Native
     internal const int QUORRA_RENDER_REFUSED = 7;
     internal const int QUORRA_NUMBER_OUT_OF_RANGE = 8;
     internal const int QUORRA_UNREADABLE = 9;
+    internal const int QUORRA_NO_WORKER = 10;
+    internal const int QUORRA_NOT_YET = 11;
+    internal const int QUORRA_WORKER_ENDED = 12;
+    internal const int QUORRA_NOT_THE_DOCUMENT = 13;
 
     internal const uint QUORRA_EVENT_OPENED = 0;
     internal const uint QUORRA_EVENT_OPEN_FAILED = 1;

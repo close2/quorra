@@ -12,12 +12,59 @@
 //! executable inside `<profile>/build/<package>/<hash>/out/`, a directory Cargo writes and no
 //! installation does, so a shipped program's search outside a build directory is unchanged.
 //!
+//! A library inside somebody else's program is not installed where that program is, so its host can
+//! say where the workers are ([`workers_in`]), and then that folder is the whole search (ADR 11806).
+//!
 //! What Cargo states outright is preferred wherever it is available: a test of the package that
 //! owns a program reads `env!("CARGO_BIN_EXE_<name>")`, and a test's scratch files go under
 //! `env!("CARGO_TARGET_TMPDIR")`. Neither reaches a library that a test of *another* package
 //! links, and neither reaches a shipped program, which is why this search exists at all.
 
 use std::path::{Path, PathBuf};
+use std::sync::{PoisonError, RwLock};
+
+/// The folder a host said its workers are in.
+static WORKERS: RwLock<Option<PathBuf>> = RwLock::new(None);
+
+/// Says that every worker of this process is in `folder`, or with `None` that they are found by
+/// [`program`]'s search again. Workers that run already go on.
+///
+/// For a host whose own folder is not this project's: a program that loads the C interface. It is the
+/// host's to say and no document's, and a worker that is not there is missing, wherever else one is.
+pub fn workers_in(folder: Option<PathBuf>) {
+    *WORKERS.write().unwrap_or_else(PoisonError::into_inner) = folder;
+}
+
+/// The folder [`workers_in`] named, for a program that looks for its worker by a rule of its own.
+#[must_use]
+pub fn named_folder() -> Option<PathBuf> {
+    WORKERS
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+}
+
+/// The worker `file_name` of the program `executable`: in the folder [`workers_in`] named, and where it
+/// named none, by [`program`]'s search.
+///
+/// # Errors
+///
+/// The path in whose folder it was looked for and is not.
+pub fn worker(executable: PathBuf, file_name: &str) -> Result<PathBuf, PathBuf> {
+    looked_for(named_folder().as_deref(), executable, file_name)
+}
+
+fn looked_for(
+    told: Option<&Path>,
+    executable: PathBuf,
+    file_name: &str,
+) -> Result<PathBuf, PathBuf> {
+    match told.map(|folder| folder.join(file_name)) {
+        Some(there) if there.is_file() => Ok(there),
+        Some(there) => Err(there),
+        None => program(&executable, file_name).ok_or(executable),
+    }
+}
 
 /// Why an executable's path names no Cargo profile directory.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -102,7 +149,7 @@ pub fn program(executable: &Path, file_name: &str) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::{NotInCargoProfile, cargo_profile_directory, program, search_places};
+    use super::{NotInCargoProfile, cargo_profile_directory, looked_for, program, search_places};
     use std::path::{Path, PathBuf};
 
     #[test]
@@ -186,6 +233,28 @@ mod tests {
                 PathBuf::from("/work/target/debug"),
             ]
         );
+    }
+
+    /// A host that named a folder gets what is there, and is not given what lies beside its program.
+    #[test]
+    fn a_folder_that_was_named_is_the_whole_search() {
+        let mine = std::env::current_exe().expect("this test has a path");
+        let name = mine
+            .file_name()
+            .and_then(|name| name.to_str())
+            .expect("a name");
+        let folder = mine.parent().expect("a folder");
+        assert_eq!(
+            looked_for(Some(folder), "/nowhere/host".into(), name),
+            Ok(mine.clone())
+        );
+        let elsewhere = folder.join("no-such-folder");
+        assert_eq!(
+            looked_for(Some(&elsewhere), mine.clone(), name),
+            Err(elsewhere.join(name)),
+            "though one lies beside the program"
+        );
+        assert_eq!(looked_for(None, mine.clone(), name), Ok(mine));
     }
 
     /// The plant: a test under the new layout, with no `deps/` anywhere on its path, finds the

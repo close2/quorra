@@ -88,6 +88,7 @@ mod start_calls;
 mod structure_reads;
 mod tool_calls;
 mod window_calls;
+mod worker_calls;
 
 pub use self::accessible_calls::*;
 pub use self::change_calls::*;
@@ -126,3 +127,4 @@ pub use self::start_calls::*;
 pub use self::structure_reads::*;
 pub use self::tool_calls::*;
 pub use self::window_calls::*;
+pub use self::worker_calls::*;

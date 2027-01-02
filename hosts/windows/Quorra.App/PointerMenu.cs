@@ -30,12 +30,16 @@ internal sealed unsafe partial class QuorraWindow
 {
     /// <summary>The menu asked for in a QUORRA_ASKED_* way, at a point in device pixels where that is one;
     /// null where none opens.</summary>
-    internal OfferedMenu? OpenMenu(uint asked, float x = 0, float y = 0)
+    internal OfferedMenu? OpenMenu(uint asked, float x = 0, float y = 0) => OpenMenu(asked, x, y, out _);
+
+    /// <summary>The same, and whether none opens yet because a worker has still to say what lies there.</summary>
+    internal OfferedMenu? OpenMenu(uint asked, float x, float y, out bool waits)
     {
         nuint groups = 0;
         nuint pictured = 0;
         int status = Native.quorra_window_context_menu(handle, asked, x, y, 0, &groups, &pictured);
-        if (status == Native.QUORRA_NO_ANSWER)
+        waits = status == Native.QUORRA_NOT_YET;
+        if (Library.IsNothing(status))
         {
             return null;
         }

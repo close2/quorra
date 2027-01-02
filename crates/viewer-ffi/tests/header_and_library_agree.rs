@@ -204,7 +204,7 @@ fn every_entry_point_is_declared_once_in_the_header_and_nowhere_else() {
     let exported = exported_names();
     assert_eq!(
         exported.len(),
-        712,
+        719,
         "the count `unsafe_position.rs` also states"
     );
     let missing: Vec<&String> = exported.difference(&declared).collect();
@@ -278,6 +278,10 @@ fn the_identity_and_the_statuses(expected: &mut BTreeMap<String, i64>) {
         ("QUORRA_RENDER_REFUSED", Status::RenderRefused),
         ("QUORRA_NUMBER_OUT_OF_RANGE", Status::OutOfRange64),
         ("QUORRA_UNREADABLE", Status::Unreadable),
+        ("QUORRA_NO_WORKER", Status::NoWorker),
+        ("QUORRA_NOT_YET", Status::NotYet),
+        ("QUORRA_WORKER_ENDED", Status::WorkerEnded),
+        ("QUORRA_NOT_THE_DOCUMENT", Status::NotTheDocument),
     ] {
         expected.insert(name.to_owned(), i64::from(status.code()));
     }

@@ -5,7 +5,7 @@
 
 use viewer_core::DocumentId;
 use viewer_host::WindowAct;
-use viewer_host::context_menu::{Asked, CarriedOut, Opened, open};
+use viewer_host::context_menu::{Asked, CarriedOut, Opened, open, waits};
 use viewer_host::menu::{ENTRIES, Entry};
 use viewer_host::native_window::NativeWindow as _;
 
@@ -67,7 +67,8 @@ impl Window {
     ///
     /// # Errors
     ///
-    /// [`Status::OutOfRange`] for a tab the strip has not, and [`Status::NoAnswer`] where no menu opens.
+    /// [`Status::OutOfRange`] for a tab the strip has not, [`Status::NotYet`] where a worker has
+    /// still to say what is there, and [`Status::NoAnswer`] where no menu opens.
     pub fn open_the_menu(&mut self, asked: Asked) -> Result<(usize, usize), Status> {
         self.context_menu = None;
         self.put_the_bar_away();
@@ -80,6 +81,9 @@ impl Window {
         if let Some(held) = self.state.held() {
             self.say(held);
             return Err(Status::NoAnswer);
+        }
+        if waits(&self.state, asked, &has) {
+            return Err(Status::NotYet);
         }
         let opened = open(&self.state, asked, &has).ok_or(Status::NoAnswer)?;
         let extent = (opened.offer.groups.len(), opened.offer.pictured);

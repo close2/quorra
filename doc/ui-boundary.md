@@ -466,7 +466,9 @@ Each crate's `[dependencies]` in its `Cargo.toml` is the list; what is said here
   the viewer crosses; a render request is an opaque handle a caller may move to a thread; a frame is
   copied into a buffer the caller owns. It links `render-cpu` so that a caller has something to draw
   a display list with, and `doc/verify.md` cross-checks it for the Windows and macOS targets, which
-  neither toolkit host builds for. ADR 0247.
+  neither toolkit host builds for. ADR 0247. Both the viewer and the window can have their documents read by
+  confined workers: the caller says so, and how long a call waits for one, and is told `QUORRA_NOT_YET` where
+  an answer is still to come (ADRs 11806 to 11808).
 - `viewer-accessibility` — §14.7's tree onto AccessKit, and the only crate that names
   `accesskit_unix` and therefore an async runtime. The three windows depend on it.
 - `viewer-ui` — `quorra` and `quorra-confined`, the tier-2 reference (ADR 2048).

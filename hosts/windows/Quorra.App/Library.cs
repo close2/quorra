@@ -20,15 +20,16 @@ internal sealed class QuorraException : Exception
 {
     /// <summary>A refusal in the library's words.</summary>
     internal QuorraException(string entryPoint, int status)
-        : base($"{entryPoint}: {Library.StatusSentence(status)} ({status})")
-    {
-    }
+        : base($"{entryPoint}: {Library.StatusSentence(status)} ({status})") => Status = status;
 
     /// <summary>A refusal this window makes of what the library handed it.</summary>
     internal QuorraException(string sentence)
         : base(sentence)
     {
     }
+
+    /// <summary>The library's status, and QUORRA_OK where the refusal is this window's.</summary>
+    internal int Status { get; }
 }
 
 /// <summary>One string-valued entry point, partly applied: the buffer, its size, the size needed.</summary>
@@ -46,12 +47,16 @@ internal static unsafe class Library
         }
     }
 
+    /// <summary>Whether there is nothing to draw: nothing is there, or a confined worker has still to say what,
+    /// and then the library owes the same thing again once it has (ADR 11810).</summary>
+    internal static bool IsNothing(int status) => status is Native.QUORRA_NO_ANSWER or Native.QUORRA_NOT_YET;
+
     /// <summary><see cref="Check"/> of something a person did to what may have gone meanwhile: a question
     /// withdrawn, a document closed. The library then has nothing to answer with, which is no failure and
     /// leaves nothing to do.</summary>
     internal static void CheckStillThere(string entryPoint, int status)
     {
-        if (status != Native.QUORRA_NO_ANSWER)
+        if (!IsNothing(status))
         {
             Check(entryPoint, status);
         }
@@ -97,10 +102,10 @@ internal static unsafe class Library
 
     /// <summary>
     /// <see cref="ReadText"/> for a string the library may have no answer for, as a field with no
-    /// text value at all: null where it answers QUORRA_NO_ANSWER, which differs from the empty string.
+    /// text value at all: null where there is nothing (<see cref="IsNothing"/>), which differs from the empty string.
     /// </summary>
     internal static string? ReadTextOrNone(string entryPoint, TwoCall call) =>
-        ReadTextUnless(Native.QUORRA_NO_ANSWER, entryPoint, call);
+        ReadTextUnless(IsNothing, entryPoint, call);
 
     /// <summary>
     /// <see cref="ReadText"/> of a record whose kind may carry no text: the empty string where the
@@ -108,19 +113,19 @@ internal static unsafe class Library
     /// library's (ADR 9796).
     /// </summary>
     internal static string ReadTextOfAnyKind(string entryPoint, TwoCall call) =>
-        ReadTextUnless(Native.QUORRA_WRONG_KIND, entryPoint, call) ?? string.Empty;
+        ReadTextUnless(status => status == Native.QUORRA_WRONG_KIND, entryPoint, call) ?? string.Empty;
 
     /// <summary><see cref="ReadText"/> of one of a list, whose end the library answers with
     /// QUORRA_OUT_OF_RANGE: null there.</summary>
     internal static string? ReadTextUntilTheEnd(string entryPoint, TwoCall call) =>
-        ReadTextUnless(Native.QUORRA_OUT_OF_RANGE, entryPoint, call);
+        ReadTextUnless(status => status == Native.QUORRA_OUT_OF_RANGE, entryPoint, call);
 
-    // The text, or null where the library answers `none`; any other refusal throws.
-    private static string? ReadTextUnless(int none, string entryPoint, TwoCall call)
+    // The text, or null where the library's answer is `none`; any other refusal throws.
+    private static string? ReadTextUnless(Predicate<int> none, string entryPoint, TwoCall call)
     {
         nuint needed = 0;
         int sized = call(null, 0, &needed);
-        if (sized == none)
+        if (none(sized))
         {
             return null;
         }

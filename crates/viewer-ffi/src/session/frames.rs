@@ -2,6 +2,7 @@
 
 use super::{FrameInfo, Session};
 use crate::events::Events;
+use crate::reads::drawn;
 use crate::status::Status;
 use viewer_core::{Answer, Command, Query, RenderRequest, Rendered};
 
@@ -68,7 +69,7 @@ impl Session {
     /// [`Status::NoAnswer`] where the viewer holds no frame — before the first render, and for a
     /// tier-2 host that presented rather than handing pixels back.
     pub fn frame_info(&self, frame: usize) -> Result<FrameInfo, Status> {
-        match self.viewer.query(Query::Frame) {
+        match drawn(&self.viewer, Query::Frame)? {
             Answer::Frame(frames) => frames.get(frame).map_or(Err(Status::NoAnswer), |frame| {
                 Ok(FrameInfo {
                     page: frame.page,
@@ -125,7 +126,7 @@ impl Session {
     ///
     /// [`Status::NoAnswer`] where the viewer holds no such frame.
     pub fn frame_pixels(&self, frame: usize) -> Result<&[u8], Status> {
-        let Answer::Frame(frames) = self.viewer.query(Query::Frame) else {
+        let Answer::Frame(frames) = drawn(&self.viewer, Query::Frame)? else {
             return Err(Status::NoAnswer);
         };
         let raster = frames.get(frame).ok_or(Status::NoAnswer)?.raster;

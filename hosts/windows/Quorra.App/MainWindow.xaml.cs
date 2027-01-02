@@ -85,6 +85,8 @@ public sealed partial class MainWindow : Window
     // the window rests without one.
     private bool framed;
     private bool atRest;
+    // What is asked again with the next look, because a worker had still to answer it.
+    private Action? onceHeard;
     private bool chromed;
     private bool menusBuilt;
     private QuorraWindow? window;
@@ -229,6 +231,9 @@ public sealed partial class MainWindow : Window
         {
             window?.Tick();
             Settle();
+            Action? again = onceHeard;
+            onceHeard = null;
+            again?.Invoke();
         });
         Area.Loaded += (_, _) =>
         {
@@ -459,6 +464,7 @@ public sealed partial class MainWindow : Window
                 telling.Look();
                 if (InFront is QuorraWindow shown)
                 {
+                    probe?.ReadBy(shown);
                     panels.ThePagesChosen(shown);
                 }
                 ShowTheWork();
@@ -1830,7 +1836,8 @@ public sealed partial class MainWindow : Window
         {
             return;
         }
-        Guard("the menu under the pointer", () =>
+        Guard("the menu under the pointer", () => Opens());
+        void Opens()
         {
             Faces.PutTipsAway(Area);
             Rect? place = pointed ? new Rect(at.X, at.Y, 0, 0) : null;
@@ -1842,8 +1849,9 @@ public sealed partial class MainWindow : Window
                 place = room;
             }
             OfferedMenu? offered = place is null
-                ? open.OpenMenu(Native.QUORRA_ASKED_WITH_THE_KEYBOARD)
-                : open.OpenMenu(Native.QUORRA_ASKED_AT_POINT, (float)(at.X * scale), (float)(at.Y * scale));
+                ? open.OpenMenu(Native.QUORRA_ASKED_WITH_THE_KEYBOARD, 0, 0, out bool waits)
+                : open.OpenMenu(Native.QUORRA_ASKED_AT_POINT, (float)(at.X * scale), (float)(at.Y * scale), out waits);
+            onceHeard = waits ? () => OnTheSame(open, Opens) : null;
             Settle();
             if (pointed && offered is { Pictured: > 0 })
             {
@@ -1853,14 +1861,29 @@ public sealed partial class MainWindow : Window
             {
                 pointerMenu.Show(offered, place ?? pointerMenu.Beside(offered.Beside, scale), above: rested);
             }
-        });
+        }
+    }
+
+    // A menu a worker had still to answer for, asked for again: not of another window's document.
+    private void OnTheSame(QuorraWindow asked, Action again)
+    {
+        if (ReferenceEquals(InFront, asked))
+        {
+            again();
+        }
     }
 
     // The menu for the pages chosen in the list of them. The keyboard goes back to the list, where the next
     // pages are chosen.
     private void OpenThePagesMenu(FrameworkElement beside, Point? at)
     {
-        if (InFront?.OpenMenu(Native.QUORRA_ASKED_IN_THE_PAGES) is OfferedMenu offered)
+        if (InFront is not QuorraWindow open)
+        {
+            return;
+        }
+        OfferedMenu? offered = open.OpenMenu(Native.QUORRA_ASKED_IN_THE_PAGES, 0, 0, out bool waits);
+        onceHeard = waits ? () => OnTheSame(open, () => OpenThePagesMenu(beside, at)) : null;
+        if (offered is not null)
         {
             pointerMenu.Show(offered, beside, at, row => FromAMenuUnderThePointer(row, () => panels.ToThePages()));
         }
@@ -1987,6 +2010,11 @@ public sealed partial class MainWindow : Window
         try
         {
             action();
+        }
+        catch (QuorraException refused) when (refused.Status == Native.QUORRA_NO_WORKER)
+        {
+            Broke($"{what}: {refused.Message}",
+                "The part of this program that reads documents is not there. Installing the program again brings it back.");
         }
         catch (QuorraException refused)
         {

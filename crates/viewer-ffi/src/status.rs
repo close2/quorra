@@ -69,6 +69,21 @@ pub enum Status {
     /// What the operating system said is not carried, for [`Self::RenderRefused`]'s reason: a
     /// `&'static str` cannot hold it. The path is the caller's own, so the caller can ask again.
     Unreadable = 9,
+    /// The worker that was to read the documents is not where it was looked for.
+    ///
+    /// Said only to a caller that asked for confined reading, and nothing is read in its own process
+    /// instead (ADR 11807).
+    NoWorker = 10,
+    /// The worker that reads the document has not answered this question yet.
+    ///
+    /// Apart from [`Self::NoAnswer`], which is an answer. The question is on its way from here on: asked
+    /// again once the worker has been heard it is answered (ADR 11808).
+    NotYet = 11,
+    /// The worker that read the document has ended for good, and every question after it is answered this.
+    WorkerEnded = 12,
+    /// What a worker handed over as the saved document does not begin with the document it was opened
+    /// from, so there is nothing for the caller to write (ADRs 11720, 11807).
+    NotTheDocument = 13,
 }
 
 impl Status {
@@ -90,6 +105,12 @@ impl Status {
             Self::RenderRefused => "the page could not be rasterised\0",
             Self::OutOfRange64 => "a number does not fit the type this boundary states for it\0",
             Self::Unreadable => "the file named could not be opened for reading\0",
+            Self::NoWorker => "the worker program that was to read the document is not there\0",
+            Self::NotYet => "the worker that reads the document has not answered this yet\0",
+            Self::WorkerEnded => "the worker that read the document has ended\0",
+            Self::NotTheDocument => {
+                "what was to be saved does not begin with the document, and is not handed over\0"
+            }
         }
     }
 
@@ -122,6 +143,10 @@ mod tests {
             Status::RenderRefused,
             Status::OutOfRange64,
             Status::Unreadable,
+            Status::NoWorker,
+            Status::NotYet,
+            Status::WorkerEnded,
+            Status::NotTheDocument,
         ] {
             let message = status.message();
             assert_eq!(
@@ -150,5 +175,9 @@ mod tests {
         assert_eq!(Status::RenderRefused.code(), 7);
         assert_eq!(Status::OutOfRange64.code(), 8);
         assert_eq!(Status::Unreadable.code(), 9);
+        assert_eq!(Status::NoWorker.code(), 10);
+        assert_eq!(Status::NotYet.code(), 11);
+        assert_eq!(Status::WorkerEnded.code(), 12);
+        assert_eq!(Status::NotTheDocument.code(), 13);
     }
 }

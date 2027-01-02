@@ -4136,6 +4136,84 @@ function Show-Told {
 }
 Show-Told
 
+# A document a confined worker reads, and this window only shows (ADR 11810): opened, turned, found in and saved.
+function Show-Confined {
+  $letter = Join-Path ([IO.Path]::GetTempPath()) 'quorra-confined.pdf'
+  $log = Join-Path ([IO.Path]::GetTempPath()) 'quorra-confined.log'
+  New-Document $letter
+  $was = [IO.File]::ReadAllBytes($letter)
+  $from = Start-Process -FilePath (Resolve-Path $Window).Path -PassThru -RedirectStandardError $log `
+    -ArgumentList "--as-delivered --confined --probe `"$letter`""
+  $null = $from.Handle
+  $id = $from.Id
+  try {
+    Step 'a document a worker reads' {
+      $title = Get-Title $id '*page 1 of 2*'
+      Wait-Paper $id
+      Set-Size $id $wide 760
+      Come-Forward $id
+      $reads = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$id AND Name='pdf-view-worker.exe'")
+      Verdict ($title -like '*page 1 of 2*' -and $reads.Count -eq 1) 'one worker reads the document this window shows' "'$title'; $($reads.Count) worker(s)"
+      $deadline = (Get-Date).AddSeconds(12)
+      do { $held = @(Get-Content $log | Where-Object { $_ -like 'probe: the document is read*' }); Start-Sleep -Milliseconds 300 }
+      while (-not $held -and (Get-Date) -lt $deadline)
+      Verdict ("$held" -like '*in a process of its own*an AppContainer with no capability*') `
+        'the worker is in a container that has neither files nor a network' "$held"
+      Shoot 'confined'
+    }
+    Step 'a page turned over a worker' {
+      Push $id 600 40
+      Type-Keys '{PGDN}'
+      $next = Get-Title $id '*page 2 of 2*'
+      Type-Keys '{PGUP}'
+      $back = Get-Title $id '*page 1 of 2*'
+      Verdict ($next -like '*page 2 of 2*' -and $back -like '*page 1 of 2*') 'the page turns there and back' "'$next', then '$back'"
+    }
+    Step 'a word found over a worker' {
+      Push $id 600 40
+      Type-Keys '^f'
+      $field = Wait-For $id { $_.Name -eq 'Find in document' -and $_.Kind -eq 'Edit' }
+      (Get-Pattern $field $value).SetValue('harbour')
+      $says = Wait-Said $id 'FindStanding' '1 of 1'
+      Verdict ($says -eq '1 of 1') 'the word is found and counted' "'$says'"
+      Shoot 'confined-found'
+      Type-Keys '{ESC}'
+    }
+    Step 'a menu over a worker' {
+      Push $id 600 40
+      Type-Keys '^a'
+      Push $id 120 248 -Right
+      $menu = Read-Under $id 'For the marked words'
+      Verdict ($menu.There -and $menu.Lines.Count -gt 0) 'a right click on marked words opens their menu' $menu.Found
+      Type-Keys '{ESC}'
+    }
+    Step 'a change saved over a worker' {
+      Fill $id 'Ada'
+      Type-Keys '^s'
+      $into = Get-Button $id 'Into This File'
+      if ($into) { Press $into }
+      $says = Get-Text $id 'Saved*' 30
+      $now = [IO.File]::ReadAllBytes($letter)
+      $begins = $now.Length -gt $was.Length -and [Linq.Enumerable]::SequenceEqual([byte[]]$now[0..($was.Length - 1)], $was)
+      Verdict ($null -ne $says -and $begins -and [Text.Encoding]::Latin1.GetString($now).Contains('(Ada)')) `
+        'what was typed is in the file, behind everything that was there' "'$($says.Name)', $($was.Length) bytes and then $($now.Length)"
+      Shoot 'confined-saved'
+    }
+    Step 'the window over a worker closed' {
+      Close-Window $from
+      Wait-Until-Closed $from
+      $deadline = (Get-Date).AddSeconds(8)
+      do { $left = @(Get-Process pdf-view-worker -ErrorAction SilentlyContinue); Start-Sleep -Milliseconds 300 }
+      while ($left -and (Get-Date) -lt $deadline)
+      $wrong = @(Get-Content $log | Where-Object { $_ -match 'quorra_\w+:' })
+      Verdict ($from.HasExited -and $left.Count -eq 0 -and $wrong.Count -eq 0) 'its worker ends with it, and nothing went wrong on the way' "$($left.Count) worker(s) left; $($wrong -join '; ')"
+    }
+  } finally {
+    if (-not $from.HasExited) { Stop-Process -Id $id -Force }
+  }
+}
+Show-Confined
+
 Step 'the dark theme' {
   Use-Setting 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' 'AppsUseLightTheme' 0 { Show-Look 'dark' }
 }

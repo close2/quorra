@@ -2,6 +2,7 @@
 
 use super::Session;
 use crate::events::Events;
+use crate::reads::asked;
 use crate::shapes::Quads;
 use crate::status::Status;
 use pdf_model::view::FieldAddress;
@@ -20,7 +21,7 @@ impl Session {
     ///
     /// [`Status::NoAnswer`] where no document is focused.
     pub fn selection_text(&self) -> Result<String, Status> {
-        match self.viewer.query(Query::Selection) {
+        match asked(&self.viewer, Query::Selection)? {
             Answer::Selected(selected) => Ok(selected.text.into_owned()),
             _ => Err(Status::NoAnswer),
         }
@@ -57,7 +58,7 @@ impl Session {
     ///
     /// [`Status::NoAnswer`] where no field is there.
     pub fn field_at(&self, at: (f32, f32)) -> Result<pdf_model::view::FieldName, Status> {
-        match self.viewer.query(Query::FieldAt(at)) {
+        match asked(&self.viewer, Query::FieldAt(at))? {
             Answer::Field { name, .. } => Ok(name),
             _ => Err(Status::NoAnswer),
         }
@@ -71,7 +72,7 @@ impl Session {
     /// Answered as `[from_x, from_y, to_x, to_y]`: a caret has no width, so what crosses is two
     /// points, and a flat array is what the entry point writes out anyway.
     pub fn caret(&self, at: (f32, f32), offset: usize) -> Result<[f32; 4], Status> {
-        match self.viewer.query(Query::Caret { at, offset }) {
+        match asked(&self.viewer, Query::Caret { at, offset })? {
             Answer::Caret { from, to } => Ok([from.0, from.1, to.0, to.1]),
             _ => Err(Status::NoAnswer),
         }
@@ -83,7 +84,7 @@ impl Session {
     ///
     /// [`Status::NoAnswer`] in the cases [`Self::caret`] answers it in.
     pub fn offset(&self, at: (f32, f32), point: (f32, f32)) -> Result<usize, Status> {
-        match self.viewer.query(Query::Offset { at, point }) {
+        match asked(&self.viewer, Query::Offset { at, point })? {
             Answer::Offset(offset) => Ok(offset),
             _ => Err(Status::NoAnswer),
         }
@@ -95,7 +96,7 @@ impl Session {
     ///
     /// [`Status::NoAnswer`] in the cases [`Self::caret`] answers it in.
     pub fn field_selection(&self, at: (f32, f32), from: usize, to: usize) -> Result<Quads, Status> {
-        match self.viewer.query(Query::FieldSelection { at, from, to }) {
+        match asked(&self.viewer, Query::FieldSelection { at, from, to })? {
             Answer::FieldSelection(quads) => Ok(Quads::new(quads)),
             _ => Err(Status::NoAnswer),
         }
@@ -108,7 +109,7 @@ impl Session {
     ///
     /// [`Status::NoAnswer`] where no such annotation covers the point.
     pub fn free_text_at(&self, at: (f32, f32)) -> Result<((u32, u16), String), Status> {
-        match self.viewer.query(Query::FreeTextAt { at }) {
+        match asked(&self.viewer, Query::FreeTextAt { at })? {
             Answer::FreeText {
                 annotation, text, ..
             } => Ok(((annotation.number, annotation.generation), text)),
@@ -228,7 +229,7 @@ impl Session {
     ///
     /// [`Status::NoAnswer`] where no document is focused.
     pub fn dirty(&self) -> Result<bool, Status> {
-        match self.viewer.query(Query::Dirty) {
+        match asked(&self.viewer, Query::Dirty)? {
             Answer::Dirty(dirty) => Ok(dirty),
             _ => Err(Status::NoAnswer),
         }
@@ -243,7 +244,7 @@ impl Session {
     ///
     /// [`Status::NoAnswer`] where no document is focused.
     pub fn save_reads_typing_language(&self) -> Result<bool, Status> {
-        match self.viewer.query(Query::SaveReadsTypingLanguage) {
+        match asked(&self.viewer, Query::SaveReadsTypingLanguage)? {
             Answer::SaveReadsTypingLanguage(reads) => Ok(reads),
             _ => Err(Status::NoAnswer),
         }

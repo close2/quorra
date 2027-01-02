@@ -20,6 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "over_workers.h"
 #include "quorra.h"
 
 /* Every call goes through this, so that no status is dropped. */
@@ -87,22 +88,22 @@ static int say(const quorra_events *events, const char *when)
 }
 
 /* Prints how many trusted lists the focused document's bound policies reference, and each. */
-static int references(const quorra_viewer *viewer, const char *when)
+static int references(quorra_viewer *viewer, const char *when)
 {
     size_t count = 0;
-    if (!check("quorra_trusted_list_references", quorra_trusted_list_references(viewer, &count))) {
+    if (!check("quorra_trusted_list_references", ANSWERED(viewer, quorra_trusted_list_references(viewer, &count)))) {
         return 0;
     }
     printf("%s: %zu reference(s)\n", when, count);
     for (size_t index = 0; index < count; ++index) {
         size_t needed = 0;
-        (void)quorra_trusted_list_reference(viewer, index, NULL, 0, &needed);
+        (void)ANSWERED(viewer, quorra_trusted_list_reference(viewer, index, NULL, 0, &needed));
         char *location = malloc(needed);
         if (location == NULL) {
             return 0;
         }
         if (!check("quorra_trusted_list_reference",
-                   quorra_trusted_list_reference(viewer, index, location, needed, &needed))) {
+                   ANSWERED(viewer, quorra_trusted_list_reference(viewer, index, location, needed, &needed)))) {
             free(location);
             return 0;
         }
@@ -204,11 +205,14 @@ int main(int argc, char **argv)
         fprintf(stderr, "usage: %s <signed.pdf> <policy-copy>\n", argv[0]);
         return 1;
     }
+    if (!say_where_the_workers_are()) {
+        return 1;
+    }
     size_t document_len = 0;
     size_t copy_len = 0;
     uint8_t *document = read_file(argv[1], &document_len);
     uint8_t *copy = read_file(argv[2], &copy_len);
-    quorra_viewer *viewer = quorra_viewer_new(200, 200, 1.0f);
+    quorra_viewer *viewer = a_viewer(200, 200, 1.0f);
     int ok = document != NULL && copy != NULL && viewer != NULL &&
              run(viewer, document, document_len, copy, copy_len);
     if (viewer != NULL) {

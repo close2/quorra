@@ -34,6 +34,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "over_workers.h"
 #include "quorra.h"
 
 /* Every call goes through this, so that no status is dropped. */
@@ -317,6 +318,29 @@ static int act_on_what_is_owed(quorra_window *window, struct seen *seen)
     return 1;
 }
 
+/* Ticks a window whose pages a worker reads until it asks for no more: what a print would leave out is
+ * counted page by page, and the print goes on when it is. A window that reads for itself has counted them. */
+static int32_t once_counted(quorra_window *window)
+{
+    int32_t status = QUORRA_OK;
+    for (int ticks = 0; ticks < 2000 && status == QUORRA_OK && the_workers() != NULL; ++ticks) {
+        int32_t interval = quorra_window_interval(window);
+        if (interval < 0) {
+            break;
+        }
+        wait_ms(interval < 20 ? interval : 20);
+        status = quorra_window_tick(window);
+    }
+    return status;
+}
+
+/* Control + P, with Shift or without, and the pages counted. */
+static int32_t press_print(quorra_window *window, bool shift, uint32_t *act, float *by)
+{
+    int32_t status = quorra_window_press(window, QUORRA_KEY_P, shift, true, act, by);
+    return status == QUORRA_OK ? once_counted(window) : status;
+}
+
 /* The window's timer: ticked at the interval it asks for, until it asks for none — bounded, so a
  * window that never settles fails the program rather than hanging it. A window that asks for none
  * is idle, which is when a platform's idle notice calls quorra_window_idle: the next page is read
@@ -332,7 +356,15 @@ static int run_the_timer(quorra_window *window, struct seen *seen)
             interval = quorra_window_interval(window);
         }
         if (interval < 0) {
-            return 1;
+            /* A call that waited for the worker leaves no tick to come, and owes what came of it. */
+            int fitted = seen->resizes + seen->moves;
+            if (!act_on_what_is_owed(window, seen)) {
+                return 0;
+            }
+            if (seen->resizes + seen->moves == fitted) {
+                return 1;
+            }
+            continue;
         }
         wait_ms(interval);
         if (!check("quorra_window_tick", quorra_window_tick(window))
@@ -381,8 +413,8 @@ static int chrome_contract(quorra_window *window)
     quorra_window_chrome_state chrome = {7, 7, 7, 7};
     if (quorra_window_chrome(NULL, &chrome) != QUORRA_NULL_ARGUMENT
         || chrome.menu_bar != 7 || chrome.other_windows != 7
-        || quorra_window_chrome(window, NULL) != QUORRA_NULL_ARGUMENT
-        || !check("quorra_window_chrome", quorra_window_chrome(window, &chrome))) return 0;
+        || ANSWERED_BY(window, quorra_window_chrome(window, NULL)) != QUORRA_NULL_ARGUMENT
+        || !check("quorra_window_chrome", ANSWERED_BY(window, quorra_window_chrome(window, &chrome)))) return 0;
     printf("window chrome: %u %u %u %u\n", chrome.menu_bar, chrome.tool_bar,
            chrome.window_ui, chrome.other_windows);
     return sizeof chrome == 16 && chrome.menu_bar <= 1 && chrome.tool_bar <= 1
@@ -401,14 +433,14 @@ static int copy_the_page(quorra_window *window)
         return 0;
     }
     if (!check("quorra_window_frame",
-               quorra_window_frame(window, 0, &frame, &shown_width, &shown_height))) {
+               ANSWERED_BY(window, quorra_window_frame(window, 0, &frame, &shown_width, &shown_height)))) {
         return 0;
     }
     uint8_t *pixels = malloc(frame.bytes);
     size_t written = 0;
     if (pixels == NULL
         || !check("quorra_window_frame_copy",
-                  quorra_window_frame_copy(window, 0, pixels, frame.bytes, &written))) {
+                  ANSWERED_BY(window, quorra_window_frame_copy(window, 0, pixels, frame.bytes, &written)))) {
         free(pixels);
         return 0;
     }
@@ -439,10 +471,10 @@ static int tell_the_page(quorra_window *window)
     size_t characters = 0;
     size_t at = 1;
     bool stands = false;
-    int fine = check("quorra_window_accessible_read", quorra_window_accessible_read(window, &read))
+    int fine = check("quorra_window_accessible_read", ANSWERED_BY(window, quorra_window_accessible_read(window, &read)))
                && check("quorra_accessible_count", quorra_accessible_count(read, &count, NULL))
                && check("quorra_window_accessible_stands",
-                        quorra_window_accessible_stands(window, read, &stands))
+                        ANSWERED_BY(window, quorra_window_accessible_stands(window, read, &stands)))
                && check("quorra_accessible_element_read", quorra_accessible_element_read(read, 0, &page))
                && check("quorra_accessible_text",
                         quorra_accessible_text(read, 0, QUORRA_ACCESSIBLE_NAME, called, sizeof called, &needed));
@@ -475,19 +507,19 @@ static int read_the_panels(quorra_window *window, struct seen *seen)
     quorra_outline *outline = NULL;
     quorra_panel *properties = NULL;
     size_t pages = 0;
-    if (!check("quorra_window_outline_read", quorra_window_outline_read(window, &outline))
+    if (!check("quorra_window_outline_read", ANSWERED_BY(window, quorra_window_outline_read(window, &outline)))
         || !check("quorra_window_properties_read",
-                  quorra_window_properties_read(window, &properties))
-        || !check("quorra_window_page_count", quorra_window_page_count(window, &pages))) {
+                  ANSWERED_BY(window, quorra_window_properties_read(window, &properties)))
+        || !check("quorra_window_page_count", ANSWERED_BY(window, quorra_window_page_count(window, &pages)))) {
         quorra_outline_free(outline);
         quorra_panel_free(properties);
         return 0;
     }
     char label[64] = {0};
     size_t needed = 0;
-    int32_t labelled = quorra_window_page_label(window, 0, label, sizeof label, &needed);
+    int32_t labelled = ANSWERED_BY(window, quorra_window_page_label(window, 0, label, sizeof label, &needed));
     quorra_thumbnail *thumbnail = NULL;
-    int32_t pictured = quorra_window_thumbnail_read(window, 0, &thumbnail);
+    int32_t pictured = ANSWERED_BY(window, quorra_window_thumbnail_read(window, 0, &thumbnail));
     quorra_thumbnail_free(thumbnail);
     printf("window panels: %d owed, %zu outline row(s), %zu property row(s), %zu page(s); page 1 "
            "is labelled \"%s\" (%s), its thumbnail: %s\n",
@@ -508,8 +540,8 @@ static int choose_permissions(quorra_window *window)
     char label[192];
     size_t needed = 0;
     for (size_t row = 0; row < count; row++) {
-        if (!check("restriction read", quorra_window_restriction_read(window, row, 0,
-                    &depth, &chosen, label, sizeof(label), &needed))) return 0;
+        if (!check("restriction read", ANSWERED_BY(window, quorra_window_restriction_read(window, row, 0,
+                    &depth, &chosen, label, sizeof(label), &needed)))) return 0;
         if (strcmp(label, "opening a launched document in another program") == 0) first = row + 1;
     }
     if (first == 0 || first + 4 > count
@@ -518,15 +550,15 @@ static int choose_permissions(quorra_window *window)
         || quorra_window_restriction_choose(window, count) != QUORRA_OUT_OF_RANGE
         || quorra_window_restriction_choose(NULL, 0) != QUORRA_NULL_ARGUMENT) return 0;
     for (size_t row = first; row < first + 4; row++) {
-        if (!check("restriction read", quorra_window_restriction_read(window, row, 0,
-                    &depth, &chosen, label, sizeof(label), &needed))) return 0;
+        if (!check("restriction read", ANSWERED_BY(window, quorra_window_restriction_read(window, row, 0,
+                    &depth, &chosen, label, sizeof(label), &needed)))) return 0;
         if (chosen) restore = row;
     }
     for (size_t row = first; row < first + 4; row++) {
         if (!check("restriction choose", quorra_window_restriction_choose(window, row))) return 0;
         for (size_t other = first; other < first + 4; other++) {
-            if (!check("restriction tick", quorra_window_restriction_read(window, other, 0,
-                        &depth, &chosen, label, sizeof(label), &needed))
+            if (!check("restriction tick", ANSWERED_BY(window, quorra_window_restriction_read(window, other, 0,
+                        &depth, &chosen, label, sizeof(label), &needed)))
                 || depth != 2 || chosen != (row == other)) return 0;
         }
     }
@@ -540,20 +572,20 @@ static int choose_a_page(quorra_window *window, struct seen *seen)
 {
     size_t pages = 0;
     quorra_frame frame = {0};
-    if (!check("quorra_window_page_count", quorra_window_page_count(window, &pages)) || pages < 2
+    if (!check("quorra_window_page_count", ANSWERED_BY(window, quorra_window_page_count(window, &pages))) || pages < 2
         || !check("quorra_window_go_to_page", quorra_window_go_to_page(window, pages - 1))
         || !act_on_what_is_owed(window, seen) || !run_the_timer(window, seen)
-        || !check("quorra_window_frame", quorra_window_frame(window, 0, &frame, NULL, NULL))
+        || !check("quorra_window_frame", ANSWERED_BY(window, quorra_window_frame(window, 0, &frame, NULL, NULL)))
         || frame.page != pages - 1) {
         return 0;
     }
     if (quorra_window_go_to_page(window, pages) != QUORRA_OUT_OF_RANGE
         || quorra_window_go_to_page(NULL, 0) != QUORRA_NULL_ARGUMENT
-        || !check("quorra_window_frame", quorra_window_frame(window, 0, &frame, NULL, NULL))
+        || !check("quorra_window_frame", ANSWERED_BY(window, quorra_window_frame(window, 0, &frame, NULL, NULL)))
         || frame.page != pages - 1
         || !check("quorra_window_go_to_page", quorra_window_go_to_page(window, 0))
         || !act_on_what_is_owed(window, seen) || !run_the_timer(window, seen)
-        || !check("quorra_window_frame", quorra_window_frame(window, 0, &frame, NULL, NULL))
+        || !check("quorra_window_frame", ANSWERED_BY(window, quorra_window_frame(window, 0, &frame, NULL, NULL)))
         || frame.page != 0) {
         return 0;
     }
@@ -569,7 +601,7 @@ static int activate_a_row(quorra_window *window, size_t row, struct seen *seen)
     uint16_t generation = 0;
     char title[128] = {0};
     size_t needed = 0;
-    if (!check("quorra_window_outline_read", quorra_window_outline_read(window, &outline))
+    if (!check("quorra_window_outline_read", ANSWERED_BY(window, quorra_window_outline_read(window, &outline)))
         || !check("quorra_outline_object",
                   quorra_outline_object(outline, row, &number, &generation))
         || !check("quorra_outline_title",
@@ -593,11 +625,11 @@ static int read_the_marks(quorra_window *window, const char *when)
     quorra_matches *matches = NULL;
     quorra_quads *selection = NULL;
     quorra_quads *highlight = NULL;
-    int ok = check("quorra_window_find_matches", quorra_window_find_matches(window, &matches))
+    int ok = check("quorra_window_find_matches", ANSWERED_BY(window, quorra_window_find_matches(window, &matches)))
              && check("quorra_window_selection_quads",
-                      quorra_window_selection_quads(window, &selection))
+                      ANSWERED_BY(window, quorra_window_selection_quads(window, &selection)))
              && check("quorra_window_highlight_quads",
-                      quorra_window_highlight_quads(window, &highlight));
+                      ANSWERED_BY(window, quorra_window_highlight_quads(window, &highlight)));
     if (ok) {
         printf("window marks %s: %zu match(es), %zu selection quad(s), %zu highlight(s)\n", when,
                quorra_matches_len(matches), quorra_quads_len(selection),
@@ -668,6 +700,8 @@ static int the_repaint_says_what_changed(quorra_window *window, struct seen *see
     size_t closed_fresh = seen->fresh;
     if (!check("quorra_window_pointer",
                quorra_window_pointer(window, 2.0f, 2.0f, QUORRA_POINTER_MOVED, over))
+        /* What a worker still has to say of the pointer's first place is drawn before the second. */
+        || !check("the pointer's first place", once_counted(window))
         || !act_on_what_is_owed(window, seen)) {
         return 0;
     }
@@ -690,7 +724,7 @@ static int the_note(const char *path, const char *beside)
 {
     quorra_window *window = NULL;
     struct seen seen = {0};
-    if (!check("quorra_window_open", quorra_window_open(path, NULL, &window))
+    if (!check("quorra_window_open", a_window(path, NULL, &window))
         || !check("quorra_window_resize", quorra_window_resize(window, 800, 1000, 1.0f))
         || !act_on_what_is_owed(window, &seen) || !run_the_timer(window, &seen)
         || !copy_the_page(window) || !tell_the_page(window) || !act_on_what_is_owed(window, &seen)
@@ -764,7 +798,7 @@ static int the_note(const char *path, const char *beside)
     size_t needed = 0;
     size_t documents = quorra_window_document_count(window);
     if (!check("quorra_window_document_label",
-               quorra_window_document_label(window, documents - 1, label, sizeof label, &needed))) {
+               ANSWERED_BY(window, quorra_window_document_label(window, documents - 1, label, sizeof label, &needed)))) {
         quorra_window_free(window);
         return 0;
     }
@@ -844,13 +878,13 @@ static int the_traced_path(quorra_window *window, struct seen *seen)
                   quorra_window_pointer(window, 200.0f, 100.0f, QUORRA_POINTER_RELEASED, &over))
         || !act_on_what_is_owed(window, seen)
         || !check("quorra_window_traced_path",
-                  quorra_window_traced_path(window, points, 8, &traced))) {
+                  ANSWERED_BY(window, quorra_window_traced_path(window, points, 8, &traced)))) {
         return 0;
     }
     uint32_t marked = seen->repainted;
     if (!press(window, QUORRA_KEY_M, false, &act, seen)
         || !check("quorra_window_traced_path",
-                  quorra_window_traced_path(window, NULL, 0, &after))) {
+                  ANSWERED_BY(window, quorra_window_traced_path(window, NULL, 0, &after)))) {
         return 0;
     }
     printf("window traced path: %zu float(s), from %.0f,%.0f to %.0f,%.0f, the marks %s; %zu after "
@@ -866,7 +900,7 @@ static int the_form(const char *path)
 {
     quorra_window *window = NULL;
     struct seen seen = {0};
-    if (!check("quorra_window_open", quorra_window_open(path, NULL, &window))
+    if (!check("quorra_window_open", a_window(path, NULL, &window))
         || !check("quorra_window_resize", quorra_window_resize(window, 800, 1000, 1.0f))
         || !act_on_what_is_owed(window, &seen) || !run_the_timer(window, &seen)) {
         quorra_window_free(window);
@@ -875,7 +909,7 @@ static int the_form(const char *path)
     /* The form's first field is a text field, a control placed over the page — so the open owed
      * the controls once — which toggles nothing; a field the page does not show refuses an edit. */
     quorra_fields *fields = NULL;
-    if (!check("quorra_window_fields_read", quorra_window_fields_read(window, &fields))) {
+    if (!check("quorra_window_fields_read", ANSWERED_BY(window, quorra_window_fields_read(window, &fields)))) {
         quorra_window_free(window);
         return 0;
     }
@@ -938,7 +972,7 @@ static int the_form(const char *path)
     if (!check("quorra_window_set_field_text", quorra_window_set_field_text(window, name, "typed in C"))
         || !check("quorra_window_commit_field", quorra_window_commit_field(window, name))
         || !act_on_what_is_owed(window, &seen)
-        || !check("quorra_window_fields_read", quorra_window_fields_read(window, &fields))) {
+        || !check("quorra_window_fields_read", ANSWERED_BY(window, quorra_window_fields_read(window, &fields)))) {
         quorra_window_free(window);
         return 0;
     }
@@ -982,7 +1016,7 @@ static int the_requests(const char *path)
 {
     quorra_window *window = NULL;
     struct seen seen = {0};
-    if (!check("quorra_window_open", quorra_window_open(path, NULL, &window))
+    if (!check("quorra_window_open", a_window(path, NULL, &window))
         || !check("quorra_window_resize", quorra_window_resize(window, 800, 1000, 1.0f))
         || !act_on_what_is_owed(window, &seen) || !run_the_timer(window, &seen)) {
         quorra_window_free(window);
@@ -1023,7 +1057,7 @@ static int the_requests(const char *path)
            quorra_status_message(twice));
     /* Control + P: §7.6.4.2's bit 3 asked, at the default level let through, and ended. */
     if (!check("quorra_window_press",
-               quorra_window_press(window, QUORRA_KEY_P, false, true, &act, &by))
+               press_print(window, false, &act, &by))
         || !act_on_what_is_owed(window, &seen) || seen.prints != 1
         || !check("quorra_window_print_finish", quorra_window_print_finish(window))
         || !act_on_what_is_owed(window, &seen)) {
@@ -1045,13 +1079,13 @@ static int the_requests(const char *path)
     uint32_t asked = QUORRA_ACT_NOTHING;
     char stated[256] = {0};
     if (!check("quorra_window_press",
-               quorra_window_press(window, QUORRA_KEY_P, true, true, &asked, &by))
+               press_print(window, true, &asked, &by))
         || !act_on_what_is_owed(window, &seen) || seen.preferences != 1
         || !check("quorra_window_preferences_typing",
                   quorra_window_preferences_typing(window, "Ada", "64", "de-AT"))
         || !act_on_what_is_owed(window, &seen)
         || !check("quorra_window_press",
-                  quorra_window_press(window, QUORRA_KEY_P, true, true, &asked, &by))
+                  press_print(window, true, &asked, &by))
         || !act_on_what_is_owed(window, &seen) || seen.preferences != 2) {
         fprintf(stderr, "the preferences: %d record(s)\n", seen.preferences);
         quorra_window_free(window);
@@ -1063,7 +1097,7 @@ static int the_requests(const char *path)
                quorra_window_preferences_typing(window, "Grace", "8", "de AT"))
         || !act_on_what_is_owed(window, &seen)
         || !check("quorra_window_press",
-                  quorra_window_press(window, QUORRA_KEY_P, true, true, &asked, &by))
+                  press_print(window, true, &asked, &by))
         || !act_on_what_is_owed(window, &seen) || seen.preferences != 3) {
         fprintf(stderr, "the preferences again: %d record(s)\n", seen.preferences);
         quorra_window_free(window);
@@ -1138,7 +1172,7 @@ static int the_settings(const char *path)
     bool other = true;
     char refusal[256] = {0};
     size_t needed = 0;
-    if (!check("quorra_settings_new", quorra_settings_new(&settings))
+    if (!check("quorra_settings_new", some_settings(&settings))
         || !check("quorra_settings_take",
                   quorra_settings_take(settings, "--submissions=refuse", &taken))
         || !check("quorra_settings_take", quorra_settings_take(settings, "--cpu", &other))
@@ -1210,11 +1244,11 @@ static int the_settings(const char *path)
     size_t bytes = 0, written = 0;
     float origin_x = 0.0f, origin_y = 0.0f;
     uint8_t pixels[4] = {0};
-    int32_t picture = quorra_window_picture(window, &width, &height, &format, &bytes, &origin_x,
-                                            &origin_y, &shown_width, &shown_height);
-    int32_t copied = quorra_window_picture_copy(window, pixels, sizeof pixels, &written);
-    int32_t unaddressed = quorra_window_picture(window, NULL, &height, &format, &bytes, &origin_x,
-                                                &origin_y, &shown_width, &shown_height);
+    int32_t picture = ANSWERED_BY(window, quorra_window_picture(window, &width, &height, &format, &bytes, &origin_x,
+                                            &origin_y, &shown_width, &shown_height));
+    int32_t copied = ANSWERED_BY(window, quorra_window_picture_copy(window, pixels, sizeof pixels, &written));
+    int32_t unaddressed = ANSWERED_BY(window, quorra_window_picture(window, NULL, &height, &format, &bytes, &origin_x,
+                                                &origin_y, &shown_width, &shown_height));
     printf("a clip's picture with none playing: %s, its copy %s, with nowhere to write %s\n",
            quorra_status_message(picture), quorra_status_message(copied),
            quorra_status_message(unaddressed));
@@ -1235,7 +1269,7 @@ static int the_reader(const char *path, const char *directory)
     size_t flag = 0;
     char refusal[256] = {0};
     size_t needed = 0;
-    if (!check("quorra_settings_new", quorra_settings_new(&settings))
+    if (!check("quorra_settings_new", some_settings(&settings))
         || !check("quorra_settings_take_next",
                   quorra_settings_take_next(settings, "--reader-name", "Ada", &named))
         || !check("quorra_settings_take_next",
@@ -1298,10 +1332,10 @@ static int the_reader(const char *path, const char *directory)
     /* Control + P twice: the print let through, then ended by the same key, so the caller's
      * own end finds nothing to end. */
     if (!check("quorra_window_press",
-               quorra_window_press(window, QUORRA_KEY_P, false, true, &act, &by))
+               press_print(window, false, &act, &by))
         || !act_on_what_is_owed(window, &seen) || seen.prints != 1
         || !check("quorra_window_press",
-                  quorra_window_press(window, QUORRA_KEY_P, false, true, &act, &by))
+                  press_print(window, false, &act, &by))
         || !act_on_what_is_owed(window, &seen)) {
         quorra_window_free(window);
         return 0;
@@ -1322,14 +1356,14 @@ static int count_the_ink(quorra_window *window, size_t *inked)
     uint32_t shown_height = 0;
     if (quorra_window_frame_count(window) == 0
         || !check("quorra_window_frame",
-                  quorra_window_frame(window, 0, &frame, &shown_width, &shown_height))) {
+                  ANSWERED_BY(window, quorra_window_frame(window, 0, &frame, &shown_width, &shown_height)))) {
         return 0;
     }
     uint8_t *pixels = malloc(frame.bytes);
     size_t written = 0;
     if (pixels == NULL
         || !check("quorra_window_frame_copy",
-                  quorra_window_frame_copy(window, 0, pixels, frame.bytes, &written))) {
+                  ANSWERED_BY(window, quorra_window_frame_copy(window, 0, pixels, frame.bytes, &written)))) {
         free(pixels);
         return 0;
     }
@@ -1358,7 +1392,7 @@ static int the_audience(const char *path)
     for (int reader = 0; reader < 3; ++reader) {
         quorra_settings *settings = NULL;
         size_t used = 0;
-        if (!check("quorra_settings_new", quorra_settings_new(&settings))
+        if (!check("quorra_settings_new", some_settings(&settings))
             || (readers[reader] != NULL
                 && !check("quorra_settings_take_next",
                           quorra_settings_take_next(settings, "--reader-name", readers[reader],
@@ -1380,7 +1414,7 @@ static int the_audience(const char *path)
         size_t needed = 0;
         if (!opened || !check("quorra_window_resize", quorra_window_resize(window, 400, 200, 1.0f))
             || !act_on_what_is_owed(window, &seen) || !run_the_timer(window, &seen)
-            || !check("quorra_window_layers_read", quorra_window_layers_read(window, &layers))
+            || !check("quorra_window_layers_read", ANSWERED_BY(window, quorra_window_layers_read(window, &layers)))
             || quorra_panel_len(layers) != 1
             || !check("quorra_panel_text",
                       quorra_panel_text(layers, 0, 0, name, sizeof name, &needed))
@@ -1421,7 +1455,7 @@ static int the_script(const char *path)
     quorra_settings *settings = NULL;
     quorra_window *window = NULL;
     struct seen seen = {0};
-    int opened = check("quorra_settings_new", quorra_settings_new(&settings))
+    int opened = check("quorra_settings_new", some_settings(&settings))
                  && check("quorra_settings_set",
                           quorra_settings_set(settings, QUORRA_POLICY_SCRIPTS,
                                               QUORRA_LEVEL_PROCEED))
@@ -1473,7 +1507,7 @@ static int the_placement(const char *path)
     struct seen seen = {0};
     seen.inner_width = 800;
     seen.inner_height = 600 + PLACED_CHROME;
-    if (!check("quorra_window_open", quorra_window_open(path, NULL, &window))
+    if (!check("quorra_window_open", a_window(path, NULL, &window))
         || !check("quorra_window_resize", quorra_window_resize(window, 800, 600, 1.0f))
         || !act_on_what_is_owed(window, &seen) || !run_the_timer(window, &seen)) {
         quorra_window_free(window);
@@ -1484,8 +1518,8 @@ static int the_placement(const char *path)
     quorra_window_placement placed = {0};
     int32_t after = quorra_window_place(window, &extents, &placed);
     bool full_screen = true;
-    if (!check("quorra_window_full_screen", quorra_window_full_screen(window, &full_screen))
-        || quorra_window_full_screen(window, NULL) != QUORRA_NULL_ARGUMENT) {
+    if (!check("quorra_window_full_screen", ANSWERED_BY(window, quorra_window_full_screen(window, &full_screen)))
+        || ANSWERED_BY(window, quorra_window_full_screen(window, NULL)) != QUORRA_NULL_ARGUMENT) {
         quorra_window_free(window);
         return 0;
     }
@@ -1506,7 +1540,7 @@ static int the_uncentred(const char *path)
     seen.inner_width = 800;
     seen.inner_height = 600 + PLACED_CHROME;
     seen.placed_by_the_platform = true;
-    if (!check("quorra_window_open", quorra_window_open(path, NULL, &window))
+    if (!check("quorra_window_open", a_window(path, NULL, &window))
         || !check("quorra_window_resize", quorra_window_resize(window, 800, 600, 1.0f))
         || !act_on_what_is_owed(window, &seen) || !run_the_timer(window, &seen)) {
         quorra_window_free(window);
@@ -1539,7 +1573,7 @@ static int the_held_question(const char *path)
     quorra_window *window = NULL;
     struct seen seen = {0};
     bool taken = false;
-    int ok = check("quorra_settings_new", quorra_settings_new(&settings))
+    int ok = check("quorra_settings_new", some_settings(&settings))
              && check("quorra_settings_take",
                       quorra_settings_take(settings, "--links=ask", &taken))
              && taken
@@ -1552,7 +1586,7 @@ static int the_held_question(const char *path)
     bool over = false;
     if (!ok || !check("quorra_window_resize", quorra_window_resize(window, 800, 600, 1.0f))
         || !act_on_what_is_owed(window, &seen) || !run_the_presentation(window, &seen, 10)
-        || !check("quorra_window_full_screen", quorra_window_full_screen(window, &presenting))
+        || !check("quorra_window_full_screen", ANSWERED_BY(window, quorra_window_full_screen(window, &presenting)))
         || !check("quorra_window_pointer",
                   quorra_window_pointer(window, 400.0f, 300.0f, QUORRA_POINTER_PRESSED, &over))
         || !check("quorra_window_pointer",
@@ -1567,7 +1601,7 @@ static int the_held_question(const char *path)
     uint32_t act = QUORRA_ACT_NOTHING;
     bool after = true;
     if (!press(window, QUORRA_KEY_ESCAPE, false, &act, &seen)
-        || !check("quorra_window_full_screen", quorra_window_full_screen(window, &after))
+        || !check("quorra_window_full_screen", ANSWERED_BY(window, quorra_window_full_screen(window, &after)))
         || !check("quorra_window_answer_question",
                   quorra_window_answer_question(window, seen.question_number, false))
         || !act_on_what_is_owed(window, &seen)) {
@@ -1593,7 +1627,7 @@ static int enforced_window(const char *path, uint32_t level, const char *name, i
     quorra_settings *settings = NULL;
     quorra_window *window = NULL;
     struct seen seen = {0};
-    int ok = check("quorra_settings_new", quorra_settings_new(&settings))
+    int ok = check("quorra_settings_new", some_settings(&settings))
              && check("quorra_settings_restrict",
                       quorra_settings_restrict(settings, QUORRA_RESTRICTED_ENFORCE, level))
              && check("quorra_window_open_under",
@@ -1610,6 +1644,7 @@ static int enforced_window(const char *path, uint32_t level, const char *name, i
     if (answer >= 0
         && (!check("quorra_window_answer_question",
                    quorra_window_answer_question(window, seen.question_number, answer == 1))
+            || !check("the pages counted", once_counted(window))
             || !act_on_what_is_owed(window, &seen))) {
         quorra_window_free(window);
         return 0;
@@ -1631,7 +1666,7 @@ static int enforced_viewer(const char *path, uint32_t level, const char *name, i
     if (file != NULL) {
         fclose(file);
     }
-    quorra_viewer *viewer = quorra_viewer_new(800, 600, 1.0f);
+    quorra_viewer *viewer = a_viewer(800, 600, 1.0f);
     quorra_events *events = NULL;
     if (len == 0 || len == sizeof bytes
         || !check("quorra_restrict_operation",
@@ -1683,10 +1718,10 @@ static int enforced_viewer(const char *path, uint32_t level, const char *name, i
      * second, and once the operation has finished no page has a printed size. */
     float width = 0.0f;
     float height = 0.0f;
-    int sized = check("quorra_print_size", quorra_print_size(viewer, 0, &width, &height));
-    int32_t past = quorra_print_size(viewer, 1, &width, NULL);
+    int sized = check("quorra_print_size", ANSWERED(viewer, quorra_print_size(viewer, 0, &width, &height)));
+    int32_t past = ANSWERED(viewer, quorra_print_size(viewer, 1, &width, NULL));
     int finished = check("quorra_print_finish", quorra_print_finish(viewer, &events));
-    int32_t after = quorra_print_size(viewer, 0, NULL, NULL);
+    int32_t after = ANSWERED(viewer, quorra_print_size(viewer, 0, NULL, NULL));
     printf("viewer enforced %s: page 1 prints at %.0f by %.0f; page 2: %s; after the job: %s\n",
            name, width, height, quorra_status_message(past), quorra_status_message(after));
     quorra_events_free(events);
@@ -1726,7 +1761,7 @@ static int the_declined(const char *path)
 {
     quorra_window *window = NULL;
     struct seen seen = {0};
-    if (!check("quorra_window_open", quorra_window_open(path, NULL, &window))
+    if (!check("quorra_window_open", a_window(path, NULL, &window))
         || !check("quorra_window_resize", quorra_window_resize(window, 800, 800, 1.0f))
         || !act_on_what_is_owed(window, &seen) || !run_the_timer(window, &seen)
         || !act_on_what_is_owed(window, &seen)) {
@@ -1749,7 +1784,7 @@ static int held_at(const char *path, uint32_t level, const char *name)
     }
     size_t len = fread(bytes, 1, sizeof bytes, file);
     fclose(file);
-    quorra_viewer *viewer = quorra_viewer_new(800, 600, 1.0f);
+    quorra_viewer *viewer = a_viewer(800, 600, 1.0f);
     quorra_events *events = NULL;
     const float media[4] = {0.0f, 0.0f, 612.0f, 792.0f};
     if (len == 0 || len == sizeof bytes
@@ -1763,7 +1798,7 @@ static int held_at(const char *path, uint32_t level, const char *name)
     uint32_t verdict = 99;
     const size_t pages[1] = {0};
     /* Before the operation there is no job to hold. */
-    int32_t early = quorra_print_hold(viewer, pages, 1, level, &verdict);
+    int32_t early = ANSWERED(viewer, quorra_print_hold(viewer, pages, 1, level, &verdict));
     if (!check("quorra_print", quorra_print(viewer, media, 300.0f / 72.0f, &events))) {
         quorra_viewer_free(viewer);
         return 0;
@@ -1771,7 +1806,8 @@ static int held_at(const char *path, uint32_t level, const char *name)
     quorra_events_free(events);
     events = NULL;
     int32_t wrong = quorra_print_hold(viewer, pages, 1, 7u, &verdict);
-    int held = check("quorra_print_hold", quorra_print_hold(viewer, pages, 1, level, &verdict));
+    int held = check("quorra_print_hold",
+                     ANSWERED(viewer, quorra_print_hold(viewer, pages, 1, level, &verdict)));
     printf("held %s: verdict %u; before the job: %s; level 7: %s\n", name, verdict,
            quorra_status_message(early), quorra_status_message(wrong));
     static const struct {
@@ -1785,7 +1821,7 @@ static int held_at(const char *path, uint32_t level, const char *name)
     for (size_t at = 0; at < sizeof parts / sizeof parts[0]; ++at) {
         char words[2048];
         size_t needed = 0;
-        int32_t status = quorra_print_held(viewer, parts[at].part, words, sizeof words, &needed);
+        int32_t status = ANSWERED(viewer, quorra_print_held(viewer, parts[at].part, words, sizeof words, &needed));
         printf("held %s %s: %s\n", name, parts[at].name,
                status == QUORRA_OK ? words : quorra_status_message(status));
     }
@@ -1803,7 +1839,7 @@ static int held_window(const char *path, uint32_t level, const char *name, int a
     quorra_settings *settings = NULL;
     quorra_window *window = NULL;
     struct seen seen = {0};
-    int ok = check("quorra_settings_new", quorra_settings_new(&settings))
+    int ok = check("quorra_settings_new", some_settings(&settings))
              && check("quorra_settings_set",
                       quorra_settings_set(settings, QUORRA_POLICY_PRINT_LOSSES, level))
              && check("quorra_window_open_under",
@@ -1871,6 +1907,9 @@ static int the_losses(const char *path)
 
 int main(int argc, char **argv)
 {
+    if (!say_where_the_workers_are()) {
+        return 1;
+    }
     if (argc == 3 && strcmp(argv[1], "--losses") == 0) {
         return the_losses(argv[2]) ? 0 : 1;
     }
@@ -1928,7 +1967,7 @@ int main(int argc, char **argv)
         return 1;
     }
     quorra_window *nothing = NULL;
-    int32_t unreadable = quorra_window_open("/nonexistent/quorra.pdf", NULL, &nothing);
+    int32_t unreadable = a_window("/nonexistent/quorra.pdf", NULL, &nothing);
     printf("an unreadable file: %s\n", quorra_status_message(unreadable));
     if (unreadable != QUORRA_UNREADABLE || nothing != NULL) {
         return 1;

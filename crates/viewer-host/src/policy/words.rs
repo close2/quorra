@@ -247,6 +247,11 @@ impl Words {
         &self.reader
     }
 
+    /// The documents of a window opened with these words are read by whom `side` says.
+    pub fn read_by(&mut self, side: crate::Side) {
+        self.reader.side = side;
+    }
+
     /// The two halves, for a window that hands its settings to the window and the reader's words
     /// to its document thread.
     #[must_use]

@@ -24,6 +24,9 @@ use crate::status::Status;
 use pdf_render::Rasterizer as _;
 use pdf_render::{Raster, RasterFormat};
 use render_cpu::CpuRasterizer;
+use std::sync::mpsc::{self, Receiver};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 use viewer_core::{Command, Event, RenderRequest};
 use viewer_seat::Seat;
 
@@ -91,6 +94,18 @@ pub struct Session {
     copied: Option<viewer_host::Copied>,
     /// The question the caller's next answer is to, as [`Session::answering`] was told it.
     answering: Option<viewer_core::QuestionNumber>,
+    /// Where a worker's answers are waited for, of a viewer whose documents workers read.
+    bell: Option<Bell>,
+}
+
+/// Rung by the thread that speaks with the workers whenever there is something to hear.
+#[derive(Debug)]
+struct Bell {
+    /// In a lock so that a caller may hand its viewer from one thread to another, as it may one that reads
+    /// in this process: one thread has the viewer at a time, and the lock is never waited for.
+    rung: Mutex<Receiver<()>>,
+    /// How long a command waits for what comes of it.
+    patience: Duration,
 }
 
 /// One printed page, rasterised and waiting for the caller's buffer.
@@ -131,7 +146,84 @@ impl Session {
             said: None,
             copied: None,
             answering: None,
+            bell: None,
         }
+    }
+
+    /// A viewer whose documents are each read by a confined worker (ADR 11807), which is lent the faces
+    /// of this machine where `machine_faces` says so. Each command waits up to `patience` for what comes
+    /// of it; the rest comes with [`Self::hear`].
+    ///
+    /// # Errors
+    ///
+    /// [`Status::NoWorker`] where the worker is not where it is looked for. Nothing is read in this
+    /// process instead.
+    pub fn confined(
+        (width, height): (u32, u32),
+        scale: f32,
+        machine_faces: bool,
+        patience: Duration,
+    ) -> Result<Self, Status> {
+        crate::confining::a_worker_to_start()?;
+        let (rings, rung) = mpsc::channel();
+        let mut viewer = Seat::confined(width, height, scale, move || {
+            // The viewer may be gone already, and then nobody waits.
+            let _nobody_waits = rings.send(());
+        });
+        if machine_faces {
+            viewer.lend_machine_faces();
+        }
+        Ok(Self {
+            viewer,
+            bell: Some(Bell {
+                rung: Mutex::new(rung),
+                patience,
+            }),
+            ..Self::new(width, height, scale)
+        })
+    }
+
+    /// What the worker has said since the last call, waiting up to `patience` for it to have answered
+    /// everything. Nothing, and at once, of a viewer that reads in this process.
+    #[must_use]
+    pub fn hear(&mut self, patience: Duration) -> Events {
+        let mut events = self.viewer.hear();
+        events.extend(self.heard_within(patience));
+        self.taken(events)
+    }
+
+    /// Whether the worker has still to answer something ([`Self::hear`]).
+    #[must_use]
+    pub fn waits(&self) -> bool {
+        self.viewer.waits() || self.viewer.owes_an_answer()
+    }
+
+    /// What confines whoever reads the document in front, in one line.
+    ///
+    /// # Errors
+    ///
+    /// [`Status::NoAnswer`] before a document is opened, [`Status::NotYet`] until its worker runs, and
+    /// [`Status::NoWorker`] or [`Status::WorkerEnded`] where it is missing or gone.
+    pub fn confinement(&self) -> Result<String, Status> {
+        crate::confining::line(&self.viewer)
+    }
+
+    /// What is heard until nothing is owed or `patience` is over.
+    fn heard_within(&mut self, patience: Duration) -> Vec<Event> {
+        let mut events = Vec::new();
+        let Some(bell) = &self.bell else {
+            return events;
+        };
+        let rung = bell.rung.lock().unwrap_or_else(PoisonError::into_inner);
+        let began = Instant::now();
+        while self.viewer.waits() || self.viewer.owes_an_answer() {
+            let left = patience.saturating_sub(began.elapsed());
+            if left.is_zero() || rung.recv_timeout(left).is_err() {
+                break;
+            }
+            events.extend(self.viewer.hear());
+        }
+        events
     }
 
     /// Says which question the caller's next answer is to, by the number
@@ -173,7 +265,27 @@ impl Session {
             self.copied = None;
         }
         let command = self.as_the_caller_named_it(command);
-        let events = self.viewer.handle(command);
+        let mut events = self.viewer.handle(command);
+        if let Some(patience) = self.bell.as_ref().map(|bell| bell.patience) {
+            events.extend(self.heard_within(patience));
+        }
+        self.taken(events)
+    }
+
+    /// Does this library's part of `events` and hands them over.
+    fn taken(&mut self, mut events: Vec<Event>) -> Events {
+        // A caller writes what it is handed as the document, so what does not begin with the document
+        // is not handed over, whoever made it: a worker's word is not taken (ADR 11720).
+        for event in &mut events {
+            if let Event::Saved {
+                document, bytes, ..
+            } = event
+                && (self.viewer.file_of(*document))
+                    .is_none_or(|file| viewer_host::saving::extends(&file, bytes).is_err())
+            {
+                bytes.clear();
+            }
+        }
         // A conversion's grant is answered here, whichever call released it — `quorra_archive`,
         // or `quorra_answer` after the ask level's question — because a C caller cannot run
         // the converter (`pdf_archive_convert`) and this library is its host (ADR 1954). In the
@@ -203,6 +315,7 @@ impl Session {
                     ..
                 } => self.copied = viewer_host::copied(logical.clone(), page_order),
                 Event::FreshCopyOffered { document, .. } => self.fresh_copy_for = Some(*document),
+                Event::Saved { bytes, .. } if bytes.is_empty() => {}
                 Event::Saved { document, save, .. }
                 | Event::Appended { document, save, .. }
                 | Event::FreshCopy { document, save, .. } => {
@@ -1385,7 +1498,7 @@ mod tests {
     }
 
     /// A caller that holds its print while the viewer has not answered for a page is told so by
-    /// `NO_ANSWER`, with nothing held and the print standing, and asks again (ADRs 10459, 11567).
+    /// `NOT_YET`, with nothing held and the print standing, and asks again (ADRs 10459, 11567).
     #[test]
     fn a_hold_nobody_can_answer_yet_ends_nothing() {
         use viewer_core::{Printing, Query, Sheet};
@@ -1407,12 +1520,34 @@ mod tests {
                 viewer_seat::unheard::Asked::Query(Query::PrintPage(_))
             )
         });
-        assert_eq!(session.print_hold(&[0], level), Err(Status::NoAnswer));
+        assert_eq!(session.print_hold(&[0], level), Err(Status::NotYet));
         assert_eq!(session.print_held, None);
         assert_eq!(
             session.print_hold(&[0], level),
             Ok(crate::kinds::PrintHoldKind::Print as u32),
             "the print stood, and is held now"
         );
+    }
+
+    /// What a worker calls the saved document reaches a caller only where it begins with the document.
+    #[test]
+    fn a_save_that_is_not_of_the_document_is_not_handed_over() {
+        let mut session = Session::new(800, 1000, 1.0);
+        drop(session.open(1, note(), None, None));
+        let mut saved = |bytes: Vec<u8>| {
+            session.taken(vec![viewer_core::Event::Saved {
+                document: viewer_core::DocumentId(1),
+                save: viewer_core::SaveNumber::new(7),
+                bytes,
+            }])
+        };
+        let mut whole = note();
+        whole.extend_from_slice(b"% and what was added");
+        assert_eq!(saved(whole.clone()).bytes(0), Ok(whole.as_slice()));
+        let mut another = whole;
+        another[100] ^= 1;
+        for not_it in [another, b"%PDF-1.7".to_vec(), Vec::new()] {
+            assert_eq!(saved(not_it).bytes(0), Err(Status::NotTheDocument));
+        }
     }
 }

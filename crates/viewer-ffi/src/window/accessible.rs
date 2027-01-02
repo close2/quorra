@@ -300,6 +300,22 @@ impl Window {
         }
     }
 
+    /// [`Self::accessible`], where everything it is made out of has been answered.
+    ///
+    /// # Errors
+    ///
+    /// [`Status::NotYet`] where a worker has still to say some of it, and [`Status::NoWorker`] or
+    /// [`Status::WorkerEnded`] where it never will: a page told without its words would be read out as one
+    /// that has none.
+    pub fn accessible_as_answered(&self) -> Result<Accessible, Status> {
+        let told = self.accessible();
+        crate::reads::asked(&self.state.viewer, viewer_core::Query::AccessibilityTree)?;
+        if self.state.viewer.owes_an_answer() {
+            return Err(Status::NotYet);
+        }
+        Ok(told)
+    }
+
     /// Whether what was told is still so: what a caller asks after each call that can have changed it.
     #[must_use]
     pub fn still_tells(&self, read: &Accessible) -> bool {

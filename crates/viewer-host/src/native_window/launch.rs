@@ -192,6 +192,7 @@ impl Launch {
             let mut waited = reads.waited((0, 0));
             let viewer = &mut waited.viewer;
             let mut events = Vec::new();
+            let offers_files = reader.reference_files.is_some();
             let supply = reader.commands();
             for command in supply.commands {
                 events.extend(viewer.handle(command));
@@ -224,9 +225,18 @@ impl Launch {
             // A viewer that answers later has said how the document opened before the window takes it in,
             // as one that answers at once has; the page is read beside whatever comes next.
             events.extend(waited.hears());
-            if waited.viewer.answers_later() {
-                for refusal in waited.viewer.reference_refusals() {
-                    if !refusals.say(refusal.to_string()) {
+            // What it will not import from it says only when asked, which costs page one a question where
+            // the person offered files and nothing where not.
+            if offers_files && waited.viewer.answers_later() {
+                let not_imported = waited.settled(
+                    |viewer| {
+                        (viewer.reference_refusals().iter().map(ToString::to_string))
+                            .collect::<Vec<_>>()
+                    },
+                    &mut events,
+                );
+                for refusal in not_imported {
+                    if !refusals.say(refusal) {
                         break;
                     }
                 }

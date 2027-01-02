@@ -24,6 +24,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "over_workers.h"
 #include "quorra.h"
 
 /* Microseconds. What a C host measures its own time to first page with — the viewer has no clock
@@ -235,15 +236,15 @@ static void convert_to_pdfa(quorra_viewer *viewer)
     size_t written = 0;
     size_t lines = 0;
     char line[512];
-    if (quorra_archived(viewer, &written, &lines) != QUORRA_OK || lines == 0 ||
-        quorra_archived_line(viewer, 0, line, sizeof line, &needed) != QUORRA_OK) {
+    if (ANSWERED(viewer, quorra_archived(viewer, &written, &lines)) != QUORRA_OK || lines == 0 ||
+        ANSWERED(viewer, quorra_archived_line(viewer, 0, line, sizeof line, &needed)) != QUORRA_OK) {
         printf("archive: %zu grant(s) and no report\n", granted);
         return;
     }
     printf("archive: %zu grant(s), %zu line(s), the first: %s\n", granted, lines, line);
     /* The file and the JSON report, which the worker hands back across the broker (ADR 4553). */
     size_t json = 0;
-    int32_t json_status = quorra_archived_json(viewer, NULL, 0, &json);
+    int32_t json_status = ANSWERED(viewer, quorra_archived_json(viewer, NULL, 0, &json));
     printf("archive: %zu byte(s) written, JSON report %s\n", written,
            json_status == QUORRA_BUFFER_TOO_SMALL && json > 1 ? "present" : "absent");
 }
@@ -256,7 +257,7 @@ static void exercise_the_other_half(quorra_viewer *viewer)
      * the catalogue opens in. */
     uint32_t mode = 0;
     uint32_t layout = 0;
-    if (quorra_opening(viewer, &mode, &layout) == QUORRA_OK) {
+    if (ANSWERED(viewer, quorra_opening(viewer, &mode, &layout)) == QUORRA_OK) {
         printf("§7.7.2: /PageMode %s, /PageLayout %u\n", quorra_page_mode_name(mode), layout);
     }
 
@@ -264,7 +265,7 @@ static void exercise_the_other_half(quorra_viewer *viewer)
     size_t stated = 0;
     for (uint32_t key = 0; key < quorra_preference_key_count(); ++key) {
         int64_t value = 0;
-        int32_t asked = quorra_preference(viewer, key, &value);
+        int32_t asked = ANSWERED(viewer, quorra_preference(viewer, key, &value));
         if (asked == QUORRA_OK) {
             ++stated;
             if (stated <= 3) {
@@ -274,23 +275,23 @@ static void exercise_the_other_half(quorra_viewer *viewer)
         }
     }
     size_t ranges = 0;
-    (void)quorra_preference_ranges(viewer, &ranges);
+    (void)ANSWERED(viewer, quorra_preference_ranges(viewer, &ranges));
     printf("§12.2: %zu of %u entries answered, /PrintPageRange has %zu sub-range(s)\n", stated,
            quorra_preference_key_count(), ranges);
     /* The one entry that is a list refuses the scalar accessor BY NAME rather than answering
      * something plausible, which is trap 5 in the small. */
     int64_t refused = 0;
-    if (quorra_preference(viewer, QUORRA_PREF_PRINT_PAGE_RANGE, &refused) != QUORRA_WRONG_KIND) {
+    if (ANSWERED(viewer, quorra_preference(viewer, QUORRA_PREF_PRINT_PAGE_RANGE, &refused)) != QUORRA_WRONG_KIND) {
         printf("  (a list answered the scalar accessor, which it should not)\n");
     }
 
     /* §14.3.3 and §12.4.3, both as panels — the shape this ABI already had. */
     quorra_panel *panel = NULL;
-    if (quorra_properties_read(viewer, &panel) == QUORRA_OK) {
+    if (ANSWERED(viewer, quorra_properties_read(viewer, &panel)) == QUORRA_OK) {
         say_panel("§14.3.3 properties", panel);
         quorra_panel_free(panel);
     }
-    if (quorra_articles_read(viewer, &panel) == QUORRA_OK) {
+    if (ANSWERED(viewer, quorra_articles_read(viewer, &panel)) == QUORRA_OK) {
         say_panel("§12.4.3 articles", panel);
         quorra_panel_free(panel);
     }
@@ -298,10 +299,10 @@ static void exercise_the_other_half(quorra_viewer *viewer)
     /* §12.4.2's label and §12.3.4's miniature, asked SEPARATELY for one page — which is the whole
      * of how this ABI keeps thumbnails off a launch path. */
     size_t needed = 0;
-    int32_t labelled = quorra_page_label(viewer, 0, NULL, 0, &needed);
+    int32_t labelled = ANSWERED(viewer, quorra_page_label(viewer, 0, NULL, 0, &needed));
     if (labelled == QUORRA_BUFFER_TOO_SMALL) {
         char *label = malloc(needed);
-        if (label != NULL && quorra_page_label(viewer, 0, label, needed, &needed) == QUORRA_OK) {
+        if (label != NULL && ANSWERED(viewer, quorra_page_label(viewer, 0, label, needed, &needed)) == QUORRA_OK) {
             printf("§12.4.2: page one is called %s\n", label);
         }
         free(label);
@@ -309,7 +310,7 @@ static void exercise_the_other_half(quorra_viewer *viewer)
         printf("§12.4.2: this document labels no page, so page one is page 1\n");
     }
     quorra_thumbnail *thumbnail = NULL;
-    if (quorra_thumbnail_read(viewer, 0, &thumbnail) == QUORRA_OK) {
+    if (ANSWERED(viewer, quorra_thumbnail_read(viewer, 0, &thumbnail)) == QUORRA_OK) {
         uint32_t width = 0;
         uint32_t height = 0;
         uint32_t format = 0;
@@ -333,15 +334,15 @@ static void exercise_the_other_half(quorra_viewer *viewer)
 
     /* §9.10.2's counts, per page on the screen. Not reports — the clause says outright that
      * "there is no way to determine what the character code represents". */
-    size_t readback = quorra_readback_pages(viewer);
+    size_t readback = COUNTED(viewer, quorra_readback_pages(viewer));
     printf("§9.10.2: %zu page(s) answer\n", readback);
     for (size_t entry = 0; entry < readback && entry < 2; ++entry) {
         size_t page = 0;
-        (void)quorra_readback_page(viewer, entry, &page);
+        (void)ANSWERED(viewer, quorra_readback_page(viewer, entry, &page));
         printf("  page %zu:", page);
         for (uint32_t which = 0; which < quorra_shortfall_kind_count(); ++which) {
             size_t count = 0;
-            if (quorra_readback_count(viewer, entry, which, &count) == QUORRA_OK && count > 0) {
+            if (ANSWERED(viewer, quorra_readback_count(viewer, entry, which, &count)) == QUORRA_OK && count > 0) {
                 printf(" %s=%zu", quorra_shortfall_kind_name(which), count);
             }
         }
@@ -351,7 +352,7 @@ static void exercise_the_other_half(quorra_viewer *viewer)
     /* Every occurrence of a term on the page in front of the reader — the half a caller running
      * Annex O's document-wide search did not have. */
     quorra_matches *matches = NULL;
-    if (quorra_find_matches(viewer, "the", &matches) == QUORRA_OK) {
+    if (ANSWERED(viewer, quorra_find_matches(viewer, "the", &matches)) == QUORRA_OK) {
         size_t found = quorra_matches_len(matches);
         size_t shapes = 0;
         for (size_t index = 0; index < found; ++index) {
@@ -367,7 +368,7 @@ static void exercise_the_other_half(quorra_viewer *viewer)
 
     /* §12.5.6.14's popup windows, which no host but the tier-2 one could draw before. */
     quorra_popups *popups = NULL;
-    if (quorra_popups_read(viewer, &popups) == QUORRA_OK) {
+    if (ANSWERED(viewer, quorra_popups_read(viewer, &popups)) == QUORRA_OK) {
         size_t windows = quorra_popups_len(popups);
         printf("§12.5.6.14: %zu open popup window(s)\n", windows);
         for (size_t index = 0; index < windows && index < 2; ++index) {
@@ -391,7 +392,7 @@ static void exercise_the_other_half(quorra_viewer *viewer)
 
     /* §14.7's structure, one tree per page the arrangement is showing. */
     quorra_structure *structure = NULL;
-    if (quorra_structure_read(viewer, &structure) == QUORRA_OK) {
+    if (ANSWERED(viewer, quorra_structure_read(viewer, &structure)) == QUORRA_OK) {
         size_t pages = quorra_structure_pages(structure);
         printf("§14.7: %zu page(s) of structure\n", pages);
         for (size_t entry = 0; entry < pages && entry < 2; ++entry) {
@@ -503,7 +504,7 @@ static void exercise_the_other_half(quorra_viewer *viewer)
     /* §12.3.5's collection. Almost no document has one, so what is exercised on most files is the
      * refusal — and the key grammar below, which takes no viewer at all. */
     quorra_collection *collection = NULL;
-    if (quorra_collection_read(viewer, &collection) == QUORRA_OK) {
+    if (ANSWERED(viewer, quorra_collection_read(viewer, &collection)) == QUORRA_OK) {
         uint32_t view = 0;
         uint32_t initial = 0;
         size_t columns = 0;
@@ -619,10 +620,10 @@ static int say_rebuilt_name(const quorra_fields *fields, size_t field)
  * Table 172's /RC on the form's page, read as runs (ADR 1655): the paragraph's shape, then each
  * piece's struct, its characters and its first family. Returns 1 on success.
  */
-static int read_the_rich_note(const quorra_viewer *viewer)
+static int read_the_rich_note(quorra_viewer *viewer)
 {
     quorra_popups *popups = NULL;
-    if (!check("quorra_popups_read (rich)", quorra_popups_read(viewer, &popups))) {
+    if (!check("quorra_popups_read (rich)", ANSWERED(viewer, quorra_popups_read(viewer, &popups)))) {
         return 0;
     }
     int ok = 0;
@@ -705,7 +706,7 @@ static int retype_the_note(quorra_viewer *viewer)
     quorra_popups *popups = NULL;
     uint32_t number = 0;
     uint16_t generation = 0;
-    if (!check("quorra_popups_read (note)", quorra_popups_read(viewer, &popups))) {
+    if (!check("quorra_popups_read (note)", ANSWERED(viewer, quorra_popups_read(viewer, &popups)))) {
         return 0;
     }
     int named = quorra_popups_len(popups) == 1
@@ -722,7 +723,7 @@ static int retype_the_note(quorra_viewer *viewer)
     quorra_events_free(events);
     char text[64] = {0};
     size_t needed = 0;
-    int ok = check("quorra_popups_read (retyped)", quorra_popups_read(viewer, &popups))
+    int ok = check("quorra_popups_read (retyped)", ANSWERED(viewer, quorra_popups_read(viewer, &popups)))
              && check("quorra_popup_text", quorra_popup_text(popups, 0, QUORRA_NOTE_CONTENTS, text,
                                                              sizeof text, &needed));
     if (ok) {
@@ -840,7 +841,7 @@ static int exercise_the_eight_commands(quorra_viewer *viewer)
     quorra_events_free(said);
     quorra_fields *fields = NULL;
     int answered = 0;
-    if (check("quorra_fields_read", quorra_fields_read(viewer, &fields))) {
+    if (check("quorra_fields_read", ANSWERED(viewer, quorra_fields_read(viewer, &fields)))) {
         for (size_t field = 0; field < quorra_fields_len(fields); ++field) {
             char value[32] = {0};
             size_t needed = 0;
@@ -968,7 +969,7 @@ static int exercise_the_keyboard(quorra_viewer *viewer)
     char sentence[160] = {0};
     size_t needed = 0;
     if (act != QUORRA_ACT_SAY
-        || !check("quorra_key_said", quorra_key_said(viewer, sentence, sizeof sentence, &needed))) {
+        || !check("quorra_key_said", ANSWERED(viewer, quorra_key_said(viewer, sentence, sizeof sentence, &needed)))) {
         return 0;
     }
     printf("keyboard: H with nothing selected says \"%s\"\n", sentence);
@@ -982,9 +983,9 @@ static int exercise_the_keyboard(quorra_viewer *viewer)
         quorra_events_free(said);
         uint16_t generation = 0;
         float quad[8] = {0};
-        (void)quorra_focused_annotation(viewer, &number, &generation, quad);
+        (void)ANSWERED(viewer, quorra_focused_annotation(viewer, &number, &generation, quad));
     }
-    if (quorra_key_said(viewer, NULL, 0, &needed) != QUORRA_NO_ANSWER) {
+    if (ANSWERED(viewer, quorra_key_said(viewer, NULL, 0, &needed)) != QUORRA_NO_ANSWER) {
         fprintf(stderr, "a press that owed nothing left the last sentence standing\n");
         return 0;
     }
@@ -1028,7 +1029,7 @@ static int draw_a_page_past_the_bound(quorra_viewer *viewer)
 {
     quorra_viewing was;
     memset(&was, 0, sizeof was);
-    if (!check("quorra_view", quorra_view(viewer, &was))) {
+    if (!check("quorra_view", ANSWERED(viewer, quorra_view(viewer, &was)))) {
         return 0;
     }
     quorra_events *said = NULL;
@@ -1060,7 +1061,7 @@ static int draw_a_page_past_the_bound(quorra_viewer *viewer)
              && check("quorra_render_request_oversized",
                       quorra_render_request_oversized(request, 800, 1000, &oversized))
              && oversized
-             && check("quorra_page_geometry", quorra_page_geometry(viewer, page, &geometry))
+             && check("quorra_page_geometry", ANSWERED(viewer, quorra_page_geometry(viewer, page, &geometry)))
              && check("quorra_render_request_window",
                       quorra_render_request_window(request, geometry.origin_x, geometry.origin_y,
                                                    800, 1000, &x, &y, &w, &h))
@@ -1134,7 +1135,7 @@ static int exercise_the_form(quorra_viewer *viewer, const char *path)
     }
 
     quorra_fields *fields = NULL;
-    if (!check("quorra_fields_read", quorra_fields_read(viewer, &fields))) {
+    if (!check("quorra_fields_read", ANSWERED(viewer, quorra_fields_read(viewer, &fields)))) {
         return 0;
     }
     size_t count = quorra_fields_len(fields);
@@ -1229,7 +1230,7 @@ static int exercise_the_form(quorra_viewer *viewer, const char *path)
 
     /* And read it back, which is the rule a host follows after every edit: the field's own answer
      * is the truth, never the string that was sent. */
-    if (!check("quorra_fields_read (again)", quorra_fields_read(viewer, &fields))) {
+    if (!check("quorra_fields_read (again)", ANSWERED(viewer, quorra_fields_read(viewer, &fields)))) {
         return 0;
     }
     size_t on_now = 0;
@@ -1248,7 +1249,7 @@ static int exercise_the_form(quorra_viewer *viewer, const char *path)
     printf("after the edit: %zu widget(s) on\n", on_now);
 
     bool dirty = false;
-    (void)quorra_dirty(viewer, &dirty);
+    (void)ANSWERED(viewer, quorra_dirty(viewer, &dirty));
     printf("dirty after the edit: %d\n", dirty ? 1 : 0);
 
     /* §7.5.6's incremental update: the producer's bytes with the edit appended. */
@@ -1274,7 +1275,7 @@ static int exercise_the_form(quorra_viewer *viewer, const char *path)
     quorra_events *undone = NULL;
     (void)quorra_undo(viewer, &undone);
     quorra_events_free(undone);
-    (void)quorra_dirty(viewer, &dirty);
+    (void)ANSWERED(viewer, quorra_dirty(viewer, &dirty));
     printf("dirty after the undo: %d\n", dirty ? 1 : 0);
 
     if (!exercise_the_eight_commands(viewer) || !exercise_the_keyboard(viewer)) {
@@ -1301,6 +1302,9 @@ int main(int argc, char **argv)
     if (!check("quorra_abi_check", quorra_abi_check(QUORRA_ABI_VERSION, QUORRA_EVENT_KIND_COUNT))) {
         return 1;
     }
+    if (!say_where_the_workers_are()) {
+        return 1;
+    }
 
     size_t len = 0;
     uint8_t *bytes = read_file(argv[1], &len);
@@ -1309,7 +1313,7 @@ int main(int argc, char **argv)
     }
     printf("%s: %zu byte(s)\n", argv[1], len);
 
-    quorra_viewer *viewer = quorra_viewer_new(800, 1000, 1.0f);
+    quorra_viewer *viewer = a_viewer(800, 1000, 1.0f);
     if (viewer == NULL) {
         free(bytes);
         return 1;
@@ -1336,13 +1340,15 @@ int main(int argc, char **argv)
                    (unsigned long long)document, pages);
         }
     }
-    if (asked == (size_t)-1) {
+    /* A page whose pixels are smaller than what draws it comes drawn from its worker. */
+    bool drawn = the_workers() != NULL && quorra_frame_count(viewer) > 0;
+    if (asked == (size_t)-1 && !drawn) {
         fprintf(stderr, "opening a document asks for its first page, and did not\n");
         quorra_events_free(events);
         quorra_viewer_free(viewer);
         return 1;
     }
-    if (!draw_what_was_asked(viewer, events, asked)) {
+    if (!drawn && !draw_what_was_asked(viewer, events, asked)) {
         quorra_events_free(events);
         quorra_viewer_free(viewer);
         return 1;
@@ -1352,21 +1358,25 @@ int main(int argc, char **argv)
     printf("open %.0f us, first page drawn and handed back at %.0f us\n", opened_at - began,
            drawn_at - began);
 
+    char line[1024];
+    say_the_confinement(ANSWERED(viewer, quorra_viewer_confinement(viewer, line, sizeof line, NULL)),
+                        line);
+
     size_t pages = 0;
-    if (!check("quorra_page_count", quorra_page_count(viewer, &pages))) {
+    if (!check("quorra_page_count", ANSWERED(viewer, quorra_page_count(viewer, &pages)))) {
         quorra_viewer_free(viewer);
         return 1;
     }
     size_t page = 0;
     size_t of = 0;
-    (void)quorra_current_page(viewer, &page, &of);
+    (void)ANSWERED(viewer, quorra_current_page(viewer, &page, &of));
     printf("page %zu of %zu (%zu page(s) in the document)\n", page + 1, of, pages);
 
     /* What page one did not need — the outline and the page tree — read the way a host reads it
      * beside page one, then handed back. This program runs it on its own thread for brevity; the
      * call may be made on any thread. The page is announced again with its section (ADR 1553). */
     quorra_preparation *preparation = NULL;
-    if (check("quorra_preparation_take", quorra_preparation_take(viewer, &preparation))
+    if (check("quorra_preparation_take", ANSWERED(viewer, quorra_preparation_take(viewer, &preparation)))
         && preparation != NULL) {
         quorra_prepared *prepared = NULL;
         quorra_events *announced = NULL;
@@ -1394,7 +1404,7 @@ int main(int argc, char **argv)
     /* Where the page sits and how large it is drawn — the other query a host asks per frame. */
     quorra_geometry geometry;
     memset(&geometry, 0, sizeof geometry);
-    if (check("quorra_page_geometry", quorra_page_geometry(viewer, page, &geometry))) {
+    if (check("quorra_page_geometry", ANSWERED(viewer, quorra_page_geometry(viewer, page, &geometry)))) {
         printf("geometry: %.1fx%.1f user units at %.3f, %ux%u px, origin %.1f,%.1f\n",
                (double)geometry.page_width, (double)geometry.page_height, (double)geometry.scale,
                geometry.width, geometry.height, (double)geometry.origin_x,
@@ -1412,7 +1422,7 @@ int main(int argc, char **argv)
      * runs in the state it would have run in — which is itself a use of the pair. */
     quorra_viewing opening;
     memset(&opening, 0, sizeof opening);
-    (void)check("quorra_view", quorra_view(viewer, &opening));
+    (void)check("quorra_view", ANSWERED(viewer, quorra_view(viewer, &opening)));
     quorra_events *shifted = NULL;
     if (check("quorra_zoom", quorra_zoom(viewer, QUORRA_ZOOM_SCALE, 2.5f, &shifted))) {
         quorra_events_free(shifted);
@@ -1423,7 +1433,7 @@ int main(int argc, char **argv)
     }
     quorra_viewing was;
     memset(&was, 0, sizeof was);
-    if (check("quorra_view", quorra_view(viewer, &was))) {
+    if (check("quorra_view", ANSWERED(viewer, quorra_view(viewer, &was)))) {
         printf("view: page %zu, zoom %u at %.3f, scroll %.1f,%.1f\n", was.page, was.zoom,
                (double)was.scale, (double)was.scroll_x, (double)was.scroll_y);
         shifted = NULL;
@@ -1440,7 +1450,7 @@ int main(int argc, char **argv)
         }
         quorra_viewing again;
         memset(&again, 0, sizeof again);
-        if (check("quorra_view", quorra_view(viewer, &again))) {
+        if (check("quorra_view", ANSWERED(viewer, quorra_view(viewer, &again)))) {
             printf("view restored: %s\n",
                    (again.page == was.page && again.zoom == was.zoom && again.scale == was.scale
                     && again.scroll_x == was.scroll_x && again.scroll_y == was.scroll_y
@@ -1456,7 +1466,7 @@ int main(int argc, char **argv)
 
     /* §12.3.3's outline, which is the answer ADR 0247 made owned. */
     quorra_outline *outline = NULL;
-    int32_t read = quorra_outline_read(viewer, &outline);
+    int32_t read = ANSWERED(viewer, quorra_outline_read(viewer, &outline));
     if (read == QUORRA_OK) {
         size_t rows = quorra_outline_len(outline);
         printf("outline: %zu row(s)\n", rows);
@@ -1532,24 +1542,24 @@ int main(int argc, char **argv)
     quorra_events *stopped = NULL;
     (void)quorra_find_stop(viewer, &stopped);
     quorra_events_free(stopped);
-    (void)quorra_current_page(viewer, &page, &of);
+    (void)ANSWERED(viewer, quorra_current_page(viewer, &page, &of));
     printf("after the search: page %zu of %zu\n", page + 1, of);
 
     /* §9.10.1's text of each page on the screen, one entry per page: the readback the search above
      * read, so the bytes it named are, in the found page's own text, the term it was asked for. A
      * reading, answered at every level (ADR 2844); a copy is quorra_copy's. */
-    size_t texts = quorra_text_pages(viewer);
+    size_t texts = COUNTED(viewer, quorra_text_pages(viewer));
     printf("§9.10.1: %zu page(s) answer with their text\n", texts);
     for (size_t entry = 0; entry < texts; ++entry) {
         size_t text_page = 0;
         size_t needed = 0;
-        if (quorra_text_page(viewer, entry, &text_page) != QUORRA_OK || !hit
+        if (ANSWERED(viewer, quorra_text_page(viewer, entry, &text_page)) != QUORRA_OK || !hit
             || text_page != at_page
-            || quorra_page_text(viewer, entry, NULL, 0, &needed) != QUORRA_BUFFER_TOO_SMALL) {
+            || ANSWERED(viewer, quorra_page_text(viewer, entry, NULL, 0, &needed)) != QUORRA_BUFFER_TOO_SMALL) {
             continue;
         }
         char *text = malloc(needed);
-        if (text != NULL && quorra_page_text(viewer, entry, text, needed, &needed) == QUORRA_OK
+        if (text != NULL && ANSWERED(viewer, quorra_page_text(viewer, entry, text, needed, &needed)) == QUORRA_OK
             && to <= needed - 1 && from <= to) {
             printf("  page %zu's text, bytes %zu..%zu: \"%.*s\"\n", text_page + 1, from, to,
                    (int)(to - from), text + from);
@@ -1571,7 +1581,7 @@ int main(int argc, char **argv)
         return 1;
     }
     quorra_events_free(turned);
-    (void)quorra_current_page(viewer, &page, &of);
+    (void)ANSWERED(viewer, quorra_current_page(viewer, &page, &of));
     printf("after the turn: page %zu of %zu, drawn in %.0f us\n", page + 1, of,
            now_us() - turned_at);
 
@@ -1587,7 +1597,7 @@ int main(int argc, char **argv)
         quorra_viewer_free(viewer);
         return 1;
     }
-    if (!check("quorra_frame_info", quorra_frame_info(viewer, 0, &info))) {
+    if (!check("quorra_frame_info", ANSWERED(viewer, quorra_frame_info(viewer, 0, &info)))) {
         quorra_viewer_free(viewer);
         return 1;
     }
@@ -1601,7 +1611,7 @@ int main(int argc, char **argv)
 
     /* The refusal half of the two-call idiom, checked rather than assumed. */
     uint8_t one = 0;
-    if (quorra_frame_copy(viewer, 0, &one, 1, NULL) != QUORRA_BUFFER_TOO_SMALL) {
+    if (ANSWERED(viewer, quorra_frame_copy(viewer, 0, &one, 1, NULL)) != QUORRA_BUFFER_TOO_SMALL) {
         fprintf(stderr, "a one-byte buffer took a whole page\n");
         quorra_viewer_free(viewer);
         return 1;
@@ -1614,7 +1624,7 @@ int main(int argc, char **argv)
     }
     size_t written = 0;
     double copy_began = now_us();
-    if (!check("quorra_frame_copy", quorra_frame_copy(viewer, 0, pixels, info.bytes, &written))) {
+    if (!check("quorra_frame_copy", ANSWERED(viewer, quorra_frame_copy(viewer, 0, pixels, info.bytes, &written)))) {
         free(pixels);
         quorra_viewer_free(viewer);
         return 1;
@@ -1656,7 +1666,7 @@ int main(int argc, char **argv)
     }
     quorra_events_free(moved);
     bool over_a_link = false;
-    (void)quorra_link_at(viewer, 100.0f, 100.0f, &over_a_link);
+    (void)ANSWERED(viewer, quorra_link_at(viewer, 100.0f, 100.0f, &over_a_link));
 
     /* A selection, as text and as shapes. The shapes are what a caller draws in its own colour;
      * the whole reason they are not baked into the frame. */
@@ -1667,10 +1677,10 @@ int main(int argc, char **argv)
     }
     quorra_events_free(selected);
     size_t text_needed = 0;
-    (void)quorra_selection_text(viewer, NULL, 0, &text_needed);
+    (void)ANSWERED(viewer, quorra_selection_text(viewer, NULL, 0, &text_needed));
     quorra_quads *quads = NULL;
     size_t shapes = 0;
-    if (quorra_selection_quads(viewer, &quads) == QUORRA_OK) {
+    if (ANSWERED(viewer, quorra_selection_quads(viewer, &quads)) == QUORRA_OK) {
         shapes = quorra_quads_len(quads);
         float one[8] = {0};
         if (shapes > 0) {
@@ -1692,7 +1702,7 @@ int main(int argc, char **argv)
     size_t copy_needed = 0;
     uint32_t order = 0;
     printf("copy before quorra_copy: %s\n",
-           quorra_status_message(quorra_selection_copy_text(viewer, NULL, 0, &copy_needed, &order)));
+           quorra_status_message(ANSWERED(viewer, quorra_selection_copy_text(viewer, NULL, 0, &copy_needed, &order))));
     quorra_events *copied = NULL;
     char *from_event = NULL;
     if (check("quorra_copy", quorra_copy(viewer, &copied))) {
@@ -1712,11 +1722,11 @@ int main(int argc, char **argv)
         }
         quorra_events_free(copied);
     }
-    int32_t sized = quorra_selection_copy_text(viewer, NULL, 0, &copy_needed, &order);
+    int32_t sized = ANSWERED(viewer, quorra_selection_copy_text(viewer, NULL, 0, &copy_needed, &order));
     if (sized == QUORRA_BUFFER_TOO_SMALL && copy_needed > 0) {
         char *copy = malloc(copy_needed);
         if (copy != NULL
-            && quorra_selection_copy_text(viewer, copy, copy_needed, &copy_needed, &order)
+            && ANSWERED(viewer, quorra_selection_copy_text(viewer, copy, copy_needed, &copy_needed, &order))
                    == QUORRA_OK) {
             printf("copy: %zu byte(s) in %s content order, the event's own text: %d\n",
                    copy_needed - 1, order == QUORRA_ORDER_LOGICAL ? "logical" : "page",
@@ -1733,14 +1743,14 @@ int main(int argc, char **argv)
      * document is focused at all. Both paths are printed, because a caller has to tell them
      * apart: one is a document with no layers and the other is no document. */
     quorra_panel *panel = NULL;
-    int32_t layers = quorra_layers_read(viewer, &panel);
+    int32_t layers = ANSWERED(viewer, quorra_layers_read(viewer, &panel));
     if (layers == QUORRA_OK) {
         say_panel("layers", panel);
         quorra_panel_free(panel);
     } else {
         printf("layers: %s\n", quorra_status_message(layers));
     }
-    int32_t files = quorra_attachments_read(viewer, &panel);
+    int32_t files = ANSWERED(viewer, quorra_attachments_read(viewer, &panel));
     if (files == QUORRA_OK) {
         say_panel("attachments", panel);
         quorra_panel_free(panel);
@@ -1751,22 +1761,22 @@ int main(int argc, char **argv)
     /* What the pages on the screen could not draw, which every layer of this library says out
      * loud — one entry per page Table 29's arrangement is showing, because a column shows
      * several and a note about one of them is not a note about the others. */
-    size_t reported = quorra_reported_pages(viewer);
+    size_t reported = COUNTED(viewer, quorra_reported_pages(viewer));
     printf("reported pages: %zu\n", reported);
     for (size_t entry = 0; entry < reported; ++entry) {
         size_t page = 0;
         size_t reports = 0;
-        (void)quorra_reported_page(viewer, entry, &page);
-        (void)quorra_reports_len(viewer, entry, &reports);
+        (void)ANSWERED(viewer, quorra_reported_page(viewer, entry, &page));
+        (void)ANSWERED(viewer, quorra_reports_len(viewer, entry, &reports));
         printf("reports on page %zu: %zu\n", page + 1, reports);
         for (size_t index = 0; index < reports && index < 3; ++index) {
             size_t needed = 0;
-            (void)quorra_report(viewer, entry, index, NULL, 0, &needed);
+            (void)ANSWERED(viewer, quorra_report(viewer, entry, index, NULL, 0, &needed));
             char *note = malloc(needed);
             if (note == NULL) {
                 break;
             }
-            if (quorra_report(viewer, entry, index, note, needed, &needed) == QUORRA_OK) {
+            if (ANSWERED(viewer, quorra_report(viewer, entry, index, note, needed, &needed)) == QUORRA_OK) {
                 printf("  %s\n", note);
             }
             free(note);
@@ -1777,16 +1787,16 @@ int main(int argc, char **argv)
      * that fetches its own lists puts to the reader before it fetches them (ADR 2936). */
     size_t references = 0;
     if (check("quorra_trusted_list_references",
-              quorra_trusted_list_references(viewer, &references))) {
+              ANSWERED(viewer, quorra_trusted_list_references(viewer, &references)))) {
         printf("trusted list references: %zu\n", references);
         for (size_t index = 0; index < references; ++index) {
             size_t needed = 0;
-            (void)quorra_trusted_list_reference(viewer, index, NULL, 0, &needed);
+            (void)ANSWERED(viewer, quorra_trusted_list_reference(viewer, index, NULL, 0, &needed));
             char *location = malloc(needed);
             if (location == NULL) {
                 break;
             }
-            if (quorra_trusted_list_reference(viewer, index, location, needed, &needed)
+            if (ANSWERED(viewer, quorra_trusted_list_reference(viewer, index, location, needed, &needed))
                 == QUORRA_OK) {
                 printf("  %s\n", location);
             }

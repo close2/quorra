@@ -95,7 +95,7 @@ internal sealed unsafe partial class QuorraWindow
     {
         nint taken = 0;
         int status = Native.quorra_window_step_picture(handle, line.Edits, line.Acts, &taken);
-        if (status == Native.QUORRA_NO_ANSWER) return null;
+        if (Library.IsNothing(status)) return null;
         Library.Check("quorra_window_step_picture", status);
         return Taken(taken);
     }
@@ -110,7 +110,7 @@ internal sealed unsafe partial class QuorraWindow
     {
         nint panel = 0;
         int status = Native.quorra_window_properties_read(handle, &panel);
-        if (status == Native.QUORRA_NO_ANSWER) return false;
+        if (Library.IsNothing(status)) return false;
         Library.Check("quorra_window_properties_read", status);
         try
         {
@@ -128,7 +128,7 @@ internal sealed unsafe partial class QuorraWindow
         uint edits = 0, acts = 0, stands = 0;
         byte saved = 0;
         int status = Native.quorra_panel_change(panel, row, &edits, &acts, &stands, &saved);
-        if (status == Native.QUORRA_NO_ANSWER) return null;
+        if (Library.IsNothing(status)) return null;
         Library.Check("quorra_panel_change", status);
         byte pictured = 0;
         Library.Check("quorra_panel_pictured", Native.quorra_panel_pictured(panel, row, &pictured));
@@ -159,7 +159,7 @@ internal sealed unsafe partial class QuorraWindow
             _ => throw new QuorraException($"unknown panel {tab}")
         };
         // No answer means this document has no rows for the selected optional panel.
-        if (status == Native.QUORRA_NO_ANSWER) return new List<PanelRow>();
+        if (Library.IsNothing(status)) return new List<PanelRow>();
         Library.Check("quorra_window_panel_read", status);
         nint panel = taken;
         try
@@ -194,7 +194,7 @@ internal sealed unsafe partial class QuorraWindow
     {
         nint taken = 0;
         int status = Native.quorra_window_outline_read(handle, &taken);
-        if (status == Native.QUORRA_NO_ANSWER) return new List<PanelRow>();
+        if (Library.IsNothing(status)) return new List<PanelRow>();
         Library.Check("quorra_window_outline_read", status);
         nint outline = taken;
         try
@@ -222,7 +222,7 @@ internal sealed unsafe partial class QuorraWindow
     {
         nint taken = 0;
         int status = Native.quorra_window_thumbnail_read(handle, checked((nuint)page), &taken);
-        if (status == Native.QUORRA_NO_ANSWER) return null;
+        if (Library.IsNothing(status)) return null;
         Library.Check("quorra_window_thumbnail_read", status);
         return Taken(taken);
     }

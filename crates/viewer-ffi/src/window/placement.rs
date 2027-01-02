@@ -81,6 +81,10 @@ impl Window {
             screen: (screen_left, screen_top, screen_width, screen_height),
             positions: positions != 0,
         };
+        // Owed again once the worker has said where the page is the window is to be as large as.
+        if self.state.fit_waits() {
+            return None;
+        }
         let placement = self.place_the_window(self.scale, extents)?;
         Some(match placement {
             Placement::Resize { width, height } => WindowPlacement {

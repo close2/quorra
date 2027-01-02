@@ -40,6 +40,8 @@ internal sealed class PageTelling(
     private Telling? told;
     private bool stale;
     private bool looking;
+    // Somebody asked what a worker had still to say.
+    private bool unheard;
     // The element last said to have the keyboard.
     private ulong? said;
 
@@ -53,8 +55,11 @@ internal sealed class PageTelling(
         {
             return told;
         }
-        Telling? read = null;
-        guard("what a screen reader is told", () => read = window()?.Tell());
+        if (Read() is not (var read, true))
+        {
+            // What was told last stands until the worker has answered, and a listener is told then.
+            return told;
+        }
         told?.Dispose();
         told = read;
         stale = false;
@@ -74,18 +79,37 @@ internal sealed class PageTelling(
         return told;
     }
 
+    // What there is to tell, and whether that is known: a window with a worker that has still to answer does
+    // not know it.
+    private (Telling? Read, bool Heard) Read()
+    {
+        Telling? read = null;
+        bool waits = false;
+        guard("what a screen reader is told", () =>
+        {
+            QuorraWindow? open = window();
+            read = open?.Tell();
+            waits = open is not null && read is null;
+        });
+        unheard = waits;
+        return (read, !waits);
+    }
+
     /// <summary>
     /// After everything that can have changed the pages. Where nobody has asked about them this is one
     /// comparison with null, so that a page turns no slower for it.
     /// </summary>
     internal void Look()
     {
-        if (told is null || looking)
+        if ((told is null && !unheard) || looking)
         {
             return;
         }
         bool stands = false;
-        guard("whether what a screen reader was told still holds", () => stands = window()?.StillTells(told) ?? false);
+        if (told is Telling last && !unheard)
+        {
+            guard("whether what a screen reader was told still holds", () => stands = window()?.StillTells(last) ?? false);
+        }
         if (stands)
         {
             return;
@@ -262,7 +286,7 @@ internal sealed class PageTelling(
     // What changed, to whoever listens for it.
     private void Tell()
     {
-        if (peer is null || told is not Telling was)
+        if (peer is null || (told is null && !unheard))
         {
             return;
         }
@@ -273,13 +297,16 @@ internal sealed class PageTelling(
             // Whoever asks next is answered with the pages as they are then.
             return;
         }
-        Telling? read = null;
-        guard("what a screen reader is told", () => read = window()?.Tell());
-        bool others = read is null || !read.HasTheElementsOf(was);
+        if (Read() is not (var read, true))
+        {
+            return;
+        }
+        Telling? was = told;
+        bool others = read is null || was is null || !read.HasTheElementsOf(was);
         // The old one is let go in Now, which everything that answers goes through.
         told = read;
         stale = false;
-        was.Dispose();
+        was?.Dispose();
         if (read is null)
         {
             peers.Clear();

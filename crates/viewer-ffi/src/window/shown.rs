@@ -434,6 +434,9 @@ impl Window {
         if owed.len() == viewer_host::Tab::ALL.len() {
             self.state.panels_built();
         }
+        for tab in &owed {
+            self.state.panel_is_built(*tab);
+        }
         self.owing.owe(Owed::Panels(std::array::from_fn(|at| {
             owed.contains(&crate::TABS[at])
         })));

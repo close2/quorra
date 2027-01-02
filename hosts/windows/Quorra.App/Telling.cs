@@ -163,11 +163,17 @@ internal sealed unsafe class Telling : IDisposable
 
 internal sealed unsafe partial class QuorraWindow
 {
-    /// <summary>Everything there is to tell of the pages now.</summary>
-    internal Telling Tell()
+    /// <summary>Everything there is to tell of the pages now; null where a worker has still to say some of it,
+    /// which a later look finds said.</summary>
+    internal Telling? Tell()
     {
         nint read = 0;
-        Library.Check("quorra_window_accessible_read", Native.quorra_window_accessible_read(handle, &read));
+        int status = Native.quorra_window_accessible_read(handle, &read);
+        if (status == Native.QUORRA_NOT_YET)
+        {
+            return null;
+        }
+        Library.Check("quorra_window_accessible_read", status);
         return new Telling(read);
     }
 

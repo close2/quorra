@@ -45,9 +45,19 @@ internal sealed class WindowProbe
     private bool escaped;
     private bool waiting;
     private bool empty;
+    private string? reader;
 
     /// <summary>A probe writing to <paramref name="log"/>, the window's own log.</summary>
     internal WindowProbe(Action<string> log) => this.log = log;
+
+    /// <summary>Who reads the document in front, and what confines them (ADR 11810).</summary>
+    internal void ReadBy(QuorraWindow window)
+    {
+        string? now = window.Confinement();
+        if (now is null || now == reader) return;
+        reader = now;
+        log($"probe: {now}");
+    }
 
     /// <summary>The library asked for the window's inner size to change: Table 147's /FitWindow at work.</summary>
     internal void AskedToResize(int width, int height)

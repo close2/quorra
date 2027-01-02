@@ -96,7 +96,7 @@ pub(crate) struct HeldLists {
     /// can count without a second statement of the format's size; the decoded list is larger, and
     /// what keeps it bounded is that no more pages are held than the worker keeps, one spread.
     memo_budget: usize,
-    /// Whether the host this is held for said it draws a page past [`viewer_core::MAX_PIXELS`] from
+    /// Whether the host this is held for has ever said it draws a page past [`viewer_core::MAX_PIXELS`] from
     /// its marks, at the size of its window ([`Command::Oversize`]), which is what admits a list
     /// whose target is past the bound ([`decode_list_payload`], ADR 1944) and a window the worker
     /// drew of any page ([`decode_window_payload`], ADR 2016).
@@ -134,12 +134,14 @@ impl Default for HeldLists {
 
 impl HeldLists {
     /// Takes in what a command the host sends says about the targets it draws and the pages it
-    /// keeps: a [`Command::Oversize`] decides whether a list's target may be past the bound, and a
+    /// keeps: a [`Command::Oversize`] admits a list whose target is past the bound from then on, and a
     /// [`Command::MemoBudget`] what the pages left may hold.
     pub(crate) fn told(&mut self, command: &Command) {
         match command {
             Command::Oversize(oversize) => {
-                self.past_the_bound = matches!(oversize, viewer_core::Oversize::Listed);
+                // A page that was asked for so stands until it is drawn again, whatever the host says of the
+                // next ones, and every frame until then carries it or names it (ADR 11809).
+                self.past_the_bound |= matches!(oversize, viewer_core::Oversize::Listed);
             }
             Command::MemoBudget(bytes) => {
                 self.memo_budget = *bytes;

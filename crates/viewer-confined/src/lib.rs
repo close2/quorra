@@ -379,12 +379,12 @@ pub enum ConfinedError {
     /// The worker program could not be found.
     #[error(
         "a part of this program is missing, so nothing can be shown; installing it again helps \
-         (ADR 0846: the confined viewer `{WORKER_PROGRAM}` was not found next to {executable} — \
+         (ADR 0846: the confined viewer `{WORKER_PROGRAM}` was not found in the folder of {executable} — \
          build it with `cargo build -p viewer-confined --bins`, or name it with \
          ${WORKER_PATH_VARIABLE})"
     )]
     WorkerMissing {
-        /// The executable whose directory was searched.
+        /// The path whose folder was searched.
         executable: PathBuf,
     },
     /// The worker program could not be started.
@@ -1878,9 +1878,19 @@ fn refusal(payload: &[u8]) -> ConfinedError {
     }
 }
 
+/// The worker program where [`Confined`] will look for it, for a host that is to say that there is none
+/// before it asks for a document.
+///
+/// # Errors
+///
+/// [`ConfinedError::WorkerMissing`], or why it could not be looked for.
+pub fn worker_is_there() -> Result<PathBuf, ConfinedError> {
+    worker_program()
+}
+
 /// Finds the worker program.
 ///
-/// The environment variable first, then `pdf_sandbox::beside::program`'s places (ADR 2914). The
+/// The environment variable first, then `pdf_sandbox::beside::worker`'s places (ADRs 2914, 11806). The
 /// search is `confined_transport`'s; the *sentence* a missing worker produces is this crate's,
 /// because it names this crate's build command.
 fn worker_program() -> Result<PathBuf, ConfinedError> {

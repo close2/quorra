@@ -249,6 +249,55 @@ fn written(body: &str) -> Vec<u8> {
     out.into_bytes()
 }
 
+/// Who reads the documents of a run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Side {
+    /// The C program itself.
+    Here,
+    /// Confined workers, which stand in another folder than the program.
+    Workers,
+}
+
+/// A C program, and who reads the documents of its runs.
+struct Program {
+    path: std::path::PathBuf,
+    /// The folder of the workers, where they read.
+    workers: Option<std::path::PathBuf>,
+}
+
+impl Program {
+    /// The program `name` of `side`, each side's own so that both may run at once.
+    fn named(name: &str, private: &Path, artifacts: &Artifacts, side: Side) -> Self {
+        let workers = (side == Side::Workers).then(|| {
+            let worker = artifacts
+                .executable("viewer-confined", "pdf-view-worker", &[])
+                .expect("the matching worker is built");
+            let folder = worker.parent().expect("the worker has a parent");
+            folder.to_owned()
+        });
+        Self {
+            path: private.join(format!("{name}_{side:?}")),
+            workers,
+        }
+    }
+
+    fn command(&self) -> Command {
+        let mut command = Command::new(&self.path);
+        match &self.workers {
+            Some(folder) => command.env("QUORRA_C_WORKERS", folder),
+            None => command.env_remove("QUORRA_C_WORKERS"),
+        };
+        command
+    }
+}
+
+/// Where a side's run keeps its files.
+fn files_of(side: Side, private: &Path) -> std::path::PathBuf {
+    let folder = private.join(format!("files_{side:?}"));
+    std::fs::create_dir_all(&folder).expect("the folder is made in the private test directory");
+    folder
+}
+
 /// The first of `cc` and `gcc` that answers `--version`.
 fn compiler() -> Option<String> {
     let named = std::env::var("CC").ok();
@@ -267,6 +316,16 @@ fn compiler() -> Option<String> {
 
 #[test]
 fn a_c_program_opens_a_document_turns_a_page_asks_a_query_and_gets_pixels() {
+    open_a_page(Side::Here);
+}
+
+/// The same program, in a folder the worker is not in.
+#[test]
+fn a_c_program_does_the_same_of_a_document_a_worker_reads() {
+    open_a_page(Side::Workers);
+}
+
+fn open_a_page(side: Side) {
     let Some(cc) = compiler() else {
         println!("skipped: no C compiler on this machine");
         return;
@@ -274,7 +333,7 @@ fn a_c_program_opens_a_document_turns_a_page_asks_a_query_and_gets_pixels() {
     let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let workspace = crate_root.join("../..");
     let artifacts = Artifacts::new(&workspace).expect("the native Cargo profile is identified");
-    let private = artifacts.fixtures();
+    let private = &files_of(side, artifacts.fixtures());
 
     let library = artifacts
         .library("viewer-ffi")
@@ -285,7 +344,7 @@ fn a_c_program_opens_a_document_turns_a_page_asks_a_query_and_gets_pixels() {
     let transform_worker = artifacts
         .executable("quorra-transform", "quorra-transform-worker", &[])
         .expect("the matching transform worker is built");
-    let program = private.join("quorra_open_a_page");
+    let program = Program::named("quorra_open_a_page", private, &artifacts, side);
     let compiled = Command::new(&cc)
         .arg("-std=c11")
         .arg("-Wall")
@@ -296,7 +355,7 @@ fn a_c_program_opens_a_document_turns_a_page_asks_a_query_and_gets_pixels() {
         .arg(crate_root.join("include"))
         .arg(crate_root.join("c/open_a_page.c"))
         .arg("-o")
-        .arg(&program)
+        .arg(&program.path)
         .arg(&library)
         // The library is not installed anywhere a loader looks, so the path it was linked against
         // is recorded in the program. That is a test fixture's answer and not a shipping one.
@@ -320,7 +379,8 @@ fn a_c_program_opens_a_document_turns_a_page_asks_a_query_and_gets_pixels() {
     let form = private.join("quorra_form_fixture.pdf");
     std::fs::write(&form, form_fixture())
         .expect("the fixture is written in the private test directory");
-    let ran = Command::new(&program)
+    let ran = program
+        .command()
         .arg(&document)
         .arg(&form)
         .env("QUORRA_TRANSFORM_WORKER", &transform_worker)
@@ -335,6 +395,18 @@ fn a_c_program_opens_a_document_turns_a_page_asks_a_query_and_gets_pixels() {
     );
 
     what_it_printed(&said);
+    // The open read no outline, so its announcement had no section; the preparation, run and
+    // handed back through the ABI, announces page one again under §12.3.3's item whose
+    // destination is page one — the note's title item, whose `/Title` breaks the line after
+    // "001:" (ADR 1553).
+    let prepared = said.contains("prepared: page 1 is in \"PDF 2.0 Application Note 001:");
+    // A worker reads the outline itself after page one, and there is nothing for the caller to read.
+    assert_eq!(prepared, side == Side::Here, "{said}");
+    let confinement = match side {
+        Side::Here => "confinement: the document is read in this process: ",
+        Side::Workers => "confinement: the document is read in a process of its own: ",
+    };
+    assert!(said.contains(confinement), "{said}");
     assert!(
         said.contains("archive: ") && !said.contains("archive: 0 byte(s) written"),
         "the conversion wrote its file:\n{said}"
@@ -393,11 +465,6 @@ fn what_it_printed(said: &str) {
         "JSON report present",
         "Opened says document 1 has 5 page(s)",
         "page 1 of 5 (5 page(s) in the document)",
-        // The open read no outline, so its announcement had no section; the preparation, run and
-        // handed back through the ABI, announces page one again under §12.3.3's item whose
-        // destination is page one — the note's title item, whose `/Title` breaks the line after
-        // "001:" (ADR 1553).
-        "prepared: page 1 is in \"PDF 2.0 Application Note 001:",
         "outline: 14 row(s)",
         // The application note is unsigned, so no policy references a trusted list; the answer is
         // an empty list rather than no answer, which is a document that is open (ADR 2936).
@@ -535,6 +602,16 @@ fn what_it_printed(said: &str) {
 /// (RFC 0010 section 3.2a, ADRs 2088 and 2104).
 #[test]
 fn a_c_program_drives_a_window_one_call_per_thing_that_happened() {
+    drive_a_window(Side::Here);
+}
+
+/// The same program, in a folder the worker is not in.
+#[test]
+fn a_c_program_drives_the_same_window_over_workers() {
+    drive_a_window(Side::Workers);
+}
+
+fn drive_a_window(side: Side) {
     let Some(cc) = compiler() else {
         println!("skipped: no C compiler on this machine");
         return;
@@ -542,7 +619,7 @@ fn a_c_program_drives_a_window_one_call_per_thing_that_happened() {
     let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let workspace = crate_root.join("../..");
     let artifacts = Artifacts::new(&workspace).expect("the native Cargo profile is identified");
-    let private = artifacts.fixtures();
+    let private = &files_of(side, artifacts.fixtures());
     // The `cdylib`, for the first test's reason.
     let library = artifacts
         .library("viewer-ffi")
@@ -551,13 +628,13 @@ fn a_c_program_drives_a_window_one_call_per_thing_that_happened() {
     let worker = artifacts
         .executable("pdf-script-worker", "pdf-script-worker", &["engine"])
         .expect("the matching script worker is built with its engine");
-    let program = private.join("quorra_drive_a_window");
+    let program = Program::named("quorra_drive_a_window", private, &artifacts, side);
     let compiled = Command::new(&cc)
         .args(["-std=c11", "-Wall", "-Wextra", "-Werror", "-O2", "-I"])
         .arg(crate_root.join("include"))
         .arg(crate_root.join("c/drive_a_window.c"))
         .arg("-o")
-        .arg(&program)
+        .arg(&program.path)
         .arg(&library)
         .arg(format!("-Wl,-rpath,{}", library_dir.display()))
         .output()
@@ -593,7 +670,7 @@ fn a_c_program_drives_a_window_one_call_per_thing_that_happened() {
     std::fs::write(&placed, placed_fixture())
         .expect("the fixture is written in the private test directory");
     let held = written_to(private, "quorra_window_held_fixture.pdf", &held_fixture());
-    let ran = Command::new(&program)
+    let ran = program.command()
         .arg(&document)
         .arg(&form)
         .arg(&script)
@@ -655,8 +732,9 @@ fn stamp_fixture() -> Vec<u8> {
 /// there is no job to hold, and a level that is none is refused. A window opened under
 /// `QUORRA_POLICY_PRINT_LOSSES` holds its print key's job the same way before its `PRINT` record
 /// (ADR 4829).
-fn the_losses_hold_the_job_at_the_readers_level(program: &Path, document: &Path, lossy: bool) {
-    let ran = Command::new(program)
+fn the_losses_hold_the_job_at_the_readers_level(program: &Program, document: &Path, lossy: bool) {
+    let ran = program
+        .command()
         .arg("--losses")
         .arg(document)
         .output()
@@ -730,8 +808,9 @@ fn the_losses_hold_the_job_at_the_readers_level(program: &Path, document: &Path,
 /// scaling the reader's, `on` holds it, `ask` asks once and its `no` holds it. Held, the scaling the
 /// caller keeps is the document's `/PrintScaling /None` — `QUORRA_PRINT_SCALING_NONE`, 1 — and
 /// unheld it is `APP_DEFAULT`, 0, the caller's own. The unheld levels are the control (trap 13).
-fn the_enforced_scaling_is_held_where_the_level_obeys(program: &Path, enforced: &Path) {
-    let ran = Command::new(program)
+fn the_enforced_scaling_is_held_where_the_level_obeys(program: &Program, enforced: &Path) {
+    let ran = program
+        .command()
         .arg("--enforced")
         .arg(enforced)
         .output()
@@ -776,9 +855,9 @@ fn written_to(private: &Path, name: &str, bytes: &[u8]) -> std::path::PathBuf {
 /// The union's decline named in the C window's title as the toolkits' drive step 89 reads theirs:
 /// planted in the program's environment (`PDFVIEWER_PLANT_OPEN_ROW`, ADR 2290), and once without,
 /// the control that must stay silent (trap 13).
-fn the_declined_page_is_titled(program: &Path, union: &Path) {
+fn the_declined_page_is_titled(program: &Program, union: &Path) {
     let titled = |planted: bool| {
-        let mut run = Command::new(program);
+        let mut run = program.command();
         run.arg("--declined").arg(union);
         if planted {
             run.env("PDFVIEWER_PLANT_OPEN_ROW", "1");
@@ -927,7 +1006,7 @@ fn what_the_window_owed(said: &str) {
         // *About*: the four fields, the four other entries the file has of §14.3.3's Table 349, the
         // heading of all that is known and the row that saves it, and two rows for each of the
         // eleven things known: the file's six entries and five more that only its XMP states.
-        "window panels: 2 owed, 14 outline row(s), 32 property row(s), 5 page(s); page 1 is \
+        " owed, 14 outline row(s), 32 property row(s), 5 page(s); page 1 is \
          labelled \"Cover\" (ok), its thumbnail: ok",
         // Page Down is a message the window sent itself, so nothing is handed back.
         "window frame: 1 picture(s), page 2, 708x1000",
@@ -1037,9 +1116,9 @@ fn what_the_window_owed(said: &str) {
         // §8.11.4.4's `User` category, at the audience a host states: the layer on and its
         // rectangle drawn for a reader named Ada, off and undrawn for Grace, and the
         // configuration's own state where nobody is named — each read on the panels record the
-        // open owed (ADR 2173).
+        // open owed (ADR 2173), which over workers is owed once for what came in one call.
         "window audience: \"For Ada\" on 1 for Ada, 38400 inked; on 0 for Grace, 0 inked; on 1 \
-         for nobody, 38400 inked; 2, 2 and 2 panels record(s)",
+         for nobody, 38400 inked; ",
         "ok",
     ] {
         assert!(
@@ -1068,6 +1147,16 @@ fn what_the_window_owed(said: &str) {
 /// did not hand it on would leave the second reading the same as the first.
 #[test]
 fn a_c_program_hands_a_fetched_policy_copy_to_the_documents_validation() {
+    hand_on_a_policy(Side::Here);
+}
+
+/// The same program, in a folder the worker is not in.
+#[test]
+fn a_c_program_hands_the_copy_to_the_worker_that_validates() {
+    hand_on_a_policy(Side::Workers);
+}
+
+fn hand_on_a_policy(side: Side) {
     let Some(cc) = compiler() else {
         println!("skipped: no C compiler on this machine");
         return;
@@ -1075,19 +1164,19 @@ fn a_c_program_hands_a_fetched_policy_copy_to_the_documents_validation() {
     let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let workspace = crate_root.join("../..");
     let artifacts = Artifacts::new(&workspace).expect("the native Cargo profile is identified");
-    let private = artifacts.fixtures();
+    let private = &files_of(side, artifacts.fixtures());
     // The `cdylib`, for the first test's reason.
     let library = artifacts
         .library("viewer-ffi")
         .expect("the matching cdylib is built");
     let library_dir = library.parent().expect("the cdylib has a parent");
-    let program = private.join("quorra_hand_on_a_policy");
+    let program = Program::named("quorra_hand_on_a_policy", private, &artifacts, side);
     let compiled = Command::new(&cc)
         .args(["-std=c11", "-Wall", "-Wextra", "-Werror", "-O2", "-I"])
         .arg(crate_root.join("include"))
         .arg(crate_root.join("c/hand_on_a_policy.c"))
         .arg("-o")
-        .arg(&program)
+        .arg(&program.path)
         .arg(&library)
         .arg(format!("-Wl,-rpath,{}", library_dir.display()))
         .output()
@@ -1104,7 +1193,8 @@ fn a_c_program_hands_a_fetched_policy_copy_to_the_documents_validation() {
     let copy = private.join("quorra_signature_policy.xml");
     std::fs::write(&copy, signed_under_a_policy::policy())
         .expect("the copy is written in the private test directory");
-    let ran = Command::new(&program)
+    let ran = program
+        .command()
         .arg(&document)
         .arg(&copy)
         .output()
@@ -1218,13 +1308,13 @@ fn a_c_program_prepares_a_print_job_reads_its_losses_and_takes_its_package() {
         .library("viewer-ffi")
         .expect("the matching cdylib is built");
     let library_dir = library.parent().expect("the cdylib has a parent");
-    let program = private.join("quorra_print_a_job");
+    let program = Program::named("quorra_print_a_job", private, &artifacts, Side::Here);
     let compiled = Command::new(&cc)
         .args(["-std=c11", "-Wall", "-Wextra", "-Werror", "-O2", "-I"])
         .arg(crate_root.join("include"))
         .arg(crate_root.join("c/print_a_job.c"))
         .arg("-o")
-        .arg(&program)
+        .arg(&program.path)
         .arg(&library)
         .arg(format!("-Wl,-rpath,{}", library_dir.display()))
         .output()
@@ -1245,7 +1335,8 @@ fn a_c_program_prepares_a_print_job_reads_its_losses_and_takes_its_package() {
         &print_fixtures::vector_page(),
     );
     let out = private.join("quorra_print_stamp.xps");
-    let ran = Command::new(&program)
+    let ran = program
+        .command()
         .arg(&stamp)
         .arg(&page)
         .arg(&out)

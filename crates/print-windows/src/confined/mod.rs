@@ -45,7 +45,7 @@ use serde_json::{Value, json};
 
 use crate::system::{BandJob, PrintSystem};
 use crate::{DevicePaper, Error, Job, JobTicket, QueueDefaults, SheetPaper, Spooled, dialog};
-pub use grant::{grant, grant_the_print_worker};
+pub use grant::{grant, grant_the_print_worker, grant_where_missing};
 pub use policy::{Asked, Policy, Sent, Turn};
 pub use time::ProcessorTime;
 use wire::{Frame, WireError};

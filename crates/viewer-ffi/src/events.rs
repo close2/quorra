@@ -519,9 +519,12 @@ impl Events {
     ///
     /// # Errors
     ///
-    /// [`Status::OutOfRange`] or [`Status::WrongKind`], as [`Self::opened`].
+    /// [`Status::OutOfRange`] or [`Status::WrongKind`], as [`Self::opened`], and
+    /// [`Status::NotTheDocument`] for a [`Event::Saved`] whose bytes were kept back
+    /// ([`crate::Session`]); a file that is saved is never empty.
     pub fn bytes(&self, index: usize) -> Result<&[u8], Status> {
         match self.events.get(index).ok_or(Status::OutOfRange)? {
+            Event::Saved { bytes, .. } if bytes.is_empty() => Err(Status::NotTheDocument),
             Event::Appended { update, .. } => Ok(&update.section),
             Event::Saved { bytes, .. }
             | Event::FreshCopy { bytes, .. }

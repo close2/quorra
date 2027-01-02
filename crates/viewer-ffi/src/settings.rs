@@ -17,6 +17,9 @@ use crate::kinds::{LevelKind, PolicyKind, ReaderKind, RestrictKind, RestrictedKi
 use crate::start::Starting;
 use crate::status::Status;
 use crate::window::{AskedList, HoldsSettings};
+use std::sync::Arc;
+use std::time::Duration;
+use viewer_host::Side;
 use viewer_host::kept_settings::{Name, Value};
 use viewer_host::settings_dialogue::{Given, Page, Which};
 use viewer_host::start::Start;
@@ -47,6 +50,17 @@ pub struct Stated {
     shows_pictures: bool,
     /// The person's own settings, for a host whose window keeps them ([`Self::kept`], ADR 11275).
     kept: Option<Kept>,
+    /// Who reads a window's documents, where not this process ([`Self::confined`]).
+    workers: Option<Workers>,
+}
+
+/// How the workers of a window opened under these settings are to be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Workers {
+    /// Whether they are lent the faces of this machine.
+    pub(crate) machine_faces: bool,
+    /// How long each call waits for what comes of it.
+    pub(crate) patience: Duration,
 }
 
 /// What a window that keeps its settings was started with.
@@ -177,7 +191,8 @@ impl Stated {
     /// [`Status::NoAnswer`] for a handle that is not [`Self::kept`]'s.
     pub fn starting(&mut self) -> Result<Starting, Status> {
         self.read_again()?;
-        Ok(Starting::of(Start::new(self.keeper())))
+        let side = self.words.reader().side.clone();
+        Ok(Starting::of(Start::new(self.keeper()).read_by(side)))
     }
 
     /// Takes in what another window has written of the settings.
@@ -231,6 +246,30 @@ impl Stated {
     #[must_use]
     pub fn words(&self) -> viewer_host::policy::Words {
         self.words.clone()
+    }
+
+    /// A window opened now has each of its documents read by a confined worker (ADR 11807), lent the faces
+    /// of this machine where `machine_faces` says so, and each call waits up to `patience` for what comes
+    /// of it; with `workers` false it is read in this process, as in a new handle.
+    pub fn confined(&mut self, workers: bool, machine_faces: bool, patience: Duration) {
+        self.workers = workers.then_some(Workers {
+            machine_faces,
+            patience,
+        });
+        // Nobody is woken: the window asks for a look while it waits (`Window::interval`).
+        self.words.read_by(if workers {
+            Side::Confined {
+                wake: Arc::new(|| {}),
+                machine_faces,
+            }
+        } else {
+            Side::Here
+        });
+    }
+
+    /// How the workers are to be, where workers read.
+    pub(crate) const fn workers(&self) -> Option<Workers> {
+        self.workers
     }
 
     /// The host draws a clip's pictures itself, from `quorra_window_picture` (RFC 0015 section 6,

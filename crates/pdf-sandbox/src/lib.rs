@@ -373,7 +373,7 @@ const MAX_RESPONSE: usize = 1 << 28;
 pub enum SandboxError {
     /// The worker program could not be found.
     #[error(
-        "the sandbox worker `{WORKER_PROGRAM}` was not found next to {executable} — build it \
+        "the sandbox worker `{WORKER_PROGRAM}` was not found in the folder of {executable} — build it \
          with `cargo build -p pdf-sandbox --bins`, or name it with ${WORKER_PATH_VARIABLE}"
     )]
     WorkerMissing {
@@ -1610,7 +1610,7 @@ fn describe_exit(status: std::process::ExitStatus) -> String {
 /// Finds the worker program.
 ///
 /// The environment variable first, which is what a deployment with a different layout sets; then
-/// [`beside::program`]'s search, which is beside the running executable, one directory up, and
+/// [`beside::worker`]'s: the folder a host named, and where it named none, beside the running executable, one directory up, and
 /// the Cargo profile directory a test executable sits under in either of Cargo's layouts (ADR
 /// 2914).
 fn worker_program() -> Result<PathBuf, SandboxError> {
@@ -1619,10 +1619,8 @@ fn worker_program() -> Result<PathBuf, SandboxError> {
     }
 
     let executable = std::env::current_exe().map_err(SandboxError::Spawn)?;
-    if let Some(found) = beside::program(&executable, &worker_file_name()) {
-        return Ok(found);
-    }
-    Err(SandboxError::WorkerMissing { executable })
+    beside::worker(executable, &worker_file_name())
+        .map_err(|executable| SandboxError::WorkerMissing { executable })
 }
 
 #[cfg(test)]

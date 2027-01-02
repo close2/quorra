@@ -150,6 +150,7 @@ mod turn_tests;
 mod twin_forms_tests;
 #[cfg(test)]
 mod typing_tests;
+mod waiting;
 #[cfg(test)]
 mod warning_tests;
 mod wheel;
@@ -321,6 +322,9 @@ pub struct Window {
     typed_wrong: String,
     /// The line above the page (ADR 11272).
     line: message_line::Line,
+    /// Where the workers are heard, of a window whose documents they read
+    /// ([`Stated::confined`](crate::Stated::confined)).
+    bell: Option<waiting::Bell>,
     /// How many commands that can change what an assistive technology is told were carried out.
     told_changes: u64,
     /// While set, the window takes in nothing its threads have finished, so a turn's read stays out
@@ -415,6 +419,7 @@ impl Window {
             typed_wrong: String::new(),
             line: message_line::Line::default(),
             told_changes: 0,
+            bell: None,
             context_menu: None,
             marking: noting::Marking::default(),
             commenting: commenting::Commenting::default(),
@@ -429,13 +434,23 @@ impl Window {
     ///
     /// # Errors
     ///
-    /// [`Status::Unreadable`] where the file cannot be opened.
+    /// [`Status::Unreadable`] where the file cannot be opened, and [`Status::NoWorker`] where a worker was
+    /// to read it and is not there.
     pub fn open_under(
         path: &Path,
         fragment: Option<String>,
         settings: &crate::Stated,
     ) -> Result<Self, Status> {
-        let mut window = Self::open_hearing(path, fragment, settings.words(), settings.hearing())?;
+        let mut words = settings.words();
+        let mut bell = None;
+        if let Some(workers) = settings.workers() {
+            crate::confining::a_worker_to_start()?;
+            let (side, its) = waiting::Bell::of(workers);
+            words.read_by(side);
+            bell = Some(its);
+        }
+        let mut window = Self::open_hearing(path, fragment, words, settings.hearing())?;
+        window.bell = bell;
         window.state.keeper = settings.keeper();
         window.state.shelf = window.state.keeper.shelf(CODEC);
         window.state.files = window.state.keeper.files();
@@ -516,13 +531,20 @@ impl Window {
             self.dispatch(step);
         }
         let mut queue = VecDeque::new();
+        // What is heard with no event in it is still an answer the picture is made out of.
+        let heard = self.has_rung();
+        if self.waits() {
+            let _looks_again = self.mind_a_long_read();
+        }
         #[cfg(not(test))]
         self.take_the_drawn(&mut queue);
         #[cfg(test)]
         if !self.holding {
             self.take_the_drawn(&mut queue);
         }
-        if queue.is_empty() && self.state.due.is_empty() {
+        if heard {
+            self.takes_in_what_was_said(queue);
+        } else if queue.is_empty() && self.state.due.is_empty() {
             if self.state.drawing.glimpsed() {
                 self.repaint();
             }
@@ -577,6 +599,10 @@ impl Window {
             (drawing, looking) => drawing.or(looking),
         };
         if self.state.preparing.is_some() {
+            let poll = viewer_host::drawing::POLL;
+            interval = Some(interval.map_or(poll, |interval| interval.min(poll)));
+        }
+        if self.waits() {
             let poll = viewer_host::drawing::POLL;
             interval = Some(interval.map_or(poll, |interval| interval.min(poll)));
         }
@@ -1488,6 +1514,7 @@ impl Window {
     /// while a scroll goes on the page it moves toward is read, because a caller's loop that is
     /// scrolling is not idle ([`Self::idle`], ADR 10246).
     fn settle(&mut self) {
+        self.wait_for_the_worker();
         while std::mem::take(&mut self.arrival_due) {
             self.open_the_next();
         }
@@ -2383,6 +2410,7 @@ impl NativeWindow for Window {
             if !self.holding {
                 self.take_the_drawn(&mut queue);
             }
+            self.hear_the_viewer(&mut queue);
             if queue.is_empty() && self.state.due.is_empty() && self.state.take_the_catalog_owed() {
                 self.obey_the_catalog(&mut queue, true);
                 self.state.pump.owe_synchronizing();

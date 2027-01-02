@@ -132,6 +132,7 @@ pub mod abi;
 
 pub mod answers;
 mod commands;
+mod confining;
 mod events;
 pub mod form;
 mod keyboard;
@@ -158,6 +159,7 @@ pub use answers::{
     Collection, ColumnFacts, Matches, Miniature, NodeFacts, NodeStyle, ObjectRef, Popups, Structure,
 };
 pub use commands::{CommandsTextKind, FoundCommands};
+pub use confining::workers_in;
 pub use events::{Events, ScriptQuestionNumbers, Searched, TransitionNumbers};
 pub use form::Form;
 pub use keyboard::{ActKind, KeyKind};

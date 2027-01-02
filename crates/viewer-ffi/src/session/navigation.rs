@@ -2,6 +2,7 @@
 
 use super::Session;
 use crate::events::Events;
+use crate::reads::asked;
 use crate::status::Status;
 use viewer_core::{
     Answer, Command, Find, FindDirection, PageTarget, PointerAction, Query, Selection, Zoom,
@@ -98,7 +99,7 @@ impl Session {
     ///
     /// [`Status::NoAnswer`] where no document is focused.
     pub fn current_page(&self) -> Result<(usize, usize), Status> {
-        match self.viewer.query(Query::CurrentPage) {
+        match asked(&self.viewer, Query::CurrentPage)? {
             Answer::Page { index, of, .. } => Ok((index, of)),
             _ => Err(Status::NoAnswer),
         }
@@ -110,7 +111,7 @@ impl Session {
     ///
     /// [`Status::NoAnswer`] when no document is focused.
     pub fn view(&self) -> Result<viewer_core::Viewing, Status> {
-        match self.viewer.query(Query::View) {
+        match asked(&self.viewer, Query::View)? {
             Answer::View(view) => Ok(view),
             _ => Err(Status::NoAnswer),
         }
@@ -123,7 +124,7 @@ impl Session {
     /// [`Status::NoAnswer`] for a page that is not the one showing: the geometry is a property of
     /// the view rather than of the page.
     pub fn page_geometry(&self, page: usize) -> Result<viewer_core::PageGeometry, Status> {
-        match self.viewer.query(Query::PageGeometry(page)) {
+        match asked(&self.viewer, Query::PageGeometry(page))? {
             Answer::Geometry(geometry) => Ok(geometry),
             _ => Err(Status::NoAnswer),
         }
@@ -153,7 +154,7 @@ impl Session {
     ///
     /// [`Status::NoAnswer`] where no document is focused.
     pub fn link_at(&self, at: (f32, f32)) -> Result<bool, Status> {
-        match self.viewer.query(Query::LinkAt(at)) {
+        match asked(&self.viewer, Query::LinkAt(at))? {
             Answer::Link(link) => Ok(link),
             _ => Err(Status::NoAnswer),
         }
@@ -165,7 +166,7 @@ impl Session {
     ///
     /// [`Status::NoAnswer`] where no document is focused.
     pub fn text_at(&self, at: (f32, f32)) -> Result<bool, Status> {
-        match self.viewer.query(Query::TextAt(at)) {
+        match asked(&self.viewer, Query::TextAt(at))? {
             Answer::OverText(over) => Ok(over),
             _ => Err(Status::NoAnswer),
         }

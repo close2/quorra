@@ -54,13 +54,19 @@ pub fn grant(worker: &Path) -> Result<(), String> {
 /// Nothing is answered: a worker that still may not run is refused as it is started, with the
 /// reason ([`super::stepped::granted`]).
 pub fn grant_the_print_worker() {
-    if !cfg!(windows) {
-        return;
-    }
-    if let Ok(worker) = super::stepped::beside_this_module(super::WORKER_PROGRAM)
-        && matches!(container_may_run(&worker, APP_CONTAINER), Ok(false))
+    if cfg!(windows)
+        && let Ok(worker) = super::stepped::beside_this_module(super::WORKER_PROGRAM)
     {
-        let _ = grant(&worker);
+        grant_where_missing(&worker, APP_CONTAINER);
+    }
+}
+
+/// `worker` granted where `container` may not run it yet, for a worker that ships beside a window
+/// somebody unpacked (ADRs 11759, 11810). Nothing is done on a system without containers, and nothing
+/// is answered: a worker without the grant says so when it is asked what confines it.
+pub fn grant_where_missing(worker: &Path, container: &str) {
+    if matches!(container_may_run(worker, container), Ok(false)) {
+        let _ = grant(worker);
     }
 }
 

@@ -24,6 +24,10 @@ internal sealed partial record Stated(QuorraSettings Settings, IReadOnlyList<str
     // Asked before the file is read, since it says not to read it.
     private const string AsDelivered = "--as-delivered";
 
+    // The words of the other windows that have the documents read by confined workers (ADR 11810).
+    private const string ConfinedWord = "--confined";
+    private const string NoMachineFonts = "--no-machine-fonts";
+
     // ATTACH_PARENT_PROCESS.
     private const uint WhoeverStartedThis = uint.MaxValue;
 
@@ -53,6 +57,10 @@ internal sealed partial record Stated(QuorraSettings Settings, IReadOnlyList<str
                 probed = true;
                 besides.Add(argument);
             }
+            else if (argument is ConfinedWord or NoMachineFonts)
+            {
+                besides.Add(argument);
+            }
             else
             {
                 (int used, string? why) = settings.Take(argument, at + 1 < arguments.Count ? arguments[at + 1] : null);
@@ -62,6 +70,16 @@ internal sealed partial record Stated(QuorraSettings Settings, IReadOnlyList<str
                 besides.AddRange(arguments.Skip(at).Take(used));
                 at += used - 1;
             }
+        }
+        bool confined = besides.Contains(ConfinedWord);
+        bool machineFonts = !besides.Contains(NoMachineFonts);
+        if (confined)
+        {
+            settings.Confined(machineFonts);
+        }
+        else if (!machineFonts)
+        {
+            refused ??= $"{NoMachineFonts} is about the workers that {ConfinedWord} starts";
         }
         return new Stated(settings, paths, probed, errand, besides, refused);
     }

@@ -42,6 +42,8 @@ viewer-accessibility.workspace = true
 # How a command becomes bytes, for the list of what a person has not saved, which is the form it has on
 # its way to a confined worker (ADRs 11291, 11321).
 viewer-confined.workspace = true
+# Where this library's workers are, and what confines one (ADRs 11806, 11807).
+pdf-sandbox.workspace = true
 # ISO 19005's conversion, run here for a C caller that cannot run it: the target named in the
 # judgement crate's words and the profile list the converter compiles in (ADR 1954).
 pdf-archive.workspace = true
@@ -55,9 +57,6 @@ print-windows.workspace = true
 viewer-seat = { workspace = true, features = ["unheard"] }
 # The print job's C program's package, read back (ADR 4586).
 print-job.workspace = true
-# Native harnesses parse Cargo artifact attestations and isolate writable fixtures, and find the
-# profile directory by `pdf_sandbox::beside`'s rule (ADR 2914).
-pdf-sandbox.workspace = true
 # `src/window/picture_tests.rs` plays `pdf-media-worker`'s hand-built `I_PCM` clip, whose builder
 # is that crate's test support, and decodes it with that crate's worker program (ADR 3578).
 pdf-media-worker.workspace = true

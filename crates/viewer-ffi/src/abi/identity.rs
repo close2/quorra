@@ -61,6 +61,10 @@ pub extern "C" fn quorra_status_message(status: c_int) -> *const c_char {
         7 => Status::RenderRefused.message(),
         8 => Status::OutOfRange64.message(),
         9 => Status::Unreadable.message(),
+        10 => Status::NoWorker.message(),
+        11 => Status::NotYet.message(),
+        12 => Status::WorkerEnded.message(),
+        13 => Status::NotTheDocument.message(),
         _ => "a status this build does not define\0",
     };
     message.as_ptr().cast::<c_char>()

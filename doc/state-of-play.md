@@ -1189,7 +1189,9 @@ pass.
   no device; every request that can interpret a page goes to the worker as an errand on a thread
   of its own, which wakes the loop with the answer (ADR 9086). `quorra-gtk --confined` is the ordinary GTK window, everything it does included, with a worker for
   each document (ADRs 11640 to 11642, 11715 to 11721): moved pages, a link's window beside, an errand and the
-  archive's steps among them; it is off by default. Without that word the three
+  archive's steps among them; it is off by default. The C interface has the same side for a viewer and for a window,
+  its workers in a folder the caller names and nothing read in the caller's process instead (ADRs 11806 to 11808), and the
+  Windows window takes the word too, for a build that has the worker beside it (ADR 11810). Without that word the three
   established windows stay in process; for `viewer-ui` the move is a change
   of tier whose number is measured (ADR 0597). ADRs 0218, 0223, 0235, 0241, 0889; `doc/todo/34`,
   `doc/todo/15`, `doc/todo/59`, `doc/todo/61`.

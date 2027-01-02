@@ -44,12 +44,16 @@ pub fn beside_this_program(name: &str) -> Result<PathBuf, String> {
 }
 
 /// The program named `name` beside the loaded module (DLL or executable) containing this code,
-/// falling back to [`beside_this_program`] when no sibling sits beside the module.
+/// falling back to [`beside_this_program`] when no sibling sits beside the module; and only in the folder a
+/// host named, where it named one ([`pdf_sandbox::beside::workers_in`]).
 ///
 /// # Errors
 ///
 /// Why, where neither module nor executable path is known.
 pub fn beside_this_module(name: &str) -> Result<PathBuf, String> {
+    if let Some(folder) = pdf_sandbox::beside::named_folder() {
+        return Ok(folder.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)));
+    }
     #[cfg(windows)]
     {
         let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);

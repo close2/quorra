@@ -24,7 +24,7 @@ pub unsafe extern "C" fn quorra_window_accessible_read(
     let (Some(window), Some(read)) = (window.as_ref(), read.as_mut()) else {
         return Status::NullArgument.code();
     };
-    hand_over(Ok(window.accessible()), read)
+    hand_over(window.accessible_as_answered(), read)
 }
 
 /// Releases what was read. A null pointer is ignored.

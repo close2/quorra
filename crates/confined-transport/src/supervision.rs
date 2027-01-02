@@ -299,7 +299,8 @@ pub fn describe_exit(status: ExitStatus) -> String {
 
 /// Finds a worker program by name.
 ///
-/// The environment variable named by `variable` first; then `pdf_sandbox::beside::program`'s
+/// The environment variable named by `variable` first; then the folder a host named
+/// (`pdf_sandbox::beside::workers_in`); and where none was named, `pdf_sandbox::beside::program`'s
 /// search — beside the running executable, one directory up, and the Cargo profile directory a
 /// test executable sits under in either of Cargo's layouts (ADR 2914).
 ///
@@ -314,19 +315,18 @@ pub fn program_beside_executable(program: &str, variable: &str) -> Result<PathBu
 
     let executable = std::env::current_exe().map_err(ProgramMissing::Unlocatable)?;
     let name = format!("{program}{}", std::env::consts::EXE_SUFFIX);
-    if let Some(found) = pdf_sandbox::beside::program(&executable, &name) {
-        return Ok(found);
-    }
-    Err(ProgramMissing::NotBeside { executable })
+    pdf_sandbox::beside::worker(executable, &name)
+        .map_err(|executable| ProgramMissing::NotBeside { executable })
 }
 
 /// Why a worker program could not be located.
 #[derive(Debug, thiserror::Error)]
 pub enum ProgramMissing {
     /// It is in none of the places `pdf_sandbox::beside::search_places` lists.
-    #[error("not found next to {}", executable.display())]
+    #[error("not found in the folder of {}", executable.display())]
     NotBeside {
-        /// The executable whose directory was searched.
+        /// The path whose folder was searched: this process's own program, or the worker's in the
+        /// folder that was named.
         executable: PathBuf,
     },
     /// This process cannot say where it is, so there is nowhere to search.

@@ -87,6 +87,10 @@ extern "C" {
 #define QUORRA_RENDER_REFUSED     7
 #define QUORRA_NUMBER_OUT_OF_RANGE 8
 #define QUORRA_UNREADABLE         9
+#define QUORRA_NO_WORKER          10 /* a worker was to read the document and is not there */
+#define QUORRA_NOT_YET            11 /* the worker has still to answer this: ask again once it was heard */
+#define QUORRA_WORKER_ENDED       12 /* the worker ended, and answers nothing more of the document */
+#define QUORRA_NOT_THE_DOCUMENT   13 /* a save that does not begin with the document opened: nothing to write */
 
 /* ISO 32000-2 events, as `viewer_core::Event` names them. */
 #define QUORRA_EVENT_OPENED             0u
@@ -1211,6 +1215,40 @@ const char *quorra_row_kind_name(uint32_t kind);
 quorra_viewer *quorra_viewer_new(uint32_t width, uint32_t height, float scale);
 void quorra_viewer_free(quorra_viewer *viewer);
 
+/* Who reads the documents (ADRs 11806, 11807, 11808). quorra_viewer_new's are read in this process. A
+ * viewer over workers has each read by a program of its own, pdf-view-worker, which the system keeps
+ * from files and network, and whose end is not this program's.
+ *
+ * quorra_workers_in says where this library's worker programs are, for the whole process: in `folder` and
+ * nowhere else, or beside this program where folder is null, which is also so before the first call.
+ * QUORRA_NO_WORKER where pdf-view-worker is not in it, and then nothing has changed. Call it before
+ * the first document is opened.
+ *
+ * quorra_viewer_new_confined is QUORRA_NO_WORKER where the worker is missing: nothing is ever read in
+ * this process instead. `machine_faces` lends the workers this machine's fonts for those a document does
+ * not carry, as open files and never as paths; without it such words are drawn in a built-in face.
+ *
+ * A worker answers after a while. Each command waits up to `wait_ms` milliseconds for what comes of it,
+ * and hands over the events heard by then. A caller with no loop gives it a long wait, and has what it
+ * would have of a viewer in its own process; one with a window gives 0, and calls quorra_viewer_hear from
+ * its loop for as long as quorra_viewer_waits says so. No worker ever calls the caller.
+ *
+ * A question the worker has still to answer is QUORRA_NOT_YET, which QUORRA_NO_ANSWER is not: that is an
+ * answer. Asked once, it is on its way: hear, and ask again. What is drawn (the frames, and what the
+ * calls on a window and a viewer alike read) is answered as it was heard last until there is a newer
+ * answer. A count that is a return value is 0 until it was heard. QUORRA_WORKER_ENDED is for good: close
+ * the document. */
+int32_t quorra_workers_in(const char *folder);
+int32_t quorra_viewer_new_confined(uint32_t width, uint32_t height, float scale, bool machine_faces,
+                                   uint32_t wait_ms, quorra_viewer **viewer);
+/* What was said since the last call, waiting up to `wait_ms` for everything to be answered; `events` may
+ * be null. An empty batch at once of a viewer that reads in this process. */
+int32_t quorra_viewer_hear(quorra_viewer *viewer, uint32_t wait_ms, quorra_events **events);
+int32_t quorra_viewer_waits(const quorra_viewer *viewer, bool *waits);
+/* One line saying what confines the reading of the document in front, and what does not.
+ * QUORRA_NO_ANSWER before one is opened, QUORRA_NOT_YET until its worker runs. */
+int32_t quorra_viewer_confinement(const quorra_viewer *viewer, char *out, size_t cap, size_t *needed);
+
 /* ------------------------------------------------------------------------------------------- */
 /* Commands. One function each: a union's size is part of an ABI and a symbol is not.             */
 /* ------------------------------------------------------------------------------------------- */
@@ -1462,9 +1500,8 @@ int32_t quorra_print_page_copy(const quorra_viewer *viewer, size_t page, uint8_t
  * mark, a line each with its page and object number, for a list the person can scroll. At the other
  * levels every mark is named.
  * QUORRA_WRONG_KIND for a level that is none; QUORRA_NO_ANSWER where no print operation is running, a
- * page is not its document's, or, at every level, PROCEED too, a page has not been answered for yet:
- * where the operation is still running and the pages are its document's, the job is not over, and the
- * caller asks again later (ADR 10459). */
+ * page is not its document's. QUORRA_NOT_YET at every level, PROCEED too, where a page has not been
+ * answered for: the job is not over, and the caller asks again later (ADRs 10459, 11808). */
 #define QUORRA_PRINT_HOLD_PRINT  0u
 #define QUORRA_PRINT_HOLD_ASK    1u
 #define QUORRA_PRINT_HOLD_REFUSE 2u
@@ -1814,7 +1851,8 @@ int32_t quorra_event_question(const quorra_events *events, size_t index, uint64_
  * clip, a POSTER's movie file, or a SUBMIT's body. A BYTE buffer, not a string: none of them is
  * text — the NUL-terminated idiom would cut any of them at its first zero byte. `needed` counts no
  * terminator, and nothing is written unless the whole of it fits. An embedded file may be empty:
- * QUORRA_OK and `needed` 0, whatever `out` is (ADR 10549).
+ * QUORRA_OK and `needed` 0, whatever `out` is (ADR 10549). QUORRA_NOT_THE_DOCUMENT for a SAVED that does
+ * not begin with every byte of the document: a worker made it, and its word is not taken (ADR 11720).
  */
 int32_t quorra_event_bytes(const quorra_events *events, size_t index, uint8_t *out, size_t cap,
                          size_t *needed);
@@ -2834,6 +2872,13 @@ int32_t quorra_settings_archive(quorra_settings *settings, int32_t target, int32
  * found beside the host's program and shows its pictures, where the helper is there, rather than
  * handing the clip to the host's opener (QUORRA_OWED_OPEN_FILE). Off in a new handle. */
 int32_t quorra_settings_show_pictures(quorra_settings *settings, bool shows);
+/* A window opened under these settings has each of its documents read by a worker, as
+ * quorra_viewer_new_confined has it, with the same `machine_faces` and `wait_ms`; off in a new handle.
+ * quorra_window_open_under is then QUORRA_NO_WORKER where the worker is missing. Such a window is looked
+ * at as any is: quorra_window_interval asks for quorra_window_tick while a worker is waited for, and what
+ * comes of it is owed then. */
+int32_t quorra_settings_confined(quorra_settings *settings, bool workers, bool machine_faces,
+                                 uint32_t wait_ms);
 
 /* Opens a window on the file at `path`; nothing is drawn until the first quorra_window_resize,
  * which joins the open. `fragment` (Annex O) may be null. QUORRA_UNREADABLE where the file cannot
@@ -2845,6 +2890,8 @@ int32_t quorra_window_open(const char *path, const char *fragment, quorra_window
 int32_t quorra_window_open_under(const char *path, const char *fragment,
                                  const quorra_settings *settings, quorra_window **window);
 void quorra_window_free(quorra_window *window);
+/* quorra_viewer_confinement of a window. */
+int32_t quorra_window_confinement(const quorra_window *window, char *out, size_t cap, size_t *needed);
 /* The viewport in device pixels, at `scale` device pixels per logical pixel.
  * QUORRA_NUMBER_OUT_OF_RANGE for an empty viewport or a scale that is not finite and positive. */
 int32_t quorra_window_resize(quorra_window *window, uint32_t width, uint32_t height, float scale);
@@ -4070,6 +4117,7 @@ typedef struct quorra_accessible_element {
     size_t   column_span;
 } quorra_accessible_element;
 /* Everything there is to tell now, freed with quorra_accessible_free. */
+/* QUORRA_NOT_YET where a worker has still to say some of it: read again after the next tick. */
 int32_t quorra_window_accessible_read(const quorra_window *window, quorra_accessible **read);
 void quorra_accessible_free(quorra_accessible *read);
 /* Whether that is still what there is to tell. */

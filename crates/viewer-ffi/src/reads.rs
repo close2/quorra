@@ -5,12 +5,44 @@
 //! value. So what a caller *reads* — the panels' rows, the form on the page, the shapes the find bar
 //! and the selection draw — is answered by [`Reads`], a borrow of whichever viewer the handle holds,
 //! and the two families of entry points hand back the same owning handles from the same code.
+//!
+//! Where a worker reads the document an answer may still be on its way, which [`Status::NotYet`] says
+//! apart from "there is nothing" (ADR 11808).
 
+use viewer_confined::ConfinedError;
 use viewer_core::{Answer, Query};
-use viewer_seat::Seat;
+use viewer_seat::{NotYet, Seat};
 
 use crate::status::Status;
 use crate::{Form, Matches, Miniature, Outline, Panel, Popups, Quads};
+
+/// What `viewer` answers to `query`, for a caller that decides something out of it.
+///
+/// # Errors
+///
+/// [`Status::NotYet`] where the worker has not been heard on it since the last command, and
+/// [`Status::NoWorker`] or [`Status::WorkerEnded`] where it never will be.
+pub(crate) fn asked<'a>(viewer: &'a Seat, query: Query<'_>) -> Result<Answer<'a>, Status> {
+    viewer.ask(query).map_err(|NotYet| unanswered(viewer))
+}
+
+/// [`asked`] for a caller that draws the answer and draws it again when another comes: what was heard
+/// last stands until then, as the page under it does.
+pub(crate) fn drawn<'a>(viewer: &'a Seat, query: Query<'_>) -> Result<Answer<'a>, Status> {
+    match viewer.query(query) {
+        Answer::None if !viewer.knows(query) => Err(unanswered(viewer)),
+        answer => Ok(answer),
+    }
+}
+
+/// Why `viewer` has not answered.
+fn unanswered(viewer: &Seat) -> Status {
+    match viewer.ended() {
+        None => Status::NotYet,
+        Some(ConfinedError::WorkerMissing { .. }) => Status::NoWorker,
+        Some(_) => Status::WorkerEnded,
+    }
+}
 
 /// A borrow of one viewer, answering what a caller reads of it.
 #[derive(Debug, Clone, Copy)]
@@ -32,7 +64,7 @@ impl<'a> Reads<'a> {
     ///
     /// [`Status::NoAnswer`] where no document is focused.
     pub fn page_count(&self) -> Result<usize, Status> {
-        match self.viewer.query(Query::PageCount) {
+        match drawn(self.viewer, Query::PageCount)? {
             Answer::Count(count) => Ok(count),
             _ => Err(Status::NoAnswer),
         }
@@ -44,7 +76,7 @@ impl<'a> Reads<'a> {
     ///
     /// [`Status::NoAnswer`] where no document is focused or it states no outline.
     pub fn outline(&self) -> Result<Outline, Status> {
-        match self.viewer.query(Query::Outline) {
+        match drawn(self.viewer, Query::Outline)? {
             Answer::Outline(outline) => Ok(Outline::of(&outline)),
             _ => Err(Status::NoAnswer),
         }
@@ -56,7 +88,7 @@ impl<'a> Reads<'a> {
     ///
     /// [`Status::NoAnswer`] where no document is focused.
     pub fn selection_quads(&self) -> Result<Quads, Status> {
-        match self.viewer.query(Query::Selection) {
+        match drawn(self.viewer, Query::Selection)? {
             Answer::Selected(selected) => Ok(Quads::new(selected.quads)),
             _ => Err(Status::NoAnswer),
         }
@@ -73,7 +105,7 @@ impl<'a> Reads<'a> {
     ///
     /// [`Status::NoAnswer`] where no document is focused.
     pub fn highlight_quads(&self) -> Result<Quads, Status> {
-        match self.viewer.query(Query::Highlight) {
+        match drawn(self.viewer, Query::Highlight)? {
             Answer::Highlighted(quads) => Ok(Quads::new(quads)),
             _ => Err(Status::NoAnswer),
         }
@@ -89,7 +121,7 @@ impl<'a> Reads<'a> {
     ///
     /// [`Status::NoAnswer`] where nothing is focused or it states no usable `/Rect`.
     pub fn focused_annotation(&self) -> Result<((u32, u16), [f32; 8]), Status> {
-        match self.viewer.query(Query::Focus) {
+        match drawn(self.viewer, Query::Focus)? {
             Answer::Focus { object, quad } => Ok(((object.number, object.generation), quad)),
             _ => Err(Status::NoAnswer),
         }
@@ -103,7 +135,7 @@ impl<'a> Reads<'a> {
     /// [`Status::NoAnswer`] where no page now placed carries it, or it states no usable `/Rect`.
     pub fn screen_quad(&self, object: (u32, u16)) -> Result<[f32; 8], Status> {
         let object = pdf_syntax::ObjectId::new(object.0, object.1);
-        match self.viewer.query(Query::Screen(object)) {
+        match drawn(self.viewer, Query::Screen(object))? {
             Answer::Screen(quad) => Ok(quad),
             _ => Err(Status::NoAnswer),
         }
@@ -119,7 +151,7 @@ impl<'a> Reads<'a> {
         &self,
         holding: viewer_core::Holding,
     ) -> Result<((u32, u16), [f32; 8]), Status> {
-        match self.viewer.query(Query::Annotation(holding)) {
+        match drawn(self.viewer, Query::Annotation(holding))? {
             Answer::Annotation { annotation, quad } => {
                 Ok(((annotation.number, annotation.generation), quad))
             }
@@ -134,7 +166,7 @@ impl<'a> Reads<'a> {
     /// [`Status::NoAnswer`] where no document is focused. A page with no widget on it answers an
     /// empty form, which is an answer rather than a refusal.
     pub fn fields(&self) -> Result<Form, Status> {
-        match self.viewer.query(Query::Fields) {
+        match drawn(self.viewer, Query::Fields)? {
             Answer::Fields(fields) => Ok(Form::of(&fields)),
             _ => Err(Status::NoAnswer),
         }
@@ -146,7 +178,7 @@ impl<'a> Reads<'a> {
     ///
     /// [`Status::NoAnswer`] where no document is focused or it states no optional content.
     pub fn layers(&self) -> Result<Panel, Status> {
-        match self.viewer.query(Query::Layers) {
+        match drawn(self.viewer, Query::Layers)? {
             Answer::Layers(layers) => Ok(Panel::of_layers(&layers)),
             _ => Err(Status::NoAnswer),
         }
@@ -159,9 +191,11 @@ impl<'a> Reads<'a> {
     ///
     /// [`Status::NoAnswer`] where no document is focused or it states no `/EmbeddedFiles` tree.
     pub fn attachments(&self) -> Result<Panel, Status> {
-        match self.viewer.query(Query::Attachments) {
+        // Both are asked before either is waited for.
+        let external = drawn(self.viewer, Query::ExternalFiles);
+        match drawn(self.viewer, Query::Attachments)? {
             Answer::Attachments(attachments) => {
-                let external = match self.viewer.query(Query::ExternalFiles) {
+                let external = match external? {
                     Answer::ExternalFiles(external) => external,
                     _ => Vec::new(),
                 };
@@ -183,7 +217,7 @@ impl<'a> Reads<'a> {
     ///
     /// [`Status::NoAnswer`] where no document is focused.
     pub fn find(&self, needle: &str) -> Result<Matches, Status> {
-        match self.viewer.query(Query::Find(needle)) {
+        match drawn(self.viewer, Query::Find(needle))? {
             Answer::Found(occurrences) => Ok(Matches::new(occurrences)),
             _ => Err(Status::NoAnswer),
         }
@@ -202,7 +236,7 @@ impl<'a> Reads<'a> {
     ///
     /// [`Status::NoAnswer`] where no document is focused.
     pub fn properties(&self) -> Result<Panel, Status> {
-        match self.viewer.query(Query::Properties) {
+        match drawn(self.viewer, Query::Properties)? {
             Answer::Properties {
                 information,
                 metadata,
@@ -225,7 +259,7 @@ impl<'a> Reads<'a> {
     ///
     /// [`Status::NoAnswer`] where no document is focused.
     pub fn articles(&self) -> Result<Panel, Status> {
-        match self.viewer.query(Query::Articles) {
+        match drawn(self.viewer, Query::Articles)? {
             Answer::Articles(threads) => Ok(Panel::of_rows(&viewer_host::article_rows(&threads))),
             _ => Err(Status::NoAnswer),
         }
@@ -244,7 +278,7 @@ impl<'a> Reads<'a> {
     /// most pages of most documents — the clause makes the index what identifies a page and the
     /// label an addition, so a caller falls back to the number rather than to nothing.
     pub fn page_label(&self, index: usize) -> Result<String, Status> {
-        match self.viewer.query(Query::PageLabel(index)) {
+        match drawn(self.viewer, Query::PageLabel(index))? {
             Answer::Label(label) => Ok(label),
             _ => Err(Status::NoAnswer),
         }
@@ -258,7 +292,7 @@ impl<'a> Reads<'a> {
     /// [`Status::NoAnswer`] where no document is focused, or its first page is not in sight or holds no
     /// letters.
     pub fn title_on_the_page(&self) -> Result<String, Status> {
-        match self.viewer.query(Query::TitleOnThePage) {
+        match drawn(self.viewer, Query::TitleOnThePage)? {
             Answer::Label(line) => Ok(line),
             _ => Err(Status::NoAnswer),
         }
@@ -273,7 +307,7 @@ impl<'a> Reads<'a> {
     /// for others" — or where this reader could not decode the one it states, which is reported
     /// through the same channel any other undecodable image is.
     pub fn thumbnail(&self, index: usize) -> Result<Miniature, Status> {
-        match self.viewer.query(Query::Thumbnail(index)) {
+        match drawn(self.viewer, Query::Thumbnail(index))? {
             Answer::Thumbnail(thumbnail) => Ok(Miniature::new(thumbnail)),
             _ => Err(Status::NoAnswer),
         }
@@ -286,7 +320,7 @@ impl<'a> Reads<'a> {
     /// [`Status::NoAnswer`] where no document is focused. An **empty list** where the page has
     /// none open, which is a different answer and is why the two are told apart.
     pub fn popups(&self) -> Result<Popups, Status> {
-        match self.viewer.query(Query::Popups) {
+        match drawn(self.viewer, Query::Popups)? {
             Answer::Popups(windows) => Ok(Popups::new(&windows)),
             _ => Err(Status::NoAnswer),
         }

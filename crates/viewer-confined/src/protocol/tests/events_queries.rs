@@ -476,7 +476,10 @@ fn every_carried_event_round_trips() {
                 media_type: "application/fdf".to_owned(),
                 body: b"%FDF-1.2\n".to_vec(),
                 fields: 3,
-                owed: Vec::new(),
+                owed: vec![
+                    "one thing the form asked for".to_owned(),
+                    "another".to_owned(),
+                ],
             }),
         },
         Event::Submit {

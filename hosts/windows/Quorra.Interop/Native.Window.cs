@@ -92,6 +92,18 @@ internal static unsafe partial class Native
 
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial int quorra_settings_confined(
+        nint settings,
+        [MarshalAs(UnmanagedType.U1)] bool workers,
+        [MarshalAs(UnmanagedType.U1)] bool machine_faces,
+        uint wait_ms);
+
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial int quorra_window_confinement(nint window, byte* @out, nuint cap, nuint* needed);
+
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     internal static partial void quorra_window_free(nint window);
 
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]

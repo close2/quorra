@@ -218,6 +218,12 @@ internal sealed unsafe partial class QuorraSettings : IDisposable
         return ((int)used, used != 0 ? null : $"{word}: not a word this window takes");
     }
 
+    /// <summary>A window opened now has each of its documents read by a confined worker beside this program,
+    /// lent the fonts of this machine where <paramref name="machineFonts"/> says so. No call waits for one: the
+    /// window asks for a look while it has something to hear (ADR 11810).</summary>
+    internal void Confined(bool machineFonts) =>
+        Library.Check("quorra_settings_confined", Native.quorra_settings_confined(handle, true, machineFonts, 0));
+
     /// <summary>The handle, for quorra_window_open_under, which takes a copy.</summary>
     internal nint Handle => handle;
 
@@ -252,6 +258,11 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
             Native.quorra_window_open_under(path, null, settings.Handle, &window));
         return new QuorraWindow(window);
     }
+
+    /// <summary>What confines whoever reads the document in front, each layer that holds and each that does
+    /// not; null until its worker has started.</summary>
+    internal string? Confinement() => Library.ReadTextOrNone("quorra_window_confinement",
+        (into, cap, needed) => Native.quorra_window_confinement(handle, into, cap, needed));
 
     /// <summary>A window another call opened.</summary>
     internal static QuorraWindow Of(nint window) => new(window);
@@ -734,7 +745,7 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
         {
             focused = Native.quorra_window_focused_annotation(handle, null, null, quad);
         }
-        if (focused != Native.QUORRA_NO_ANSWER)
+        if (!Library.IsNothing(focused))
         {
             Library.Check("quorra_window_focused_annotation", focused);
         }
@@ -744,7 +755,7 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
         {
             holding = Native.quorra_window_held_annotation(handle, null, null, quad);
         }
-        if (holding != Native.QUORRA_NO_ANSWER)
+        if (!Library.IsNothing(holding))
         {
             Library.Check("quorra_window_held_annotation", holding);
         }
@@ -1018,7 +1029,7 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
     private static List<float[]> Shapes(string entryPoint, int status, nint quads)
     {
         var shapes = new List<float[]>();
-        if (status == Native.QUORRA_NO_ANSWER)
+        if (Library.IsNothing(status))
         {
             return shapes;
         }
@@ -1050,7 +1061,7 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
         nint taken = 0;
         int status = Native.quorra_window_find_matches(handle, &taken);
         var shapes = new List<float[]>();
-        if (status == Native.QUORRA_NO_ANSWER)
+        if (Library.IsNothing(status))
         {
             return shapes;
         }
