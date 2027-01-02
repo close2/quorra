@@ -453,6 +453,9 @@ fn the_opening_scripts_run_once_in_each_worker_and_over_no_edit() {
     let another = |host: &Rc<RefCell<Host>>| {
         let first = mine(&others)[0];
         worker_process::kill(first);
+        // What is at rest notices at the next thing that is asked of it.
+        host.borrow_mut()
+            .dispatch(Command::Scroll { dx: 0.0, dy: 0.0 });
         turn_until(host, "has another worker", |host| {
             mine(&others).first().is_some_and(|now| *now != first) && rests(host)
         });

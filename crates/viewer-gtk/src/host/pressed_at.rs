@@ -294,6 +294,9 @@ mod tests {
     #[gtk4::test]
     fn a_key_is_forgotten_once_the_keyboard_is_elsewhere() {
         let window = gtk4::Window::new();
+        // Every GTK test runs on one thread, so a window another test left active is still heard
+        // here, and would keep the key.
+        super::HEARD.with_borrow_mut(Vec::clear);
         super::watch(&window);
         hand(&window, true);
         super::forget_where_none_is_active();
