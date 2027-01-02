@@ -21,7 +21,9 @@ scroll lets go of it.
 **Where three buttons side by side would break a word in two, *Stop* is there only while there is something to stop.** That is the narrowest window with the text at 200 %. Elsewhere it stays, greyed, so that no
 button moves under a pointer.
 
-**A written file is shown in its folder with the shell's own `SHOpenFolderAndSelectItems`.** The launcher of the Windows Runtime opened the folder and chose nothing in it.
+**A written file is shown in its folder with the shell's own `SHOpenFolderAndSelectItems`.** It is the call Windows has for this, and it can
+come up with the folder alone: on the machine of the window drive the first call chose nothing and the second chose the file, and `explorer /select` chose nothing either. The launcher of the Windows Runtime, which stood here
+before, was asked once there, chose nothing, and was not asked again; that it is worse is not shown.
 
 ## Cost
 
