@@ -25,6 +25,7 @@
 mod losses;
 pub mod on_paper;
 mod sheet_drawing;
+mod standing;
 
 pub use losses::{
     Held, NOT_COUNTED_YET, PRINT_LOSSES, PRINT_LOSSES_TITLE, PrintLosses, STOPPED_UNCOUNTED,
@@ -36,6 +37,7 @@ pub use print_job::sheet::{
     Cell, PagePaper, PagesPerSheet, Placement, Scaling, cell, paper_for_page, placement,
 };
 pub use sheet_drawing::{Drawn, POLL, PrintedSheet, PrintingPage, SheetDrawing};
+pub use standing::{AsItStands, as_it_stands};
 
 use pdf_model::page::Boundary;
 use pdf_model::viewer_preferences::{Duplex, PrintScaling, ViewerPreferences};

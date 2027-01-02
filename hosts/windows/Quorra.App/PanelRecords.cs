@@ -63,9 +63,6 @@ internal sealed unsafe partial class QuorraWindow
         (into, cap, needed) => Native.quorra_window_page_label(handle, checked((nuint)page), into, cap, needed))
         ?? (page + 1).ToString(System.Globalization.CultureInfo.CurrentCulture);
 
-    internal void GoToPage(int page) => Library.CheckStillThere("quorra_window_go_to_page",
-        Native.quorra_window_go_to_page(handle, checked((nuint)page)));
-
     internal void SetGroup(PanelRow row, bool on) => Library.Check("quorra_window_set_group",
         Native.quorra_window_set_group(handle, row.Number, row.Generation, on));
 

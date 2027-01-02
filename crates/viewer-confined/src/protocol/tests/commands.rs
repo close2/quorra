@@ -696,6 +696,26 @@ fn every_carried_command_round_trips() {
         },
         Command::Beside(None),
         Command::Beside(Some(DocumentId(9))),
+        Command::OpensElsewhere(DocumentId(9)),
+        Command::ReachedBy {
+            id: DocumentId(9),
+            link: Box::new(pdf_model::action::RemoteGoTo {
+                file: pdf_model::action::TargetRoot::File("other.pdf".to_owned()),
+                destination: pdf_syntax::Object::Array(
+                    vec![
+                        pdf_syntax::Object::Integer(3),
+                        pdf_syntax::Object::Name(Name::new(b"XYZ".to_vec())),
+                        pdf_syntax::Object::Null,
+                        pdf_syntax::Object::Real(70.5),
+                    ]
+                    .into(),
+                ),
+                structure_destination: None,
+                structure_view: None,
+                new_window: Some(true),
+                act: pdf_model::action::RemoteAct::GoTo,
+            }),
+        },
         // §8.11.4.4's answers about the reader, in both the shapes that differ on the wire:
         // three lists of names with a language, and the empty answer whose language is
         // *unstated* rather than empty (§14.9.2.2 gives the empty tag its own meaning).

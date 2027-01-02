@@ -582,6 +582,23 @@ pub enum Command {
     /// Sending it again replaces whatever was held, and [`Self::Close`] on the reserved name does
     /// nothing, because nothing is open under it. ADR 1263.
     Beside(Option<DocumentId>),
+    /// The same offer by a host that gives each document a viewer of its own: a document another
+    /// file holds is opened under this name by *that* viewer, and not by this one.
+    ///
+    /// Where a link that opens a second file ([`crate::Purpose::RemoteDocument`],
+    /// [`crate::Purpose::LaunchDocument`]) would take the name, [`crate::Event::ReachedElsewhere`]
+    /// says so, and nothing of the file is read here. The other viewer is told [`Self::ReachedBy`] and
+    /// then opens it. Consumed by the supply it was made for, whether or not it was taken (ADR 11718).
+    OpensElsewhere(DocumentId),
+    /// The document `id`, which is opened next, was reached by `link` from a document in another
+    /// viewer: it opens at the place the link names, as one this viewer followed the link to would,
+    /// and its password is asked about under `id` (ADR 11718).
+    ReachedBy {
+        /// The name the document will open under.
+        id: DocumentId,
+        /// The link, out of [`crate::Event::ReachedElsewhere`].
+        link: Box<pdf_model::action::RemoteGoTo>,
+    },
     /// An answer, and which question it is to: the number the question's event carried.
     ///
     /// `answer` is [`Self::Answer`], [`Self::AnswerScripts`], [`Self::AnswerScript`],

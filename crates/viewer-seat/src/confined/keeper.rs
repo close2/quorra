@@ -16,6 +16,7 @@ use viewer_core::{
     RestrictionPolicy, RestrictionScope, Secret, Viewing,
 };
 
+use super::steps::Steps;
 use super::window_wide::{ToldOfTheWindow, secret_again};
 use crate::kept_edits::{
     ANOTHER_OPENED, Goes, KeptEdits, RESTORING, Shown, WITHHELD, is_for_the_last_worker, not_done,
@@ -143,8 +144,8 @@ pub(super) struct Keeper {
     opens_again: bool,
     /// Whether the window was last told of unsaved work.
     marked: bool,
-    /// Whether the window waits for a step of a search.
-    searching: bool,
+    /// The search whose steps the window asks for.
+    search: Steps,
     /// The print that was granted and is not over: the messages that brought it to where it is.
     prints: Vec<Printing>,
     /// The print that was asked for and not yet granted.
@@ -177,7 +178,7 @@ impl Keeper {
             looked_at: None,
             opens_again: false,
             marked: false,
-            searching: false,
+            search: Steps::default(),
             prints: Vec::new(),
             asks_to_print: None,
             prints_again: false,
@@ -243,6 +244,7 @@ impl Keeper {
                 _ => {}
             }
         }
+        self.search.sent(commands);
         self.kept.sending(commands);
     }
 
@@ -310,11 +312,14 @@ impl Keeper {
     /// One event of those.
     fn one(
         &mut self,
-        event: Event,
+        mut event: Event,
         heard: &mut Heard,
         notes: &mut Vec<String>,
         waiting: &mut dyn FnMut(Goes) -> Vec<Command>,
     ) {
+        if let Event::Searched { remaining, .. } = &mut event {
+            *remaining = self.search.heard(*remaining);
+        }
         match &event {
             // The document an earlier state is opened out of is no document of the window's.
             Event::Opened { document, .. } | Event::Closed(document)
@@ -394,7 +399,6 @@ impl Keeper {
                 }
                 self.prints = self.asks_to_print.take().into_iter().collect();
             }
-            Event::Searched { remaining, .. } => self.searching = *remaining > 0,
             _ => {}
         }
         heard.events.push(event);
@@ -489,7 +493,7 @@ impl Keeper {
             notes.push(LOST.to_owned());
             events.push(self.mark(false));
         }
-        if std::mem::take(&mut self.searching) {
+        if self.search.ends() {
             events.push(Event::Searched {
                 document: self.document,
                 found: None,

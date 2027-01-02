@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use pdf_archive_convert::Loss;
 use pdf_archive_convert::facts::{Fact, is_announced};
-use pdf_difference_worker::{AskedOfTwo, Bounds, LookedAt, One, Two};
+use pdf_difference_worker::{Announced, AskedOfTwo, Bounds, LookedAt, One, Two};
 use pdf_render::Rect;
 use pdf_syntax::{FileBytes, Secret};
 
@@ -82,6 +82,7 @@ impl Changes {
                     bytes: archive,
                     password: None,
                 },
+                announced: Announced::default(),
                 bounds: Bounds::default(),
                 program: None,
             },
@@ -216,6 +217,7 @@ mod tests {
         let drawn = |places, reshaped, unread| {
             LookedAt::Drawn(Beside {
                 places,
+                unexpected: Vec::new(),
                 reshaped,
                 unread,
             })

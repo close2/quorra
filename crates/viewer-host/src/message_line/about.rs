@@ -1055,6 +1055,19 @@ pub fn slow(page: Option<usize>) -> Saying {
     )
 }
 
+/// A worker has long been reading the document in front; `loses` is
+/// [`still_reading`](crate::status::still_reading)'s.
+#[must_use]
+pub fn slow_to_read(loses: bool) -> Saying {
+    saying(
+        Subject::SlowPage,
+        Kind::Decide,
+        "This page is taking long to read.",
+        crate::status::still_reading(loses),
+        [Act::command("Stop Reading", "Stop Drawing"), None],
+    )
+}
+
 /// The graphics device declined a page and the processor drew it.
 #[must_use]
 pub fn slower_way(longer: &str) -> Saying {

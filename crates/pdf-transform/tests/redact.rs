@@ -1405,7 +1405,7 @@ fn a_zero_width_curve_is_cut_at_its_roots() {
 /// non-stroking operator with the producer's own operand bytes.
 #[test]
 fn the_surviving_outline_is_filled_in_the_stroking_colour() {
-    let content = "1 0 0 rg 0 0 1 RG 2 w 0 J 0 j 20 50 m 120 50 l S";
+    let content = "1 0 0 rg 0 0 1 RG 2 w 1 J 0 j 20 50 m 120 50 l S";
     let bytes = build(
         content,
         &["<< /Type /Annot /Subtype /Redact /Rect [60 30 140 80] >>"],
@@ -6699,7 +6699,7 @@ fn text_inside_a_soft_mask_group_is_removed() {
 #[test]
 fn a_stroke_in_the_initial_colour_is_cut() {
     let region = [80.0, 80.0, 120.0, 120.0];
-    let bytes = page_with("<< >>", "10 w 20 100 m 180 100 l S", region, &[]);
+    let bytes = page_with("<< >>", "2 J 10 w 20 100 m 180 100 l S", region, &[]);
     let (report, out) = redact(&bytes);
     assert!(report.refused.is_empty(), "{:?}", report.refused);
     assert!(
@@ -6716,7 +6716,7 @@ fn a_stroking_colour_set_in_the_initial_space_is_restated_in_it() {
     let region = [80.0, 80.0, 120.0, 120.0];
     let bytes = page_with(
         "<< >>",
-        "1 0 0 rg 0.5 SC 10 w 20 100 m 180 100 l S 20 150 40 20 re f",
+        "1 0 0 rg 0.5 SC 2 J 10 w 20 100 m 180 100 l S 20 150 40 20 re f",
         region,
         &[],
     );
@@ -6737,7 +6737,7 @@ fn a_stroke_whose_alpha_differs_from_the_fill_s_is_cut_at_its_own_alpha() {
     let region = [80.0, 80.0, 120.0, 120.0];
     let bytes = page_with(
         "<< /ExtGState << /GS0 << /CA 0.4 /ca 1 >> >> >>",
-        "/GS0 gs 1 0 0 RG 10 w 20 100 m 180 100 l S 0 0 1 rg 20 150 40 20 re f",
+        "/GS0 gs 1 0 0 RG 2 J 10 w 20 100 m 180 100 l S 0 0 1 rg 20 150 40 20 re f",
         region,
         &[],
     );
@@ -6780,7 +6780,7 @@ fn a_stroke_whose_overprint_differs_is_restated_in_the_form_s_resources() {
     let form = stream_object(
         "/Type /XObject /Subtype /Form /BBox [0 0 200 200] \
          /Resources << /ExtGState << /GS0 << /OP true /op false >> >> >>",
-        b"/GS0 gs 0 0 0 1 K 10 w 20 100 m 180 100 l S",
+        b"/GS0 gs 0 0 0 1 K 2 J 10 w 20 100 m 180 100 l S",
     );
     let region = [80.0, 80.0, 120.0, 120.0];
     let bytes = page_with(

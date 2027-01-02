@@ -5,7 +5,7 @@ use pdf_syntax::FileBytes;
 use viewer_core::Viewer;
 use viewer_core::{DocumentId, InFront, Listed, PlaceInTheFile, ReadbackCache};
 
-use crate::Seat;
+use crate::{Arrived, PagePart, Seat};
 
 impl Seat {
     /// The document in front and the file it is of ([`Viewer::in_front`]).
@@ -44,12 +44,44 @@ impl Seat {
         }
     }
 
+    /// Whether an edit of `document` was sent that the viewer has not answered, so that [`Event::Dirty`]
+    /// may be on its way: a window that is to be closed asks about the work all the same. Never of a viewer
+    /// in this process.
+    ///
+    /// [`Event::Dirty`]: viewer_core::Event::Dirty
+    #[must_use]
+    pub fn changes_are_owed(&self, document: DocumentId) -> bool {
+        match self {
+            Self::Here(_) => false,
+            Self::Confined(across) => across.changes_are_owed(document),
+        }
+    }
+
     /// The pages of the document in front that are on the screen ([`Viewer::pages_in_sight`]).
     #[must_use]
     pub fn pages_in_sight(&self) -> Vec<usize> {
         match self {
             Self::Here(viewer) => viewer.pages_in_sight(),
             Self::Confined(across) => across.pages_in_sight(),
+        }
+    }
+
+    /// Which part of `page` of the document in front its pixels are ([`Answer::Frame`](viewer_core::Answer::Frame)),
+    /// where they are not the whole of it. They always are of a viewer in this process.
+    #[must_use]
+    pub fn part_of(&self, page: usize) -> Option<PagePart> {
+        match self {
+            Self::Here(_) => None,
+            Self::Confined(across) => across.part_of(page),
+        }
+    }
+
+    /// The pictures of pages of the document in front that came since this was last asked and that the
+    /// window asked nobody for. None of a viewer in this process, which has every page drawn by its window.
+    pub fn arrived(&mut self) -> Vec<Arrived<'_>> {
+        match self {
+            Self::Here(_) => Vec::new(),
+            Self::Confined(across) => across.arrived(),
         }
     }
 

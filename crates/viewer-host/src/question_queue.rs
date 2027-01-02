@@ -82,9 +82,9 @@ pub const PASSWORD_WAITS: &str = "the password prompt waits until the presentati
 /// is one they never knew was waiting.
 pub const BEHIND: &str = "another question waits until the one on the screen is answered";
 
-/// How many questions wait behind the one on the screen, for a window whose documents are read by a
-/// confined worker: what it raises is no document's necessarily, and a person faced with a flood of
-/// questions reads none of them. A choice, past what a chain of actions asks.
+/// How many questions wait behind the one on the screen: what a confined worker raises is no document's
+/// necessarily, and a person faced with a flood of questions reads none of them. A choice, past what a
+/// chain of actions asks.
 pub const MOST_WAITING: usize = 16;
 /// What a reader is told where a question found that many waiting.
 pub const TOO_MANY: &str = "a question was answered no, because too many were waiting already";
@@ -97,7 +97,7 @@ pub const LONGEST_ASKED: usize = 16 * 1024;
 /// file fits in it, and a person who has met three knows whether they want a fourth.
 pub const MOST_IN_A_ROW: usize = 3;
 /// The title of the window that question is put in.
-pub const IN_A_ROW_TITLE: &str = "This document keeps asking";
+pub(crate) const IN_A_ROW_TITLE: &str = "This document keeps asking";
 /// What a reader is told of a dialogue that came after they had the document's stopped.
 pub const STOPPED: &str =
     "a question was answered no, because you stopped this document's questions";
@@ -334,14 +334,35 @@ impl<A> QuestionQueue<A> {
         presenting: bool,
         standing: impl Fn(Kind) -> bool,
     ) -> Option<Held<A>> {
+        self.take_next_but(presenting, |held| standing(held.kind()))
+    }
+
+    /// [`Self::take_next`], the dialogues `may_not` picks out waiting on: another of their kind is up, or
+    /// the person is being asked whether their document may go on ([`Turn::AskFirst`]).
+    pub fn take_next_but(
+        &mut self,
+        presenting: bool,
+        may_not: impl Fn(&Held<A>) -> bool,
+    ) -> Option<Held<A>> {
         if presenting {
             return None;
         }
-        let index = self
-            .waiting
-            .iter()
-            .position(|held| !standing(held.kind()))?;
+        let index = self.waiting.iter().position(|held| !may_not(held))?;
         self.waiting.remove(index)
+    }
+
+    /// Puts `dialogue`, which was next, back to where it is next again.
+    pub fn put_back(&mut self, dialogue: Held<A>) {
+        self.waiting.push_front(dialogue);
+    }
+
+    /// Takes out every dialogue `picked` picks, in the order they were raised.
+    pub fn take_all(&mut self, picked: impl Fn(&Held<A>) -> bool) -> Vec<Held<A>> {
+        let (taken, left) = std::mem::take(&mut self.waiting)
+            .into_iter()
+            .partition(picked);
+        self.waiting = left;
+        Vec::from(taken)
     }
 
     /// Takes a script question of `document`'s out of the queue, answering whether there was one:

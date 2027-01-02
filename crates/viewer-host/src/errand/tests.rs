@@ -12,7 +12,6 @@ use super::hands::Hands;
 use super::{Errand, WORD, without_it};
 use crate::list_dialogue::{ListAnswer, Typed};
 use crate::message_line::{ActDoes, Reply, about};
-use crate::remembered::{Files, Remember};
 use crate::smaller::{Choice, Did, Id};
 
 const HANDS: Hands = Hands {
@@ -134,6 +133,17 @@ fn a_file(name: &str, bytes: &[u8]) -> PathBuf {
     path
 }
 
+/// A desk whose documents this process reads, and one whose documents a worker does: what comes of an errand
+/// is the same, and the second reads none here.
+fn desks() -> [Desk; 2] {
+    crate::worker_programs::require(&crate::worker_programs::VIEW);
+    let workers = crate::Side::Confined {
+        wake: std::sync::Arc::new(|| {}),
+        machine_faces: false,
+    };
+    [Desk::default(), Desk::default().read_by(workers)]
+}
+
 const PLAIN: &[u8] = b"%PDF-1.4\n1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n2 0 obj\n<</Type/Pages/Kids[3 0 R]/Count 1>>\nendobj\n3 0 obj\n<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]>>\nendobj\ntrailer\n<</Root 1 0 R>>\n";
 
 /// A file named for an errand comes to that errand's own dialogue, whatever is asked before, and closing it
@@ -141,34 +151,35 @@ const PLAIN: &[u8] = b"%PDF-1.4\n1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\
 #[test]
 fn a_file_comes_to_the_errands_own_dialogue() {
     let path = a_file("errand-dialogue", PLAIN);
-    let mut desk = Desk::default();
-    desk.begin(Errand::Smaller, &path);
-    assert!(desk.can_stop() && desk.interval().is_some());
-    until(&mut desk, |desk| !desk.can_stop());
-    assert!(matches!(desk.stage(), Stage::InRows(_)), "{desk:?}");
-    desk.did(Did::Pressed(Id::Choice(Choice::Good)), || None);
-    let before = desk.number();
-    desk.put_away();
-    assert!(matches!(desk.stage(), Stage::Nothing));
-    assert_ne!(desk.number(), before);
+    for mut desk in desks() {
+        desk.begin(Errand::Smaller, &path);
+        assert!(desk.can_stop() && desk.interval().is_some());
+        until(&mut desk, |desk| !desk.can_stop());
+        assert!(matches!(desk.stage(), Stage::InRows(_)), "{desk:?}");
+        desk.did(Did::Pressed(Id::Choice(Choice::Good)), || None);
+        let before = desk.number();
+        desk.put_away();
+        assert!(matches!(desk.stage(), Stage::Nothing));
+        assert_ne!(desk.number(), before);
 
-    desk.begin(Errand::Archive, &path);
-    until(&mut desk, |desk| !desk.can_stop());
-    let Stage::InRows(shown) = desk.stage() else {
-        panic!("no steps: {desk:?}");
-    };
-    assert_eq!(shown.title, crate::archiving::steps::TITLE);
-    assert!(
-        !desk.goes_on(|| None),
-        "the next step is no place for a file"
-    );
-    let Stage::InRows(after) = desk.stage() else {
-        panic!("no steps: {desk:?}");
-    };
-    assert_ne!(after.rows, shown.rows);
-    desk.put_away();
-    assert_eq!(desk.says(), "");
-    assert_eq!(desk.offers(), []);
+        desk.begin(Errand::Archive, &path);
+        until(&mut desk, |desk| !desk.can_stop());
+        let Stage::InRows(shown) = desk.stage() else {
+            panic!("no steps: {desk:?}");
+        };
+        assert_eq!(shown.title, crate::archiving::steps::TITLE);
+        assert!(
+            !desk.goes_on(|| None),
+            "the next step is no place for a file"
+        );
+        let Stage::InRows(after) = desk.stage() else {
+            panic!("no steps: {desk:?}");
+        };
+        assert_ne!(after.rows, shown.rows);
+        desk.put_away();
+        assert_eq!(desk.says(), "");
+        assert_eq!(desk.offers(), []);
+    }
 }
 
 /// ADR 11701: an archive begun without a document is made in the three steps, and ends in the one line every
@@ -181,57 +192,44 @@ fn an_archive_ends_in_the_line_of_every_written_file() {
         &crate::archiving::tests::test_document_with(""),
     );
     let place = path.with_file_name("kept.pdf");
-    let mut desk = Desk::default();
-    desk.begin(Errand::Archive, &path);
-    until(&mut desk, |desk| !desk.can_stop());
-    assert!(!desk.goes_on(|| None) && !desk.goes_on(|| None));
-    until(
-        &mut desk,
-        |desk| matches!(desk.stage(), Stage::InRows(shown) if shown.good),
-    );
-    assert!(desk.goes_on(|| None), "the place is next");
-    let (title, _, name) = desk.asks_where().expect("a place");
-    assert_eq!(title, crate::archiving::steps::PLACE_TITLE);
-    assert_eq!(name, "letter.pdfa-2b.pdf");
-    desk.save(&place);
-    let written = desk.written().expect("written").clone();
-    assert_eq!((written.made, &written.path), (Made::Archive, &place));
-    assert_eq!(desk.says(), written.sentence());
-    assert!(desk.longer().ends_with("is as it was."), "{desk:?}");
-    assert!(matches!(desk.stage(), Stage::Nothing));
-    assert!(
-        desk.offers()
-            .iter()
-            .all(|act| act.does != ActDoes::Reply(Reply::NextErrand))
-    );
-}
-
-/// ADR 11701: where documents are read by workers no errand reads one in this process, and the line says what
-/// to do instead.
-#[test]
-fn over_workers_an_errand_is_refused_in_words() {
-    let path = a_file("errand-over-workers", PLAIN);
-    let mut start = crate::start::Start::of(Files::default(), Remember::Ask).over_workers(true);
-    for errand in Errand::ALL {
-        assert!(!start.takes_up(errand, path.clone()));
-        let desk = start.desk().expect("it says why");
-        assert!(desk.says().contains(errand.command()), "{desk:?}");
-        assert!(matches!(desk.stage(), Stage::Nothing) && !desk.can_stop());
+    for mut desk in desks() {
+        desk.begin(Errand::Archive, &path);
+        until(&mut desk, |desk| !desk.can_stop());
+        assert!(!desk.goes_on(|| None) && !desk.goes_on(|| None));
+        until(
+            &mut desk,
+            |desk| matches!(desk.stage(), Stage::InRows(shown) if shown.good),
+        );
+        assert!(desk.goes_on(|| None), "the place is next");
+        let (title, _, name) = desk.asks_where().expect("a place");
+        assert_eq!(title, crate::archiving::steps::PLACE_TITLE);
+        assert_eq!(name, "letter.pdfa-2b.pdf");
+        desk.save(&place);
+        let written = desk.written().expect("written").clone();
+        assert_eq!((written.made, &written.path), (Made::Archive, &place));
+        assert_eq!(desk.says(), written.sentence());
+        assert!(desk.longer().ends_with("is as it was."), "{desk:?}");
+        assert!(matches!(desk.stage(), Stage::Nothing));
+        assert!(
+            desk.offers()
+                .iter()
+                .all(|act| act.does != ActDoes::Reply(Reply::NextErrand))
+        );
     }
-    assert_eq!(start.chosen(), []);
 }
 
 /// What is no file, and what is none of this format, is said and asks nothing.
 #[test]
 fn a_file_that_does_not_open_is_said() {
-    let mut desk = Desk::default();
-    desk.begin(Errand::Smaller, Path::new("/nowhere/a.pdf"));
-    assert_eq!(desk.says(), "a.pdf could not be opened.");
-    let path = a_file("errand-no-pdf", b"none");
-    desk.begin(Errand::Smaller, &path);
-    until(&mut desk, |desk| !desk.can_stop());
-    assert_eq!(desk.says(), "letter.pdf could not be opened.");
-    assert_ne!(desk.longer(), "");
+    for mut desk in desks() {
+        desk.begin(Errand::Smaller, Path::new("/nowhere/a.pdf"));
+        assert_eq!(desk.says(), "a.pdf could not be opened.");
+        let path = a_file("errand-no-pdf", b"none");
+        desk.begin(Errand::Smaller, &path);
+        until(&mut desk, |desk| !desk.can_stop());
+        assert_eq!(desk.says(), "letter.pdf could not be opened.");
+        assert_ne!(desk.longer(), "");
+    }
 }
 
 /// A file with a password asks for it (ISO 32000-2 §7.6.4.1), counts as every window counts, and says so
@@ -241,25 +239,26 @@ fn a_password_is_asked_for() {
     let sealed =
         crate::archiving::tests::encrypted(&crate::archiving::tests::test_document(), "user");
     let path = a_file("errand-password", &sealed);
-    let mut desk = Desk::default();
-    desk.begin(Errand::Smaller, &path);
-    until(&mut desk, |desk| !desk.can_stop());
-    let typed = |word: &str| {
-        let mut secret = viewer_core::Secret::new();
-        secret.push_str(word);
-        ListAnswer {
-            typed: Typed(vec![secret]),
-            ..ListAnswer::default()
-        }
-    };
-    let Stage::Asks(asked) = desk.stage() else {
-        panic!("no question: {desk:?}");
-    };
-    assert!(asked.about.iter().any(|line| line.contains("1 of 3")));
-    assert!(asked.judged(&typed("wrong")).good && !asked.judged(&typed("")).good);
-    desk.answered(typed("wrong"));
-    until(&mut desk, |desk| !desk.can_stop());
-    assert!(matches!(desk.stage(), Stage::Asks(_)), "{desk:?}");
-    desk.put_away();
-    assert_eq!(desk.says(), "letter.pdf could not be opened.");
+    for mut desk in desks() {
+        desk.begin(Errand::Smaller, &path);
+        until(&mut desk, |desk| !desk.can_stop());
+        let typed = |word: &str| {
+            let mut secret = viewer_core::Secret::new();
+            secret.push_str(word);
+            ListAnswer {
+                typed: Typed(vec![secret]),
+                ..ListAnswer::default()
+            }
+        };
+        let Stage::Asks(asked) = desk.stage() else {
+            panic!("no question: {desk:?}");
+        };
+        assert!(asked.about.iter().any(|line| line.contains("1 of 3")));
+        assert!(asked.judged(&typed("wrong")).good && !asked.judged(&typed("")).good);
+        desk.answered(typed("wrong"));
+        until(&mut desk, |desk| !desk.can_stop());
+        assert!(matches!(desk.stage(), Stage::Asks(_)), "{desk:?}");
+        desk.put_away();
+        assert_eq!(desk.says(), "letter.pdf could not be opened.");
+    }
 }

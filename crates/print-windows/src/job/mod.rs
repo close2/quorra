@@ -258,6 +258,15 @@ pub const DEFAULT_MAX_SPOOL: NonZeroU64 = match NonZeroU64::new(512_000_000) {
     None => NonZeroU64::MIN,
 };
 
+/// One optional content group a person switched, for [`PrintJob::set_layers`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LayerAsked {
+    /// The number and the generation of the group's object.
+    pub group: (u32, u16),
+    /// Whether it is on.
+    pub on: bool,
+}
+
 /// What the job was told, one setter each (RFC 0017 section 4.1's `quorra_print_job_set_*`).
 #[derive(Debug, Clone, Default)]
 #[expect(
@@ -290,6 +299,7 @@ pub(crate) struct Settings {
     collate: Option<bool>,
     tray: Option<TrayAsked>,
     paper_by_page: bool,
+    layers: Vec<LayerAsked>,
 }
 
 impl Settings {
@@ -704,6 +714,17 @@ impl PrintJob {
     ) {
         self.settings.operations = operations.to_vec();
         self.settings.losses = losses;
+    }
+
+    /// The states the document's optional content groups (§8.11) have in the window that prints,
+    /// which its file does not hold: each is set before the print job starts, whose `Print` event
+    /// (§8.11.4.5) then falls on them as it does in the window (ADR 11758). None by default, which
+    /// prints the document's own configuration.
+    ///
+    /// A group the document locks is set at the reader's level for
+    /// `Operation::SwitchLockedLayer`, as a person's own press is.
+    pub fn set_layers(&mut self, layers: Vec<LayerAsked>) {
+        self.settings.layers = layers;
     }
 
     /// Follow the spooled job until it leaves the queue, fails, or `ceiling` passes (ADR 4543);

@@ -610,8 +610,7 @@ impl Window {
             | ActKind::CopyForPeople
             | ActKind::OpenRecent
             | ActKind::NextErrand
-            | ActKind::PageRange
-            | ActKind::TakeOut => {}
+            | ActKind::PageRange => {}
             _ => return Err(Status::WrongKind),
         }
         if !matches!(
@@ -623,21 +622,17 @@ impl Window {
         let of = match act {
             ActKind::CleanCopy => self.clean_copy_of_the_front(),
             ActKind::EarlierStates => ListOf::EarlierStates,
-            ActKind::PageRange => ListOf::PageRange(
-                viewer_host::page_choice::in_a_window::by_name(&self.state.viewer),
-            ),
+            ActKind::PageRange => {
+                let front = self.state.documents.focused();
+                let pages =
+                    viewer_host::page_choice::in_a_window::by_name(&self.state.viewer, front)
+                        .map_err(|_| Status::NoAnswer)?;
+                ListOf::PageRange(pages)
+            }
             ActKind::OpenRecent => {
                 let recent = self.remembered(viewer_host::remembered::Wants::List);
                 self.settle();
                 recent.ok_or(Status::NoAnswer)?
-            }
-            ActKind::TakeOut => {
-                let marked = viewer_host::blackout::in_a_window::act(
-                    self,
-                    viewer_host::blackout::Act::TakeOut,
-                );
-                self.settle();
-                marked.ok_or(Status::NoAnswer)?
             }
             ActKind::LockedCopy | ActKind::UnlockedCopy => {
                 let locked = self.locked_copy_of_the_front(act == ActKind::UnlockedCopy);

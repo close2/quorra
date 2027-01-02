@@ -41,9 +41,24 @@ pub fn is_announced<'a>(lost: impl IntoIterator<Item = (Loss, &'a [usize])>, pag
     })
 }
 
+/// The pages that are announced, from 1 to the last one a loss names, and whether every one behind it is.
+///
+/// [`is_announced`] for a document whose pages are not counted yet.
+#[must_use]
+pub fn announced_pages<'a>(
+    lost: impl IntoIterator<Item = (Loss, &'a [usize])> + Clone,
+) -> (Vec<usize>, bool) {
+    let named = lost.clone().into_iter().flat_map(|(_, pages)| pages);
+    let furthest = named.copied().max().unwrap_or_default();
+    let pages = (1..=furthest)
+        .filter(|page| is_announced(lost.clone(), *page))
+        .collect();
+    (pages, is_announced(lost, furthest.saturating_add(1)))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::is_announced;
+    use super::{announced_pages, is_announced};
     use crate::Loss;
     use crate::facts::MOST_PAGES;
 
@@ -101,5 +116,16 @@ mod tests {
         assert!(is_announced([(Loss::PressAssumed, &[][..])], 900));
         let many: Vec<usize> = (1..=MOST_PAGES).collect();
         assert!(is_announced([(Loss::SubstituteStretch, &many[..])], 900));
+    }
+
+    /// Every page of an uncounted document is answered for, as [`is_announced`] answers for one.
+    #[test]
+    fn the_pages_that_are_announced_are_named_without_their_count() {
+        let seen = Loss::SubstituteStretch;
+        assert_eq!(announced_pages([(seen, &[2, 5][..])]), (vec![2, 5], false));
+        assert_eq!(announced_pages([(seen, &[][..])]), (Vec::new(), true));
+        let many: Vec<usize> = (1..=MOST_PAGES).collect();
+        assert_eq!(announced_pages([(seen, &many[..])]), (many.clone(), true));
+        assert_eq!(announced_pages([]), (Vec::new(), false));
     }
 }

@@ -209,6 +209,9 @@ pub fn restrictions(
 /// that the faces are then parsed in an *unconfined* process, and that is a reader's to make.
 pub const MACHINE_FONTS: &str = "--machine-fonts";
 
+/// The word that has a window's documents read by confined workers, one for each.
+pub const CONFINED: &str = "--confined";
+
 /// The word that takes the faces of this machine away from the workers of a window that lends them unless
 /// it is told otherwise (`doc/questions/A2871`).
 pub const NO_MACHINE_FONTS: &str = "--no-machine-fonts";

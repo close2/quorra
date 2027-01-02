@@ -678,6 +678,7 @@ fn frame_budget_refusal_precedes_target_binding() {
                 clip: None,
                 knockout: false,
                 mask: None,
+                alpha_is_shape: false,
                 isolated: true,
                 compose: Compose::SrcOver,
             },

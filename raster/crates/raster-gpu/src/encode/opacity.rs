@@ -31,8 +31,10 @@ use raster_scene::{Command, Paint};
 ///
 /// which leaves exactly three ways for an opacity below 1 to enter — §11.6.4.4's
 /// constant (a paint's alpha, an image's alpha, a group's alpha), §11.6.4.3's soft mask
-/// (opacity by ADR 0066, since a `Scene` carries no alpha-source flag), and a nested
-/// group carrying either. This function refuses all three.
+/// (opacity by ADR 0066, since a mark carries no alpha-source flag), and a nested
+/// group carrying either. This function refuses all three, a nested group whose caller
+/// states that its elements accumulate their shape (`GroupSpec::alpha_is_shape`, the caller's ADR 11744)
+/// being taken at its word.
 ///
 /// Blend modes, knockout and ADR 0033's staged operators are deliberately *not* refused:
 /// none of them is an opacity input, and each applies its recurrence to shape and alpha
@@ -84,7 +86,7 @@ pub(super) fn every_opacity_is_one(commands: &[Command]) -> bool {
             spec.alpha >= 1.0
                 && spec.mask.is_none()
                 && spec.isolated
-                && every_opacity_is_one(commands)
+                && (spec.alpha_is_shape || every_opacity_is_one(commands))
         }
     })
 }
@@ -155,6 +157,7 @@ mod tests {
                 knockout: false,
                 mask,
                 compose: Compose::SrcOver,
+                alpha_is_shape: false,
                 isolated,
             },
             commands,
@@ -275,6 +278,7 @@ mod tests {
                 knockout: true,
                 mask: None,
                 compose: Compose::SrcOver,
+                alpha_is_shape: false,
                 isolated: true,
             },
             commands: vec![rect(1.0, None)],

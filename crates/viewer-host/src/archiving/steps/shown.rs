@@ -3,7 +3,7 @@
 
 use pdf_archive::{Level, Target};
 use pdf_archive_convert::Loss;
-use pdf_archive_convert::facts::{Answer, NO_FILE, is_announced};
+use pdf_archive_convert::facts::{Answer, NO_FILE};
 use pdf_transform::smaller::size;
 
 use super::super::own::{self, Keeping, Line};
@@ -337,8 +337,7 @@ impl Steps {
             rows.push(row(Row::Words, Kind::Words, "", nothing));
         }
         if let Some(beside) = &self.beside {
-            let lost = || lost.iter().map(|(loss, _, pages)| (*loss, &pages[..]));
-            rows.extend(beside.rows(|page| is_announced(lost(), page)));
+            rows.extend(beside.rows());
         }
         rows.extend(self.rows_of_the_answers());
         rows.extend(self.row_of_the_line());

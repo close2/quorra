@@ -133,6 +133,19 @@ fn each_thing_has_its_own_lines() {
         assert_eq!(lines(&mut window, asked), (expected, 0), "{place:?}");
     }
     assert_eq!(
+        lines(&mut window, Asked::InThePages).0,
+        [
+            vec!["Quarter Left", "Quarter Right"],
+            vec![
+                "Move Page Up",
+                "Move Page Down",
+                "Duplicate Page",
+                "Delete Pages"
+            ],
+            vec!["Every Page", "The Other Pages"],
+        ]
+    );
+    assert_eq!(
         lines(&mut window, Asked::InAField),
         (vec![vec!["Fit Fields"]], 0)
     );

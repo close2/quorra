@@ -20,7 +20,11 @@ use std::collections::BTreeSet;
 
 use pdf_syntax::{Dictionary, Document, Name, Object, ObjectId};
 
+use pdf_render::{Point, Rect};
+
 use super::{Added, ViewState};
+use crate::Page;
+use crate::inheritance::Inherited;
 
 /// What is painted over the place something was taken out of: Table 195's `/IC`, one of three
 /// (`doc/scope-ratifications.md` allows a plain fill there and no words).
@@ -241,6 +245,74 @@ pub(crate) fn subtype_is_redact(document: &Document, dict: &Dictionary) -> bool 
         .get_key(dict, "Subtype")
         .as_name()
         .is_some_and(|name| name.as_bytes() == b"Redact")
+}
+
+/// A page as it was before anything on it was marked to go: without its `Redact` annotations (ISO 32000-2
+/// §12.5.6.23), and what each of them names, in the space a display list of the page has.
+#[derive(Debug, Clone)]
+pub struct Unmarked {
+    /// The page, which looks as it did.
+    pub page: Page,
+    /// The boxes the marks name.
+    pub places: Vec<Rect>,
+    /// The rectangles of its other annotations.
+    pub notes: Vec<Rect>,
+    /// Those of them that show a signature somebody gave. No new file can hold one (§12.8.1).
+    pub signatures: Vec<Rect>,
+}
+
+impl Unmarked {
+    /// `page` of `document` without its marks.
+    #[must_use]
+    pub fn of(document: &Document, page: &Page) -> Self {
+        let to_display = crate::content::base_transform(page);
+        let mut page = page.clone();
+        let (mut places, mut notes, mut signatures) = (Vec::new(), Vec::new(), Vec::new());
+        let annots = document.get_key(&page.dict, "Annots").clone();
+        if let Some(annots) = annots.as_array() {
+            let mut stay = Vec::with_capacity(annots.len());
+            for one in annots {
+                let annotation = document.resolve(one);
+                let dict = annotation.as_dict();
+                if let Some(mark) = dict.filter(|dict| subtype_is_redact(document, dict)) {
+                    places.extend(regions(document, mark));
+                    continue;
+                }
+                let rect =
+                    dict.and_then(|dict| crate::annotation::rectangle(document, dict, "Rect"));
+                notes.extend(rect);
+                if dict.is_some_and(|dict| is_signed(document, dict)) {
+                    signatures.extend(rect);
+                }
+                stay.push(one.clone());
+            }
+            page.dict
+                .insert(Name::new(&b"Annots"[..]), Object::Array(stay.into()));
+        }
+        let displayed = |boxes: Vec<[f32; 4]>| {
+            (boxes.into_iter())
+                .map(|[left, bottom, right, top]| {
+                    let corners = [Point::new(left, bottom), Point::new(right, top)];
+                    let [one, other] = corners.map(|corner| to_display.apply(corner));
+                    Rect::from_corners(one, other)
+                })
+                .collect()
+        };
+        Self {
+            places: displayed(places),
+            notes: displayed(notes),
+            signatures: displayed(signatures),
+            page,
+        }
+    }
+}
+
+/// Whether `widget` belongs to a signature field that somebody signed (ISO 32000-2 Table 226's `/FT` and
+/// `/V`, both inheritable).
+fn is_signed(document: &Document, widget: &Dictionary) -> bool {
+    let field = Inherited::of(document, widget);
+    (field.name(document, "FT")).is_some_and(|kind| kind.as_bytes() == b"Sig")
+        && !matches!(field.get(document, "V"), Object::Null)
 }
 
 /// ISO 32000-2 §12.5.6.23, Table 195's region as boxes: each quadrilateral of `/QuadPoints`, else `/Rect`.

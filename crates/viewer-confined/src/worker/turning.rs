@@ -35,7 +35,7 @@ pub(super) enum Until {
 }
 
 /// [`Until::Slice`]: under a frame of a 60 Hz screen.
-const SLICE: Duration = Duration::from_millis(12);
+pub(super) const SLICE: Duration = Duration::from_millis(12);
 
 /// A page's read as its thread hands it back: what was read, the hand-over that names its list, and the
 /// drawing made beside it.
@@ -441,7 +441,7 @@ fn may_bring_a_page(command: &Command, until: Until) -> bool {
 
 /// Tells the host which page is about to be read, so that it knows which one ended this process if it
 /// does (ADR 10406). A notice nobody heard costs the host that knowledge and nothing else.
-fn say_what_is_read(reads: Reads) {
+pub(super) fn say_what_is_read(reads: Reads) {
     let _ = confined_transport::link::tell_the_host(&crate::notice::encode_reads(reads));
 }
 

@@ -76,7 +76,7 @@ pub use fields::{entered_at_most, field_at, field_at_in_view, field_name, is_fil
 pub use information::AboutTheDocument;
 pub use looks::Looks;
 pub use page_deeds::LedThere;
-pub use redaction::MarkFill;
+pub use redaction::{MarkFill, Unmarked};
 pub use script_model::{
     Alignment, AnnotationChange, AnnotationReach, AnnotationState, BookmarkState, BorderStyle,
     Colour, CommitKey, ConsoleCommand, ConsoleRequest, Display, DocumentState, DocumentTrigger,

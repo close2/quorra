@@ -1,6 +1,6 @@
 # 11451 — *Take Them Out…* says what will happen before it writes a new file
 
-Status: accepted, 2026-12-30. Builds point 4 of ADR 10954 and takes back the pale button of ADR 11411. Clauses: ISO 32000-2 §12.5.6.23. Code: `crates/viewer-host/src/blackout/taking_out.rs`,
+Status: accepted, 2026-12-30. Builds point 4 of ADR 10954 and takes back the pale button of ADR 11411. Its dialogue is the one of rows since ADR 11741, which makes the file before its place is asked for. Clauses: ISO 32000-2 §12.5.6.23. Code: `crates/viewer-host/src/blackout/taking_out.rs`,
 `crates/viewer-host/src/clean/runner.rs`.
 
 ## Decision

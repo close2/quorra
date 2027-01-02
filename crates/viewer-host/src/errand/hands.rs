@@ -133,16 +133,17 @@ pub fn send(path: &Path) -> Result<(), String> {
     )
 }
 
-/// `errand` begins with the file at `path`, in a window of its own, beside this one and its document.
+/// `errand` begins with the file at `path`, in a window of its own, beside this one and its document. `read_by`
+/// are the words that say who reads documents ([`crate::side::words`]).
 ///
 /// # Errors
 ///
 /// The sentence to say, where this program could not be started again.
-pub fn begin(errand: Errand, path: &Path) -> Result<(), String> {
+pub fn begin(errand: Errand, path: &Path, read_by: &[&str]) -> Result<(), String> {
     let why = format!("{} was not begun.", errand.command());
     let program = std::env::current_exe().map_err(|error| format!("{why} {error}"))?;
     let mut again = Command::new(program);
-    again.args([WORD, errand.word()]).arg(path);
+    again.args(read_by).args([WORD, errand.word()]).arg(path);
     let mut child = again
         .stdin(Stdio::null())
         .spawn()

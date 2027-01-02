@@ -121,7 +121,7 @@ internal sealed class PointerMenu
     /// logical pixels; a finger does not cover what stands <paramref name="above"/> it.</summary>
     internal void Show(OfferedMenu offered, Rect place, bool above)
     {
-        FlyoutBase flyout = offered.Pictured > 0 ? WithPictures(offered) : Plain(offered);
+        FlyoutBase flyout = offered.Pictured > 0 ? WithPictures(offered) : Plain(offered, choose);
         var options = new FlyoutShowOptions
         {
             // WinUI puts it on the other side by itself where the window or the screen ends.
@@ -134,6 +134,18 @@ internal sealed class PointerMenu
             options.ExclusionRect = place;
         }
         flyout.ShowAt(area, options);
+    }
+
+    /// <summary>Shows <paramref name="offered"/> over <paramref name="beside"/>, at <paramref name="at"/> in it or
+    /// beneath it; <paramref name="chosen"/> does a line.</summary>
+    internal void Show(OfferedMenu offered, FrameworkElement beside, Point? at, Action<int> chosen)
+    {
+        var options = new FlyoutShowOptions { Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft };
+        if (at is Point point)
+        {
+            options.Position = point;
+        }
+        Plain(offered, chosen).ShowAt(beside, options);
     }
 
     /// <summary>Where a menu asked for with the keyboard stands: at <paramref name="quad"/>, in device pixels
@@ -170,10 +182,10 @@ internal sealed class PointerMenu
         return new Rect(at.X, stands.Y, 1, stands.Height);
     }
 
-    private MenuFlyout Plain(OfferedMenu offered)
+    private MenuFlyout Plain(OfferedMenu offered, Action<int> chosen)
     {
         var flyout = new MenuFlyout();
-        var rows = new CommandRows(choose);
+        var rows = new CommandRows(chosen);
         foreach (IReadOnlyList<int> group in offered.Groups)
         {
             if (flyout.Items.Count > 0)
@@ -260,6 +272,12 @@ internal sealed class PointerMenu
     private Command AsSaidHere(int row)
     {
         Command command = commands()[row];
+        if (command.Is(Native.QUORRA_MENU_STEPS))
+        {
+            // *Delete 3 Pages*, where so many are chosen.
+            var words = new WordsNow(window);
+            command = command with { Label = words.Label(command), Tip = words.Tip(command, false) };
+        }
         return command.Submenu.Length == 0
             ? command
             : command with { Label = $"{command.Submenu} {command.Label}", Submenu = string.Empty };

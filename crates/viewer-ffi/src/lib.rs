@@ -193,7 +193,8 @@ pub use window::{
     CommentAct, CommentActKind, CommentTextKind, Comments, CommentsTextKind, ErrandTextKind,
     FindBarTextKind, FindTextKind, Finds, FindsTextKind, FoundRow, HAND_GOES_ON, HAND_SENDS,
     HAND_SHOWS, ListTextKind, Listed, ListedKind, MessageKind, MessageTextKind, NoteBox,
-    NoticeTextKind, Notices, OwedKind, Owing, PictureInfo, Repainted, Run, Said, Signatures,
-    SignaturesLine, SignaturesLineKind, SignaturesTextKind, Smaller, SmallerRow, SmallerTextKind,
-    WheelKind, Window, WindowChrome, WindowExtents, WindowPlacement, WorkKind,
+    NoticeTextKind, Notices, OwedKind, Owing, PictureInfo, PrintDocument, PrintWishes, Repainted,
+    Run, Said, Signatures, SignaturesLine, SignaturesLineKind, SignaturesTextKind, Smaller,
+    SmallerRow, SmallerTextKind, WheelKind, Window, WindowChrome, WindowExtents, WindowPlacement,
+    WorkKind, pages_named,
 };

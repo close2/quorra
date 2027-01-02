@@ -185,6 +185,7 @@ impl Host {
             | Event::Searched { .. }
             | Event::AttachmentsChanged { .. }
             | Event::PagesRearranged { .. }
+            | Event::ReachedElsewhere { .. }
             | Event::LayersChanged { .. }
             | Event::PassedNoEdit { .. } => {}
             Event::PageChanged {

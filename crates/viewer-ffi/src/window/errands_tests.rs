@@ -132,6 +132,11 @@ fn the_other_two_begin_as_they_are_done() {
         window.choosing.is_some()
     });
     assert!(owed(&mut window, OwedKind::Archive).is_some());
+    window.archive_steps_open();
+    until(&mut window, "the steps in its place", |window| {
+        window.smaller().is_ok()
+    });
+    assert_eq!(window.archive(0, 0), Err(Status::NoAnswer));
     std::fs::remove_dir_all(directory).expect("removed");
 
     let (directory, mut window) = opened("errand-black-out");

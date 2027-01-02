@@ -1,9 +1,7 @@
 //! Printing through GTK's print dialogue: the settings, the sheet, and each page painted into the print context.
 //!
-//! **Both GTK windows run the one dialogue** (ADR 5261). What differs between them is where the
-//! viewer is — in this process, or behind the confined worker's pipe — and so where a page's
-//! size, the job's hold and each page's marks are asked: [`PrintingWindow`] is that difference,
-//! and [`run_the_print_dialogue`] is everything else — Table 147's settings, §12.2's held scale,
+//! [`PrintingWindow`] is what the dialogue asks its window for: a page's size, the job's hold and each
+//! page's marks (ADR 5261). [`run_the_print_dialogue`] is everything else — Table 147's settings, §12.2's held scale,
 //! the paper by page size, Table 22 bit 12's refused file, the paper sent before a page is drawn,
 //! and the sentence the job ends on.
 
@@ -109,8 +107,6 @@ pub(crate) trait Spooling {
     ///
     /// cairo's own, worded.
     fn paint(&self, raster: &pdf_render::Raster) -> Result<(), String>;
-    /// The pages, zero-based, of a document of `pages` the job prints ([`pages_to_print`]).
-    fn chosen(&self, pages: usize) -> Vec<usize>;
     /// How many pages the job prints, for the status line.
     fn of(&self) -> i32;
 }
@@ -147,10 +143,6 @@ impl Spooling for Sheet {
             ]
         });
         paint_raster(&self.context.cairo_context(), raster, into).map_err(|error| error.to_string())
-    }
-
-    fn chosen(&self, pages: usize) -> Vec<usize> {
-        pages_to_print(&self.operation, pages)
     }
 
     fn of(&self) -> i32 {
@@ -2316,9 +2308,6 @@ mod ending_tests {
                 self.done.borrow_mut().push("paint".to_owned());
                 Ok(())
             }
-        }
-        fn chosen(&self, pages: usize) -> Vec<usize> {
-            (0..pages).collect()
         }
         fn of(&self) -> i32 {
             3

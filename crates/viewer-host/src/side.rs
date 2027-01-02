@@ -6,6 +6,8 @@ use std::sync::mpsc::{self, Receiver};
 use viewer_core::Event;
 use viewer_seat::Seat;
 
+use crate::policy::{CONFINED, NO_MACHINE_FONTS};
+
 /// Who reads a window's documents. Settled once, by whoever starts the window: nothing in the window asks
 /// it again, and one whose worker is missing says so rather than read the document itself
 /// (`doc/questions/A2871`).
@@ -57,6 +59,7 @@ impl Eq for Side {}
 
 /// A seat, and where whoever holds it waits for what it has not said yet: the thread that opens a
 /// window's first document, which has no loop to be woken.
+#[derive(Debug)]
 pub(crate) struct Waited {
     /// The viewer.
     pub(crate) viewer: Seat,
@@ -119,6 +122,28 @@ impl Waited {
             events.extend(self.viewer.hear());
         }
         events
+    }
+
+    /// What `asks` comes to once the viewer has answered every question it puts, or never will; `events` get
+    /// what is heard meanwhile.
+    pub(crate) fn settled<T>(&mut self, asks: impl Fn(&Seat) -> T, events: &mut Vec<Event>) -> T {
+        loop {
+            let asked = asks(&self.viewer);
+            if !self.viewer.waits() && !self.viewer.owes_an_answer() {
+                return asked;
+            }
+            events.extend(self.hears());
+        }
+    }
+}
+
+/// The words of a command line that have another window's documents read by whom `viewer`'s are.
+#[must_use]
+pub fn words(viewer: &Seat) -> &'static [&'static str] {
+    match viewer {
+        Seat::Here(_) => &[],
+        Seat::Confined(_) if viewer.lends_machine_faces() => &[CONFINED],
+        Seat::Confined(_) => &[CONFINED, NO_MACHINE_FONTS],
     }
 }
 

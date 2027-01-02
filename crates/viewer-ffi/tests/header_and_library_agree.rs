@@ -204,7 +204,7 @@ fn every_entry_point_is_declared_once_in_the_header_and_nowhere_else() {
     let exported = exported_names();
     assert_eq!(
         exported.len(),
-        716,
+        723,
         "the count `unsafe_position.rs` also states"
     );
     let missing: Vec<&String> = exported.difference(&declared).collect();
@@ -921,7 +921,6 @@ fn the_keyboard(expected: &mut BTreeMap<String, i64>) {
         ("LOCKED_COPY", ActKind::LockedCopy),
         ("UNLOCKED_COPY", ActKind::UnlockedCopy),
         ("OPEN_RECENT", ActKind::OpenRecent),
-        ("TAKE_OUT", ActKind::TakeOut),
         ("COPY_FOR_PEOPLE", ActKind::CopyForPeople),
         ("MAKE_SMALLER", ActKind::MakeSmaller),
         ("NEXT_ERRAND", ActKind::NextErrand),
@@ -997,6 +996,7 @@ fn the_menus_and_the_tools(expected: &mut BTreeMap<String, i64>) {
         ("ASKED_WITH_THE_KEYBOARD", AskedKind::WithTheKeyboard as i64),
         ("ASKED_AT_TAB", AskedKind::AtTab as i64),
         ("ASKED_IN_A_FIELD", AskedKind::InAField as i64),
+        ("ASKED_IN_THE_PAGES", AskedKind::InThePages as i64),
         ("MESSAGE_SENTENCE", MessageTextKind::Sentence as i64),
         ("MESSAGE_ALOUD", MessageTextKind::Aloud as i64),
         ("MESSAGE_PICTURE", MessageTextKind::Picture as i64),

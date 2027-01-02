@@ -260,6 +260,12 @@ jobs:
       - run: xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" cargo test -p viewer-gtk --no-fail-fast
         env:
           WGPU_BACKEND: vulkan
+      # The window's own tests again, its documents read by workers: a difference between the two is a
+      # failed test (ADR 11723). The workspace's step above built the workers.
+      - run: xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" cargo test -p viewer-gtk --lib --no-fail-fast
+        env:
+          WGPU_BACKEND: vulkan
+          QUORRA_TESTS_CONFINED: 1
       - run: xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" cargo test -p viewer-ui --no-fail-fast
         env:
           WGPU_BACKEND: vulkan
@@ -692,15 +698,16 @@ jobs:
           "published: $($files.Count) files, $bytes bytes"
 
       # A copy without its past or with a password is made in a process of its own (ADRs 11330, 11375), and
-      # a signed file is compared with what was signed in another (ADRs 11435, 11472). The window looks for both
+      # a signed file is compared with what was signed in another (ADRs 11435, 11472); a document is read for
+      # its print in a third (ADR 11757). The window looks for them
       # beside itself. The snapshot takes the Windows leg's; the window read below has these, built here because
       # no artifact of that leg is there on a pull request.
-      - name: Put the workers for copies and for a signed file beside the window
+      - name: Put the workers for copies, for a signed file and for a print beside the window
         shell: pwsh
         run: |
-          cargo build --release -p quorra-transform --bin quorra-transform-worker -p pdf-difference-worker --bin pdf-difference-worker
+          cargo build --release -p quorra-transform --bin quorra-transform-worker -p pdf-difference-worker --bin pdf-difference-worker -p print-windows --bin quorra-print-worker
           if ($LASTEXITCODE -ne 0) { throw "cargo exited $LASTEXITCODE" }
-          Copy-Item target/release/quorra-transform-worker.exe, target/release/pdf-difference-worker.exe window-publish
+          Copy-Item target/release/quorra-transform-worker.exe, target/release/pdf-difference-worker.exe, target/release/quorra-print-worker.exe window-publish
 
       # The published executable started on a document, and its title read until it names that
       # document (ADR 2374). It shows that the runtimes the folder carries start, that the library
@@ -1863,7 +1870,7 @@ jobs:
             fi
             cp "$found" "$stage"/
           }
-          for name in quorra-transform-worker.exe pdf-difference-worker.exe pdf-script-worker.exe pdf-media-worker.exe quorra-sound.exe; do
+          for name in quorra-transform-worker.exe pdf-difference-worker.exe quorra-print-worker.exe pdf-script-worker.exe pdf-media-worker.exe quorra-sound.exe; do
             from_the_archive "$name"
           done
           for name in pdf-sandbox-worker.exe LICENSE LICENSE-EPSG LICENSE-ESRI NOTICE THIRD-PARTY-NOTICES; do
@@ -1884,7 +1891,8 @@ jobs:
 
               pdf-sandbox-worker.exe       decodes JPEG, JPEG 2000, JBIG2 and CCITT fax images
               quorra-transform-worker.exe  makes clean copies, copies with a password, PDF/A, and takes out what you marked
-              pdf-difference-worker.exe    compares a signed file with what was signed
+              pdf-difference-worker.exe    compares a signed file with what was signed, and an archive with its document
+              quorra-print-worker.exe      reads the document for a print
               pdf-script-worker.exe        runs a document's scripts, if you allow them
               pdf-media-worker.exe         decodes sound and video, if you play them
               quorra-sound.exe             plays the sound
@@ -1899,9 +1907,11 @@ jobs:
               icacls pdf-difference-worker.exe /grant "*S-1-15-2-1:(RX)"
               icacls pdf-script-worker.exe /grant "*S-1-15-2-1:(RX)"
               icacls pdf-media-worker.exe /grant "*S-1-15-2-1:(RX)"
+              icacls quorra-print-worker.exe /grant "*S-1-15-2-1:(RX)"
 
           once, and again after you unpack a newer snapshot over this one: a replaced file has lost
-          it. Until then a worker runs without the AppContainer.
+          it. Until then a worker runs without the AppContainer. quorra-print-worker.exe never does;
+          the window runs its line for you before it prints, and it is here for where that is refused.
 
           What the window does and does not do yet is in the release's notes. LICENSE and NOTICE
           are the licences this program and the font programs inside it are distributed under,

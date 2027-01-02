@@ -216,8 +216,8 @@ impl Device {
         let execute_wall = submit_host.saturating_add(waited.elapsed());
 
         let present_started = Instant::now();
-        if let Bound::Acquired(surface_texture) = bound {
-            self.queue.present(surface_texture);
+        if let Bound::Acquired { frame, .. } = bound {
+            self.queue.present(frame);
         }
         phases.push(("target acquire", acquire));
         phases.push(("present", present_started.elapsed()));

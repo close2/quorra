@@ -99,6 +99,21 @@ pub struct GroupSpec {
     /// Normal and it must be isolated
     /// ([`SceneError::OverprintComposeUnsupported`](crate::error::SceneError::OverprintComposeUnsupported)).
     pub compose: Compose,
+    /// The caller's statement that the alpha the elements accumulate **is** the group's shape
+    /// (ISO 32000-2 §11.4.4's `f` beside its `α`), so that the clip at its composite is
+    /// intersected with it as §8.5.4 has it rather than multiplied in (the caller's ADR 11744).
+    ///
+    /// `false` states nothing: the encoder then takes the intersection where it can see that
+    /// every opacity inside is 1, and the product elsewhere. A caller that holds the document
+    /// can see more of it — an image or a ramp that is opaque, and §11.6.4.3's alpha source,
+    /// under which a constant alpha and a soft mask *are* shape. It is a claim about the
+    /// elements alone: [`GroupSpec::alpha`] and [`GroupSpec::mask`] weigh the finished group
+    /// either way. Under Normal it is not read for a group that is not
+    /// [`isolated`](GroupSpec::isolated), whose raster's alpha is its backdrop's too.
+    ///
+    /// **A wrong claim paints a translucent group at more than its alpha along its clip's
+    /// edge**, and nothing here can find it.
+    pub alpha_is_shape: bool,
     /// What the elements composite **onto** (ISO 32000-2 §11.4.5, §11.4.4).
     ///
     /// `true` is §11.4.5's isolated group, which is what a layer in any rasterising

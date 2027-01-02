@@ -15,7 +15,10 @@
 # is taking a word out of a document (ADR 11495), and the new file is opened and searched for it. What an
 # organisation fixes (ADR 11537) is asked about with values of its own in the registry, which needs an administrator.
 # A smaller copy (ADR 11591) is asked for in every look, and once saved, stopped and closed over. So are the
-# tiles of a window without a document (ADR 11685), and once an errand is done from each of its beginnings.
+# three steps of an archive with a page before and after (ADRs 11725 and 11726), and the
+# tiles of a window without a document (ADR 11685), and once an errand is done from each of its beginnings. Pages
+# are chosen in their list (ADR 11755), a field for a file is given one (ADR 11756), and two pages are printed to a
+# printer of the check's own that writes them to a file (ADR 11757), which needs an administrator.
 #
 #   pwsh tools/check-winui-window.ps1 -Window <Quorra.App.exe> -Document <file.pdf> -Shots <directory>
 #
@@ -270,6 +273,12 @@ public static void Drag(int x, int y, int toX, int toY) {
     System.Threading.Thread.Sleep(40);
   }
   mouse_event(0x4u, 0, 0, 0, UIntPtr.Zero);
+}
+// The pointer goes down where it is put, or is let go there.
+public static void Hold(int x, int y, bool down) {
+  SetCursorPos(x, y);
+  System.Threading.Thread.Sleep(150);
+  mouse_event(down ? 0x2u : 0x4u, 0, 0, 0, UIntPtr.Zero);
 }
 public static void MenuKey() {
   keybd_event(0x5D, 0, 1, UIntPtr.Zero);
@@ -2045,7 +2054,7 @@ function Show-People([string]$look, [switch]$Whole) {
 # *Make Smaller…* (ADRs 11587 and 11591), on a page of words and one of many strokes, which is what makes the file
 # large. The strokes are another place for a block of a thousand each time, so that the file is soon written here
 # and takes its time to be worked through there.
-function New-Drawing([string]$path, [int]$blocks) {
+function New-Drawing([string]$path, [int]$blocks, [int]$pages = 2) {
   $words = 'BT /F0 24 Tf 60 240 Td (harbour lights over the water) Tj ET'
   $random = [Random]::new(1)
   $at = { param($most) ($random.NextDouble() * $most).ToString('f5', [Globalization.CultureInfo]::InvariantCulture) }
@@ -2055,21 +2064,27 @@ function New-Drawing([string]$path, [int]$blocks) {
   for ($one = 0; $one -lt $blocks; $one++) {
     $null = $strokes.Append("q 1 0 0 1 $($one % 40) $([Math]::Floor($one / 40)) cm`n").Append($block).Append("Q`n")
   }
-  Write-Objects $path @(
+  # Each page after the first shows the same strokes.
+  $drawn = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 700 300] /Contents 6 0 R /Resources << >> >>'
+  $more = @(for ($one = 2; $one -lt $pages; $one++) { $one + 6 })
+  Write-Objects $path (@(
     '<< /Type /Catalog /Pages 2 0 R >>'
-    '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>'
+    "<< /Type /Pages /Kids [$((@(3, 4) + $more | ForEach-Object { "$_ 0 R" }) -join ' ')] /Count $pages >>"
     '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 700 300] /Contents 5 0 R /Resources << /Font << /F0 7 0 R >> >> >>'
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 700 300] /Contents 6 0 R /Resources << >> >>'
+    $drawn
     "<< /Length $($words.Length) >>`nstream`n$words`nendstream"
     "<< /Length $($strokes.Length) >>`nstream`n$strokes`nendstream"
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>')
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>') + @($more | ForEach-Object { $drawn }))
 }
 $drawing = Join-Path ([IO.Path]::GetTempPath()) 'quorra-drawing.pdf'
 $drawings = Join-Path ([IO.Path]::GetTempPath()) 'quorra-many-drawings.pdf'
 New-Drawing $drawing 10
 New-Drawing $drawings 200
+# An archive of this is some seconds in the making, which that of one page of strokes is not.
+$long = Join-Path ([IO.Path]::GetTempPath()) 'quorra-pages-of-drawings.pdf'
+New-Drawing $long 200 40
 # The programs that work something out for a window of this check, of which one that is closed leaves none.
-function Get-Workers { @(Get-Process quorra-transform-worker -ErrorAction SilentlyContinue) }
+function Get-Workers { @(Get-Process quorra-transform-worker, pdf-difference-worker -ErrorAction SilentlyContinue) }
 function Wait-Workers([bool]$there, [int]$seconds = 20) {
   $deadline = (Get-Date).AddSeconds($seconds)
   while ((Get-Workers).Count -gt 0 -ne $there -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }
@@ -2158,6 +2173,25 @@ function Show-Smaller([string]$look, [switch]$Whole) {
         Verdict ($after -gt 0 -and $after -lt $before) 'the copy is there and smaller' "$before bytes became $after"
         Shoot "$look-smaller-saved"
       }
+      Step 'what is next after a copy of an open document' {
+        $had = @(Get-Process Quorra.App).Id
+        Press (Get-Offer $id "Next$dots")
+        $null = Get-Text $id 'What Next?'
+        Shoot "$look-smaller-next"
+        Press (& $button 'PrimaryButton')
+        $new = $null
+        for ($try = 0; $try -lt 60 -and $null -eq $new; $try++) {
+          Start-Sleep -Milliseconds 500
+          $new = Get-Process Quorra.App | Where-Object Id -notin $had | Select-Object -First 1
+        }
+        if ($null -eq $new) { throw 'no other window began' }
+        try {
+          $way = Get-Way $new.Id 'It looks the same in fifty years*' 120
+          Verdict ($null -ne $way -and (Get-Title $id '*quorra-drawing*') -like '*quorra-drawing*') `
+            'it begins in a window of its own, and the document stays in this one' "'$($way.Name)'"
+          Shoot "$look-smaller-next-window"
+        } finally { if (-not $new.HasExited) { Stop-Process -Id $new.Id -Force } }
+      }
       if (Test-Path $copy) { Step 'a smaller copy is opened' {
         $script:again = Start-Window "`"$copy`""
         $id = $script:again.Id
@@ -2210,6 +2244,370 @@ function Show-Smaller([string]$look, [switch]$Whole) {
   }
 }
 Show-Smaller 'light' -Whole
+
+# *Make an Archive Copy…* in three steps, and the page before and after in the third (ADRs 11725 and 11726).
+# Four pages, a small picture that is to be smoothed on the first and the third: an archive allows no smoothing, so
+# those two look different in it. The second document has a script, which no profile without a loss lets go.
+function New-Smoothed([string]$path) {
+  $objects = @(
+    '<< /Type /Catalog /Pages 2 0 R >>'
+    '<< /Type /Pages /Kids [4 0 R 6 0 R 8 0 R 10 0 R] /Count 4 /MediaBox [0 0 500 800] /Resources << /XObject << /P 3 0 R >> >> >>'
+    "<< /Type /XObject /Subtype /Image /Width 2 /Height 2 /BitsPerComponent 8 /ColorSpace /DeviceGray /Interpolate true /Filter /ASCIIHexDecode /Length 9 >>`nstream`n00FFFF00>`nendstream")
+  for ($at = 0; $at -lt 4; $at++) {
+    $content = if ($at % 2) { '0 0 1 rg 50 50 200 200 re f' } else { 'q 300 0 0 300 50 400 cm /P Do Q' }
+    $objects += "<< /Type /Page /Parent 2 0 R /Contents $(5 + 2 * $at) 0 R >>"
+    $objects += "<< /Length $($content.Length) >>`nstream`n$content`nendstream"
+  }
+  Write-Objects $path $objects
+}
+$smoothed = Join-Path ([IO.Path]::GetTempPath()) 'quorra-smoothed.pdf'
+$scripted = Join-Path ([IO.Path]::GetTempPath()) 'quorra-with-a-script.pdf'
+New-Smoothed $smoothed
+Write-Objects $scripted @(
+  '<< /Type /Catalog /Pages 2 0 R /OpenAction << /S /JavaScript /JS (a) >> >>'
+  '<< /Type /Pages /Kids [3 0 R] /Count 1 >>'
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R >>'
+  "<< /Length 25 >>`nstream`n0 0 1 rg 10 10 50 50 re f`nendstream")
+# What is on the screen where this element stands, as far as it is in sight among the rows of the dialogue.
+function Read-Dots([int]$process, $one) {
+  $rows = Wait-For $process { $_.Element.Current.AutomationId -eq 'SmallerRows' }
+  $at = [System.Windows.Rect]::Intersect($one.Element.Current.BoundingRectangle, $rows.Element.Current.BoundingRectangle)
+  if ($at.IsEmpty -or $at.Width -lt 20 -or $at.Height -lt 20) { throw "'$($one.Name)' is not in sight: $at" }
+  $picture = [System.Drawing.Bitmap]::new([int]$at.Width, [int]$at.Height)
+  $drawing = [System.Drawing.Graphics]::FromImage($picture)
+  $drawing.CopyFromScreen([int]$at.Left, [int]$at.Top, 0, 0, $picture.Size)
+  $drawing.Dispose()
+  @{ Picture = $picture; At = $at }
+}
+# How many of every fourth dot each way differ between two of them.
+function Measure-Change($before, $after) {
+  $changed = 0
+  $to_x = [Math]::Min($before.Picture.Width, $after.Picture.Width)
+  $to_y = [Math]::Min($before.Picture.Height, $after.Picture.Height)
+  for ($x = 0; $x -lt $to_x; $x += 4) {
+    for ($y = 0; $y -lt $to_y; $y += 4) {
+      if ($before.Picture.GetPixel($x, $y) -ne $after.Picture.GetPixel($x, $y)) { $changed++ }
+    }
+  }
+  $changed
+}
+function Get-Seen([int]$process, [string]$called, [int]$seconds = 20) {
+  Wait-For $process { $_.Name -eq $called -and $_.Kind -eq 'Image' } $seconds
+}
+function Test-NoSteps([int]$process) {
+  for ($look = 0; $look -lt 20; $look++) {
+    if (-not (Read-Elements $process | Where-Object { $_.Element.Current.AutomationId -eq 'SmallerSays' })) { return $true }
+    Start-Sleep -Milliseconds 300
+  }
+  $false
+}
+# In every look, by the keyboard alone: the steps, a loss that opens its page, the page held as it is now, and the
+# narrowest window. With `-Whole` once: the pointer held, the tick and the next page, the file that is written and
+# what can be done with it, a document that asks, and the work that is stopped and that is closed over.
+function Show-Archive([string]$look, [switch]$Whole) {
+  $copy = Join-Path ([IO.Path]::GetTempPath()) 'quorra-archive-copy.pdf'
+  Remove-Item $copy -ErrorAction SilentlyContinue
+  $one = Start-Window "`"$smoothed`""
+  $id = $one.Id
+  $button = { param($which) Wait-For $id { $_.Kind -eq 'Button' -and $_.Element.Current.AutomationId -eq $which } }
+  $fifty = 'It looks the same in fifty years*'
+  try {
+    $null = Wait-For $id { $_.Kind -eq 'TabItem' -or $_.Name -like 'Tools: *' } 120
+    Set-Size $id $wide 760
+    Come-Forward $id
+    Step "the three steps of an archive in $look" {
+      Run-Command $id 'make an archive copy'
+      $first = Get-Way $id $fifty 30
+      $focus = Get-Focus
+      Verdict ((Test-Chosen $first) -and $first.Help -and $focus -like "RadioButton 'It looks the same in fifty years*") `
+        'the first step asks what for, and the keyboard is on what is chosen' "the keyboard at $focus"
+      $barred = Wait-For $id { $_.Name -like 'And it can be read aloud*' }
+      Verdict ($null -ne $barred -and -not $barred.Element.Current.IsEnabled -and $barred.Help -like '*heading*') `
+        'a kind this document cannot become is greyed and says why' "$($barred.Kind) '$($barred.Name)': '$($barred.Help)'"
+      Type-Keys '{TAB}{TAB}'
+      Verdict ((Get-Focus) -like "* 'And it can be read aloud*") 'and the keyboard comes to it, so that it is heard' "the keyboard at $(Get-Focus)"
+      Shoot "$look-archive-what"
+      Type-Keys '{ENTER}'
+      $may = Get-Way $id 'No loss at all*'
+      Verdict ($null -ne $may -and (Get-Focus) -like "RadioButton 'No loss at all*") 'Enter goes on to what may be lost' "the keyboard at $(Get-Focus)"
+      Type-Keys '{DOWN}'
+      Verdict (Test-Chosen (Get-Way $id 'As shown*')) 'an arrow chooses the next' "the keyboard at $(Get-Focus)"
+      Shoot "$look-archive-may"
+      Type-Keys '{ENTER}'
+      $says = Get-Says $id 'The archive is ready*' 120
+      $differ = Get-Text $id '2 of 4 pages look different*' 120
+      Verdict ($null -ne $says -and $null -ne $differ -and (& $button 'PrimaryButton').Element.Current.IsEnabled) `
+        'the third makes the archive, and says what is lost and which pages look different' "'$($says.Name)', '$($differ.Name)'"
+      Verdict ((Get-Focus) -like "Button '3. What will be lost*") 'the keyboard is on the step' "the keyboard at $(Get-Focus)"
+      $cut = @(Get-CutButtons $id $look)
+      Verdict ($cut.Count -eq 0) 'every word of its buttons can be read' ($cut -join '; ')
+      Shoot "$look-archive-lost"
+    }
+    Step "a page before and after in $look" {
+      Type-Keys '{TAB}'
+      $loss = Get-Focus
+      Type-Keys ' '
+      $will = Get-Seen $id 'Page 1 as it will be'
+      Start-Sleep -Seconds 1
+      Verdict ($null -ne $will -and (Get-Focus) -eq "Image 'Page 1 as it will be'" -and $will.Help -like 'It looks different*') `
+        'a loss opens its page, as it will be, and says where it differs' "from $loss to $(Get-Focus): '$($will.Help)'"
+      Shoot "$look-archive-page"
+      $before = Read-Dots $id $will
+      [Quorra.Hand]::Key(0x20, $true)
+      try {
+        $now = Get-Seen $id 'Page 1 as it is now' 5
+        Start-Sleep -Milliseconds 700
+        $held = Read-Dots $id $now
+        Shoot "$look-archive-held"
+      } finally { [Quorra.Hand]::Key(0x20, $false) }
+      $again = Get-Seen $id 'Page 1 as it will be' 5
+      $changed = Measure-Change $before $held
+      Verdict ($null -ne $now -and $null -ne $again -and $changed -gt 200) 'the space bar held shows it as it is now, and let go as it will be' "$changed dots changed"
+      if ($Whole) {
+        $x, $y = [int]($before.At.Left + $before.At.Width / 2), [int]($before.At.Bottom - 40)
+        [Quorra.Hand]::Hold($x, $y, $true)
+        $now = Get-Seen $id 'Page 1 as it is now' 5
+        [Quorra.Hand]::Hold($x, $y, $false)
+        $again = Get-Seen $id 'Page 1 as it will be' 5
+        Verdict ($null -ne $now -and $null -ne $again) 'the pointer held on it does the same' "down: $($null -ne $now), up: $($null -ne $again)"
+        $tick = Wait-For $id { $_.Name -eq 'Show the page as it is now' -and $_.Kind -eq 'CheckBox' }
+        (Get-Pattern $tick ([System.Windows.Automation.TogglePattern])).Toggle()
+        $ticked = Get-Seen $id 'Page 1 as it is now' 5
+        Press (Get-Button $id 'Next page of the list*')
+        $third = Get-Seen $id 'Page 3 as it is now'
+        Verdict ($null -ne $ticked -and $null -ne $third) 'a tick does it for good, and the next page that differs is the third' "'$($ticked.Name)', '$($third.Name)'"
+        Shoot "$look-archive-next"
+        (Get-Pattern $tick ([System.Windows.Automation.TogglePattern])).Toggle()
+      }
+      Set-Size $id 400 620
+      $inside = Test-Inside $id
+      Verdict $inside.Whole 'in a narrow window the page ends inside it' $inside.Found
+      Shoot "$look-archive-page-narrow"
+      Type-Keys '{ESC}'
+      $list = Get-Text $id '2 of 4 pages look different*' 5
+      Verdict ($null -ne $list -and (Get-Focus) -eq $loss) 'Escape goes back to the list, where one came from' "the keyboard at $(Get-Focus)"
+      Shoot "$look-archive-narrow"
+      Type-Keys '{ESC}'
+      $gone = Test-NoSteps $id
+      $rests = Wait-Workers $false 10
+      Verdict ($gone -and $rests -and -not (Test-Path $copy)) 'and once more out of the dialogue, with nothing written and nothing at work' "gone: $gone; $((Get-Workers).Count) still at it"
+      Set-Size $id $wide 760
+    }
+    if ($Whole) {
+      Step 'an archive is written' {
+        (Get-Pattern (Get-Tab $id 'Document') $selection).Select()
+        Press (Get-Button $id 'Make an Archive Copy*')
+        $null = Get-Way $id $fifty 30
+        # The dialogue comes with the keyboard on its row; the press was made elsewhere.
+        Start-Sleep -Seconds 1
+        Type-Keys '{ENTER}'
+        $shown = Test-Chosen (Get-Way $id 'As shown*')
+        Type-Keys '{ENTER}'
+        $null = Get-Says $id 'The archive is ready*' 120
+        Verdict $shown 'from the tab Document it opens too, at what was chosen last' "As shown: $shown"
+        Type-Keys '{ENTER}'
+        $asked = Give-Place $copy "$look-archive-place"
+        $said = Get-Text $id 'Written: quorra-archive-copy*' 30
+        $part = (Test-Path $copy) -and [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($copy)).Contains('pdfaid:part')
+        Verdict ($asked.There -and $null -ne $said -and $part -and (Test-NoSteps $id)) 'Enter asks for the place, and the line says what was written' "proposed '$($asked.Proposed)': '$($said.Name)'"
+        Verdict ($null -eq (Get-Button $id "Next$dots" 1)) 'nothing is offered to be done next that would spoil an archive' "'$((Get-Button $id "Next$dots" 1).Name)'"
+        Shoot "$look-archive-written"
+      }
+      Step 'the new file in its folder' {
+        $folders = New-Object -ComObject Shell.Application
+        # The place for passing files can be told in short names, and the folder answers in whole ones.
+        $leaf = Split-Path -Leaf $copy
+        $shown = {
+          $seen = 'no folder'
+          for ($try = 0; $try -lt 15; $try++) {
+            Start-Sleep -Seconds 1
+            foreach ($folder in @($folders.Windows())) {
+              $names = @(try { $folder.Document.SelectedItems() | ForEach-Object { Split-Path -Leaf $_.Path } } catch { })
+              $listed = @(try { $folder.Document.Folder.Items() | ForEach-Object { Split-Path -Leaf $_.Path } } catch { })
+              if ($names -contains $leaf) { return @{ Chosen = $true; Found = 'chosen' } }
+              $seen = "$($folder.LocationURL), which lists it: $($listed -contains $leaf); chosen: '$($names -join ', ')'"
+            }
+          }
+          @{ Chosen = $false; Found = $seen }
+        }
+        $away = { foreach ($folder in @($folders.Windows())) { $folder.Quit() }; Start-Sleep -Seconds 2 }
+        Press (Get-Offer $id 'Show in Folder')
+        $first = & $shown
+        Shoot "$look-archive-folder"
+        & $away
+        # The first folder of a machine just started can come up with nothing chosen in it, whoever asked for it:
+        # the second is the one that is judged, beside what Windows itself does when it is told to choose the file.
+        Press (Get-Offer $id 'Show in Folder')
+        $second = & $shown
+        Shoot "$look-archive-folder-again"
+        & $away
+        Start-Process explorer.exe "/select,`"$copy`""
+        $own = & $shown
+        & $away
+        $found = "the first: $($first.Found); the second: $($second.Found); by explorer /select: $($own.Found)"
+        if ($second.Chosen -or $own.Chosen -or $second.Found -eq 'no folder') {
+          Verdict $second.Chosen 'Show in Folder shows it chosen in its folder' $found
+        } else {
+          Verdict $true 'Show in Folder opens its folder, where this Windows chooses nothing for its own command either' $found
+        }
+      }
+      Step 'the new file is sent' {
+        Come-Forward $id
+        $sends = Get-Button $id "Send$dots" 2
+        if ($null -eq $sends) { Write-Host 'this Windows has no sheet for sending, and it is not offered' }
+        else {
+          $tops = { @([System.Windows.Automation.AutomationElement]::RootElement.FindAll('Children', [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }) }
+          $had = & $tops
+          Press $sends
+          Start-Sleep -Seconds 4
+          Write-Host "windows that came: $((& $tops | Where-Object { $_ -notin $had }) -join ', ')"
+          Shoot "$look-archive-send"
+          $failed_to = Get-Text $id '*was not sent*' 1
+          Verdict ($null -eq $failed_to) "Send$dots asks Windows for its sheet" "'$($failed_to.Name)'"
+          Type-Keys '{ESC}'
+        }
+      }
+    }
+  } finally {
+    if (-not $one.HasExited) { Stop-Process -Id $id -Force }
+    Remove-Item $copy -ErrorAction SilentlyContinue
+  }
+  if (-not $Whole) { return }
+
+  $one = Start-Window "`"$scripted`""
+  $id = $one.Id
+  try {
+    Step 'an archive that something stands in the way of' {
+      $null = Get-Tab $id 'Document'
+      Set-Size $id $wide 760
+      Come-Forward $id
+      Run-Command $id 'make an archive copy'
+      $null = Get-Way $id $fifty 30
+      Type-Keys '{ENTER}'
+      $null = Get-Way $id 'No loss at all*'
+      Type-Keys '{ENTER}'
+      $asks = Get-Says $id 'Something stands in the way*' 120
+      $answer = Get-Way $id 'Go on: *'
+      Shoot "$look-archive-asks"
+      Verdict ($null -ne $asks -and $null -ne $answer -and -not (& $button 'PrimaryButton').Element.Current.IsEnabled) `
+        'the third step asks, and cannot be saved yet' "'$($asks.Name)': '$($answer.Name)'"
+      (Get-Pattern $answer $selection).Select()
+      $ready = Get-Says $id 'The archive is ready*' 120
+      Verdict ($null -ne $ready) 'an answer lets it go on' "'$($ready.Name)'"
+      Set-Clipboard -Value 'nothing'
+      Press (Get-Button $id 'Copy as a command*')
+      Start-Sleep -Seconds 1
+      $line = Get-Clipboard -Raw
+      Verdict ($line -like '*quorra-transform* archive *') 'Copy as a command puts the line on the clipboard' "'$line'"
+      Shoot "$look-archive-answered"
+      $null = Close-Dialogue $id
+    }
+  } finally {
+    if (-not $one.HasExited) { Stop-Process -Id $id -Force }
+  }
+
+  $one = Start-Window "`"$long`""
+  $id = $one.Id
+  try {
+    Step 'the work on an archive is stopped' {
+      $null = Get-Tab $id 'Document'
+      Set-Size $id $wide 760
+      Come-Forward $id
+      Run-Command $id 'make an archive copy'
+      $null = Get-Way $id $fifty 30
+      Type-Keys '{ENTER}'
+      $null = Get-Way $id 'No loss at all*'
+      Type-Keys '{ENTER}'
+      $worked = Wait-Workers $true
+      Press (Wait-For $id { $_.Kind -eq 'Button' -and $_.Element.Current.AutomationId -eq 'SecondaryButton' -and $_.Element.Current.IsEnabled })
+      $says = Get-Says $id '*Press a step to go on.'
+      $rests = Wait-Workers $false 10
+      Verdict ($worked -and $null -ne $says -and $rests) 'Stop ends it, and says how to go on' "worked: $worked; '$($says.Name)'; $((Get-Workers).Count) still at it; the keyboard at $(Get-Focus)"
+      Shoot "$look-archive-stopped"
+    }
+    Step 'the steps are closed while an archive is made' {
+      $back = Get-Button $id '2. What may be lost?*' 2
+      if ($null -eq $back) {
+        # The step before this one closed them where it failed.
+        Run-Command $id 'make an archive copy'
+        $back = Get-Button $id '2. What may be lost?*'
+      }
+      Press $back
+      $null = Get-Way $id 'No loss at all*'
+      Start-Sleep -Milliseconds 500
+      Press (& $button 'PrimaryButton')
+      $worked = Wait-Workers $true
+      Type-Keys '{ESC}'
+      $gone = Test-NoSteps $id
+      $rests = Wait-Workers $false 10
+      Verdict ($worked -and $gone -and $rests) 'Escape closes them, and nothing goes on working' "worked: $worked, closed: $gone; $((Get-Workers).Count) still at it"
+      $one.Refresh()
+      Verdict ($one.Responding) 'and the window answers' ('{0:n0} MiB' -f ($one.WorkingSet64 / 1MB))
+    }
+  } finally {
+    if (-not $one.HasExited) { Stop-Process -Id $id -Force }
+  }
+
+  $one = Start-Window @()
+  $id = $one.Id
+  try {
+    Step 'an archive from its tile' {
+      $tile = Wait-For $id { $_.Kind -eq 'Button' -and $_.Element.Current.AutomationId -eq 'errand-archive' } 120
+      Set-Size $id $wide 760
+      Come-Forward $id
+      $tile.Element.SetFocus()
+      Type-Keys '{ENTER}'
+      $asked = Give-Place $smoothed "$look-archive-which"
+      $first = Get-Way $id $fifty 60
+      Verdict ($asked.There -and $null -ne $first -and (Get-Window $id).Name -eq 'quorra') 'the three steps come over the window without a document' "'$($first.Name)'"
+      Shoot "$look-archive-tile"
+      $null = Close-Dialogue $id
+      Verdict ((Get-Focus) -eq "Button 'Make an Archive Copy$dots'") 'once they are closed the keyboard is on the tile again' "the keyboard at $(Get-Focus)"
+    }
+  } finally {
+    if (-not $one.HasExited) { Stop-Process -Id $id -Force }
+  }
+}
+Show-Archive 'light' -Whole
+
+# The list of files has every file a document carries, once it is opened (ADR 11687): one of the document's own and
+# one that a comment on the second page holds.
+function Show-Files {
+  $carrying = Join-Path ([IO.Path]::GetTempPath()) 'quorra-two-files.pdf'
+  Write-Objects $carrying @(
+    '<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles << /Names [(tide.txt) 5 0 R] >> >> >>'
+    '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>'
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 700 300] /Resources << >> >>'
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 700 300] /Resources << >> /Annots [7 0 R] >>'
+    '<< /Type /Filespec /F (tide.txt) /UF (tide.txt) /EF << /F 6 0 R >> >>'
+    "<< /Type /EmbeddedFile /Length 4 >>`nstream`nhigh`nendstream"
+    '<< /Type /Annot /Subtype /FileAttachment /Rect [60 200 80 220] /Contents (moon) /FS 8 0 R >>'
+    '<< /Type /Filespec /F (moon.txt) /UF (moon.txt) /EF << /F 9 0 R >> >>'
+    "<< /Type /EmbeddedFile /Length 4 >>`nstream`nfull`nendstream")
+  $one = Start-Window "`"$carrying`""
+  $id = $one.Id
+  try {
+    Step 'the list of every file' {
+      $null = Wait-For $id { $_.Kind -eq 'TabItem' } 120
+      Set-Size $id $wide 760
+      Push-Paper $id
+      Type-Keys '{F4}'
+      $choice = Wait-For $id { $_.Name -eq 'Panel' -and $_.Kind -eq 'ComboBox' }
+      (Get-Pattern $choice $expand).Expand()
+      (Get-Pattern (Wait-For $id { $_.Name -eq 'Files' -and $_.Kind -eq 'ListItem' }) $selection).Select()
+      (Get-Pattern $choice $expand).Collapse()
+      $own = Wait-For $id { $_.Name -like '*tide.txt*' -and $_.Kind -eq 'ListItem' }
+      $other = Wait-For $id { $_.Name -like '*moon.txt*' -and $_.Kind -eq 'ListItem' } 20
+      Verdict ($null -ne $own -and $null -ne $other -and (Read-Page $id).Words -eq '1') `
+        'the list of files has the one of a page that was not shown too' "'$($own.Name)', '$($other.Name)'"
+      Shoot 'panel-files'
+    }
+  } finally {
+    if (-not $one.HasExited) { Stop-Process -Id $id -Force }
+    Remove-Item $carrying -ErrorAction SilentlyContinue
+  }
+}
+Show-Files
 
 # One thing with a file (ADRs 11657 to 11659 and 11685): the tiles of a window without a document, an errand done
 # there without a page, and what is offered at its end. With `-Whole` once: the file is opened, one is begun on the
@@ -2308,8 +2706,9 @@ function Show-Errands([string]$look, [switch]$Whole) {
       $one = Start-Window '--errand', 'archive', "`"$drawing`""
       $script:began += $one
       $id = $one.Id
-      $asks = Wait-For $id { $_.Kind -eq 'Button' -and $_.Element.Current.AutomationId -eq 'PrimaryButton' } 120
-      Verdict ($null -ne $asks) '--errand archive begins with the choice of an archive file' "'$($asks.Name)'"
+      $way = Get-Way $id 'It looks the same in fifty years*' 120
+      $focus = Get-Focus
+      Verdict ($null -ne $way) '--errand archive begins with the three steps' "'$($way.Name)', the keyboard at $focus"
       Come-Forward $id
       Shoot "$look-errands-archive"
       $one = Start-Window '--errand', 'black-out', "`"$drawing`""
@@ -3355,6 +3754,7 @@ function Show-Look([string]$look) {
   Show-Papers $look
   Show-People $look
   Show-Smaller $look
+  Show-Archive $look
   Show-Errands $look
   Show-Comments $look
   Show-LastFiles $look
@@ -3364,7 +3764,217 @@ function Show-Look([string]$look) {
   Show-BlackOut $look
   Show-Finds $look
   Show-Rules $look
+  Show-Pages $look
+  Show-FileField $look
+  Show-Printing $look
 }
+
+# Three pages of 700 by 300 points: on the first a field for a file, which Table 231's bit 21 makes it, and on the
+# second a line of words. The next three ask about it.
+$filed = Join-Path ([IO.Path]::GetTempPath()) 'quorra-filed.pdf'
+$objects = @(
+  '<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [7 0 R] /DA (/F0 12 Tf 0 g) /DR << /Font << /F0 6 0 R >> >> >> >>'
+  '<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>'
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 700 300] /Resources << >> /Annots [7 0 R] >>'
+  "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 700 300] /Contents 8 0 R /Resources << /Font << /F0 6 0 R >> >> >>"
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 700 300] /Resources << >> >>'
+  '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'
+  '<< /Type /Annot /Subtype /Widget /FT /Tx /Ff 1048576 /T (name) /F 4 /Rect [60 80 260 110] /P 3 0 R >>'
+  "<< /Length 50 >>`nstream`nBT /F0 24 Tf 60 240 Td (harbour lights) Tj ET     `nendstream")
+Write-Objects $filed $objects
+
+# The pages chosen in their list (ADR 11755): by the pointer and by the keyboard, what is said of them, and the
+# commands of their own menu.
+function Get-Pages([int]$process) { @(Read-Elements $process | Where-Object { $_.Kind -eq 'ListItem' -and $_.Name -match '^Page \d+$' }) }
+function Get-ChosenPages([int]$process) { (Get-Pages $process | Where-Object { Test-Chosen $_ } | ForEach-Object { $_.Name -replace 'Page ' }) -join ' ' }
+function Wait-PagesSay([int]$process, [string]$wanted) {
+  $deadline = (Get-Date).AddSeconds(10)
+  do {
+    $said = (Get-Over $process 'PagesSay' 0).Name
+    if ($said -eq $wanted) { break }
+    Start-Sleep -Milliseconds 400
+  } while ((Get-Date) -lt $deadline)
+  $said
+}
+function Show-Pages([string]$look) {
+  $held = Start-Window "`"$filed`""
+  $id = $held.Id
+  try {
+    $null = Get-Spot $id 0 0
+    Set-Size $id $wide 760
+    Step "the pages chosen with the pointer in $look" {
+      # The other word for Every Page, which no other command has.
+      Run-Command $id 'select all pages'
+      $rows = Get-Pages $id
+      $focus = Get-Focus
+      Verdict ($rows.Count -eq 3 -and $focus -like "ListItem 'Page 1*") 'Choose Pages shows the pages and gives their list the keyboard' "$($rows.Count) pages, the keyboard at $focus"
+      Click-On ($rows | Where-Object Name -eq 'Page 2')
+      [Quorra.Hand]::Key(0x11, $true)
+      try { Click-On (Get-Pages $id | Where-Object Name -eq 'Page 3') } finally { [Quorra.Hand]::Key(0x11, $false) }
+      $said = Wait-PagesSay $id '2 of 3 pages chosen'
+      Verdict ((Get-ChosenPages $id) -eq '2 3' -and $said -eq '2 of 3 pages chosen') 'a click chooses a page and Ctrl adds one, which is said under the list' "pages $(Get-ChosenPages $id), '$said'"
+      Shoot "$look-pages-chosen"
+      Click-On (Get-Pages $id | Where-Object Name -eq 'Page 1')
+      [Quorra.Hand]::Key(0x10, $true)
+      try { Click-On (Get-Pages $id | Where-Object Name -eq 'Page 2') } finally { [Quorra.Hand]::Key(0x10, $false) }
+      Verdict ((Get-ChosenPages $id) -eq '1 2') 'and Shift chooses those between' "pages $(Get-ChosenPages $id)"
+    }
+    Step "the pages chosen with the keyboard in $look" {
+      Type-Keys '^a'
+      Verdict ((Get-ChosenPages $id) -eq '1 2 3') 'Ctrl+A chooses every page' "pages $(Get-ChosenPages $id)"
+      Type-Keys '{HOME}'
+      Type-Keys '+{DOWN}'
+      Verdict ((Get-ChosenPages $id) -eq '1 2') 'an arrow moves, and with Shift it chooses' "pages $(Get-ChosenPages $id), the keyboard at $(Get-Focus)"
+      Type-Keys '+{F10}'
+      $menu = Read-Under $id 'For the chosen pages'
+      Verdict (Test-Lines $menu @('Rotate Pages Quarter Right (2 Pages)', 'Move 2 Pages Down', 'Duplicate 2 Pages', 'Delete 2 Pages', 'Choose Pages Every Page')) 'their menu says what it does, and to how many' $menu.Found
+      Shoot "$look-pages-menu"
+      Press (Get-Line $menu 'Delete 2 Pages')
+      $title = Get-Title $id '*page 1 of 1*'
+      Verdict ($title -like '*page 1 of 1*' -and (Get-Pages $id).Count -eq 1) 'two are taken out of the document' "'$title', $((Get-Pages $id).Count) page(s) in the list"
+      Type-Keys '^z'
+      $title = Get-Title $id '*of 3*'
+      Verdict ($title -like '*of 3*' -and (Get-Pages $id).Count -eq 3) 'and Ctrl+Z brings them back' "'$title', $((Get-Pages $id).Count) page(s), the keyboard at $(Get-Focus)"
+    }
+    Step "the pages in a narrow window in $look" {
+      Set-Size $id 500 620
+      Run-Command $id 'odd pages'
+      Type-Keys '^a'
+      $said = Wait-PagesSay $id '3 of 3 pages chosen'
+      $line = (Get-Over $id 'PagesSay').Element.Current.BoundingRectangle
+      $own = (Get-Window $id).Element.Current.BoundingRectangle
+      Verdict ($said -eq '3 of 3 pages chosen' -and $line.Right -le $own.Right -and $line.Bottom -le $own.Bottom) 'the line under the list is whole in a narrow window' "'$said' at $line in $own"
+      Shoot "$look-pages-narrow"
+    }
+  } finally { if (-not $held.HasExited) { Stop-Process -Id $id -Force } }
+}
+
+# The button in a field that asks for a file (ADR 11756).
+function Show-FileField([string]$look) {
+  $given = Join-Path ([IO.Path]::GetTempPath()) 'quorra-given.txt'
+  [IO.File]::WriteAllText($given, 'what is submitted')
+  $held = Start-Window "`"$filed`""
+  $id = $held.Id
+  try {
+    Step "a field for a file in $look" {
+      $field = Wait-For $id { $_.Name -eq 'name' -and $_.Kind -eq 'Edit' } 60
+      Set-Size $id $wide 760
+      $choose = Get-Over $id 'FieldChooseFile'
+      # The page tells of the field at its whole rectangle, and the box that is typed into stands over it.
+      $whole = $field.Element.Current.BoundingRectangle
+      $room = (Wait-For $id { $_.Name -eq 'name' -and $_.Element.Current.ClassName -eq 'TextBox' }).Element.Current.BoundingRectangle
+      $at = $choose.Element.Current.BoundingRectangle
+      Verdict ($choose.Name -eq 'Choose a file for name' -and [Math]::Abs($at.Left - $room.Right) -le 2 -and [Math]::Abs($at.Right - $whole.Right) -le 2 -and [Math]::Abs($at.Height - $room.Height) -le 2) `
+        'the button stands in the field, after its text' "'$($choose.Name)' at $at, the text at $room, the field at $whole"
+      (Wait-For $id { $_.Name -eq 'name' -and $_.Kind -eq 'Edit' }).Element.SetFocus()
+      Type-Keys '{TAB}'
+      $focus = Get-Focus
+      Verdict ($focus -eq "Button 'Choose a file for name'") 'Tab goes from the text to it' "the keyboard at $focus"
+      Shoot "$look-file-field"
+      if ($look -eq 'light') {
+        Type-Keys ' '
+        $asked = Give-Place $given 'file-field-chooser'
+        $has = Read-Field $id $given
+        Verdict ($asked.There -and $has -eq $given) 'it opens the system''s chooser, and the file chosen is in the field' "'$has', typed '$($asked.Typed)'"
+        Shoot 'file-field-chosen'
+      }
+    }
+  } finally {
+    if (-not $held.HasExited) { Stop-Process -Id $id -Force }
+    Remove-Item $given -ErrorAction SilentlyContinue
+  }
+}
+
+# Print… (ADRs 11757 to 11759): the dialogue in every look, and once two pages sent to a printer that writes a PDF
+# beside this script's other files, which is then opened; and a printer that went away meanwhile.
+function Get-Radio([int]$process, [string]$called) { Wait-For $process { $_.Kind -eq 'RadioButton' -and $_.Name -like $called } }
+function Show-Printing([string]$look, [switch]$Whole) {
+  $driver = Get-PrinterDriver -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'Microsoft Print To PDF' } | Select-Object -First 1
+  $printed = Join-Path ([IO.Path]::GetTempPath()) "quorra-printed-$look.pdf"
+  $printer = 'Quorra check'
+  Remove-Item $printed -ErrorAction SilentlyContinue
+  if ($driver) {
+    Add-PrinterPort -Name $printed
+    Add-Printer -Name $printer -DriverName $driver.Name -PortName $printed
+  }
+  $held = Start-Window "`"$filed`""
+  $id = $held.Id
+  try {
+    Step "the print dialogue in $look" {
+      $null = Get-Spot $id 0 0
+      Set-Size $id 500 620
+      Run-Command $id 'print…'
+      $list = Get-Over $id 'PrintPrinter' 20
+      $null = Wait-For $id { $_.Name -eq 'Print' -and $_.Kind -eq 'Button' -and $_.Element.Current.IsEnabled } 20
+      $focus = Get-Focus
+      Verdict ($list.Name -eq 'Printer' -and $list.Element.Current.IsEnabled -and $focus -like "ComboBox 'Printer'*") 'the printers are there, and the keyboard is on them' "'$($list.Name)', the keyboard at $focus"
+      $parts = @('PrintCopies', 'PrintSides' | ForEach-Object { (Get-Over $id $_).Name }) + (Get-Radio $id 'All 3 pages').Name
+      Verdict (($parts -join '|') -eq 'Copies|Sides|All 3 pages') 'the pages, the copies and the sides have names' ($parts -join ', ')
+      $cut = @(Get-CutButtons $id $look)
+      $inside = Test-Inside $id
+      Verdict ($cut.Count -eq 0 -and $inside.Whole) 'and all of it is whole in a narrow window' "$($cut -join '; '); $($inside.Found)"
+      Shoot "$look-print"
+      (Get-Pattern (Get-Radio $id 'Some pages') $selection).Select()
+      $line = Get-Over $id 'PrintPages'
+      (Get-Pattern $line $value).SetValue('4')
+      Start-Sleep -Milliseconds 700
+      $said = (Get-Over $id 'PrintCounted').Name
+      $go = Wait-For $id { $_.Name -eq 'Print' -and $_.Kind -eq 'Button' }
+      Verdict ($said -eq 'Type pages from 1 to 3, as 1-3, 7.' -and -not $go.Element.Current.IsEnabled) 'a page that is not there is said, and nothing is sent' "'$said'"
+      Shoot "$look-print-pages"
+      (Get-Pattern $line $value).SetValue('1-2')
+      Start-Sleep -Milliseconds 700
+      $said = (Get-Over $id 'PrintCounted').Name
+      Verdict ($said -eq '2 pages') 'and how many there are' "'$said'"
+    }
+    if ($Whole -and $driver) {
+      Step 'two pages printed' {
+        $list = Get-Over $id 'PrintPrinter'
+        (Get-Pattern $list $expand).Expand()
+        (Get-Pattern (Wait-For $id { $_.Name -eq $printer -and $_.Kind -eq 'ListItem' }) $selection).Select()
+        (Get-Pattern $list $expand).Collapse()
+        Press (Wait-For $id { $_.Name -eq 'Print' -and $_.Kind -eq 'Button' })
+        $sent = Wait-For $id { $_.Name -eq "Sent to $printer." -or $_.Name -eq 'Nothing was printed' } 120
+        Shoot 'printed'
+        Verdict ($sent.Name -eq "Sent to $printer.") 'the window says that the printer has it' "'$($sent.Name)' $((Get-Text $id 'Nothing was printed:*' 1).Name)"
+        for ($look_again = 0; $look_again -lt 60 -and -not ((Test-Path $printed) -and (Get-Item $printed).Length -gt 0); $look_again++) { Start-Sleep -Seconds 1 }
+        do { $size = (Get-Item $printed).Length; Start-Sleep -Seconds 2 } while ($size -ne (Get-Item $printed).Length)
+        $paper = Start-Window "`"$printed`""
+        try {
+          $title = Get-Title $paper.Id '*of 2*'
+          Verdict ($title -like '*of 2*') 'what was printed opens, and has two pages' "'$title'"
+          Run-Command $paper.Id 'last page'
+          $null = Get-Title $paper.Id '*page 2 of 2*'
+          Push-Paper $paper.Id
+          Shoot 'printed-opened'
+        } finally { if (-not $paper.HasExited) { Stop-Process -Id $paper.Id -Force } }
+      }
+      Step 'a printer that went away' {
+        Come-Forward $id
+        Run-Command $id 'print…'
+        $null = Wait-For $id { $_.Name -eq 'Print' -and $_.Kind -eq 'Button' -and $_.Element.Current.IsEnabled } 20
+        $list = Get-Over $id 'PrintPrinter'
+        (Get-Pattern $list $expand).Expand()
+        (Get-Pattern (Wait-For $id { $_.Name -eq $printer -and $_.Kind -eq 'ListItem' }) $selection).Select()
+        (Get-Pattern $list $expand).Collapse()
+        Remove-Printer -Name $printer
+        Press (Wait-For $id { $_.Name -eq 'Print' -and $_.Kind -eq 'Button' })
+        $up = Wait-Dialogue $id 'Nothing was printed'
+        $why = Get-Text $id "*$printer*"
+        Shoot 'print-refused'
+        Verdict ($up -and $null -ne $why) 'it is said that nothing was printed, and why' "'$($why.Name)'"
+        $null = Close-Dialogue $id
+      }
+    }
+  } finally {
+    if (-not $held.HasExited) { Stop-Process -Id $id -Force }
+    Remove-Printer -Name $printer -ErrorAction SilentlyContinue
+    Remove-Item $printed -ErrorAction SilentlyContinue
+  }
+}
+Show-Pages 'light'
+Show-FileField 'light'
+Show-Printing 'light' -Whole
 
 # A setting changed for one look and put back, taken away again where there was none.
 function Use-Setting([string]$key, [string]$name, [int]$is, [scriptblock]$then) {

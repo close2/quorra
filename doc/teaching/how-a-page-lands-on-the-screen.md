@@ -587,7 +587,8 @@ composited onto the page once, isolated or not, knockout or not. The page itself
 The interpreter does not composite; it records the group as a `Command::Group` holding its own
 list with its alpha, clip, blend mode and soft mask, whether it is isolated and whether it is
 knockout, whether its elements' alpha is also their shape (`alpha_is_shape`, an equality that
-lets a backend composite without a second channel and that a backend may always ignore), and — where it blends in a colour space other than the device's — that space
+lets a backend composite without a second channel and that a backend may always ignore; with it the processor and `raster` intersect
+the group's shape with the clip it is composited through, as §8.5.4 has it, where a product would thin an edge the two share, ADR 11744), and — where it blends in a colour space other than the device's — that space
 (`blending`). An element whose shape is not its coverage arrives as a `Command::Shaped`. Each rasteriser
 runs the same arithmetic in its own way:
 
@@ -656,6 +657,7 @@ a **vocabulary and not a trait** (ADR 0116, `doc/ui-boundary.md`): a host sends 
 that of a step in *What I Changed* and that of a remembered document's first page are read and drawn by the
 processor on a thread of the host, over the same immutable document (`crates/viewer-core/src/step_place.rs`,
 ADRs 11535, 11536), or, where a worker has the document, read there and drawn here (`crates/viewer-core/src/elsewhere.rs`).
+The pages that *Choose Pages* looks at, for their size or for whether anything is on them, are read in the same two ways (`crates/viewer-core/src/pages_reader.rs`, ADR 11705).
 
 1. A person scrolls, zooms or turns the view; the host sends `Command::…` to
    `crates/viewer-core/src/viewer.rs::handle` (a method of `Viewer`). A window does not hold that `Viewer`: it
@@ -737,7 +739,11 @@ ADRs 11535, 11536), or, where a worker has the document, read there and drawn he
    and not the window's. A `Seat` over such workers, one for each document, keeps the window's thread from ever waiting on their
    pipes: a thread for each carries commands and questions over and brings back what was said, an answer that has not come is
    `NotYet`, what is only drawn stands as it was last said, and what a window makes out of an answer waits for it
-   (`crates/viewer-host/src/native_window/hearing.rs`, ADRs 11641, 11642); of a page that crossed as marks the seat makes an `Event::NeedsRender` of its own, which the window answers as
+   (`crates/viewer-host/src/native_window/hearing.rs`, ADRs 11641, 11642); two things do not wait, the question a close puts about
+   unsaved work and a key where no field can have the focus (ADR 11724). A page that crosses as pixels is drawn on a thread of the
+   worker's own: the answer before it says where the page stands and that it is still drawn, and the window shows its last
+   picture there meanwhile, if that was made under the same ink (`crates/viewer-confined/src/worker/drawing.rs`, ADRs 11716, 11717).
+   A worker that reads for long is said on the line above the page, and Escape ends it (ADR 11719). Of a page that crossed as marks the seat makes an `Event::NeedsRender` of its own, which the window answers as
    in item 3 (`crates/viewer-seat/src/confined.rs`, `crates/viewer-seat/src/confined/courier.rs`, ADRs 11568, 11569, 11593).
    Where a worker dies, another is sent the file, the edits and the view, and the window goes on
    (`crates/viewer-seat/src/confined/keeper.rs`, ADR 11572).
@@ -793,7 +799,7 @@ sequenceDiagram
 
 **Maintenance note.** Depends on: `crates/viewer-core/src/viewer.rs`, `crates/viewer-seat/src/lib.rs`,
 `crates/viewer-seat/src/confined.rs`, `crates/viewer-seat/src/confined/courier.rs`, `crates/viewer-seat/src/confined/keeper.rs`,
-ADR 11568, ADR 11569, ADR 11572, ADR 11593, ADR 11597, ADR 11639, ADR 11640, ADR 11641, ADR 11642, `crates/viewer-core/src/elsewhere.rs`, `crates/viewer-host/src/native_window/hearing.rs`,
+ADR 11568, ADR 11569, ADR 11572, ADR 11593, ADR 11597, ADR 11639, ADR 11640, ADR 11641, ADR 11642, ADR 11716, ADR 11717, ADR 11719, ADR 11724, `crates/viewer-confined/src/worker/drawing.rs`, `crates/viewer-core/src/elsewhere.rs`, `crates/viewer-host/src/native_window/hearing.rs`,
 `crates/viewer-core/src/command.rs`, `crates/viewer-core/src/event.rs`,
 `crates/viewer-core/src/layout.rs`, `crates/viewer-core/src/open.rs`, `crates/viewer-core/src/open/pages.rs`,
 `crates/viewer-core/src/viewer/layout.rs`, `crates/viewer-core/src/viewer/opening.rs`,
@@ -806,7 +812,7 @@ ADR 11568, ADR 11569, ADR 11572, ADR 11593, ADR 11597, ADR 11639, ADR 11640, ADR
 `crates/viewer-ui/src/bin/quorra/dispatch.rs`,
 `crates/viewer-confined/src/lib.rs`, `crates/viewer-confined/src/protocol.rs` with `crates/viewer-confined/src/protocol/`,
 `doc/ui-boundary.md`, ADR 2256, ADR 0116, ADR 0391, ADR 0461, ADR 0607,
-ADR 1831, ADR 1855, ADR 1892, ADR 2070, ADR 1986, ADR 3285, ADR 8365, ADR 11214, ADR 11241, ADR 11248, ADR 11264, ADR 11283, ADR 11509, ADR 11535, ADR 11536, ADR 11565 and ADR 11574, `crates/viewer-host/src/before_the_document.rs`, `crates/viewer-core/src/step_place.rs`, `crates/viewer-core/src/viewer/looking.rs`. Redraw it when another window than GTK's holds the confined side of a `Seat`, when a host stops answering a `Rendered` it answered, when the render thread's
+ADR 1831, ADR 1855, ADR 1892, ADR 2070, ADR 1986, ADR 3285, ADR 8365, ADR 11214, ADR 11241, ADR 11248, ADR 11264, ADR 11283, ADR 11509, ADR 11535, ADR 11536, ADR 11565, ADR 11574 and ADR 11705, `crates/viewer-core/src/pages_reader.rs`, `crates/viewer-host/src/before_the_document.rs`, `crates/viewer-core/src/step_place.rs`, `crates/viewer-core/src/viewer/looking.rs`. Redraw it when another window than GTK's holds the confined side of a `Seat`, when a host stops answering a `Rendered` it answered, when the render thread's
 duties move, or when `Command` or `Event` gain a variant on the path from `NeedsRender` to a
 present. This is the stage that changed most often, and the one to check first.
 

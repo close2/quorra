@@ -4,7 +4,7 @@ use pdf_render::{DisplayList, Raster, RasterFormat, Size, TargetSpec, Transform}
 use viewer_confined::{Framed, Payload};
 use viewer_core::{Answer, DocumentId, Event, PagePixels, RenderRequest, Rendered};
 
-use super::Pages;
+use super::{PagePart, Pages};
 
 const DOCUMENT: DocumentId = DocumentId(1);
 const VIEWPORT: (u32, u32) = (100, 100);
@@ -33,6 +33,7 @@ fn framed(page: usize, payload: Payload) -> Framed {
         again: false,
         origin: (5.0, 7.0),
         declined: false,
+        ink: 0,
     }
 }
 
@@ -91,13 +92,26 @@ fn marks_are_asked_for_once() {
     let larger = only(pages.take(Some(DOCUMENT), vec![listed(0, &list, 2)]));
     assert_eq!(larger.ink, request.ink, "the same marks at another size");
     assert_eq!(places(&pages), [(5.0, 7.0)], "the smaller stands meanwhile");
-    let other = only(pages.take(Some(DOCUMENT), vec![listed(0, &marks(), 2)]));
-    assert_ne!(other.ink, request.ink);
+    let typed = Framed {
+        ink: 1,
+        ..listed(0, &marks(), 2)
+    };
+    let other = only(pages.take(Some(DOCUMENT), vec![typed.clone()]));
+    assert_ne!(other.ink, request.ink, "the document looks otherwise");
     assert!(
         pages
             .drawn(larger.token, Rendered::Raster(raster()), VIEWPORT)
             .is_empty(),
         "nobody waits for that one any longer"
+    );
+    let next = Framed { page: 1, ..typed };
+    let next = only(pages.take(Some(DOCUMENT), vec![next.clone()]));
+    assert_eq!(next.ink, other.ink, "another page of the same document");
+    pages.counts_anew();
+    let again = only(pages.take(Some(DOCUMENT), vec![listed(0, &marks(), 2)]));
+    assert!(
+        again.ink > next.ink,
+        "another worker's count is not this one's"
     );
 }
 
@@ -122,6 +136,17 @@ fn pixels_are_lent_as_they_crossed() {
     assert!(pages.take(Some(DOCUMENT), vec![whole, part]).is_empty());
     assert_eq!(places(&pages), [(5.0, 7.0), (15.0, 27.0)]);
     assert_eq!(pages.in_sight(), [0, 1]);
+    let part = PagePart {
+        corner: (10, 20),
+        page: (1, 1),
+    };
+    assert_eq!((pages.part_of(0), pages.part_of(1)), (None, Some(part)));
+    let arrived = |pages: &mut Pages| -> Vec<(usize, Option<PagePart>)> {
+        let arrived = pages.arrived();
+        arrived.iter().map(|one| (one.page, one.part)).collect()
+    };
+    assert_eq!(arrived(&mut pages), [(0, None), (1, Some(part))]);
+    assert!(arrived(&mut pages).is_empty(), "they are told of once");
     pages.take(Some(DocumentId(2)), Vec::new());
     assert!(pages.in_sight().is_empty(), "another document's");
 }

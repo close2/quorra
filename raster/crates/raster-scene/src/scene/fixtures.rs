@@ -40,6 +40,7 @@ pub(super) fn plain_group() -> GroupSpec {
         clip: None,
         knockout: false,
         mask: None,
+        alpha_is_shape: false,
         isolated: true,
         compose: Compose::SrcOver,
     }

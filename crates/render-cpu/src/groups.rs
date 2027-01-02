@@ -739,10 +739,12 @@ pub(crate) struct Group<'a> {
 ///   number per pixel, so the composition is expressible only for a group whose opacity is 1.0
 ///   everywhere. `pdf-model` answers it, because the display list holds a translucent colour
 ///   and not the reason it is translucent.
-/// - **Isolated only.** A non-isolated group's buffer starts as a copy of the page
-///   ([`initial_backdrop`]), so the alpha in it is the backdrop's unioned with the group's and
-///   is not that shape at all — the sentence `pdf-model`'s `element_alpha_is_shape` writes one
-///   layer up, and the reason the caller's interpolation is left alone.
+/// - **A buffer that holds the group alone.** A non-isolated group's starts as a copy of the page
+///   ([`initial_backdrop`]), so under Normal the alpha in it is the backdrop's unioned with the
+///   group's and is not that shape at all — the sentence `pdf-model`'s `element_alpha_is_shape`
+///   writes one layer up, and the reason the caller's interpolation is left alone. Under any
+///   other mode §11.4.4's result step has taken the backdrop out and left Table 140's group
+///   alpha, which is that shape.
 ///
 /// A group composited in a blending colour space of its own is *not* excluded: `resolve_blending`
 /// rewrites three channels of every pixel and leaves the fourth, so the alpha that reaches here
@@ -753,7 +755,8 @@ fn group_blit_mask<'a>(
     (surface, band, top): (Surface, Band, i32),
     clip: scan::Clip<'a>,
 ) -> Option<&'a tiny_skia::Mask> {
-    if !group.isolated || !group.alpha_is_shape {
+    let holds_the_backdrop = !group.isolated && group.blend == pdf_render::BlendMode::Normal;
+    if holds_the_backdrop || !group.alpha_is_shape {
         return clip.mask();
     }
     let stride = (surface.width() as usize).saturating_mul(4);

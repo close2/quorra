@@ -187,12 +187,6 @@ impl Placed {
             ControlKind::Check { .. } | ControlKind::Radio { .. }
         )
     }
-
-    /// Whether this control and the one made in its place list other options, so that a position in
-    /// one list is another option in the other.
-    pub(crate) fn lists_other_options_than(&self, made: &Self) -> bool {
-        listed(&self.kind) != listed(&made.kind)
-    }
 }
 
 /// The labels a choice control lists, and none for any other control.
@@ -1700,8 +1694,7 @@ pub(crate) fn build_all(
 ///
 /// The quadrilaterals are in device pixels of the viewport, the same form `Selected::quads` and
 /// `Answer::Focus` take — one arithmetic in one place (ADR 0118); `put` is told each control's
-/// top-left corner in logical pixels, which is where the two windows differ: the in-process window
-/// moves the control in its `GtkFixed`, the confined window states it to its overlay. `focused` is
+/// top-left corner in logical pixels, where the window moves it in its `GtkFixed`. `focused` is
 /// the widget holding the keyboard, which decides what a text control shows ([`write_back`]).
 /// Signals are held while the values are written, so a value written back is not sent again.
 ///

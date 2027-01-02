@@ -199,7 +199,9 @@ impl EventKind {
             // The person asked for something and it was not done, for a reason in a sentence. No
             // function of this interface asks for it yet.
             Event::Refused { .. } | Event::HeldInPlace { .. } => Self::Refused,
-            Event::Reported { .. } => Self::Reported,
+            // Said only to a seat that offered a name for a viewer of its own, which this library's
+            // callers cannot do.
+            Event::Reported { .. } | Event::ReachedElsewhere { .. } => Self::Reported,
             Event::Searched { .. } => Self::Searched,
             Event::Asking { .. } => Self::Asking,
             Event::Warned { .. } => Self::Warned,

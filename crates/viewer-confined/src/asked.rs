@@ -136,6 +136,7 @@ impl Claim {
             | Event::ListOpens { .. }
             | Event::AttachmentsChanged { .. }
             | Event::PagesRearranged { .. }
+            | Event::ReachedElsewhere { .. }
             | Event::LayersChanged { .. }
             | Event::Reported { .. }
             | Event::Searched { .. } => return None,

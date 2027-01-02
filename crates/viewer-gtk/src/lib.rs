@@ -53,7 +53,6 @@
 #![forbid(unsafe_code)]
 
 mod access;
-mod confined;
 mod controls;
 mod host;
 mod page;
@@ -67,12 +66,12 @@ mod tree;
 #[cfg(test)]
 #[path = "../../../tools/conformance/test-support/scratch_dir.rs"]
 mod scratch_dir;
-/// The recording audio device and the sounding documents both windows' tests play to (ADR 5334).
+/// The recording audio device and the sounding documents the window's tests play to (ADR 5334).
 #[cfg(test)]
 #[path = "../../../tools/conformance/test-support/sounding.rs"]
 mod sounding;
 /// The check a test makes before it spawns another package's worker program (trap 10, ADR 4750).
-/// Included once, at the root, so both windows' tests reach its items (ADR 5334).
+/// Included once, at the root, so every test reaches its items.
 #[cfg(test)]
 #[path = "../../../tools/conformance/test-support/worker_programs.rs"]
 mod worker_programs;
@@ -85,12 +84,11 @@ mod worker_programs;
     reason = "the fixture's other streams are `pdf-media-worker`'s own tests'"
 )]
 mod pcm_stream;
-/// The video documents both windows' tests show (ADR 5357).
+/// The video documents the window's tests show (ADR 5357).
 #[cfg(test)]
 #[path = "../../../tools/conformance/test-support/showing.rs"]
 mod showing;
 
-pub use confined::{ConfinedDevice, ConfinedWindow, Confining, DELIVERED as CONFINED_AS_DELIVERED};
 pub use host::{DELIVERED, Host, HostError, Opening, confined_side, device_lane};
 
 /// How a command becomes bytes in the list of what a person has not saved: as it crosses to a confined

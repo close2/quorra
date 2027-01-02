@@ -42,6 +42,7 @@ mod method_kind {
     pub(super) const PLACES: u8 = 11;
     pub(super) const COMMENTS: u8 = 12;
     pub(super) const PICTURE: u8 = 13;
+    pub(super) const PAGE_NAMES: u8 = 14;
 }
 
 impl Crosses for PlaceInTheFile {
@@ -113,6 +114,7 @@ pub(crate) fn encode_method(method: &Method, known: u64) -> Vec<u8> {
         Method::About(document) => of(k::ABOUT, document),
         Method::Past(document) => of(k::PAST, document),
         Method::EarlierStates(document) => of(k::EARLIER_STATES, document),
+        Method::PageNames(document) => of(k::PAGE_NAMES, document),
         Method::ShownAt(place) => {
             writer.u8(k::SHOWN_AT);
             place.put(&mut writer);
@@ -171,6 +173,7 @@ pub(crate) fn decode_method(bytes: &[u8]) -> Result<(Method, u64), ProtocolError
         k::ABOUT => Method::About(reader.document(what)?),
         k::PAST => Method::Past(reader.document(what)?),
         k::EARLIER_STATES => Method::EarlierStates(reader.document(what)?),
+        k::PAGE_NAMES => Method::PageNames(reader.document(what)?),
         k::SHOWN_AT => Method::ShownAt(Crosses::take(&mut reader)?),
         k::SIGNATURE_MARKS => Method::SignatureMarks,
         k::REFUSES => Method::Refuses(Crosses::take(&mut reader)?, Crosses::take(&mut reader)?),
@@ -218,6 +221,9 @@ pub(crate) fn encode_answered(answer: &Answered, known: u64) -> Vec<u8> {
         Answered::About(about) => about.put(&mut writer),
         Answered::Past(past) => past.put(&mut writer),
         Answered::EarlierStates(listed) => listed.put(&mut writer),
+        Answered::PageNames(names) => {
+            writer.strings(names);
+        }
         Answered::ShownAt(corners) => corners.put(&mut writer),
         Answered::SignatureMarks(marks) => {
             writer.usize(marks.len());
@@ -286,6 +292,7 @@ pub(crate) fn decode_answered(
         Method::About(_) => Answered::About(Arc::new(Crosses::take(r)?)),
         Method::Past(_) => Answered::Past(Arc::new(Crosses::take(r)?)),
         Method::EarlierStates(_) => Answered::EarlierStates(Arc::new(Crosses::take(r)?)),
+        Method::PageNames(_) => Answered::PageNames(Arc::from(Vec::<String>::take(r)?)),
         Method::ShownAt(_) => Answered::ShownAt(Crosses::take(r)?),
         Method::SignatureMarks => {
             Answered::SignatureMarks(Arc::from(Vec::<SignatureMark>::take(r)?))

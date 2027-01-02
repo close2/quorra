@@ -134,6 +134,7 @@ pub(crate) fn overprinted(
             knockout: false,
             mask: None,
             compose: operator,
+            alpha_is_shape: false,
             isolated: true,
         },
         mark,

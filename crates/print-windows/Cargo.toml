@@ -25,6 +25,8 @@ print-job.workspace = true
 # holds both to that (ADR 4585).
 viewer-core.workspace = true
 pdf-model.workspace = true
+# A layer is named by its object where a host states which are on (ADR 11758).
+pdf-syntax.workspace = true
 pdf-render.workspace = true
 render-cpu.workspace = true
 # `quorra-print-worker` decodes its document's images in itself, under its own layers, because a
@@ -41,8 +43,6 @@ serde_json.workspace = true
 
 [dev-dependencies]
 raster-compare.workspace = true
-# `--password-stdin`'s test encrypts a fixture with §7.6.4's standard security handler (ADR 4544).
-pdf-syntax.workspace = true
 # `tests/placement.rs` reads the package's own parts, inflated, rather than through the reader
 # that shares the writer's convention (ADR 4869).
 flate2.workspace = true

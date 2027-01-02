@@ -117,95 +117,20 @@ missing worker is an error that is said (ADR 11640). What a command caused is he
 window's loop, and an act made out of an answer waits for it, while what is drawn stands as it was last said (ADRs 11641, 11642). `tools/drive-windows.sh --confined`
 drives it with the ordinary window's steps, and `QUORRA_TESTS_CONFINED=1` runs the crate's suite over workers.
 
-**The former window stands under `--former-confined-window`** until a round of its own takes it away. It is
-`viewer_gtk::ConfinedWindow` (ADR 5005): this process reads no byte of the
-document, pages come from `pdf-view-worker` on both payload arms, the exchange runs on a courier
-thread so GTK's never waits on the pipe, Escape kills the worker and takes the drawing thread back,
-and a worker killed mid-page is replaced at the reader's view by `Resuming`. The marks that cross are
-offered to the graphics device's read-back lane before the drawing thread, as the default window's
-pages are (ADR 5023: `PageLane` and `ReadBack` generic over `DrawRequest`). Its tests drive it through
-GTK under `Xvfb`, the breach with `SIGKILL` and the device on the adapter the environment selects.
-**The window asks a viewer that may be behind the pipe** (ADR 5069):
-`viewer_host::answering::Answering` has `Viewer::query`'s signature, the in-process viewer answers it itself and the confined window
-answers it from `Heard`, the answers its courier asks for in the same exchange as the frame. The
-chrome layer's questions, the copy's guard and the search's sentences are written once against it
-in `viewer-host`, and on it the confined window selects all (Ctrl+A), draws the selection, copies
-(Ctrl+C) and finds (Ctrl+F). **The pointer is on it** (ADR 5101): a move, a press, a drag and a
-release go to the worker's viewer as `Command::Pointer`, the pointer's last point travels with each
-batch and the courier asks `LinkAt`, `TextAt` and `FieldAt` about it in the same exchange, so a drag
-selects, a link is followed — a URI at the reader's `--links` level, through the in-process
-window's decision and question (ADR 5102) — the cursor is `viewer_host::Under`'s, and a click on a
-field names it. **It asks for a password and follows the fragment** (ADR 5103): §7.6.4.1's prompt is
-the GTK window's own, the password crosses inside `Command::Open` and is kept for a restart, and
-Annex O's fragment reaches the first open. **It fills fields and opens popups through the worker**
-(ADRs 5141, 5142): the courier asks `Fields` and `Popups` with each exchange, the in-process window's
-own controls (`controls::build_all`, `controls::place`) stand over the widgets the answer names and
-send its commands, §12.5.6.14's windows the worker's viewer opened on a click are shown in a layer
-of their own; a press on a control is told to the worker's viewer too, so a widget's `/AA` `/D` and
-`/U` run there, and a note's window takes the in-process window's editor (ADR 5165). **It holds a
-second document in a worker of its own** (ADR 5166): a strip of tabs, Ctrl+O, Ctrl+Tab and Ctrl+W,
-the device's lane with the front tab. **It saves** (ADR 5167): the worker sends the update's bytes,
-the language question is the in-process window's, and this side writes the file beside the
-document. **It shows the panels of one answer** (ADR 5189): the panel's key asks for §12.3.3's
-outline, §8.11.4.3's layers, §12.4.3's threads and §14.3.3's properties with the next exchange,
-and their rows are `viewer_host::panel::rows`', the in-process window's; §12.3.4's page list asks
-for a row when GTK binds it, the row is `Busy` until the next exchange brings the worker's label and
-`/Thumb` for that page, and it is then `viewer_host::page_entry`'s row read from those answers (ADR
-5294). **It opens a file the
-document names on this side** (ADR 5190): `Event::NeedsFile` is decided at the reader's
-remote-documents and import levels by the in-process window's functions, this process reads the
-file and the worker is given its bytes as `Command::Supply`; a remote go-to's document replaces
-the tab's in its worker, and the tab names it. **It publishes §14.7's reading** (ADR 5214):
-`viewer_accessibility::Reading::of` over the worker's answers, asked with the exchange after the
-page, the viewport or the tree moved, through the in-process window's bridge; a client's click is
-decided by the worker's `FieldAt` at its point. **It prints** (ADR 5261): the grant brings `Preferences` and every
-page's `PrintSize` with it, the dialogue is the in-process window's (`run_the_print_dialogue`), the
-job's hold is the worker's losses counted on the courier's thread at the first deferred `draw-page`
-with no display list kept past its count, a refusal cancels and *then* finishes the deferred page —
-GTK 4.18.6 reads its cancel only once that page is finished and then sends nothing — and each page's
-marks cross and are drawn on this side. What a type 1 shading's programs met while this side drew a
-page, for the screen or the printer, is not asked: that record is the worker's interpretation's.
-**It lists, previews and extracts §7.11.4's embedded files** (ADR 5301): the panel, a §12.3.5
-collection included, is `viewer_host::panel::files_panel` over a listing both sides implement,
-Table 155's compressed size crosses with each file, a preview is asked per key in the next batch, and
-`Event::Extracted` is written beside the document by the in-process writer; Table 45's checksum is the
-worker's viewer's to check. **It hands a launched file that is not a PDF to this machine** at the
-reader's launched-documents level (ADR 5302), and **it fetches Annex O.4's import named by a URL** at
-the submissions level, answered as `Command::Respond` (ADR 5303). **It opens a document on the panel
-it asks for** (ADR 5317): Table 29's `/PageMode`, or a §12.3.5 collection whose `/View` is not `H`, by
-`viewer_host::panel::Tab::at_opening`, asked once page one is on the screen; the in-process GTK window reads the same rule from the
-answer its panels are built from (ADR 5333). **It opens §O.2.1's `ef` in a
-tab of its own** (ADR 5318), from the extracted bytes held on this side, at the embedded-documents level. **It plays
-§13.3's sound** (ADR 5334): `Event::Media` is decided at the reader's media-files level by the
-in-process window's `handing_here`, played by the in-process window's `viewer_host::sound::Sounds` —
-`pdf-media-worker` confined, the `quorra-sound` helper — or handed through the desktop portal, a
-rendition's stop, pause and resume reach the sound, and Escape stops a sound first. **It shows a
-clip's pictures and §13.4's poster** (ADR 5357) by the in-process window's own functions, which
-`viewer_gtk`'s `ShowsPictures` lends both windows: `viewer_host::video::Pictures` decodes in
-`pdf-media-worker`'s confinement, the picture, its controller bar, the posters and the floating or
-full-screen media window are held up as in process, and the rectangle `Query::Screen` answers is asked
-by the courier in the same exchange as the frame for each annotation a picture or poster is over.
-**A document's scripts run in the in-process window's runner** (ADRs 5382, 5397, 5398): the level
-crosses as a command, the worker's viewer holds a relay per document, each run and each question call is
-a frame the courier answers with the runner `viewer_host::scripting` made, and *ask*'s question and a
-script's `app.alert` and `app.response` are put in the in-process window's dialogues; a relay that has
-asked for no run answers the viewer's polls itself (ADR 5416), and so does one whose runner the window
-says holds nothing, with each answer (ADR 5447); a script's beep and console requests are sounded and said
-by the in-process window's functions (ADR 5445). **A restriction's *ask* is the in-process window's
-question** (ADR 5446): `Event::Asking` is put in `question_window` in `viewer_host::asked`'s words, and the
-answer crosses as `Command::Answer`, a `no` said by name. **It converts for the archive and writes a
-copy encrypted afresh** (ADRs 5413, 5414): Shift+A, the in-process chooser and Shift+Escape's stop, the
-worker's grant converted in `quorra-transform-worker` over this side's copy of the file, and the
-worker's refused update offered in the in-process chooser and its copy written beside the document; a
-worker's update is written only where it extends the file (ADR 5415).
-**A form's scripts run in the window's runner against the worker's form** (ADR 5501): an XFA form's
-script crosses as a run on the same frame, and while it runs the window's runner asks the worker's
-form `pdf_model::xfa::FormAnswers`' three questions — the containers a path names, a container's
-value, an assignment — each answered from the form in the worker, so the form never crosses. A batch
-crosses at once whatever level is held: the worker's link holds the commands written ahead of a
-call's answer for its reader (ADR 5486).
+**What the worker sends is not trusted where it is written down or opened.** An update is written only where
+it begins with the document's own bytes (ADR 11720), a file the document names is read by this process at the
+person's level (ADR 5190), and an event that acts outside the window counts only in answer to the command that
+asked for it.
 
-**`--confined` is off by default.** What follows, in this order: the former window goes, `viewer-qt` and
+**A link that asks for a window beside opens a tab with a worker of its own** (ADR 11718): the worker that holds
+the link decides the place and hands it on, and the file is opened in the new one. A thread or an embedded file
+of another document that asks for a new window opens in place, and the window says so.
+
+**A page that takes long is said, and Escape ends its worker** (ADR 11719); the page before and the one behind are
+a turn away all the while. A page that crosses as pixels is drawn beside the worker's answers (ADR 11716).
+Errands run over workers as they do here (ADR 11721), the archive's three steps included.
+
+**`--confined` is off by default.** What follows, in this order: `viewer-qt` and
 `quorra` follow on the same `viewer-host` work, `--confined` becomes the default, and only when all three are confined does `doc/todo/10` §6 let the counting
 bounds relax.
 

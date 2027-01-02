@@ -55,6 +55,7 @@ mod event;
 pub(crate) mod form_calls;
 mod frame;
 mod last_sent;
+mod links;
 mod marks;
 mod measurement;
 mod methods;
@@ -108,7 +109,7 @@ pub(crate) use wire::{Reader, Writer};
 /// question — and a host would discover that at the worst moment there is, in the middle of putting
 /// a reader back after a death, as a refusal of something the reader never asked for. The greeting
 /// is the cheap place to find it out instead.
-pub(crate) const MAGIC: &[u8; 8] = b"PDFVCF57";
+pub(crate) const MAGIC: &[u8; 8] = b"PDFVCF59";
 
 /// This protocol as its greeting names it: [`MAGIC`], and the build stamp of the sources on both
 /// ends, which refuses a worker built from another tree (ADR 4123).
@@ -213,7 +214,7 @@ pub(crate) const FRAME_FORM_QUESTION: u8 = 12;
 pub(crate) const FRAME_FORM_ANSWER: u8 = 13;
 /// Frame kind: a [`FRAME_COMMAND`] whose answer does not wait for a page it brings onto the screen
 /// (ADR 10620). The payload is a [`FRAME_COMMAND`]'s; the answer is a [`FRAME_EVENTS`], or a
-/// [`FRAME_EVENTS_READING`] where the page is still being read.
+/// [`FRAME_EVENTS_READING`] where the page is still being read, or a [`FRAME_EVENTS_DRAWING`].
 pub(crate) const FRAME_COMMAND_BESIDE: u8 = 14;
 /// Frame kind: the host has nothing else to say, so the worker goes on with the page the view waits
 /// for before it answers, for a short while or to its end ([`encode_read_on`], ADR 10620). Answered as a
@@ -237,6 +238,9 @@ pub(crate) const FRAME_MARKED_PAGES: u8 = 19;
 /// Frame kind: what else a window asks that `viewer-core` answers by a method, from the host with the
 /// question, and from the worker with the answer (`methods`, ADR 11639).
 pub(crate) const FRAME_METHOD: u8 = 20;
+/// Frame kind: a [`FRAME_EVENTS`] from a worker that has read every page the view waits for and is still
+/// drawing one, so that only its picture is to come (ADR 11716). Sent where [`FRAME_EVENTS_READING`] is.
+pub(crate) const FRAME_EVENTS_DRAWING: u8 = 21;
 
 /// Writes a [`FRAME_READ_ON`]'s payload: whether the answer waits for the page's end.
 pub(crate) fn encode_read_on(to_its_end: bool) -> Vec<u8> {

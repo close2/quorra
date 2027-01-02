@@ -30,6 +30,7 @@
 //! (ADR 5221), each named as open where it is not.
 
 pub mod band;
+mod grant;
 pub mod policy;
 pub mod stepped;
 pub mod time;
@@ -44,6 +45,7 @@ use serde_json::{Value, json};
 
 use crate::system::{BandJob, PrintSystem};
 use crate::{DevicePaper, Error, Job, JobTicket, QueueDefaults, SheetPaper, Spooled, dialog};
+pub use grant::{grant, grant_the_print_worker};
 pub use policy::{Asked, Policy, Sent, Turn};
 pub use time::ProcessorTime;
 use wire::{Frame, WireError};

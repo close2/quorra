@@ -190,7 +190,7 @@ WINDOW_STEPS+=(files_after_page_one)
 # The find bar's number and *Whole words*, and the list of every find beside the page (ADRs 11479, 11481).
 WINDOW_STEPS+=(finds_counted)
 # A copy that takes less room: its sizes, the copy, the work stopped and closed over (ADRs 11587, 11588).
-WINDOW_STEPS+=(made_smaller archive_in_steps archive_seen)
+WINDOW_STEPS+=(made_smaller smaller_seen archive_in_steps archive_seen)
 # Pages taken out, brought back, moved and turned, saved and opened again (ADR 11675).
 WINDOW_STEPS+=(pages_in_order)
 # Several pages chosen in the panel: taken out together, brought back, moved, saved (ADR 11705).
@@ -3932,6 +3932,21 @@ PY2
         return
     fi
     shot "$step-mid"
+    # A worker has read the page before it says where it stands, so what is left of it is its drawing, which
+    # may be over before the photograph is: what the window said is then judged for the photograph.
+    if [ -n "$CONFINED" ]; then
+        local stood landed
+        stood=$(tail -n "+$((mark + 1))" "$LOG" | grep -m1 -oE 'stands in at [0-9]+x[0-9]+' | grep -oE '[0-9x]+$')
+        wait_for 30 said_since "$mark" "page 1 rasterised $stood"
+        landed=$(tail -n "+$((mark + 1))" "$LOG" | grep -oE 'page 1 rasterised [0-9]+x[0-9]+' | tail -1 | grep -oE '[0-9]+x[0-9]+$')
+        if [ "$stood" = "$landed" ]; then
+            verdict "$step" works "the page stood in at $stood, the size its frame then had"
+        else
+            verdict "$step" wrong "the page stood in at $stood, and its frame is $landed"
+        fi
+        kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; APP=""
+        return
+    fi
     if said_since "$mark" "shown as it stands\\|rasterised"; then
         verdict "$step" wrong "the photograph was taken after a part-way picture or the frame had replaced the stand-in"
         kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; APP=""
@@ -4075,7 +4090,9 @@ PY2
     mark=$(lines)
     xdotool key Right
     # Page two's frame handed to the window, which is after its drawing thread's `rasterised`.
-    if ! wait_for 30 said_since "$mark" "page 2 rasterised" || ! wait_for 10 said_since "$mark" "RenderReady"; then
+    # A worker hands the frame over with its pixels, so there the one line says both.
+    if ! wait_for 30 said_since "$mark" "page 2 rasterised" \
+            || { [ -z "$CONFINED" ] && ! wait_for 10 said_since "$mark" "RenderReady"; }; then
         verdict "$step" wrong "page two never landed"
         kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; APP=""
         return
@@ -4243,7 +4260,7 @@ zoomed_window() {
         verdict "$step" "not offered" "this window draws a window-sized frame, not a page raster"
         return
     fi
-    if [ "$WINDOW" = quorra-confined ]; then
+    if [ "$WINDOW" = quorra-confined ] || [ -n "$CONFINED" ]; then
         landed='crossed as the window shows it, [0-9]*x[0-9]* at [0-9]*,[0-9]*'
         asked='crossed as the window shows it'
     fi
@@ -4277,7 +4294,7 @@ PY2
             # is sent when it is free (ADR 1827), so the frame after it is waited for.
             wait_for 60 zoom_framed "$mark"
         else
-            wait_for 30 said_since "$mark" "rasterised"
+            wait_for 30 said_since "$mark" "rasterised\\|crossed as the window shows it"
         fi
         said_since "$mark" "$landed" && break
         sleep 0.5
@@ -5619,6 +5636,33 @@ out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(o
 open(sys.argv[1], "wb").write(out)
 PY
 }
+# page_seen STEP: the row the keyboard is on opens page 1 as it will be, the space bar held down shows it as it
+# is now, and Escape goes back to the list and not out of the dialogue.
+page_seen() {
+    local step=$1
+    press space
+    if ! wait_for 20 named "Page 1 as it will be"; then
+        shot "$step-page"; verdict "$step-page" wrong "the loss does not open its page"; return 1
+    fi
+    sleep 1
+    shot "$step-page"
+    in_front; xdotool keydown space; sleep 1
+    shot "$step-held"
+    if named "Page 1 as it is now"; then
+        verdict "$step-held" works "the key shows the page as it is now"
+    else
+        verdict "$step-held" wrong "the key shows nothing else"
+    fi
+    xdotool keyup space; sleep 1
+    named "Page 1 as it will be" || verdict "$step-let-go" wrong "it stays as it is now"
+    press Escape
+    if named "2 of 4 pages look different"; then
+        verdict "$step-back" works "Escape went back to the list"
+    else
+        shot "$step-back"; verdict "$step-back" wrong "Escape did not go back"; return 1
+    fi
+    shot "$step-back"
+}
 # archive_seen: a loss and a page that looks different opened in the third step (ADR 11695), by the keys
 # alone, in a window as it is launched and in the narrowest. The page is drawn as it will be, the space bar
 # held down shows it as it is now, and Escape goes back to the list and not out of the dialogue.
@@ -5656,28 +5700,7 @@ archive_seen() {
         shot "$step-$size-list"
         # After the step's own row comes the loss.
         if [ "$WINDOW" = quorra ]; then press Down; else press Tab; fi
-        press space
-        if ! wait_for 20 named "Page 1 as it will be"; then
-            shot "$step-$size-page"; verdict "$step-$size-page" wrong "the loss does not open its page"; return
-        fi
-        sleep 1
-        shot "$step-$size-page"
-        in_front; xdotool keydown space; sleep 1
-        shot "$step-$size-held"
-        if named "Page 1 as it is now"; then
-            verdict "$step-$size-held" works "the key shows the page as it is now"
-        else
-            verdict "$step-$size-held" wrong "the key shows nothing else"
-        fi
-        xdotool keyup space; sleep 1
-        named "Page 1 as it will be" || verdict "$step-$size-let-go" wrong "it stays as it is now"
-        press Escape
-        if named "2 of 4 pages look different"; then
-            verdict "$step-$size-back" works "Escape went back to the list"
-        else
-            shot "$step-$size-back"; verdict "$step-$size-back" wrong "Escape did not go back"; return
-        fi
-        shot "$step-$size-back"
+        page_seen "$step-$size" || return
         press Escape
     done
 }
@@ -6267,9 +6290,14 @@ by_right_click() { # x y
     sleep 1.3
 }
 # in_front: the keyboard to the window that came up last, a dialogue where one is up, and its number in
-# `asked_in`.
+# `asked_in`. A tooltip comes up last too, where the pointer rests on a button, and is no dialogue: it
+# is a window the manager of windows is told to leave alone, which a dialogue is not.
 in_front() {
-    asked_in=$(xdotool search --onlyvisible --pid "$APP" 2>/dev/null | tail -1)
+    local window
+    asked_in=$(main_window)
+    for window in $(xdotool search --onlyvisible --pid "$APP" 2>/dev/null); do
+        xwininfo -id "$window" 2>/dev/null | grep -q "Override Redirect State: no" && asked_in=$window
+    done
     xdotool windowfocus --sync "$asked_in" 2>/dev/null; sleep 0.5
 }
 # begin: what follows is the errand, and what came before it was only the way to its start.
@@ -6303,7 +6331,7 @@ errands() {
                     panel="18 18"; listed="112 50"
                     rows=("180 216" "75 252" "180 336" "75 346" "180 430" "75 440")
                     mark_them="1056 88"; to_the_line="F6 F6"
-                    take_out="1148 88"; where="487 540"
+                    take_out="1148 88"; where="466 837"
                     go_to_page=ctrl+shift+n ;;
         quorra-gtk) field="45 874"; size="1308 874"; width="1301 583"; find="974 27"
                     command="1012 873"; undo="240 873"; mark="371 873"; box="329 873"; line=144
@@ -6461,7 +6489,15 @@ errands() {
     by_click $command; by_typing "every place"
     sleep 4 # the line with the number has no counterpart in the log
     by_click $mark_them; sleep 1; shot errand-black-out-marked
-    by_click $take_out; sleep 1; in_front; shot errand-black-out-asked
+    by_click $take_out
+    # The file is made and its pages are compared before its place is asked for (ADR 11741).
+    wait_for 60 named "" "look different" || verdict black-out-looked-at wrong "no page is said to look different"
+    if named "" "something else changed"; then
+        verdict black-out-looked-at wrong "something outside the boxes is said to have changed"
+    fi
+    # The list grows with the pages compared, and the button under it moves with the list.
+    for _ in $(seq 60); do named "" "compared so far" || break; sleep 1; done
+    sleep 1; in_front; shot errand-black-out-asked
     by_the_button where 'Choose Where…'
     by_enter
     done_in black-out-mouse 8 "$gone"
@@ -6472,7 +6508,9 @@ errands() {
     sleep 4 # the line with the number has no counterpart in the log
     for at in $to_the_line; do by_chord $at; done
     by_chord space
-    by_chord alt+q; in_front; by_typing "take out"; by_enter; by_enter
+    by_chord alt+q; in_front; by_typing "take out"
+    wait_for 60 named "" "look different"; sleep 1
+    by_enter; by_enter
     done_in black-out-key 12 "$gone"
     rm -f "$FIXTURES/drive-errands.blacked-out.pdf"
 
@@ -6941,6 +6979,71 @@ PY
     rm -f "$copy" "${copy%.pdf}.edited.pdf"
 }
 
+striped_fixture() { # path: four pages, a picture of fine stripes at 300 dots an inch on the first and the third
+    python3 - "$1" <<'PY'
+import sys, zlib
+# A stripe and the gap beside it are six dots each, a point and a half: two and a third of 110 to an inch.
+side = 1200
+data = zlib.compress((b"\x00" * 6 + b"\xff" * 6) * (side // 12) * side)
+picture = b"<< /Type /XObject /Subtype /Image /Width %d /Height %d /BitsPerComponent 8 /ColorSpace /DeviceGray " \
+          b"/Filter /FlateDecode /Length %d >>\nstream\n%s\nendstream" % (side, side, len(data), data)
+pages = [b"q 288 0 0 288 50 400 cm /P Do Q " + b"% loosely written\n" * 200, b"0 0 1 rg 50 50 200 200 re f"] * 2
+kids = b" ".join(b"%d 0 R" % (4 + 2 * at) for at in range(len(pages)))
+objects = [b"<< /Type /Catalog /Pages 2 0 R >>",
+           b"<< /Type /Pages /Kids [%s] /Count %d /MediaBox [0 0 500 800] "
+           b"/Resources << /XObject << /P 3 0 R >> >> >>" % (kids, len(pages)),
+           picture]
+for at, content in enumerate(pages):
+    objects.append(b"<< /Type /Page /Parent 2 0 R /Contents %d 0 R >>" % (5 + 2 * at))
+    objects.append(b"<< /Length %d >>\nstream\n%s\nendstream" % (len(content), content))
+out = bytearray(b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n")
+offsets = []
+for number, body in enumerate(objects, 1):
+    offsets.append(len(out))
+    out += b"%d 0 obj\n%s\nendobj\n" % (number, body)
+table = len(out)
+out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+for offset in offsets:
+    out += b"%010d 00000 n \n" % offset
+out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, table)
+open(sys.argv[1], "wb").write(out)
+PY
+}
+# smaller_seen: under the way that is chosen stand the pages that look different in its file (ADR 11739), in a
+# window as it is launched and in the narrowest. The stripes get fewer dots as was said, so no page is marked as
+# one nobody announced.
+smaller_seen() {
+    local step=smaller-seen from="$FIXTURES/drive-striped.pdf" size
+    if [ -z "$BUS" ]; then verdict "$step" manual "no accessibility bus"; return; fi
+    press() { in_front; xdotool key --delay 300 "$@"; sleep 0.5; }
+    # An arrow chooses in the two toolkits, and goes to what the space bar chooses in quorra's card.
+    next_way() { if [ "$WINDOW" = quorra ]; then press Down space; else press Down; fi; }
+    striped_fixture "$from"
+    launch "$from"
+    for size in wide narrow; do
+        if [ "$size" = narrow ]; then
+            xdotool windowsize --sync "$(main_window)" 360 560; sleep 1.5
+        fi
+        key alt+q; xdotool type --delay 100 "make smaller"; sleep 0.5; xdotool key --delay 300 Return
+        if ! wait_for 20 named "Lose nothing"; then
+            shot "$step-$size"; verdict "$step-$size" wrong "the dialogue does not come up: $LOG"; return
+        fi
+        sleep 1
+        next_way; next_way
+        if ! wait_for 120 named "2 of 4 pages look different"; then
+            shot "$step-$size"; verdict "$step-$size" wrong "no list of what looks different"; return
+        fi
+        sleep 1
+        if named "Of 2 of them nothing above says so"; then
+            verdict "$step-$size-announced" wrong "pictures with fewer dots are said to be a fault"
+        fi
+        shot "$step-$size-list"
+        # Past the way for a size, which in the toolkits is of the same group, and the row with the sum.
+        if [ "$WINDOW" = quorra ]; then press Down Down Down; else press Tab Tab; fi
+        page_seen "$step-$size" || return
+        press Escape
+    done
+}
 # made_smaller: a copy that takes less room, by the keys of each window. Its sizes come and an arrow
 # chooses among its ways, the copy is saved where it is offered, is smaller and opens; the work on a large
 # drawing is stopped, and is closed over, and nothing goes on working either time.

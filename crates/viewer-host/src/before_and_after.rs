@@ -4,7 +4,9 @@
 //! [`BeforeAndAfter`] holds the comparison, which runs in the confined worker beside the dialogue, and says
 //! at any moment what a dialogue of rows shows of it. Nothing waits for it: a file can be saved while its
 //! pages are still compared. The dialogue it stands in says which pages its own sentences have announced, and
-//! a page that looks different and is not among them is marked, for that is a fault of this program.
+//! a page that looks different and is not among them is marked, for that is a fault of this program. What it
+//! announced of the look itself, pictures with fewer dots, is told to the worker, which finds what is more
+//! than that ([`Announced`], ADR 11739).
 //!
 //! **One page is looked at at a time, in the place of the rows.** The two drawings lie on the same spot, so
 //! what changed is what moves when one takes the other's place. The space bar or the pointer held down shows
@@ -12,7 +14,9 @@
 
 use std::collections::BTreeSet;
 
-use pdf_difference_worker::{AskedOfTwo, Beside, Bounds, Drawn, LookedAt, One, Two};
+use pdf_difference_worker::{
+    Announced, AskedOfTwo, Beside, Bounds, Drawn, Expected, LookedAt, One, Two,
+};
 
 use crate::archiving::Wake;
 use crate::smaller::{Did, Id, Kind, Picture, Row as Shows};
@@ -105,16 +109,21 @@ pub struct BeforeAndAfter {
     stopped: bool,
     /// The row the person was on before they looked at a page.
     came_from: Option<Id>,
+    /// Whether what was marked is to be gone, and nothing else ([`Expected::BlackedOut`]).
+    blacked_out: bool,
 }
 
 impl BeforeAndAfter {
-    /// Begins to compare the document as it `was` with the one it will be. `wake` is called when there is
-    /// something new, for a window whose loop can be woken from another thread.
+    /// Begins to compare the document as it `was` with the one it will be, of whose look this much is
+    /// `announced`. `wake` is called when there is something new, for a window whose loop can be woken from
+    /// another thread.
     #[must_use]
-    pub fn of(was: One, is: One, wake: Wake) -> Self {
+    pub fn of(was: One, is: One, announced: Announced, wake: Wake) -> Self {
+        let blacked_out = announced.everywhere == Expected::BlackedOut;
         let asked = AskedOfTwo {
             was,
             is,
+            announced,
             bounds: Bounds::default(),
             program: None,
         };
@@ -130,6 +139,7 @@ impl BeforeAndAfter {
             drawings: 0,
             stopped: false,
             came_from: None,
+            blacked_out,
         }
     }
 
@@ -217,7 +227,13 @@ impl BeforeAndAfter {
                         self.open(page, among, *id);
                     }
                 }
-                Some(Row::Sum | Row::Unannounced | Row::Rest) | None => {}
+                Some(Row::Unannounced) => {
+                    let among = self.unannounced();
+                    if let Some(first) = among.first().copied() {
+                        self.open(first, among, *id);
+                    }
+                }
+                Some(Row::Sum | Row::Rest) | None => {}
             },
             Did::Typed(..) | Did::Stopped => {}
         }
@@ -244,28 +260,39 @@ impl BeforeAndAfter {
             .collect()
     }
 
+    /// Those of them on which more is different than what was announced, from one and in their order.
+    fn unannounced(&self) -> Vec<usize> {
+        self.two
+            .found()
+            .iter()
+            .filter(|(_, looked_at)| {
+                matches!(looked_at, LookedAt::Drawn(beside)
+                    if !beside.unexpected.is_empty())
+            })
+            .filter_map(|(at, _)| at.checked_add(1))
+            .collect()
+    }
+
     /// The row the keyboard goes back to after a page was looked at.
     #[must_use]
     pub const fn came_from(&self) -> Option<Id> {
         self.came_from
     }
 
-    /// Which pages look different, as rows; `announced` says whether the dialogue has said of a page, counted
-    /// from one, that it may.
+    /// Which pages look different, as rows.
     #[must_use]
-    pub fn rows(&self, announced: impl Fn(usize) -> bool) -> Vec<Shows> {
+    pub fn rows(&self) -> Vec<Shows> {
         let different = self.different();
-        let unannounced: BTreeSet<usize> = (different.iter().copied())
-            .filter(|page| !announced(*page))
-            .collect();
+        let unannounced = self.unannounced();
         let mut rows = vec![self.sum(different.len())];
         if !unannounced.is_empty() {
             rows.push(row(
                 Row::Unannounced,
-                Kind::One,
-                match unannounced.len() {
-                    1 => "Of one of them nothing above says so".to_owned(),
-                    many => format!("Of {many} of them nothing above says so"),
+                Kind::Opens { back: false },
+                match (unannounced.len(), self.blacked_out) {
+                    (1, false) => "Of one of them nothing above says so".to_owned(),
+                    (many, false) => format!("Of {many} of them nothing above says so"),
+                    (many, true) => format!("On {} something else changed too", pages(many)),
                 },
                 "That is a fault of this program and not of your document. Look at the page before you \
                  keep the copy.",
@@ -282,8 +309,13 @@ impl BeforeAndAfter {
             if let Some(LookedAt::Drawn(beside)) = found {
                 shows.value = how(beside);
             }
-            if unannounced.contains(page) {
-                "Nothing above says so.".clone_into(&mut shows.sentence);
+            if unannounced.binary_search(page).is_ok() {
+                let words = if self.blacked_out {
+                    "Something changed outside the boxes."
+                } else {
+                    "Nothing above says so."
+                };
+                words.clone_into(&mut shows.sentence);
             }
             rows.push(shows);
         }
@@ -518,4 +550,4 @@ fn where_it_differs(beside: &Beside, drawn: &Drawn) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

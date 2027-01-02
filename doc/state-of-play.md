@@ -477,7 +477,8 @@ document divided into §14.12's parts is only turned, each with a sentence.
 for the odd, the even, the empty ones, those of the same size, a range by the names the document gives its pages, and the others. The rules are
 `viewer_host::page_choice`'s. The commands say how many pages they are for, a line under the list says how many are chosen, and a screen reader
 has it. After a change the list stays where it was; after a deletion the page that stands there now is chosen, and after its undo the pages that
-came back. With the list put away a choice does nothing.
+came back. With the list put away a choice does nothing. The Windows window makes the same choices through the C interface
+(ADR 11755); a drag round the pages is not there.
 
 **Every page in the list has its picture** (ADR 11747), drawn beside the window when its row is seen, as the page is now with every unsaved change. A
 producer's `/Thumb` is shown until then. **All Pages** in the *View* menu, or a double click on the panel's edge, gives the same list the document's
@@ -535,15 +536,15 @@ Layers hidden now stay in it, and so do attached files. Behind the C interface i
 ***Make Smaller…* shows what takes the room and what each way to take less comes to** (ADRs 11056, 11586): a bar with the shares, the largest ten of each with their page,
 three ways and *At most … MB*, each with the size of a file that is made already and is the one that is saved. A page whose painting is heavy is offered to be drawn as a picture, with what is
 lost, and is never drawn unasked. `quorra-transform-worker` makes them one after another while the dialogue is up, and stops with it. `viewer_host::smaller`; in GTK, Qt and `quorra`, and through
-the C interface in the Windows window (ADR 11591). No window shows a page old and new beside each other.
+the C interface in the Windows window (ADR 11591). The pages that look different in the file that is chosen stand under the ways
+and open old and new as in the archive's third step, and one on which more is different than pictures with fewer dots is marked (ADR 11739).
 
 ***Make an Archive Copy…* goes in three steps** (ADRs 11053, 11667): for what, what may be lost, and what will be lost, which is the archive itself, made in memory by
 `quorra-transform-worker` and saved as it is shown. A kind the document cannot reach is grey with the reason. Where the profile stops, the third step asks what to do, with
 what each answer costs, and an answer runs it again. A press on a loss opens its page as it will be, and the space bar held, or the pointer, shows it as it is now; the pages
 that look different are listed while one reads, and one that no loss announced is marked (ADRs 11693, 11695). The answers can be kept as a profile of the person's own, and
 *Copy as a command* gives the line that writes the same bytes (ADR 11697). On the command line `archive --show-changes` names the pages that differ (ADR 11694).
-`viewer_host::archiving::steps`, drawn in the rows of *Make Smaller…* in GTK, Qt and `quorra`; the C interface has
-it, and the Windows window still has the chooser of a target and a profile.
+`viewer_host::archiving::steps`, drawn in the rows of *Make Smaller…* in GTK, Qt, `quorra` and, over the C interface, the Windows window (ADRs 11725, 11726).
 
 ***Save a Copy with a Password…* locks a copy, and *without a Password…* unlocks one** (ADRs 11370 to 11375): the password is typed twice, one sentence follows
 every key and says how long somebody would guess, and under *More* a second password lets the first hold something back. The worker writes the copy whole at revision 6
@@ -624,7 +625,8 @@ consulted at all because its own row says the annotation may be printed anyway �
 `Print` usage applications run over the reader's own layer switches for the duration and revert
 after, and §12.5.6.22's fixed print watermarks are placed against the sheet rather than against the
 media box. The window shows the same thing while the operation stands, so what a reader sees is
-what would print. **Two windows print.** `quorra-gtk` spools through `GtkPrintOperation` and
+what would print. **Every window prints, each its platform's way.** The WinUI window hands the document as it stands to
+`print-windows`, whose confined worker writes its pages as native XPS (ADR 11757). `quorra-gtk` spools through `GtkPrintOperation` and
 `quorra-qt` through a `QPrintDialog` and a `QPrinter` its own C++ names, each painting the page the
 processor backend drew — the same backend the oracle certifies — into the toolkit's context;
 `quorra-gtk` over workers runs the same GTK dialogue, the page sizes and Table 147
@@ -1191,8 +1193,8 @@ pass.
   frames the device refuses and each said in the title (ADRs 0725, 1466), `--cpu` the window with
   no device; every request that can interpret a page goes to the worker as an errand on a thread
   of its own, which wakes the loop with the answer (ADR 9086). `quorra-gtk --confined` is the ordinary GTK window, everything it does included, with a worker for
-  each document (ADRs 11640 to 11642); it is off by default, and the former window over the same boundary stands
-  under `--former-confined-window` (ADR 5005). Without that word the three
+  each document (ADRs 11640 to 11642, 11715 to 11721): moved pages, a link's window beside, an errand and the
+  archive's steps among them; it is off by default. Without that word the three
   established windows stay in process; for `viewer-ui` the move is a change
   of tier whose number is measured (ADR 0597). ADRs 0218, 0223, 0235, 0241, 0889; `doc/todo/34`,
   `doc/todo/15`, `doc/todo/59`, `doc/todo/61`.
@@ -1291,12 +1293,14 @@ the compositor's first configure, so page one is asked for at the scale the wind
   toolkit windows commit it, the title and the status line, the keys, the pointer, the wheel and
   Control with the wheel (`quorra_window_zoom_wheel`, the fraction of a step carried by the
   library), each owed record copied into managed memory before the library frees it and answered on
-  a card — a password, a question, an archive's steps, a script's dialogue, a print
-  preview — one at a time, a withdrawn or replaced one never answered, the open panel's rows read and
+  a card — a password, a question, an archive's steps, a script's dialogue — one at a time, a withdrawn or replaced one never answered, the open panel's rows read and
   only its realised thumbnails, and the shared restriction menu, by its command or, where a document
   hides the menu bar, by a button (ADR 2185); the menus, the row of tools, the bar of a task and the
   find bar, each built from the library's one table over the C ABI, with the system's own dialogues for
-  *Open…* and *Save a Copy…*, and a window that opens without a document (ADRs 11172, 11173);
+  *Open…* and *Save a Copy…*, and a window that opens without a document (ADRs 11172, 11173); a button in a field for a file,
+  which asks Windows' own file dialogue (ADR 11756); *Print…*, which hands the document as it stands, its layers included, to a job
+  of `print-windows` on a thread of its own, after a dialogue for the printer, the pages, the copies and the sides, without a preview
+  (ADRs 11757 to 11759);
   the chrome the library says is in effect, read through the native window rather than from the
   document's preferences (ADR 2200), Table 29's `HideWindowUI` hiding the navigation toggle and the
   status line and never the document or its outline (ADR 2201); Table 29's full screen as the
@@ -1473,8 +1477,10 @@ part 4 only where 2b refuses and says which part it wrote (ADRs 2498, 2499).
 **A window marks what is to be taken out**: words, a frame drawn round a place, or every place a word stands
 at, in black, white or grey, with a red frame that turns to its fill under the pointer. While marks stand a
 line says that nothing is removed yet, and a save and a close ask. *Take Them Out…* on that line writes a new
-file without what is marked, in the locked worker, after a dialogue that says what goes and what stays; the
-new file is opened and searched for the words that went before the line says so. The same
+file without what is marked, in the locked worker, while a dialogue says what goes and what stays; the
+new file is opened and searched for the words that went, and every page is held against the earlier one dot by dot:
+the pages that look different can be looked at as they are and as they will be, and a page on which
+anything else changed is marked. Only then is its place asked for (ADR 11741). The same
 letters drawn twice on one spot, for a bold look or a shadow, are one word to the mark. Every window has it,
 the Windows window through the C interface's lists (ADRs 11410 to 11413, 11449 to 11452, 11495, 11496).
 
@@ -1485,8 +1491,8 @@ the placed quad's own advance and held to the interpreter's code count; an image
 masks and inline images cleared on their own grids, a codec's image re-encoded Flate with its
 dictionary carried and a JPEG 2000 image written back as the decoder's own integers (ADRs 1333,
 1371); a painted path cut to the region's complement and a Bézier split at its roots so that the
-survivor is still a curve, and a stroke cut as the outline it marks and painted in its stroking
-colour (ADR 1324); a form entered under its `/Matrix`, an object another page also draws copied
+survivor is still a curve, and a stroke cut as a line where that marks the same area (ADR 11742) and else as the outline it
+marks, painted in its stroking colour (ADR 1324); what follows a removed letter kept in place under both spacings (ADR 11740); a form entered under its `/Matrix`, an object another page also draws copied
 rather than replaced, an outline that clips cut as a fill is and a rectangle that clips kept (ADR 11181), the operators that
 placed what was taken gone where nothing left rests on them (ADR 11182), and Type 3, composite and vertical
 codes, `sh`, soft-mask groups and shadings each cut by their own clause's geometry (ADRs 1351, 1352,

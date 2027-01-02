@@ -30,6 +30,10 @@ internal static unsafe partial class Native
 
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial int quorra_smaller_first(nint read, uint* id);
+
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     internal static partial int quorra_smaller_stands(nint read, nuint* rows, byte* good, byte* works);
 
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]

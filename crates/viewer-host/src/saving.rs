@@ -792,24 +792,18 @@ pub fn saved_update(
     original: &pdf_syntax::file::FileBytes,
     update: &[u8],
 ) -> Result<String, String> {
-    confined_transport::untrusted::appended(original.len(), |range| original.read(range), update)
-        .map_err(|refusal| format!("{refusal}; nothing was written"))?;
+    extends(original, update)?;
     saved(document, update)
 }
 
-/// [`copied`], for a whole file a confined worker sent: checked as [`saved_update`]'s is.
+/// Whether `update` begins with every byte of `original`, for [`saved_update`]'s reason.
 ///
 /// # Errors
 ///
-/// As [`copied`]'s, and where `update` does not begin with the document.
-pub fn copied_update(
-    place: &Path,
-    original: &pdf_syntax::file::FileBytes,
-    update: &[u8],
-) -> Result<String, String> {
+/// The sentence to say, where it does not and nothing is to be written.
+pub fn extends(original: &pdf_syntax::file::FileBytes, update: &[u8]) -> Result<(), String> {
     confined_transport::untrusted::appended(original.len(), |range| original.read(range), update)
-        .map_err(|refusal| format!("{refusal}; nothing was written"))?;
-    copied(place, update)
+        .map_err(|refusal| format!("{refusal}; nothing was written"))
 }
 
 /// Whether a file's name or its first bytes say it runs rather than shows — the media hand-off's

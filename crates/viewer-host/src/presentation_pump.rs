@@ -52,6 +52,14 @@
 //! withdraws while it is held is taken out of the hold and said withdrawn, as one on the screen
 //! would be.
 //!
+//! # One after another
+//!
+//! A document can meet each answer with its next question: a script that alerts without end, or a worker
+//! that is no longer the document's reader. A dialogue is modal, so the window counts the ones a document
+//! puts between two acts of the person, and after [`crate::question_queue::MOST_IN_A_ROW`] asks first
+//! whether it may go on ([`InARow`], ADR 10445). What the person does in the document begins the count
+//! again ([`PresentationPump::the_person_acted`]); a key held down is one act.
+//!
 //! # What is chosen rather than derived
 //!
 //! - **Hidden time is not display time.** A reading of "shall be displayed"; the alternative, a
@@ -69,15 +77,17 @@
 //!   presentation is parked its clock tells the core nothing, so the script ticker carries the time
 //!   and there is still one clock per window.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use pdf_render::{Raster, Rasterizer, TargetSpec, Transform};
 use render_cpu::CpuRasterizer;
 use viewer_core::{Command, DocumentId};
 
-use crate::native_window::NativeWindow;
-use crate::question_queue::{Held, Kind, QuestionQueue};
+use crate::native_window::{Asked, NativeWindow};
+use crate::question_queue::{
+    Held, InARow, Kind, MOST_WAITING, NOW_STOPPED, QuestionQueue, STOPPED, TOO_MANY, Turn,
+};
 use crate::trace::Topic;
 
 /// The pump's own state, one per window, beside the clock it turns
@@ -103,6 +113,14 @@ pub struct Pump {
     /// The script questions put up and not answered, by document: a script waits for its answer, so
     /// a document has one at a time.
     script_up: BTreeMap<DocumentId, viewer_core::QuestionNumber>,
+    /// The dialogues each document has put since the person last did something in it.
+    in_a_row: BTreeMap<DocumentId, InARow>,
+    /// The documents the person is being asked about, whose next dialogues wait for that answer.
+    asked_first: BTreeSet<DocumentId>,
+    /// The dialogues that are not put, with the reason, while they are answered.
+    never_put: VecDeque<(Held, &'static str)>,
+    /// Whether that is under way: an answer may bring the next one.
+    answering: bool,
 }
 
 impl Pump {
@@ -154,9 +172,20 @@ impl Pump {
         self.script_up.remove(&document)
     }
 
+    /// The person did something in `document`, which its next question may be about.
+    pub(crate) fn the_person_acted(&mut self, document: DocumentId) {
+        if let Some(row) = self.in_a_row.get_mut(&document) {
+            row.acted();
+        }
+    }
+
     /// Follows `event`, and where a file has gone with it takes that file's waiting questions out
     /// of the queue: the document, and how many they were.
     fn follow(&mut self, event: &viewer_core::Event) -> Option<(DocumentId, usize)> {
+        if let viewer_core::Event::Closed(document) = event {
+            self.in_a_row.remove(document);
+            self.asked_first.remove(document);
+        }
         let document = self.files.follow(event)?;
         let files = &self.files;
         let withdrawn = self.held.withdraw(|held| match held {
@@ -344,6 +373,10 @@ pub trait PresentationPump: NativeWindow {
     /// was waiting (ADR 3981).
     fn put_up(&mut self, dialogue: Held) {
         let presenting = self.state().presenting.full_screen();
+        if self.state().pump.held.len() >= MOST_WAITING {
+            never_put(self, dialogue, TOO_MANY);
+            return;
+        }
         let standing = standing(self);
         if let Some(waits) = self
             .state_mut()
@@ -363,11 +396,52 @@ pub trait PresentationPump: NativeWindow {
         loop {
             let presenting = self.state().presenting.full_screen();
             let standing = standing(self);
-            let Some(dialogue) = self.state_mut().pump.held.take_next(presenting, standing) else {
+            let pump = &mut self.state_mut().pump;
+            let asked_first = &pump.asked_first;
+            let Some(dialogue) = pump.held.take_next_but(presenting, |held| {
+                standing(held.kind())
+                    || counted(held).is_some_and(|document| asked_first.contains(&document))
+            }) else {
                 return;
             };
-            show(self, dialogue);
+            let Some(document) = counted(&dialogue) else {
+                show(self, dialogue);
+                continue;
+            };
+            match pump
+                .in_a_row
+                .entry(document)
+                .or_default()
+                .next(dialogue.kind())
+            {
+                Turn::Put => show(self, dialogue),
+                Turn::Stopped => never_put(self, dialogue, STOPPED),
+                Turn::AskFirst => {
+                    pump.held.put_back(dialogue);
+                    if standing(Kind::Question) {
+                        // The answer to the one that is up brings the window back here.
+                        return;
+                    }
+                    pump.asked_first.insert(document);
+                    let name = self.state().documents.label_of(document);
+                    self.put_the_question(
+                        Asked::InARow { document },
+                        &crate::question_queue::may_go_on(&name),
+                    );
+                }
+            }
         }
+    }
+
+    /// The person did something in the document in front, which its next question may be about. A key that
+    /// is held down goes on being the one act it was ([`NativeWindow::a_key_repeats`]).
+    fn the_person_acted(&mut self) {
+        if self.a_key_repeats() {
+            return;
+        }
+        let state = self.state_mut();
+        let front = state.documents.focused();
+        state.pump.the_person_acted(front);
     }
 }
 
@@ -429,6 +503,64 @@ fn standing<W: NativeWindow + ?Sized>(window: &W) -> impl Fn(Kind) -> bool + use
         Kind::Script => script,
         Kind::Password => false,
     }
+}
+
+/// The document whose questions in a row `dialogue` is one of: none for what the person asked for, and
+/// for a password prompt, which has an end of its own ([`crate::password::ATTEMPTS`]).
+fn counted(dialogue: &Held) -> Option<DocumentId> {
+    match dialogue {
+        Held::Question { about, .. } => about.asker().map(super::asker::Asker::document),
+        Held::Script { document, .. } => Some(*document),
+        Held::Password { .. } => None,
+    }
+}
+
+/// The person said whether `document` may go on asking. A no answers everything of its that waits.
+pub(crate) fn may_go_on<W: NativeWindow + ?Sized>(
+    window: &mut W,
+    document: DocumentId,
+    proceed: bool,
+) {
+    let pump = &mut window.state_mut().pump;
+    if !pump.asked_first.remove(&document) {
+        // It closed while the question stood.
+        return;
+    }
+    pump.in_a_row.entry(document).or_default().answered(proceed);
+    if proceed {
+        return;
+    }
+    for dialogue in pump.held.take_all(|held| counted(held) == Some(document)) {
+        never_put(window, dialogue, STOPPED);
+    }
+    window.tell(NOW_STOPPED);
+}
+
+/// `dialogue` is not put, and `why` is said: it is answered as if the person had closed it.
+///
+/// One at a time, whatever the answer brings: a document that asks again at each no is not followed deeper.
+fn never_put<W: NativeWindow + ?Sized>(window: &mut W, dialogue: Held, why: &'static str) {
+    let pump = &mut window.state_mut().pump;
+    pump.never_put.push_back((dialogue, why));
+    if std::mem::replace(&mut pump.answering, true) {
+        return;
+    }
+    while let Some((dialogue, why)) = window.state_mut().pump.never_put.pop_front() {
+        window.tell(why);
+        match dialogue {
+            Held::Question { about, .. } => window.answer_the_question(about, false),
+            Held::Script {
+                document,
+                question,
+                number,
+            } => {
+                let answer = viewer_core::ScriptAnswer::dismissed(&question);
+                window.dispatch(Command::AnswerScript { document, answer }.in_answer_to(number));
+            }
+            Held::Password { document } => window.cancelled(document),
+        }
+    }
+    window.state_mut().pump.answering = false;
 }
 
 /// The toolkit's own dialogue for `dialogue`.

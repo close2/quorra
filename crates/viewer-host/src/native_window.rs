@@ -61,6 +61,7 @@ pub use launch::{FirstSize, Joining, Launch, Refusals, Sizing};
 pub use placing::{Extents, NOT_CENTRED, NOT_CENTRED_TITLE, Placement};
 pub use remembering::OnTheDesktop;
 pub use requests::{Asked, prints, takes_the_front};
+pub(crate) use smaller::ask_what_to_take_out;
 
 /// The identity a native window gives the one document it opens with.
 pub const DOCUMENT: DocumentId = DocumentId(1);
@@ -407,6 +408,8 @@ pub struct WindowState {
     /// What the dialogue of *Make Smaller…* says of the document it was asked for, until a save brings the
     /// bytes: a viewer in a worker has nothing to say of it while that save is under way.
     pub smaller_told: Option<crate::locked::Told>,
+    /// What is marked in the document that *Take Out What Is Marked…* was asked for, likewise.
+    pub taking_out: Option<crate::blackout::TakingOut>,
     /// The document the three steps were asked for, until the grant brings its bytes.
     pub archive_steps_for: Option<DocumentId>,
     /// What the person chose in the three steps, and answered for the file they were opened over.
@@ -569,8 +572,8 @@ pub struct WindowState {
     pub grid_size: crate::page_grid::GridSize,
     /// The small pictures of the pages of the document in front (ADR 11747).
     pub page_pictures: crate::page_pictures::PagePictures,
-    /// Pages being looked at for *Choose Pages*.
-    pub choosing: Option<crate::page_choice::looking::Looking>,
+    /// What is waited for before the pages can be chosen.
+    pub choosing: Option<crate::page_choice::in_a_window::Waited>,
     /// What is asked of the issuers of certificates (ADR 11487).
     pub issuers: crate::issuers::Issuers,
     /// The trusted lists' refresh, on a `fetch-trusted-lists` thread of its own while one is out,
@@ -847,6 +850,7 @@ impl WindowState {
             errand: None,
             smaller: None,
             smaller_told: None,
+            taking_out: None,
             archive_steps_for: None,
             archive_kept: None,
             shelf: None,
@@ -1356,7 +1360,6 @@ pub trait NativeWindow {
             ListOf::LockedCopy(told) => told.asked(),
             ListOf::UnlockedCopy(told) => told.asked_without(),
             ListOf::ForPeople(choosing) => choosing.asked(),
-            ListOf::TakeOut(taking) => taking.asked(),
             ListOf::Recent(listed) => crate::remembered::asked(listed),
             ListOf::Next(written) => written.next_asked(),
             ListOf::PageRange(pages) => pages.asked(),
@@ -1900,6 +1903,11 @@ pub trait NativeWindow {
     /// the place of; `false` for a toolkit that puts each question in a window of its own.
     fn question_waiting(&self) -> bool;
 
+    /// Whether the key press being handled is the repeat of one held down, where the toolkit says so.
+    fn a_key_repeats(&self) -> bool {
+        false
+    }
+
     /// Whether a script's question is up in a dialogue a second one — another document's script's —
     /// would take the place of; `false` for a toolkit that puts each in a window of its own.
     fn script_question_waiting(&self) -> bool;
@@ -2107,7 +2115,8 @@ pub trait NativeWindow {
                 state.endings.forget(document);
                 state.signed_changes.stop(document);
             }
-            Event::Damage(_) | Event::PassedNoEdit { .. } => {}
+            // A file reached elsewhere the seat has opened by now, which is whom that is for.
+            Event::Damage(_) | Event::PassedNoEdit { .. } | Event::ReachedElsewhere { .. } => {}
             Event::HeldInPlace { document, by } => {
                 let said = crate::past::held(by, &self.state().viewer.past(document));
                 self.tell(&said);
@@ -3525,8 +3534,21 @@ pub trait NativeWindow {
     ///
     /// Beside `document`'s own file, which need not be the one in front, and the core is told once
     /// the bytes are on disk — the one thing that takes the unsaved mark off (ADR 8415).
+    ///
+    /// Nothing is written that does not begin with the document: over a worker the bytes are another
+    /// process's word ([`crate::saving::extends`], ADR 4039).
     fn write_saved(&mut self, (document, save): (DocumentId, SaveNumber), bytes: &[u8]) {
         let mut is_the_document = false;
+        let extends = self
+            .state()
+            .viewer
+            .file_of(document)
+            .ok_or_else(|| crate::asker::ASKER_GONE.to_owned())
+            .and_then(|original| crate::saving::extends(&original, bytes));
+        if let Err(refusal) = extends {
+            self.written((document, save), Err(refusal));
+            return;
+        }
         let said = self
             .path_of(document)
             .ok_or_else(|| {
@@ -3856,6 +3878,12 @@ pub trait NativeWindow {
         }
     }
 
+    /// The same of a document that a worker reads, which nothing polls: a window looks while a worker is
+    /// waited for, and this says whether to look again.
+    fn mind_a_long_read(&mut self) -> bool {
+        hearing::mind_a_long_read(self)
+    }
+
     /// Whether this window has offered the key that stops a draw — [`crate::Waiting`].
     ///
     /// Read off the state's `warned` rather than asked of the drawing again, and the difference
@@ -3863,7 +3891,7 @@ pub trait NativeWindow {
     /// whether a clock has passed. A key that changed meaning a millisecond before the sentence
     /// appeared would be the guess the sentence exists to remove.
     fn waiting(&self) -> crate::Waiting {
-        if self.state().warned.is_some() {
+        if self.state().warned.is_some() || self.state().has_warned_of_a_read() {
             crate::Waiting::Warned
         } else {
             crate::Waiting::Nothing
@@ -3882,6 +3910,8 @@ pub trait NativeWindow {
         self.state_mut().messages.withdraw(Some(document), slow);
         if let Some(page) = stopped {
             self.say(&crate::stopped_drawing(Some(page)));
+        } else {
+            self.state_mut().stop_the_long_read();
         }
     }
 
@@ -4456,6 +4486,13 @@ pub trait NativeWindow {
                 state.behind_the_turn.append(due);
             }
             let Some((press, made)) = turn.press else {
+                if turn
+                    .command
+                    .as_ref()
+                    .is_some_and(crate::question_queue::is_the_persons)
+                {
+                    crate::PresentationPump::the_person_acted(self);
+                }
                 return turn.command;
             };
             self.state_mut().deciding = Some((made, false));
@@ -5212,11 +5249,7 @@ pub trait NativeWindow {
                 // The yes would read the document in this process, where a worker reads it so that this one
                 // does not (ADR 11701).
                 let _said_below = self.state_mut().converter.answer_unconfined(false, None);
-                let why = format!(
-                    "{} {}",
-                    question.reasons,
-                    crate::archiving::NOT_IN_THIS_PROCESS
-                );
+                let why = crate::archiving::not_converted_here(&question);
                 self.say(&why);
                 self.raise(
                     Some(document),
@@ -5306,10 +5339,8 @@ pub trait NativeWindow {
     ///
     /// As [`Self::show_in_folder`].
     fn begin_beside(&mut self, errand: crate::errand::Errand, path: &Path) -> Result<(), String> {
-        match self.state().viewer {
-            Seat::Here(_) => crate::errand::hands::begin(errand, path),
-            Seat::Confined(_) => Err(crate::errand::not_over_workers(errand)),
-        }
+        let read_by = crate::side::words(&self.state().viewer);
+        crate::errand::hands::begin(errand, path, read_by)
     }
 
     /// Puts up the short list `of` what is next, whose answer is [`Self::next_chosen`].
@@ -5332,7 +5363,7 @@ pub trait NativeWindow {
     fn begin_the_errand(&mut self) {
         if self.state_mut().errand.take() == Some(crate::errand::Errand::BlackOut) {
             // The tool is in the hand, and nothing is marked yet that could be asked about.
-            let _asks_nothing = crate::blackout::in_a_window::act(self, crate::blackout::Act::Mark);
+            crate::blackout::in_a_window::act(self, crate::blackout::Act::Mark);
             self.apply_the_chrome();
         }
     }

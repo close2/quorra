@@ -27,6 +27,10 @@ use viewer_seat::Seat;
 /// What a window is woken with, from another thread.
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
+/// How the pages of a file stand that a document was opened from ([`Seat::pages_put_in`]), whatever was
+/// done to them by the time it is compared.
+const AS_OPENED: usize = 0;
+
 /// The comparisons of a window's documents.
 #[derive(Default)]
 pub struct SignedChanges {
@@ -39,8 +43,8 @@ pub struct SignedChanges {
 struct Under {
     bytes: FileBytes,
     comparison: Comparison,
-    /// How many pages had been put into the document when the file was compared.
-    put_in: usize,
+    /// How the file's pages stand ([`Seat::pages_put_in`]), where the viewer said.
+    put_in: Option<usize>,
     /// How often something came.
     came: u64,
 }
@@ -99,7 +103,6 @@ impl SignedChanges {
         }
         if let Some(bytes) = viewer.file_to_compare(document) {
             self.compare(document, bytes, password, wake);
-            self.stands_as(viewer, document);
         }
     }
 
@@ -115,14 +118,15 @@ impl SignedChanges {
     ) {
         if viewer.was_signed(document) {
             self.compare(document, saved, password, wake);
-            self.stands_as(viewer, document);
+            self.stands_as(document, viewer.pages_as_saved(document));
         }
     }
 
-    /// Notes that the pages of `document` as they are now are those of the file it is compared as.
-    fn stands_as(&mut self, viewer: &Seat, document: DocumentId) {
+    /// Notes that the file `document` is compared as has its pages in the order called `put_in`
+    /// ([`Seat::pages_put_in`]).
+    fn stands_as(&mut self, document: DocumentId, put_in: Option<usize>) {
         if let Some(under) = self.running.get_mut(&document) {
-            under.put_in = viewer.pages_put_in(document);
+            under.put_in = put_in;
         }
     }
 
@@ -133,7 +137,7 @@ impl SignedChanges {
         Some(Compared {
             report: under.comparison.report(),
             came: under.came,
-            stands: viewer.pages_put_in(document) == under.put_in,
+            stands: under.put_in.is_some() && viewer.pages_put_in(document) == under.put_in,
         })
     }
 
@@ -160,7 +164,7 @@ impl SignedChanges {
             Under {
                 bytes,
                 comparison,
-                put_in: 0,
+                put_in: Some(AS_OPENED),
                 came: self.begun << 32,
             },
         );

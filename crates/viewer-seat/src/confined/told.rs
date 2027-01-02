@@ -12,6 +12,7 @@ use viewer_core::{
 };
 
 use super::Across;
+use crate::NotYet;
 
 impl Across {
     /// The counts and the yes and no of `document`.
@@ -25,6 +26,16 @@ impl Across {
     /// The same of the document in front.
     pub(crate) fn front_standing(&self) -> Option<&Standing> {
         self.standing(self.front?)
+    }
+
+    /// [`Seat::pages_put_in`](crate::Seat::pages_put_in).
+    pub(crate) fn pages_put_in(&self, document: DocumentId) -> Option<usize> {
+        self.documents.get(&document)?.pages_put_in()
+    }
+
+    /// [`Seat::pages_as_saved`](crate::Seat::pages_as_saved).
+    pub(crate) fn pages_as_saved(&self, document: DocumentId) -> Option<usize> {
+        self.documents.get(&document)?.pages_as_saved
     }
 
     /// What there is to tell about `document`.
@@ -67,6 +78,15 @@ impl Across {
         match self.of(document, &Method::EarlierStates(document)) {
             Some(Answered::EarlierStates(listed)) => Listed::clone(listed),
             _ => Listed::default(),
+        }
+    }
+
+    /// [`Seat::page_names`](crate::Seat::page_names).
+    pub(crate) fn page_names(&self, document: DocumentId) -> Result<Vec<String>, NotYet> {
+        let one = self.documents.get(&document).ok_or(NotYet)?;
+        match one.ask_by_method(&Method::PageNames(document))? {
+            Answered::PageNames(names) => Ok(names.to_vec()),
+            _ => Err(NotYet),
         }
     }
 

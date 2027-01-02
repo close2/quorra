@@ -58,8 +58,7 @@ const fn kind(query: Query<'_>) -> Kind {
         | Query::Popups
         | Query::Reports
         | Query::Readback => (true, true, false),
-        Query::PageGeometry(_)
-        | Query::LinkAt(_)
+        Query::LinkAt(_)
         | Query::TextAt(_)
         | Query::FieldAt(_)
         | Query::Caret { .. }
@@ -75,7 +74,8 @@ const fn kind(query: Query<'_>) -> Kind {
         | Query::Dirty
         | Query::SaveReadsTypingLanguage
         | Query::TimerDue => (false, true, false),
-        Query::PageLabel(_) => (false, true, true),
+        // Where a page stands is known of one that is still being read: its size is the page tree's.
+        Query::PageLabel(_) | Query::PageGeometry(_) => (false, true, true),
         Query::Text | Query::LogicalSelection | Query::AccessibilityTree => (true, false, false),
         Query::Measure(_) => (true, false, true),
         Query::Outline

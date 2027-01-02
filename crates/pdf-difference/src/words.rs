@@ -55,7 +55,7 @@ pub(crate) fn words(text: &str, placed: &[Placed]) -> Vec<Word> {
 }
 
 /// The upright rectangle around a glyph's four corners.
-fn bounds(quad: &[f32; 8]) -> Rect {
+pub(crate) fn bounds(quad: &[f32; 8]) -> Rect {
     let [ax, ay, bx, by, cx, cy, dx, dy] = *quad;
     Rect {
         min: Point::new(ax.min(bx).min(cx).min(dx), ay.min(by).min(cy).min(dy)),

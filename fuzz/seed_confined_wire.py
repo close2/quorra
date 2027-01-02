@@ -205,6 +205,7 @@ METHODS = {
     "PLACES": usize(0) + text("a") + u8(0) + u8(0),
     "COMMENTS": usize(0),
     "PICTURE": u8(1) + u64(1),
+    "PAGE_NAMES": u64(1),
 }
 # What is read on a thread beside the worker's is answered with this byte until it is there.
 ANSWERED_LATER = b"\x02"

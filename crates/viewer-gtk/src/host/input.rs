@@ -67,6 +67,7 @@ impl Host {
         self.state
             .trace
             .say(Topic::Events, format_args!("key {stated:?} arrives"));
+        viewer_host::PresentationPump::the_person_acted(self);
         // **A sound that sounds takes Escape**, before the table gives the key its other meanings:
         // the one key a person reaches for to silence a window (ADRs 3301, 3329).
         // A clip's pictures stop with it, and a silent clip's pictures take the key alone (ADR
@@ -463,12 +464,10 @@ impl Host {
         focused.is_ancestor(&self.ui.fixed)
     }
 
-    /// What *Black Out…* and its like do, and the dialogue one of them asks for.
+    /// What *Black Out…* and its like do.
     fn black_out(&mut self, act: viewer_host::blackout::Act) {
         self.put_the_bar_away();
-        if let Some(of) = viewer_host::blackout::in_a_window::act(self, act) {
-            self.ask_a_list(of);
-        }
+        viewer_host::blackout::in_a_window::act(self, act);
         self.refresh_chrome();
     }
 

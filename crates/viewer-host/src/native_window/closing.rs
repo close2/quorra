@@ -7,7 +7,8 @@
 //! ([`NativeWindow::close_unasked`]).
 //!
 //! An edit that waits for a page's read has raised no such event yet, so the queue is asked beside it
-//! ([`crate::loading::documents_with_an_edit`], ADRs 10181, 10262).
+//! ([`crate::loading::documents_with_an_edit`], ADRs 10181, 10262), and so is a viewer behind a pipe,
+//! which may not have answered the edit it was sent ([`viewer_seat::Seat::changes_are_owed`]).
 
 use std::collections::VecDeque;
 
@@ -107,6 +108,9 @@ fn unsaved_in<W: NativeWindow + ?Sized>(window: &mut W, closing: Closing) -> Vec
         .collect();
     open.into_iter()
         .filter(|(id, _)| {
+            if (*id == front || closing == Closing::Window) && state.viewer.changes_are_owed(*id) {
+                return true;
+            }
             if *id == front {
                 state.showing.dirty || waited_for.contains(id)
             } else {

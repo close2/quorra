@@ -20,6 +20,7 @@ mod numbered;
 mod one;
 mod pages;
 mod reads_there;
+mod steps;
 mod suspects;
 mod told;
 mod window_wide;
@@ -27,6 +28,7 @@ mod window_wide;
 use std::collections::{BTreeMap, VecDeque};
 use std::time::Instant;
 
+use pdf_model::action::RemoteGoTo;
 use pdf_model::progress::Reading;
 use pdf_model::restriction::Operation;
 use pdf_model::view::{QualifiedName, ShownValue};
@@ -34,7 +36,7 @@ use pdf_sandbox::lockdown::Confinement;
 use pdf_syntax::FileBytes;
 use viewer_confined::{Answered, ConfinedError, Method, Reply, Traffic};
 use viewer_core::{
-    Allowed, Answer, Command, DocumentId, Event, InFront, MarkedPage, Matching, Query,
+    Allowed, Answer, Command, DocumentId, Event, InFront, MarkedPage, Matching, Purpose, Query,
     QuestionNumber, RenderToken, Rendered, RestrictionOverride, Step, Viewer,
 };
 
@@ -43,6 +45,7 @@ use courier::Ask;
 use keeper::{Earlier, Which};
 use numbered::number_of;
 use one::{One, Shared, Size};
+pub use pages::{Arrived, PagePart};
 use window_wide::{For, ToldOfTheWindow, again, whom};
 
 /// How many questions of the workers the seat remembers the askers of, newest kept.
@@ -50,6 +53,17 @@ const MOST_QUESTIONS: usize = 256;
 
 /// Why an earlier state of a document cannot be opened.
 const NO_FILE: &str = "the file it is a state of is not this window's to open again";
+
+/// A file supplied for a link, under the name of a document that may open beside the one it is in.
+#[derive(Debug)]
+struct Supplied {
+    /// The document the link is in.
+    from: DocumentId,
+    /// The name.
+    into: DocumentId,
+    /// The file, until it is opened under the name.
+    bytes: Option<FileBytes>,
+}
 
 /// The viewer of one window, whose documents are read by a confined worker each, as the window's thread
 /// holds it.
@@ -74,6 +88,10 @@ pub struct Across {
     matching: Matching,
     /// Which document asked what.
     askers: VecDeque<(QuestionNumber, DocumentId)>,
+    /// The name held out for a document a link opens beside this one, until the next file is supplied.
+    offered: Option<DocumentId>,
+    /// The file last supplied under such a name, until the worker it went to has answered.
+    supplied: Option<Supplied>,
     /// What is answered while no document is there.
     nobody: Box<Viewer>,
     /// What confines the workers, once one has run.
@@ -103,6 +121,8 @@ impl Across {
             size,
             matching: Matching::default(),
             askers: VecDeque::new(),
+            offered: None,
+            supplied: None,
             nobody: Box::new(Viewer::new(width, height, scale)),
             confinement: None,
             crossed: Traffic::default(),
@@ -117,6 +137,10 @@ impl Across {
             Command::RenderReady { token, rendered } => return self.drawn(token, rendered),
             Command::Focus(id) => return self.focus(id),
             Command::Close(id) => return self.close(id),
+            Command::Beside(name) => {
+                self.offered = name;
+                return Vec::new();
+            }
             Command::OpenEarlierState { id, of, state } => {
                 return self.open_earlier(id, of, Which::State(state));
             }
@@ -134,12 +158,89 @@ impl Across {
         if let Command::Open { id, .. } = command {
             events = self.starts(id, None);
         }
+        if let Some(from) = whose {
+            self.supplies(from, &command, &mut events);
+        }
         match whose.and_then(|id| self.documents.get_mut(&id)) {
             Some(one) => one.send(command),
             // An answer to a document that is gone answers nothing, and says so as a viewer does.
             None => events.extend(self.nobody.handle(command)),
         }
         events
+    }
+
+    /// `command` goes to the worker of `from`. Where it carries a file a link named and a name is held out
+    /// for it, that worker is told of the name and the file is kept for the one that may open it.
+    ///
+    /// Where it says that no such file comes after all, the prompt for its password was closed, and the
+    /// worker that was to open it goes.
+    fn supplies(&mut self, from: DocumentId, command: &Command, events: &mut Vec<Event>) {
+        let (Command::Supply { purpose, bytes } | Command::SupplyFor { purpose, bytes, .. }) =
+            command.bare()
+        else {
+            return;
+        };
+        if !matches!(purpose, Purpose::RemoteDocument | Purpose::LaunchDocument) {
+            return;
+        }
+        let Some(bytes) = bytes else {
+            let unopened = self
+                .supplied
+                .as_ref()
+                .filter(|supplied| supplied.from == from)
+                .map(|supplied| supplied.into)
+                .filter(|into| {
+                    self.documents
+                        .get(into)
+                        .is_some_and(|one| one.opened().is_none())
+                });
+            if let Some(into) = unopened {
+                self.documents.remove(&into);
+                self.supplied = None;
+                self.leaves(into, events);
+            }
+            return;
+        };
+        let Some(into) = self.offered.take() else {
+            return;
+        };
+        if let Some(one) = self.documents.get_mut(&from) {
+            one.send(Command::OpensElsewhere(into));
+            self.supplied = Some(Supplied {
+                from,
+                into,
+                bytes: Some(bytes.clone().into()),
+            });
+        }
+    }
+
+    /// A link out of the document `from` opens its file under `into`, in a worker of its own.
+    fn reached(
+        &mut self,
+        from: DocumentId,
+        into: DocumentId,
+        link: Box<RemoteGoTo>,
+        events: &mut Vec<Event>,
+    ) {
+        // A worker is believed about the name it was offered and no other.
+        let Some(bytes) = self
+            .supplied
+            .as_mut()
+            .filter(|supplied| supplied.from == from && supplied.into == into)
+            .and_then(|supplied| supplied.bytes.take())
+        else {
+            return;
+        };
+        events.extend(self.starts(into, None));
+        if let Some(one) = self.documents.get_mut(&into) {
+            one.send(Command::ReachedBy { id: into, link });
+            one.send(Command::Open {
+                id: into,
+                bytes,
+                password: None,
+                fragment: None,
+            });
+        }
     }
 
     /// The document that asked what `command` answers.
@@ -372,6 +473,11 @@ impl Across {
         }
     }
 
+    /// [`Seat::lends_machine_faces`](crate::Seat::lends_machine_faces).
+    pub(crate) const fn lends_machine_faces(&self) -> bool {
+        self.shared.lends_faces
+    }
+
     /// Lends every worker the faces of this machine, those there are and those to come.
     pub(crate) fn lend_machine_faces(&mut self) {
         if !std::mem::replace(&mut self.shared.lends_faces, true) {
@@ -457,6 +563,16 @@ impl Across {
             }
             self.did_not_come(id, &mut events);
         }
+        // The worker it was supplied to has made something else of it, or nothing.
+        if self.supplied.as_ref().is_some_and(|supplied| {
+            supplied.bytes.is_some()
+                && self
+                    .documents
+                    .get(&supplied.from)
+                    .is_none_or(One::is_answered)
+        }) {
+            self.supplied = None;
+        }
         events
     }
 
@@ -469,6 +585,7 @@ impl Across {
             self.askers.push_back((*number, id));
         }
         match event {
+            Event::ReachedElsewhere { into, link, .. } => self.reached(id, into, link, events),
             Event::Opened { .. } => {
                 events.push(event);
                 if self.front != Some(id) {
@@ -540,6 +657,11 @@ impl Across {
     /// The document the window shows.
     fn shown(&self) -> Option<&One> {
         self.documents.get(&self.front?)
+    }
+
+    /// The same, to be told of.
+    fn shown_mut(&mut self) -> Option<&mut One> {
+        self.documents.get_mut(&self.front?)
     }
 
     /// [`Seat::ask`](crate::Seat::ask).
@@ -636,9 +758,27 @@ impl Across {
         self.documents.get(&document)?.page()
     }
 
+    /// [`Seat::changes_are_owed`](crate::Seat::changes_are_owed).
+    pub(crate) fn changes_are_owed(&self, document: DocumentId) -> bool {
+        self.documents
+            .get(&document)
+            .is_some_and(One::changes_are_owed)
+    }
+
     /// The pages on the screen.
     pub(crate) fn pages_in_sight(&self) -> Vec<usize> {
         self.shown().map_or_else(Vec::new, One::pages_in_sight)
+    }
+
+    /// [`Seat::part_of`](crate::Seat::part_of).
+    pub(crate) fn part_of(&self, page: usize) -> Option<PagePart> {
+        self.shown()?.pages_shown().part_of(page)
+    }
+
+    /// [`Seat::arrived`](crate::Seat::arrived).
+    pub(crate) fn arrived(&mut self) -> Vec<Arrived<'_>> {
+        self.shown_mut()
+            .map_or_else(Vec::new, |one| one.pages_shown_mut().arrived())
     }
 
     /// The file `document` was opened from, where this window gave it.
