@@ -9,6 +9,7 @@
 use std::path::PathBuf;
 
 use render_raster::QuorraWindowRenderer;
+use viewer_host::errand::{self, Errand};
 // `--coverage`'s answer is the device library's type, read by the lane decision (ADR 2052).
 pub(crate) use viewer_device::lane::CoverageChoice;
 
@@ -161,6 +162,8 @@ pub(crate) struct Arguments {
     pub(crate) supersample: u32,
     /// Where what the person changes is kept (ADR 11240).
     pub(crate) keeper: viewer_host::kept_settings::Keeper,
+    /// `--errand`: what is done with the document, from a file manager's menu say (ADR 11657).
+    pub(crate) errand: Option<Errand>,
 }
 
 /// What the person changed, from their file of settings, read once and before the words that are
@@ -198,6 +201,7 @@ pub(crate) fn arguments(began: std::time::Instant) -> Arguments {
     let mut backend = DEFAULT_BACKEND;
     let mut backend_asked_for = false;
     let mut opens_at = None;
+    let mut errand = None;
     let typed: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     let start = kept(&typed);
     let mut said = start.words();
@@ -282,6 +286,15 @@ pub(crate) fn arguments(began: std::time::Instant) -> Arguments {
                 eprintln!("--page wants a page number, counting from 1");
                 std::process::exit(2);
             }
+        } else if argument == errand::WORD {
+            let named = arguments.next();
+            match Errand::named(named.as_ref().and_then(|named| named.to_str())) {
+                Ok(named) => errand = Some(named),
+                Err(refused) => {
+                    viewer_host::say!("{refused}");
+                    std::process::exit(2);
+                }
+            }
         } else if argument == viewer_host::start::CHOSEN {
             // What follows was chosen in the window without a document (ADR 11488).
         } else if argument.to_string_lossy().starts_with("--") {
@@ -300,17 +313,17 @@ pub(crate) fn arguments(began: std::time::Instant) -> Arguments {
         .iter()
         .map(|word| viewer_host::Named::from_argument(word));
     let Some(viewer_host::Named { path, fragment }) = documents.next() else {
+        if let Some(errand) = errand {
+            viewer_host::say!("{} {} needs a file after it", errand::WORD, errand.word());
+            std::process::exit(2);
+        }
         usage();
-        std::process::exit(
-            match crate::start::without_a_document(start.keeper(), &typed) {
-                Ok(()) => 0,
-                Err(refused) => {
-                    viewer_host::say!("{refused}");
-                    2
-                }
-            },
-        );
+        without_a_document(&start, &typed, said.into_parts().0, None);
     };
+    if let Some(errand) = errand.filter(|errand| !errand.needs_the_pages()) {
+        let typed = errand::without_it(&typed, Some(&path));
+        without_a_document(&start, &typed, said.into_parts().0, Some((errand, path)));
+    }
     let also = documents.collect();
 
     say_what_this_build_cannot_do();
@@ -342,7 +355,26 @@ pub(crate) fn arguments(began: std::time::Instant) -> Arguments {
         coverage,
         supersample,
         keeper: start.keeper(),
+        errand,
     }
+}
+
+/// The window without a document, with the errand that is `begun` done in it, and then the end of this
+/// program.
+fn without_a_document(
+    start: &viewer_host::kept_settings::AtLaunch,
+    typed: &[std::ffi::OsString],
+    settings: viewer_host::Settings,
+    begun: Option<(Errand, PathBuf)>,
+) -> ! {
+    let shown = crate::start::without_a_document(start.keeper(), typed, settings, begun);
+    std::process::exit(match shown {
+        Ok(()) => 0,
+        Err(refused) => {
+            viewer_host::say!("{refused}");
+            2
+        }
+    })
 }
 
 /// The four words that answer ISO 32000-2 §8.11.4.4's two categories about the reader.
@@ -625,6 +657,7 @@ fn usage() {
     eprintln!("  --page N      open at page N, counting from 1 as the title bar does.");
     eprintln!("  a.pdf b.pdf   every document after the first opens as a tab beside it, once the");
     eprintln!("                first page is on the screen; Ctrl + O types the path of another.");
+    eprintln!("  --errand E F  do one thing with the file F: smaller, archive or black-out.");
     eprintln!("  doc.pdf#...   ISO 32000-2 Annex O's fragment identifier, which says where to");
     eprintln!("                open: page=5, nameddest=Chapter3, zoom=150,0,792, view=FitH,700,");
     eprintln!("                viewrect=..., comment=..., structelem=.... Parameters are");

@@ -372,7 +372,7 @@ impl App {
 
     /// Starts the thread for a report a person waits for, where the window has none out
     /// (ADR 10232).
-    fn prepare_what_waits(&mut self) {
+    pub(crate) fn prepare_what_waits(&mut self) {
         if self.preparing.is_none() && self.viewer.wants_a_preparation() {
             self.prepare();
         }
@@ -388,6 +388,7 @@ impl App {
         let scrolled = page_moved && moves.all(room::scrolls);
         self.pump_what_waited(queue, VecDeque::new());
         self.mind_the_marks();
+        self.look_for_every_file();
         if page_moved {
             self.settle_the_room(scrolled);
         }
@@ -1053,10 +1054,7 @@ impl App {
                     viewer_host::tell!("note: {line}");
                 }
                 viewer_host::archiving::Arrived::Finished { path, converted } => {
-                    viewer_host::tell!(
-                        "note: {}",
-                        viewer_host::archiving::write_beside(&path, &converted)
-                    );
+                    self.archive_copy_finished(&path, &converted);
                 }
             }
         }
@@ -1235,6 +1233,7 @@ answers in two places"
             // is kept beside it (ADR 10167).
             Event::Closed(document) => {
                 self.messages.forget(document);
+                self.endings.forget(document);
                 self.signatures.changes.stop(document);
             }
             Event::PassedNoEdit { .. } => {}

@@ -1898,6 +1898,20 @@ int main(int argc, char **argv)
         fprintf(stderr, "this program was compiled against another set of owed kinds\n");
         return 1;
     }
+    /* The tiles of a window without a document: what stands over them, and the first one's word. */
+    char over[64] = {0};
+    char word[32] = {0};
+    size_t whole = 0;
+    size_t row = 0;
+    bool on_the_pages = true;
+    if (!check("quorra_errand_text", quorra_errand_text(0, QUORRA_ERRAND_HEADING, over, sizeof over, &whole))
+        || !check("quorra_errand_text", quorra_errand_text(0, QUORRA_ERRAND_WORD, word, sizeof word, &whole))
+        || !check("quorra_errand_read", quorra_errand_read(0, &row, &on_the_pages))
+        || on_the_pages || quorra_errand_read(quorra_errand_count(), &row, NULL) != QUORRA_OUT_OF_RANGE) {
+        return 1;
+    }
+    printf("errands %zu, over them \"%s\"; the first is %s, begun after --errand\n", quorra_errand_count(),
+           over, word);
     /* The panels every window offers, by the library's count and its one wording for each. */
     printf("panels offered %u (header %u):", quorra_tab_count(), QUORRA_TAB_COUNT);
     for (uint32_t tab = 0; tab < quorra_tab_count(); ++tab) {

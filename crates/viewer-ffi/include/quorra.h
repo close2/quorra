@@ -518,7 +518,8 @@ extern "C" {
 #define QUORRA_ACT_TAKE_OUT           48u /* what goes with the marks and what stays put up, by the same call */
 #define QUORRA_ACT_COPY_FOR_PEOPLE    49u /* whom a copy is for put up, step by step, by the same call */
 #define QUORRA_ACT_MAKE_SMALLER       50u /* the dialogue of *Make Smaller* put up: quorra_window_smaller_open */
-#define QUORRA_ACT_COUNT 51u
+#define QUORRA_ACT_NEXT_ERRAND        51u /* what is next with the file that was written put up: quorra_window_list_read */
+#define QUORRA_ACT_COUNT 52u
 
 /* What quorra_menu_text reads of a row of the menus (ADR 11172). */
 #define QUORRA_MENU_HEADING     0u
@@ -2692,7 +2693,13 @@ typedef struct quorra_owed quorra_owed;
                               * sight, quorra_window_finds_read */
 #define QUORRA_OWED_SMALLER 33u /* the dialogue of *Make Smaller* came, went or says something else:
                                 * quorra_window_smaller_read, QUORRA_NO_ANSWER for one that is to go */
-#define QUORRA_OWED_KIND_COUNT 34u
+#define QUORRA_OWED_SHOW_FILE 34u /* quorra_owed_text: the path of a file this window wrote, to be shown where it
+                                  * lies. This and the next two are owed only for the bits of
+                                  * quorra_window_hands (ADR 11659) */
+#define QUORRA_OWED_SEND_FILE 35u /* quorra_owed_text: the path of one that is to go to the program for mail */
+#define QUORRA_OWED_BEGIN_ERRAND 36u /* quorra_owed_text: the path of the file the errand quorra_owed_errand gives
+                                     * begins with, in a window beside this one */
+#define QUORRA_OWED_KIND_COUNT 37u
 
 /* What a REPAINT record changed since the caller was last told, quorra_owed_repaint's bits
  * (ADR 2168). */
@@ -3067,7 +3074,8 @@ void quorra_owed_free(quorra_owed *owed);
 size_t quorra_owed_count(const quorra_owed *owed);
 int32_t quorra_owed_kind(const quorra_owed *owed, size_t index, uint32_t *kind);
 /* The text of a SAID, TITLE, PASSWORD, QUESTION, CLIPBOARD, ARCHIVE, SCRIPT, PRINT, LIST_OPENS,
- * OPEN_FILE, OPEN_URI, PREFERENCES, FRESH_COPY, TYPING_LANGUAGE, FREE_TEXT, FILE_OPENED or FILE_FORGOTTEN record, whose
+ * OPEN_FILE, OPEN_URI, PREFERENCES, FRESH_COPY, TYPING_LANGUAGE, FREE_TEXT, FILE_OPENED,
+ * FILE_FORGOTTEN, SHOW_FILE, SEND_FILE or BEGIN_ERRAND record, whose
  * QUORRA_OWED_* line says what it holds; QUORRA_WRONG_KIND for others. A host that asks for every
  * record's text and takes QUORRA_WRONG_KIND for none needs no list of its own. */
 int32_t quorra_owed_text(const quorra_owed *owed, size_t index, char *out, size_t cap,
@@ -3138,6 +3146,11 @@ int32_t quorra_window_properties_read(const quorra_window *window, quorra_panel 
  * when no longer; while it is not, nothing of the list is built. A list that moved is a QUORRA_OWED_PANELS
  * record as any panel is (ADR 11322). */
 int32_t quorra_window_changes_in_sight(quorra_window *window, bool in_sight);
+/* The list of files is on the screen and turned to, or is no longer. Until a caller says so,
+ * quorra_window_attachments_read lists the document's own files and those of the page in view. From then on
+ * every file the document carries is looked for beside the caller's thread, and a QUORRA_OWED_PANELS record
+ * names the list again once they are found (ADR 11687). */
+int32_t quorra_window_files_in_sight(quorra_window *window, bool in_sight);
 /* Whether the document has what a line says; one that was taken back is shown pale, one that was taken
  * out struck through. */
 #define QUORRA_STANDS_DONE       0u
@@ -4311,6 +4324,38 @@ int32_t quorra_settings_list_back(quorra_settings *settings, quorra_list *list, 
 #define QUORRA_START_SEARCH       15u /* the empty line that searches a long list; empty where the list is short */
 #define QUORRA_START_NONE_FOUND   16u /* what stands in the list's place while a search finds none */
 int32_t quorra_start_read(quorra_settings *settings, quorra_start **start);
+/* Errands (ADRs 11657, 11659): what a person comes for with a file in the hand, each a tile of a window without
+ * a document. `row` is the row of the menus that is its command, for quorra_menu_text's label and large picture;
+ * one that is done `on_the_pages` opens the file as a document. */
+#define QUORRA_ERRAND_SENTENCE 0u /* under its name */
+#define QUORRA_ERRAND_ASKS_FOR 1u /* the title of the chooser for its file */
+#define QUORRA_ERRAND_WORD     2u /* after --errand on a command line */
+#define QUORRA_ERRAND_HEADING  3u /* over all of them */
+#define QUORRA_ERRAND_WORKS    4u /* said while an archive copy is made */
+#define QUORRA_ERRAND_STOP     5u /* the button that ends it */
+#define QUORRA_ERRAND_ONE_AT_A_TIME 6u /* said of another that is begun meanwhile */
+size_t quorra_errand_count(void);
+int32_t quorra_errand_read(size_t errand, size_t *row, bool *on_the_pages);
+int32_t quorra_errand_text(size_t errand, uint32_t part, char *out, size_t cap, size_t *needed);
+/* `errand` begins with the file `window` was opened on. Called before its first quorra_window_resize, and not
+ * followed by one unless the errand is done on the pages: no page is drawn, and the dialogue of the errand is
+ * owed from quorra_window_tick once the file is read, QUORRA_OWED_SMALLER or QUORRA_OWED_ARCHIVE, after a
+ * QUORRA_OWED_PASSWORD where it needs one. The line at its end is read as every line is. *Open* there opens the
+ * new file in this window, which then wants a size. QUORRA_WRONG_KIND for a window that has one already. */
+int32_t quorra_window_begin(quorra_window *window, size_t errand);
+/* What the caller's program does with a file that was written, said before the first is: the line at the end
+ * offers these beside *Open*, and each is owed when it is pressed. A window that is told of none offers *Open*
+ * alone. */
+#define QUORRA_HAND_SHOWS   1u /* shows it in its folder: QUORRA_OWED_SHOW_FILE */
+#define QUORRA_HAND_SENDS   2u /* gives it to the program for mail: QUORRA_OWED_SEND_FILE */
+#define QUORRA_HAND_GOES_ON 4u /* begins an errand with it: QUORRA_OWED_BEGIN_ERRAND */
+int32_t quorra_window_hands(quorra_window *window, uint32_t hands);
+/* What `window` is making, which ends with it. Escape with Shift, by quorra_window_press, stops it. */
+#define QUORRA_WORK_NOTHING 0u
+#define QUORRA_WORK_ARCHIVE 1u /* an archive copy: no line above the page speaks of it while it is made */
+#define QUORRA_WORK_COPY    2u /* another copy, whose line has a button that stops it */
+int32_t quorra_window_work(const quorra_window *window, uint32_t *work);
+int32_t quorra_owed_errand(const quorra_owed *owed, size_t index, size_t *errand);
 void quorra_start_free(quorra_start *start);
 size_t quorra_start_len(const quorra_start *start);
 /* Whether the file in `row` is gone: it can be looked for, or forgotten. What is found is opened by its path. */

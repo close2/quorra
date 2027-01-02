@@ -17,6 +17,7 @@ use pdf_model::view::WidgetAppearances;
 use gtk4::prelude::*;
 use gtk4::{gio, glib};
 use viewer_gtk::{Host, Opening};
+use viewer_host::errand::{self, Errand};
 use viewer_host::kept_settings::at_launch;
 use viewer_host::native_window::NativeWindow;
 use viewer_host::{IGNORE_RESTRICTIONS, Topic, Trace, parse_topics};
@@ -52,6 +53,8 @@ struct Arguments {
     /// window that serves what that boundary carries so far and names the rest (ADR 5005). Off by
     /// default until the window on it does everything this one does (`doc/todo/15`).
     confined: bool,
+    /// `--errand`: what is done with the document, from a file manager's menu say (ADR 11657).
+    errand: Option<Errand>,
 }
 
 /// Why a command line opens no document.
@@ -81,6 +84,7 @@ fn arguments(
     let mut proxy_pages = viewer_host::stand_in::RETAINED_PAGES;
     let mut processor = false;
     let mut confined = false;
+    let mut errand = None;
     let mut words = words.into_iter();
     while let Some(word) = words.next() {
         if said
@@ -98,6 +102,8 @@ fn arguments(
             proxy_pages = viewer_host::stand_in::retained_pages(words.next().as_deref())?;
         } else if word == viewer_host::start::CHOSEN {
             // What follows was chosen in the window without a document (ADR 11488).
+        } else if word == errand::WORD {
+            errand = Some(Errand::named(words.next().as_deref())?);
         } else if word == "--cpu" {
             processor = true;
         } else if word == "--confined" {
@@ -118,6 +124,13 @@ fn arguments(
         }
     }
     let mut documents = documents.into_iter();
+    if let Some(errand) = errand
+        && (confined || documents.len() == 0)
+    {
+        let without = format!("{} {} needs a file after it", errand::WORD, errand.word());
+        let with = format!("{} is not done with --confined", errand::WORD);
+        return Err(Stops::Wrong(if confined { with } else { without }));
+    }
     let document = documents.next().ok_or_else(|| {
         let usage = format!(
             "usage: quorra-gtk [--trace[=topics]] [--draw-widget-appearances] \
@@ -127,8 +140,9 @@ fn arguments(
              [--submissions=refuse|ask|warn|send] \
              [--launched-documents=refuse|ask|warn|open] \
              [--media-files=refuse|ask|warn|open] [--separations=on|off] {} \
-             [--proxy-pages N] [--cpu] [--confined] <file.pdf>...",
-            viewer_host::ReaderWords::USAGE
+             [--proxy-pages N] [--cpu] [--confined] [--errand <{}>] <file.pdf>...",
+            viewer_host::ReaderWords::USAGE,
+            Errand::ALL.map(Errand::word).join("|")
         );
         // The confined window is asked for by the word that names it, and has no window of this kind.
         if confined {
@@ -148,18 +162,24 @@ fn arguments(
         proxy_pages,
         processor,
         confined,
+        errand,
     })
 }
 
 /// Nothing was named: a window to choose it in, and then this program again with what was chosen
-/// (ADR 11405).
+/// (ADR 11405). An errand that is `begun` is done in it.
 fn without_a_document(
     keeper: viewer_host::kept_settings::Keeper,
     typed: &[std::ffi::OsString],
+    settings: viewer_host::Settings,
+    begun: Option<(Errand, std::path::PathBuf)>,
 ) -> glib::ExitCode {
-    let start = std::rc::Rc::new(std::cell::RefCell::new(viewer_host::start::Start::new(
-        keeper,
-    )));
+    let mut window = viewer_host::start::Start::new(keeper).under(settings);
+    if let Some((errand, path)) = begun {
+        // It is none on the pages, so the window is not done with it.
+        let _not_done = window.takes_up(errand, path);
+    }
+    let start = std::rc::Rc::new(std::cell::RefCell::new(window));
     let shown = viewer_gtk::start::choose(&start);
     let refused = start.borrow().goes_on(typed);
     if let Some(refused) = refused {
@@ -196,13 +216,20 @@ fn main() -> glib::ExitCode {
         Ok(arguments) => arguments,
         Err(Stops::NoDocument(usage)) => {
             viewer_host::say!("{usage}");
-            return without_a_document(start.keeper(), &typed);
+            let settings = start.words().into_parts().0;
+            return without_a_document(start.keeper(), &typed, settings, None);
         }
         Err(Stops::Wrong(complaint)) => {
             viewer_host::say!("{complaint}");
             return glib::ExitCode::FAILURE;
         }
     };
+    if let Some(errand) = arguments.errand.filter(|errand| !errand.needs_the_pages()) {
+        let path = arguments.document.path;
+        let typed = errand::without_it(&typed, Some(&path));
+        let named = Some((errand, path));
+        return without_a_document(start.keeper(), &typed, arguments.settings, named);
+    }
     let trace = if arguments.topics == 0 {
         Trace::off(began)
     } else {
@@ -250,6 +277,7 @@ fn main() -> glib::ExitCode {
         host.borrow_mut().state_mut().keeper = start.keeper();
         host.borrow_mut().state_mut().shelf = start.keeper().shelf(viewer_gtk::CODEC);
         host.borrow_mut().state_mut().files = start.keeper().files();
+        host.borrow_mut().state_mut().errand = arguments.errand;
         host.borrow_mut().retain_pages(arguments.proxy_pages);
         if let Some(lane) = lane.take() {
             host.borrow_mut().draw_on_the_device(lane);
@@ -331,6 +359,18 @@ mod tests {
         };
         assert!(matches!(read("--cpu"), super::Stops::NoDocument(_)));
         assert!(matches!(read("--no-such-word"), super::Stops::Wrong(_)));
+    }
+
+    /// An errand is one of the table's and has its file (ADR 11657).
+    #[test]
+    fn an_errand_is_named_with_its_file() {
+        let read = |words: &[&str]| arguments(words.iter().map(|&word| word.to_owned()));
+        let smaller = read(&["--errand", "smaller", "a.pdf"]).expect("an errand and its file");
+        assert_eq!(smaller.errand, Some(viewer_host::errand::Errand::Smaller));
+        assert_eq!(smaller.document.path.to_string_lossy(), "a.pdf");
+        assert!(read(&["--errand", "a.pdf"]).is_err());
+        assert!(read(&["--errand", "smaller"]).is_err());
+        assert!(read(&["--confined", "--errand", "smaller", "a.pdf"]).is_err());
     }
 
     #[test]

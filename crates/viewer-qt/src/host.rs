@@ -88,6 +88,8 @@ pub(crate) use input::{command_not_found, command_prompt, no_page_field};
 pub(crate) use notes::{leader_cycles, reached_stop, rule_pieces, rule_thickness};
 pub(crate) use panels::{outline_ink, qt_page};
 pub(crate) use ribbon::in_two_lines;
+pub(crate) use smaller::stated_smaller;
+pub(crate) use tools::picture_steps;
 
 use forms::Placement;
 use panels::Flat;
@@ -330,14 +332,11 @@ pub struct Host {
     files_of: Option<viewer_host::OpenedOver<Vec<String>>>,
     /// The file the dialogue of *Save a Copy…* asks about.
     copy_of: Option<viewer_host::OpenedOver<Option<viewer_host::clean::Copying>>>,
-    /// The list that is up with the file it was put up over, what it shows, and what stands in it.
+    /// The list that is up with the file it was put up over, and what it shows.
     list: Option<(
         viewer_host::OpenedOver<viewer_host::list_dialogue::ListOf>,
         viewer_host::list_dialogue::ListAsked,
-        viewer_host::list_dialogue::ListAnswer,
     )>,
-    /// The files chosen by that list's second button, until its answer.
-    list_files: Vec<PathBuf>,
     /// §12.5.6.6's annotation being typed into, and what it said when that began, with the file it is an
     /// object of: the letters go to no other file's annotation of the same number (ADRs 9603, 11313).
     free_text: Option<(viewer_host::OpenedOver<pdf_syntax::ObjectId>, String)>,
@@ -578,7 +577,6 @@ impl Host {
             files_of: None,
             copy_of: None,
             list: None,
-            list_files: Vec::new(),
             free_text: None,
             marks_words: false,
         })
@@ -592,6 +590,10 @@ impl Host {
 /// Each forwards to this host's own method of the same name, which a path through the type
 /// reaches before the trait's: inherent methods are looked up first.
 impl NativeWindow for Host {
+    fn offer_the_next(&mut self, of: viewer_host::list_dialogue::ListOf) {
+        self.ask_a_list(of);
+    }
+
     fn state(&self) -> &WindowState {
         &self.state
     }

@@ -3,7 +3,7 @@
 
 use viewer_host::clean::Copying;
 use viewer_host::native_window::NativeWindow;
-use viewer_host::smaller::{CLOSE, Did, GO, Id, Making, Row, STOP};
+use viewer_host::smaller::{CLOSE, Did, GO, Id, Making, Row, STOP, Shown};
 
 use super::Host;
 use crate::bridge::ffi::{QtSmaller, QtSmallerRow};
@@ -11,30 +11,7 @@ use crate::bridge::ffi::{QtSmaller, QtSmallerRow};
 impl Host {
     /// The dialogue as it is now.
     pub(crate) fn smaller(&self) -> QtSmaller {
-        let shown = self.state.smaller.as_ref().map(Making::shown);
-        let up = shown.is_some();
-        let (title, about, rows, says, good, works) = shown.map_or_default(|shown| {
-            (
-                shown.title.to_owned(),
-                shown.about,
-                shown.rows.iter().map(row).collect(),
-                shown.says,
-                shown.good,
-                shown.works,
-            )
-        });
-        QtSmaller {
-            up,
-            title,
-            about,
-            rows,
-            says,
-            good,
-            works,
-            go: GO.to_owned(),
-            stop: STOP.to_owned(),
-            close: CLOSE.to_owned(),
-        }
+        stated_smaller(self.state.smaller.as_ref().map(Making::shown))
     }
 
     /// A person pressed the row `id`, or set it.
@@ -64,6 +41,33 @@ impl Host {
     /// The file that is chosen is to be saved: the place is asked for next.
     pub(crate) fn smaller_goes(&mut self) {
         self.ask_for_a_copy(Some(Copying::Smaller));
+    }
+}
+
+/// The dialogue `shown`, or none.
+pub(crate) fn stated_smaller(shown: Option<Shown>) -> QtSmaller {
+    let up = shown.is_some();
+    let (title, about, rows, says, good, works) = shown.map_or_default(|shown| {
+        (
+            shown.title.to_owned(),
+            shown.about,
+            shown.rows.iter().map(row).collect(),
+            shown.says,
+            shown.good,
+            shown.works,
+        )
+    });
+    QtSmaller {
+        up,
+        title,
+        about,
+        rows,
+        says,
+        good,
+        works,
+        go: GO.to_owned(),
+        stop: STOP.to_owned(),
+        close: CLOSE.to_owned(),
     }
 }
 

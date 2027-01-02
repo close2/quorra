@@ -57,7 +57,8 @@
 //!
 //! [`attachments`] asks the catalog and the document parts, which is what a panel can afford when
 //! a document opens. What pages, annotations, `XObject`s, marked content and structure elements
-//! carry is [`linked`]'s, for a caller that goes through the whole document (ADR 11625).
+//! carry is [`linked`]'s, and [`everywhere`] puts all of it in one list for a caller that goes
+//! through the whole document (ADR 11625).
 //!
 //! `witness_census --pdfjs AF` counts the documents that state one, and
 //! `associated_file_census` splits them by form; each site's own share is in that subclause's
@@ -73,6 +74,7 @@ use std::sync::Arc;
 
 use pdf_syntax::{Dictionary, Document, Object, Stream, tree};
 
+pub mod everywhere;
 pub mod filing;
 pub mod linked;
 pub mod rich_media;

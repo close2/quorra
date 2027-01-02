@@ -75,7 +75,11 @@ internal sealed unsafe partial class QuorraWindow
     internal void ChangesInSight(bool now) => Library.Check("quorra_window_changes_in_sight",
         Native.quorra_window_changes_in_sight(handle, now));
 
-    /// <summary>The lines of that list in sight, from the top. Whether another small picture is there than
+    /// <summary>The list of files is on the screen, or is no longer: every file the document carries is looked for.</summary>
+    internal void FilesInSight(bool now) => Library.Check("quorra_window_files_in_sight",
+        Native.quorra_window_files_in_sight(handle, now));
+
+    /// <summary>The lines of the list of what was changed in sight, from the top. Whether another small picture is there than
     /// was, and after how many milliseconds to say so again, 0 for not at all.</summary>
     internal (bool Changed, uint Again) StepsInSight(IReadOnlyList<PastChange> lines, double scale)
     {

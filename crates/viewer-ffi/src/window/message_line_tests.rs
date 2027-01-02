@@ -83,7 +83,7 @@ fn done() -> Saying {
         sentence: "Saved.".to_owned(),
         longer: String::new(),
         details: Vec::new(),
-        acts: [None, None, None],
+        acts: [None; 5],
     }
 }
 
@@ -182,7 +182,7 @@ fn the_longer_words_are_in_the_list_of_notices() {
         Saying {
             longer: words.to_owned(),
             sentence: "Something is said here.".to_owned(),
-            acts: [Some(Act::notices("Why?")), None, None],
+            acts: [Some(Act::notices("Why?")), None, None, None, None],
             ..done()
         },
     );

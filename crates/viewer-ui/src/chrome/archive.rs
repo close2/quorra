@@ -9,6 +9,7 @@ use std::ops::Range;
 
 use pdf_font::shaping::Label;
 use pdf_render::DisplayList;
+use viewer_accessibility::{Asked, Part};
 use viewer_host::archiving::Choosing;
 
 use super::{
@@ -95,6 +96,26 @@ impl ArchiveCard {
         } else {
             ArchivePress::Nothing
         }
+    }
+
+    /// The card in words, where it is up.
+    #[must_use]
+    pub fn aloud(&self) -> Option<Asked> {
+        let choosing = self.choosing.as_ref()?;
+        let on = choosing.target_index();
+        let target = choosing.targets().get(on).map(ToString::to_string);
+        let mut parts = vec![Part::Words(viewer_host::archiving::CHOOSING.to_owned())];
+        parts.extend(target.map(|target| Part::Status(format!("Target: {target}"))));
+        let rows = choosing.profiles().iter().enumerate();
+        parts.extend(rows.map(|(index, offered)| Part::Row {
+            words: format!("{}. {}", offered.name, offered.sentence),
+            chosen: index == choosing.profile_index(),
+        }));
+        parts.push(Part::Words(KEYS.to_owned()));
+        Some(Asked {
+            title: viewer_host::archiving::CHOOSING_TITLE.to_owned(),
+            parts,
+        })
     }
 
     /// The card over a dimmed page, or nothing while it is not shown.

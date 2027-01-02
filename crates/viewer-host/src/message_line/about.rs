@@ -11,6 +11,7 @@ use super::{Act, Kind, Reply, Saying, Subject};
 use crate::blackout::every_place::Found;
 use crate::blackout::{DISCARD, TAKE_OUT};
 use crate::clean::Copying;
+use crate::errand::ending::Written;
 use crate::saving::{Landed, SaveTo, Whither};
 use crate::untrusted::said;
 
@@ -106,7 +107,7 @@ pub(super) fn saying(
         sentence: sentence.into(),
         longer: longer.into(),
         details: Vec::new(),
-        acts: [first, second, None],
+        acts: [first, second, None, None, None],
     }
 }
 
@@ -733,10 +734,11 @@ pub fn command_copied(line: &str) -> Saying {
 #[must_use]
 pub fn copy_made(
     copying: &Copying,
-    name: &str,
+    written: &Written,
     made: &crate::clean::Made,
     account: &pdf_transform::redact::Account,
 ) -> Saying {
+    let name = &written.name();
     let done = |sentence: &str, longer: &str| {
         let longer = format!(
             "It is called {}. {longer}{}",
@@ -774,18 +776,11 @@ pub fn copy_made(
                 crate::for_people::NOBODY_CHECKED,
             ),
         ),
-        Copying::Smaller => smaller(name, made.before, made.bytes.len(), ""),
-        Copying::Unsigned => {
-            let mut saying = done(
-                "The copy without signatures is written. You can change it as you like.",
-                "It has no earlier states either. This document and its signatures are as they were.",
-            );
-            let open = Act::reply("Open the Copy", Reply::OpenTheNewFile);
-            if let Some(first) = saying.acts.first_mut() {
-                *first = Some(open);
-            }
-            saying
-        }
+        Copying::Smaller => smaller(written, ""),
+        Copying::Unsigned => done(
+            "The copy without signatures is written. You can change it as you like.",
+            "It has no earlier states either. This document and its signatures are as they were.",
+        ),
         Copying::BlackedOut => {
             let mut saying = super::taken_out::done(name, account);
             saying.longer.push_str(&unsigned(made.signatures));
@@ -865,23 +860,55 @@ fn clean_copy(name: &str, made: &crate::clean::Made) -> Saying {
     )
 }
 
-/// The smaller copy is on the disk as `name`: how large the document is and how large it, and what it has
-/// `lost` (ADR 11586).
+/// The smaller copy is on the disk: how large it is and how large the document, and what it has `lost`
+/// (ADRs 11586, 11658).
 #[must_use]
-pub fn smaller(name: &str, before: usize, after: usize, lost: &str) -> Saying {
-    let size = pdf_transform::smaller::size;
+pub fn smaller(written: &Written, lost: &str) -> Saying {
     saying(
         Subject::CleanCopy,
         Kind::Done,
+        written.sentence(),
+        format!("{lost} The document it was made of is as it was."),
+        [None, None],
+    )
+}
+
+/// The archive copy is on the disk, beside its document (ADR 11658).
+#[must_use]
+pub fn archived(written: &Written, converted: &crate::archiving::Converted) -> Saying {
+    saying(
+        Subject::CleanCopy,
+        Kind::Done,
+        written.sentence(),
         format!(
-            "The smaller copy is written: {} became {}.",
-            size(before),
-            size(after)
+            "It is an archive file of the kind {}, made by the profile {}. The document it was made of is as \
+             it was.",
+            converted.asked.target, converted.asked.profile
         ),
-        format!(
-            "It is called {}. {lost} This document is as it was.",
-            said(name, NAME_BYTES)
-        ),
+        [None, None],
+    )
+}
+
+/// No archive copy was made or written, and `why` (ADR 11658).
+#[must_use]
+pub fn no_archive_copy(why: &str) -> Saying {
+    saying(
+        Subject::CleanCopy,
+        Kind::MayBeWrong,
+        "No archive copy was made. This document is as it was.",
+        why,
+        [Some(Act::notices("Why?")), None],
+    )
+}
+
+/// The person stopped it.
+#[must_use]
+pub fn archive_copy_stopped() -> Saying {
+    saying(
+        Subject::CleanCopy,
+        Kind::Done,
+        "No archive copy was made: you stopped it.",
+        "Nothing was written, and this document is as it was.",
         [None, None],
     )
 }
@@ -977,9 +1004,15 @@ pub fn left_unsaved(sentence: String, longer: String, put_back: Option<&'static 
         longer,
         details: Vec::new(),
         acts: if let Some(label) = put_back {
-            [Some(Act::reply(label, Reply::PutBack)), look, throw_away]
+            [
+                Some(Act::reply(label, Reply::PutBack)),
+                look,
+                throw_away,
+                None,
+                None,
+            ]
         } else {
-            [look, throw_away, None]
+            [look, throw_away, None, None, None]
         },
     }
 }

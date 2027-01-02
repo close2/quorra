@@ -1,10 +1,16 @@
 //! The window of `quorra` started without a document (ADR 11405): a card with a line for a file's name,
 //! and the last documents under it.
 //!
+//! An errand that needs no document on the screen is done on the cards its own dialogue has in a document's
+//! window ([`errands`], ADR 11657).
+//!
 //! What it shows and what each press means is [`viewer_host::start`]'s. This window has no toolkit to ask
 //! for a file dialogue, so *Open…* is a name typed, as it is in the document's window; a word that is no
 //! place searches the last documents instead. What the card says is published to an assistive technology as
 //! the document's window publishes its cards.
+
+#[path = "start/errands.rs"]
+mod errands;
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -13,12 +19,15 @@ use std::sync::Arc;
 
 use pdf_render::{Image, Raster, RasterFormat};
 use viewer_accessibility::{Asked, Bridge, Part};
+use viewer_host::errand::Errand;
 use viewer_host::kept_settings::Keeper;
 use viewer_host::list_dialogue::{ListAnswer, ListAsked, ListRow, Role};
 use viewer_host::start::{
     DO_NOT_REMEMBER, FORGET_ALL, FORGET_ONE, LAST_FILES, LAST_TIME, NONE_FOUND, Start, TITLE, lines,
 };
 use viewer_ui::chrome::{Chrome, ListCard, ListPress, Room};
+
+use self::errands::{Cards, Up};
 use viewer_ui::software::SoftwareSurface;
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, MouseButton, WindowEvent};
@@ -48,14 +57,25 @@ const NOTHING_TYPED: &str = "Type a file's name first.";
 const BEHIND: u8 = 0xF0;
 
 /// Shows the window until a document is chosen in it, and goes on with that in this process's place.
-/// Comes back where nothing was, or with the sentence that says why it could not.
-pub(crate) fn without_a_document(keeper: Keeper, typed: &[OsString]) -> Result<(), String> {
-    let start = Start::new(keeper);
+/// Comes back where nothing was, or with the sentence that says why it could not. An errand that is `begun`
+/// is done in it, under `settings`.
+pub(crate) fn without_a_document(
+    keeper: Keeper,
+    typed: &[OsString],
+    settings: viewer_host::Settings,
+    begun: Option<(Errand, PathBuf)>,
+) -> Result<(), String> {
+    let mut start = Start::new(keeper).under(settings);
+    if let Some((errand, path)) = begun {
+        // It is none on the pages, so the window is not done with it.
+        let _not_done = start.takes_up(errand, path);
+    }
     let event_loop = EventLoop::new().map_err(|error| error.to_string())?;
     let waker = event_loop.create_proxy();
     let mut starting = Starting {
         chrome: Chrome::new()?,
         card: ListCard::default(),
+        cards: Cards::default(),
         rows: Vec::new(),
         path: String::new(),
         says: start.says().to_owned(),
@@ -85,6 +105,12 @@ pub(crate) fn without_a_document(keeper: Keeper, typed: &[OsString]) -> Result<(
 /// What a row of the card does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Row {
+    /// This button of the line at the end of an errand.
+    Act(usize),
+    /// What stops the errand.
+    Stop,
+    /// The tile of this errand.
+    Errand(Errand),
     LastTime,
     /// The document in this row of [`Start::listed`].
     File(usize),
@@ -96,6 +122,8 @@ struct Starting {
     start: Start,
     chrome: Chrome,
     card: ListCard,
+    /// What the errand has on the window, and which card is up.
+    cards: Cards,
     /// What each row of the card does, from the top.
     rows: Vec<Row>,
     /// The name being typed.
@@ -121,6 +149,7 @@ struct Starting {
 
 /// The rows of the card for `start`, and what each does.
 fn rows(start: &mut Start) -> Vec<(Row, ListRow)> {
+    let mut rows = errands::rows(start);
     let plain = |row, title: &str| {
         let shown = ListRow {
             title: title.to_owned(),
@@ -143,11 +172,12 @@ fn rows(start: &mut Start) -> Vec<(Row, ListRow)> {
         };
         (Row::File(index), shown)
     });
-    let mut rows: Vec<_> = files.collect();
-    // What acts on the whole list stands beneath the whole list.
+    // A word that is searched is searched among the files.
     if !start.searched().is_empty() {
-        return rows;
+        return files.collect();
     }
+    rows.extend(files);
+    // What acts on the whole list stands beneath the whole list.
     if start.has_a_last_time() {
         rows.push(plain(Row::LastTime, LAST_TIME));
     }
@@ -192,6 +222,10 @@ fn place(typed: &str, home: Option<&std::ffi::OsStr>) -> PathBuf {
 impl Starting {
     /// Puts the card up anew, from what is remembered and typed now.
     fn show(&mut self) {
+        if self.cards.up != Up::Front {
+            self.show_the_errand();
+            return;
+        }
         let (does, shown): (Vec<_>, Vec<_>) = rows(&mut self.start).into_iter().unzip();
         self.rows = does;
         let mut how = TYPE_OR_DROP.to_owned();
@@ -203,15 +237,28 @@ impl Starting {
         if self.start.shows_a_list() && self.start.listed().is_empty() {
             about.push(NONE_FOUND.to_owned());
         }
-        about.extend((!shown.is_empty()).then(|| format!("{LAST_FILES}:")));
+        about.extend(self.what_the_errand_says());
+        let files = self.rows.iter().any(|row| matches!(row, Row::File(_)));
+        if files && matches!(self.rows.first(), Some(Row::File(_))) {
+            about.push(format!("{LAST_FILES}:"));
+        }
         self.card.show(ListAsked {
             title: OPEN_A_FILE.to_owned(),
             about,
             go: OPEN.to_owned(),
-            other: (!shown.is_empty()).then(|| FORGET_ONE.to_owned()),
+            other: files.then(|| FORGET_ONE.to_owned()),
             people: None,
             rows: shown,
         });
+        // The keys stand on what the person most likely came for: what an errand ended with, or the last
+        // file, which Enter alone opens. The tiles are a key above it.
+        let first = |row: &Row| matches!(row, Row::Act(_) | Row::Stop);
+        let begins = self.rows.iter().position(first);
+        let file = |row: &Row| matches!(row, Row::File(_));
+        let begins = begins.or_else(|| self.rows.iter().position(file));
+        self.card.begin_at(begins.unwrap_or(0));
+        let commands = self.rows.iter().take_while(|row| !file(row));
+        self.card.at_once(commands.count());
         self.picture();
         self.draw();
     }
@@ -226,7 +273,10 @@ impl Starting {
                     .and_then(|row| self.pictures.get(&row.path).cloned())
                     .flatten(),
             ),
-            Row::LastTime | Row::ForgetAll | Row::DoNotRemember => Room::None,
+            Row::Errand(errand) => Room::Command(errand.command()),
+            Row::Act(_) | Row::Stop | Row::LastTime | Row::ForgetAll | Row::DoNotRemember => {
+                Room::None
+            }
         });
         self.card.picture(rooms.collect());
     }
@@ -258,7 +308,8 @@ impl Starting {
             self.place();
         }
         self.attended = attended;
-        let Some(card) = self.card.aloud().filter(|_| attended) else {
+        let aloud = self.card.aloud().or_else(|| self.cards.aloud());
+        let Some(card) = aloud.filter(|_| attended) else {
             return;
         };
         let card = with_an_entry(card, &self.path);
@@ -293,6 +344,7 @@ impl Starting {
     fn draw(&mut self) {
         let size = self.size();
         let card = self.card.draw(&self.chrome, size);
+        let card = card.or_else(|| self.cards.draw(&self.chrome, size));
         let (Some((_, surface)), Some(card)) = (&mut self.window, card) else {
             return;
         };
@@ -318,12 +370,13 @@ impl Starting {
 
     /// The file typed, where one was. Whether the window is done.
     fn open_what_was_typed(&mut self) -> bool {
+        if self.cards.up == Up::Place {
+            self.place_typed();
+            return false;
+        }
         let path = place(self.path.trim(), std::env::var_os("HOME").as_deref());
         match std::fs::metadata(&path) {
-            Ok(found) if found.is_file() => {
-                self.start.open(path);
-                true
-            }
+            Ok(found) if found.is_file() => self.takes(path),
             Ok(_) => {
                 "That is not a file.".clone_into(&mut self.says);
                 false
@@ -352,7 +405,7 @@ impl Starting {
                     self.path = sought.folder.join("").display().to_string();
                     self.start.search("");
                 } else {
-                    return self.start.choose(row);
+                    return self.takes_the_listed(row);
                 }
             }
             (Some(Row::LastTime), false) => {
@@ -361,7 +414,13 @@ impl Starting {
             }
             (Some(Row::ForgetAll), _) => self.says = self.start.forget_all(),
             (Some(Row::DoNotRemember), false) => self.says = self.start.do_not_remember(),
-            (Some(Row::LastTime | Row::DoNotRemember), true) => {}
+            (Some(Row::Act(act)), false) => return self.act(act),
+            (Some(Row::Stop), false) => self.desk(viewer_host::errand::desk::Desk::stop),
+            (Some(Row::Errand(errand)), false) => self.asks_for_the_file_of(errand),
+            (
+                Some(Row::Act(_) | Row::Stop | Row::Errand(_) | Row::LastTime | Row::DoNotRemember),
+                true,
+            ) => {}
             (None, _) => NOTHING_TYPED.clone_into(&mut self.says),
         }
         false
@@ -376,7 +435,14 @@ impl Starting {
                 self.speak();
                 false
             }
-            ListPress::Closed => true,
+            ListPress::Closed if self.cards.up == Up::Front => true,
+            ListPress::Closed => {
+                self.put_the_errand_away();
+                false
+            }
+            ListPress::Chosen(answer) if !self.cards.up.takes_a_name() => {
+                self.errand_answered(answer.clone())
+            }
             ListPress::Chosen(answer) => {
                 let done =
                     if self.path.trim().is_empty() || answer.other || self.found_in_the_list() {
@@ -396,6 +462,9 @@ impl Starting {
     fn key(&mut self, key: &Key<&str>) -> bool {
         if self.held.control_key() {
             return matches!(key, Key::Character("w" | "W" | "q" | "Q"));
+        }
+        if !self.cards.up.takes_a_name() {
+            return self.errand_key(key);
         }
         match key {
             Key::Character(text) => self.path.push_str(text),
@@ -455,8 +524,9 @@ impl ApplicationHandler for Starting {
         }
     }
 
-    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.read_the_pictures();
+        event_loop.set_control_flow(self.look_at_the_errand());
     }
 
     /// An assistive technology has come, or gone, or asks for something. What it may ask of a card is where
@@ -506,14 +576,15 @@ impl ApplicationHandler for Starting {
                 state: ElementState::Pressed,
                 button: MouseButton::Left,
                 ..
-            } => {
-                let press = self.card.press(&self.chrome, self.cursor, self.size());
-                self.pressed(&press)
-            }
+            } => self.pressed_at(self.cursor),
             WindowEvent::DroppedFile(path) => match viewer_host::dropped_path(&path) {
+                // winit does not say where it was dropped, so it is the file of the card that is up.
                 Ok(path) => {
-                    self.start.open(path);
-                    true
+                    let done = self.takes(path);
+                    if !done {
+                        self.show();
+                    }
+                    done
                 }
                 Err(refused) => {
                     self.says = refused;
@@ -542,10 +613,12 @@ mod tests {
         assert_eq!(place("/d/~/b.pdf", home), PathBuf::from("/d/~/b.pdf"));
     }
 
-    /// With nothing remembered the card has no row, and says nothing of any.
+    /// With nothing remembered the card has the tiles, and says nothing of any file.
     #[test]
-    fn nothing_remembered_is_no_row() {
-        assert_eq!(rows(&mut Start::new(Keeper::default())), []);
+    fn nothing_remembered_leaves_the_tiles() {
+        let rows = rows(&mut Start::new(Keeper::default()));
+        let tiles = Errand::ALL.map(Row::Errand);
+        assert_eq!(rows.iter().map(|(row, _)| *row).collect::<Vec<_>>(), tiles);
     }
 
     /// A word is searched in the list, and the beginning of a place is not.

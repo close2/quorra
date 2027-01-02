@@ -41,6 +41,7 @@ use pdf_transform::{Budget, Level, MemorySinks, Policy, Source};
 use viewer_core::{Archiving, Command, DocumentId, Secret};
 
 use crate::WordError;
+use crate::errand::ending::{Made, Written};
 
 /// The word that chooses a window's conversion: `--archive <target>:<profile>`.
 pub const ARCHIVE: &str = "--archive";
@@ -765,22 +766,44 @@ fn said(
 /// `crate::saving::write_after` does for a save (ADR 10550).
 #[must_use]
 pub fn write_beside(path: &Path, converted: &Converted) -> String {
+    put_beside(path, converted).map_or_else(|refusal| refusal, |written| wrote(&written, converted))
+}
+
+/// What the terminal says of `written`, the file of `converted`.
+#[must_use]
+pub fn wrote(written: &Written, converted: &Converted) -> String {
+    format!(
+        "converted to {} under the profile {:?}: wrote {} bytes to {}",
+        converted.asked.target,
+        converted.asked.profile,
+        written.bytes,
+        crate::place::shown(&written.path)
+    )
+}
+
+/// [`write_beside`], for a window that goes on with the file.
+///
+/// # Errors
+///
+/// The sentence to say, where nothing was written.
+pub fn put_beside(path: &Path, converted: &Converted) -> Result<Written, String> {
     let Some(bytes) = &converted.written else {
-        return format!(
+        return Err(format!(
             "no {} file was written: the lines above say which requirement refused",
             converted.asked.target
-        );
+        ));
     };
-    match crate::saving::write_after(path, &ending(converted.asked.target), bytes) {
-        Ok(to) => format!(
-            "converted to {} under the profile {:?}: wrote {} bytes to {}",
-            converted.asked.target,
-            converted.asked.profile,
-            bytes.len(),
-            crate::place::shown(&to)
-        ),
-        Err(refusal) => refusal,
-    }
+    let written = crate::saving::write_after(path, &ending(converted.asked.target), bytes)?;
+    // A document that came out of another file has none of its own there to be measured.
+    let before = std::fs::metadata(path)
+        .ok()
+        .and_then(|found| usize::try_from(found.len()).ok());
+    Ok(Written {
+        path: written,
+        bytes: bytes.len(),
+        before,
+        made: Made::Archive,
+    })
 }
 
 pub(crate) mod runner;
@@ -788,7 +811,7 @@ pub(crate) mod runner;
 pub use runner::{Arrived, Converter, NotStarted, STOP_KEY, Wake};
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -1122,7 +1145,7 @@ mod tests {
     }
 
     /// `plain` under §7.6.4's standard security handler, with `user` as its user password.
-    pub(super) fn encrypted(plain: &[u8], user: &str) -> Vec<u8> {
+    pub(crate) fn encrypted(plain: &[u8], user: &str) -> Vec<u8> {
         use pdf_syntax::serialize::{
             Access, Assembly, Entropy, Form, Options, Protection, serialize_encrypted,
         };
@@ -1165,7 +1188,7 @@ mod tests {
 
     /// One page with one filled rectangle, its cross-reference table at the offsets it states:
     /// nothing in it a conversion to PDF/A-2b has to refuse.
-    pub(super) fn test_document() -> Vec<u8> {
+    pub(crate) fn test_document() -> Vec<u8> {
         let content = b"0 0 1 rg 10 10 50 50 re f";
         let objects = [
             "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),

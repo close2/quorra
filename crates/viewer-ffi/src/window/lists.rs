@@ -602,6 +602,7 @@ impl Window {
             | ActKind::UnlockedCopy
             | ActKind::CopyForPeople
             | ActKind::OpenRecent
+            | ActKind::NextErrand
             | ActKind::TakeOut => {}
             _ => return Err(Status::WrongKind),
         }
@@ -631,6 +632,11 @@ impl Window {
                 let locked = self.locked_copy_of_the_front(act == ActKind::UnlockedCopy);
                 self.settle();
                 locked.ok_or(Status::NoAnswer)?
+            }
+            ActKind::NextErrand => {
+                let sitting = self.state.showing.sitting();
+                let next = self.next_list.take().filter(|(of, _)| *of == sitting);
+                next.ok_or(Status::NoAnswer)?.1
             }
             ActKind::CopyForPeople => {
                 let sitting = self.state.showing.sitting();
@@ -775,6 +781,8 @@ impl Window {
         } else if self.state.showing.sitting() == *sitting {
             if *of == ListOf::EarlierStates {
                 self.earlier_state_chosen(&answer);
+            } else if let ListOf::Next(written) = of {
+                self.next_chosen(written, &answer);
             } else if let ListOf::ForPeople(choosing) = of {
                 next = match choosing.answered(&answer) {
                     Next::Place(copying) => {

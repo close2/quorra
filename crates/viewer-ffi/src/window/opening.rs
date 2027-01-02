@@ -34,7 +34,7 @@ struct ForTheHost {
 /// A path the C ABI's text cannot carry: one that is not UTF-8 would name another file once
 /// converted, so it is refused rather than converted lossily.
 #[derive(Debug)]
-struct NotUtf8(PathBuf);
+pub(super) struct NotUtf8(PathBuf);
 
 impl std::fmt::Display for NotUtf8 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -49,7 +49,7 @@ impl std::fmt::Display for NotUtf8 {
 impl std::error::Error for NotUtf8 {}
 
 /// A path as the C ABI's text carries it, or [`NotUtf8`].
-fn path_text(path: &Path) -> Result<String, NotUtf8> {
+pub(super) fn path_text(path: &Path) -> Result<String, NotUtf8> {
     path.to_str()
         .map(str::to_owned)
         .ok_or_else(|| NotUtf8(path.to_owned()))

@@ -63,6 +63,7 @@
 #![deny(unsafe_code)]
 
 mod access;
+mod asked;
 
 // The one exemption, and the reason is in `bridge`'s own documentation: `#[cxx::bridge]` is a
 // procedural macro whose expansion is `unsafe` by construction, and the lint sees expanded code.
@@ -90,6 +91,10 @@ mod access;
         dead_code,
         reason = "`window_checks`, `menu_bar_shown` and `form_checks` are called only by the crate's tests, and cxx admits no cfg(test)"
     )
+)]
+#[expect(
+    clippy::unnecessary_box_returns,
+    reason = "cxx hands a type of Rust's own over in a box"
 )]
 mod bridge;
 mod host;

@@ -255,6 +255,18 @@ impl App {
             .attend(&mut self.viewer, document, in_sight, scale, busy);
     }
 
+    /// Has every file of the document looked for while the list of files is in sight, as
+    /// `NativeWindow::look_for_every_file` has it for the other windows (ADR 11687).
+    pub(crate) fn look_for_every_file(&mut self) {
+        if !self.panel.shows_files() {
+            return;
+        }
+        if let viewer_seat::Seat::Here(viewer) = &mut self.viewer {
+            viewer.look_at_every_file();
+            self.prepare_what_waits();
+        }
+    }
+
     /// Whether a picture is waited for, and when it is looked for again.
     pub(crate) fn look_at_the_steps(&mut self) -> Option<std::time::Instant> {
         if !self.steps.wants_a_look() {
@@ -431,6 +443,7 @@ impl App {
             (true, Some((width, _, _))) => Some(logical(width)),
             _ => None,
         });
+        self.look_for_every_file();
         if !self.panel.shows_files() {
             return;
         }

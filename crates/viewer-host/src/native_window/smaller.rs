@@ -99,9 +99,10 @@ pub(super) fn save(window: &mut (impl NativeWindow + ?Sized), place: &Path) {
     let Some(making) = &state.smaller else {
         return;
     };
-    let (document, (saying, written)) = (making.document(), making.saved(place));
-    if written {
+    let (document, (mut saying, written)) = (making.document(), making.saved(place));
+    if let Some(written) = written {
         state.smaller = None;
+        saying = state.endings.ended(document, written, saying);
     }
     window.show_smaller();
     window.say(&format!("{} {}", saying.sentence, saying.longer));

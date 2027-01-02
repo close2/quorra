@@ -1470,7 +1470,7 @@ pub fn resolve_uri(document: Option<&Path>, uri: &str) -> String {
 /// `None` for a relative path — a base has to be absolute for section 5's algorithm to mean
 /// anything — and for one that is not UTF-8, which is a narrowing this tree takes deliberately
 /// rather than guessing an encoding for somebody's directory name.
-fn file_url(path: &Path) -> Option<String> {
+pub(crate) fn file_url(path: &Path) -> Option<String> {
     use std::fmt::Write as _;
 
     let text = path.is_absolute().then(|| path.to_str())??;

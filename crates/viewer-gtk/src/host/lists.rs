@@ -27,7 +27,7 @@ impl Host {
     pub(super) fn ask_a_list(&self, of: ListOf) {
         let me = self.me.clone();
         let sitting = self.state.showing.sitting();
-        list_dialogue(
+        let _closing_it_asks_nothing = list_dialogue(
             self.ui.window.upcast_ref(),
             self.list_asked(&of),
             move |answer| {
@@ -42,6 +42,8 @@ impl Host {
                         host.choose_a_made_copy(copying);
                     } else if let ListOf::Recent(listed) = &of {
                         host.recent_chosen(listed, &answer);
+                    } else if let ListOf::Next(written) = &of {
+                        host.next_chosen(written, &answer);
                     } else if of == ListOf::EarlierStates {
                         host.earlier_state_chosen(&answer);
                     }
@@ -282,8 +284,16 @@ fn scrolling(rows: &impl IsA<gtk4::Widget>) -> gtk4::ScrolledWindow {
 }
 
 /// The dialogue over `parent`. `answered` is called once it was answered; Escape and *Cancel* answer
-/// nothing.
-fn list_dialogue(parent: &gtk4::Window, asked: ListAsked, answered: impl Fn(ListAnswer) + 'static) {
+/// nothing. It is handed back for whoever has to know that it was closed.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one dialogue, from its top to its foot"
+)]
+pub(crate) fn list_dialogue(
+    parent: &gtk4::Window,
+    asked: ListAsked,
+    answered: impl Fn(ListAnswer) + 'static,
+) -> gtk4::Window {
     let dialog = gtk4::Window::new();
     dialog.set_title(Some(&asked.title));
     dialog.set_modal(true);
@@ -393,6 +403,7 @@ fn list_dialogue(parent: &gtk4::Window, asked: ListAsked, answered: impl Fn(List
     } else {
         go.grab_focus();
     }
+    dialog
 }
 
 /// Enter and Escape in `dialog`: the one goes on by `on_go`, the other closes it.

@@ -72,9 +72,6 @@ pub struct Cleaner {
     sender: Sender<Finished>,
     receiver: Receiver<Finished>,
     running: Option<Canceller>,
-    /// The last file written that a person goes on with, for each document there is one of: without what
-    /// was marked, or without signatures.
-    new_files: std::collections::HashMap<DocumentId, PathBuf>,
     /// The words of the command line that makes the last copy with or without a password again, for each
     /// document there is one of. No password is among them.
     commands: std::collections::HashMap<DocumentId, (Vec<String>, PathBuf)>,
@@ -87,7 +84,6 @@ impl Default for Cleaner {
             sender,
             receiver,
             running: None,
-            new_files: std::collections::HashMap::new(),
             commands: std::collections::HashMap::new(),
         }
     }
@@ -169,12 +165,6 @@ impl Cleaner {
         if self.running.take().is_some_and(|stop| stop.is_cancelled()) {
             finished.made = Ok(None);
         }
-        if matches!(finished.copying, Copying::BlackedOut | Copying::Unsigned)
-            && matches!(finished.made, Ok(Some(_)))
-        {
-            self.new_files
-                .insert(finished.document, finished.place.clone());
-        }
         if let (Some(words), Ok(Some(_))) = (words_of(&finished.copying), &finished.made) {
             self.commands
                 .insert(finished.document, (words, finished.place.clone()));
@@ -192,13 +182,6 @@ impl Cleaner {
         line.extend(words.iter().cloned());
         line.extend([in_quotes(source), "-o".to_owned(), in_quotes(place)]);
         Some(line.join(" "))
-    }
-
-    /// Where the file without what was marked in `document`, or without its signatures, was written: what
-    /// *Open the New File* and *Open the Copy* open.
-    #[must_use]
-    pub fn new_file_of(&self, document: DocumentId) -> Option<PathBuf> {
-        self.new_files.get(&document).cloned()
     }
 
     /// How long to wait before looking again, or `None` where nothing is being made.

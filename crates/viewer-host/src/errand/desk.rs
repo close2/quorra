@@ -1,0 +1,616 @@
+//! An errand carried out where no document is on the screen: on the start page, and for
+//! `--errand <word> <file>` (ADR 11657).
+//!
+//! [`Desk`] opens the file as a window does, under the same levels and with the same password asked for, and
+//! draws no page of it. What it has to ask is a dialogue a window has already: [`Stage::Asks`] is the list
+//! ([`crate::list_dialogue`]), [`Stage::Smaller`] and [`Stage::Archive`] are the errands' own. A window shows
+//! the stage whenever [`Desk::number`] is another, hands back the answer, and looks again on its timer
+//! ([`Desk::look`]). At the end there is a sentence ([`Desk::says`]) and what can be done with the file
+//! ([`Desk::offers`]).
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use pdf_model::restriction::Operation;
+use pdf_model::view::WidgetAppearances;
+use pdf_syntax::FileBytes;
+use viewer_core::{Archiving, Command, Event, QuestionNumber, Secret};
+use viewer_seat::Seat;
+
+use super::Errand;
+use super::ending::Written;
+use super::hands::Hands;
+use crate::archiving::{Arrived, Choosing, Converted, Converter, NOT_CHOSEN, NotStarted, Wake};
+use crate::clean::Copying;
+use crate::list_dialogue::{ListAnswer, ListAsked, ListRow, Role};
+use crate::locked::Told;
+use crate::message_line::{Act, Saying, about};
+use crate::native_window::{DOCUMENT, opening_commands, standing};
+use crate::password::{Ask, Asking, CANCELLED, EXHAUSTED, Supplied};
+use crate::restriction::GO_AHEAD;
+use crate::smaller::{Did, Making, Shown};
+use crate::{Loading, Settings};
+
+/// What a button says that gives up what is being made.
+pub const STOP: &str = "Stop";
+
+/// How many lines of a conversion that wrote nothing are shown under its sentence.
+const MOST_LINES: usize = 12;
+
+/// What is said while a file is read.
+const READING: &str = "The file is being read.";
+
+/// What is said while the archive copy is made.
+pub const ARCHIVING: &str = "The archive copy is being made.";
+
+/// What is said of a second errand begun while a copy is being made.
+pub const ONE_AT_A_TIME: &str = "A copy is being made still. Stop it first, or wait for it.";
+
+/// What is said of a file that only certain people can open.
+const FOR_A_KEY: &str = "Only certain people can open this file, each with a key of their own, so nothing was \
+                         done with it. Open it first.";
+
+/// What is to be shown now.
+#[derive(Debug)]
+pub enum Stage<'a> {
+    /// No dialogue.
+    Nothing,
+    /// A question, answered by [`Desk::answered`].
+    Asks(&'a ListAsked),
+    /// The dialogue of *Make Smaller…*, answered by [`Desk::smaller_did`] and [`Desk::save`]. It changes
+    /// while it is up.
+    Smaller(Box<Shown>),
+    /// The choice of an archive file, answered by [`Desk::archive_chosen`].
+    Archive(&'a Choosing),
+}
+
+/// What a question is about.
+#[derive(Debug)]
+enum About {
+    Password,
+    Restricted(QuestionNumber),
+    /// Whether the converter runs in this process, since its worker is missing.
+    Unconfined,
+}
+
+/// What the thread that opens the file brings back: the document, what opening it came to, and whether it
+/// is signed.
+type Opened = (Seat, Vec<Event>, bool);
+
+#[derive(Debug, Default)]
+enum Doing {
+    #[default]
+    Nothing,
+    Reading(Loading<Opened>),
+    Asks(About, ListAsked),
+    Smaller(Box<Making>),
+    Choosing(Choosing),
+    Converting,
+}
+
+/// The file the errand is done with.
+#[derive(Debug)]
+struct File {
+    errand: Errand,
+    path: PathBuf,
+    bytes: FileBytes,
+    password: Option<Secret>,
+    asking: Asking,
+    /// The document, once it was read.
+    seat: Option<Seat>,
+    signed: bool,
+}
+
+impl File {
+    fn name(&self) -> String {
+        let name = self.path.file_name().unwrap_or_default();
+        name.to_string_lossy().into_owned()
+    }
+}
+
+/// One errand after another, without a document on the screen.
+#[derive(Debug, Default)]
+pub struct Desk {
+    settings: Settings,
+    doing: Doing,
+    file: Option<File>,
+    number: u64,
+    says: String,
+    longer: String,
+    written: Option<Written>,
+    hands: Option<Hands>,
+    converter: Converter,
+    /// What the conversion said so far.
+    lines: Vec<String>,
+}
+
+impl Desk {
+    /// A desk whose documents are opened under `settings`, the levels of this reader.
+    #[must_use]
+    pub fn under(settings: Settings) -> Self {
+        Self {
+            settings,
+            ..Self::default()
+        }
+    }
+
+    /// Begins `errand` with the file at `path`, in the place of what was begun before.
+    pub fn begin(&mut self, errand: Errand, path: &Path) {
+        if self.converter.is_running() {
+            ONE_AT_A_TIME.clone_into(&mut self.says);
+            return;
+        }
+        self.written = None;
+        self.longer.clear();
+        self.lines.clear();
+        let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+        match FileBytes::on_disk(&path) {
+            Ok(bytes) => {
+                self.file = Some(File {
+                    errand,
+                    path,
+                    bytes,
+                    password: None,
+                    asking: Asking::new(),
+                    seat: None,
+                    signed: false,
+                });
+                self.read(None);
+            }
+            Err(error) => {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                self.ends_with(&about::not_opened(&name, &error.to_string()));
+            }
+        }
+    }
+
+    /// Opens the file on a thread of its own, with `password` where one was typed.
+    fn read(&mut self, password: Option<Secret>) {
+        let Some(file) = &mut self.file else {
+            return;
+        };
+        let commands = opening_commands(
+            standing(self.settings).window(),
+            WidgetAppearances::Delegated,
+            false,
+            file.bytes.clone(),
+            password.as_ref().map(crate::password::copy),
+            None,
+        );
+        file.password = password;
+        READING.clone_into(&mut self.says);
+        self.turns_to(Doing::Reading(Loading::start(move || {
+            // No extent, so no page is drawn.
+            let mut seat = crate::loading::viewer((0, 0));
+            let mut events = Vec::new();
+            for command in commands {
+                events.extend(seat.handle(command));
+            }
+            let signed = crate::clean::is_signed(&seat);
+            (seat, events, signed)
+        })));
+    }
+
+    /// `next` is what is done now, and another thing to show.
+    fn turns_to(&mut self, next: Doing) {
+        self.doing = next;
+        self.number = self.number.wrapping_add(1);
+    }
+
+    /// Nothing more is done, and `saying` is why.
+    fn ends_with(&mut self, saying: &Saying) {
+        self.says = crate::plain::plain(&saying.sentence).into_owned();
+        let longer = std::iter::once(&saying.longer).chain(&saying.details);
+        let longer: Vec<&str> = longer.map(String::as_str).collect();
+        self.longer = crate::plain::plain(longer.join("\n").trim()).into_owned();
+        self.file = None;
+        self.turns_to(Doing::Nothing);
+    }
+
+    fn ask(&mut self, about: About, asked: ListAsked) {
+        self.says.clear();
+        self.turns_to(Doing::Asks(about, asked));
+    }
+
+    /// What the document answered. `Event::Opened` begins the errand's own part.
+    fn take(&mut self, events: Vec<Event>) {
+        for event in events {
+            match event {
+                Event::Opened { .. } => self.the_document_is_there(),
+                Event::OpenFailed { reason, .. } => {
+                    let name = self.file.as_ref().map_or_else(String::new, File::name);
+                    self.ends_with(&about::not_opened(&name, &reason));
+                }
+                Event::PasswordRequired { .. } => self.ask_for_the_password(),
+                Event::RecipientRequired { .. } => {
+                    self.ends_with(&about::why_not(FOR_A_KEY));
+                }
+                Event::Asking {
+                    operation,
+                    notes,
+                    number,
+                    ..
+                } => self.ask_whether(operation, &notes, number),
+                Event::Refused { notes, .. } => self.ends_with(&about::not_allowed(&notes)),
+                Event::Archiving { bytes, asked, .. } => self.convert(bytes, asked),
+                // What else a document says is said where its pages are seen.
+                _ => {}
+            }
+        }
+    }
+
+    fn ask_for_the_password(&mut self) {
+        let Some(file) = &mut self.file else {
+            return;
+        };
+        match file.asking.required() {
+            Ask::Prompt { attempt, of } => {
+                let words = crate::password::prompt(&file.name(), attempt, of);
+                let asked = ListAsked {
+                    title: "Password".to_owned(),
+                    about: vec![words.question, words.counted],
+                    rows: vec![ListRow {
+                        title: "Password".to_owned(),
+                        sentence: String::new(),
+                        role: Role::Password,
+                        further: false,
+                    }],
+                    go: "Open".to_owned(),
+                    other: None,
+                    people: None,
+                };
+                self.ask(About::Password, asked);
+            }
+            Ask::Exhausted => {
+                let name = file.name();
+                self.ends_with(&about::not_opened(&name, EXHAUSTED));
+            }
+        }
+    }
+
+    fn ask_whether(&mut self, operation: Operation, notes: &[String], number: QuestionNumber) {
+        let asked = yes_or_no(&crate::asked(operation, notes));
+        self.ask(About::Restricted(number), asked);
+    }
+
+    /// The document opened: the errand's own dialogue.
+    fn the_document_is_there(&mut self) {
+        let Some(file) = &mut self.file else {
+            return;
+        };
+        match file.errand {
+            Errand::Smaller => {
+                // A document read in this process has answered when it is asked.
+                let allowed = file
+                    .seat
+                    .as_ref()
+                    .map(|seat| seat.allowed(Operation::Modify));
+                let Some(Ok(allowed)) = allowed else {
+                    return;
+                };
+                match Told::of(file.signed, file.password.is_some(), allowed) {
+                    Ok(told) => {
+                        let password = file.password.as_ref().map(crate::password::copy);
+                        let making =
+                            Making::of(DOCUMENT, told, false, file.bytes.clone(), password);
+                        self.says.clear();
+                        self.turns_to(Doing::Smaller(Box::new(making)));
+                    }
+                    Err(why) => self.ends_with(&about::not_allowed(&why)),
+                }
+            }
+            Errand::Archive => {
+                self.says.clear();
+                self.turns_to(Doing::Choosing(Choosing::new()));
+            }
+            // It is done in the document's own window ([`Errand::needs_the_pages`]).
+            Errand::BlackOut => self.turns_to(Doing::Nothing),
+        }
+    }
+
+    /// Which stage there is: another number is another dialogue, and the one before it goes.
+    #[must_use]
+    pub const fn number(&self) -> u64 {
+        self.number
+    }
+
+    /// What is to be shown now.
+    #[must_use]
+    pub fn stage(&self) -> Stage<'_> {
+        match &self.doing {
+            Doing::Nothing | Doing::Reading(_) | Doing::Converting => Stage::Nothing,
+            Doing::Asks(_, asked) => Stage::Asks(asked),
+            Doing::Smaller(making) => Stage::Smaller(Box::new(making.shown())),
+            Doing::Choosing(choosing) => Stage::Archive(choosing),
+        }
+    }
+
+    /// The sentence of the page: what is being done, or what came of it. Empty where there is none.
+    #[must_use]
+    pub fn says(&self) -> &str {
+        &self.says
+    }
+
+    /// The words under it, where something was not done.
+    #[must_use]
+    pub fn longer(&self) -> &str {
+        &self.longer
+    }
+
+    /// What can be done with the file that was written; nothing where none was.
+    #[must_use]
+    pub fn offers(&self) -> Vec<Act> {
+        self.written
+            .as_ref()
+            .zip(self.hands)
+            .map_or_default(|(written, hands)| written.offers(hands))
+    }
+
+    /// `what` is said in the place of what was, and the file that was written stays there to be acted on.
+    pub fn say(&mut self, what: String) {
+        self.says = what;
+    }
+
+    /// The file that was written, until the next errand.
+    #[must_use]
+    pub const fn written(&self) -> Option<&Written> {
+        self.written.as_ref()
+    }
+
+    /// Whether [`STOP`] is there to be pressed.
+    #[must_use]
+    pub const fn can_stop(&self) -> bool {
+        matches!(self.doing, Doing::Reading(_) | Doing::Converting)
+    }
+
+    /// [`STOP`] was pressed.
+    pub fn stop(&mut self) {
+        if self.converter.stop().is_none() {
+            self.put_away();
+        }
+    }
+
+    /// How long to wait before looking again; `None` where nothing is waited for.
+    #[must_use]
+    pub fn interval(&self) -> Option<Duration> {
+        match &self.doing {
+            Doing::Nothing | Doing::Asks(..) | Doing::Choosing(_) => None,
+            Doing::Reading(_) => Some(crate::loading::TICK),
+            Doing::Smaller(making) => making.interval(),
+            Doing::Converting => Some(crate::submit::LOOK),
+        }
+    }
+
+    /// Looks for what has come; whether there is something new to show. `wake` is for a loop that can be
+    /// woken from another thread, and `None` for one that looks on [`Self::interval`].
+    pub fn look(&mut self, wake: impl FnOnce() -> Wake) -> bool {
+        match &mut self.doing {
+            Doing::Nothing | Doing::Asks(..) | Doing::Choosing(_) => false,
+            Doing::Smaller(making) => making.look(wake),
+            Doing::Converting => self.take_the_conversion(),
+            Doing::Reading(reading) => {
+                if !reading.ended() {
+                    return false;
+                }
+                let Doing::Reading(reading) = std::mem::take(&mut self.doing) else {
+                    return false;
+                };
+                match (reading.join(), &mut self.file) {
+                    (Ok((seat, events, signed)), Some(file)) => {
+                        file.seat = Some(seat);
+                        file.signed = signed;
+                        self.says.clear();
+                        self.take(events);
+                    }
+                    // The thread has said on the terminal where it ended.
+                    _ => self.ends_with(&about::not_opened("The file", "Reading it ended early.")),
+                }
+                true
+            }
+        }
+    }
+
+    /// The question of [`Stage::Asks`] was answered.
+    pub fn answered(&mut self, answer: ListAnswer) {
+        let Doing::Asks(about, _) = std::mem::take(&mut self.doing) else {
+            return;
+        };
+        self.turns_to(Doing::Nothing);
+        match about {
+            About::Password => {
+                let typed = answer.typed.0.into_iter().next().unwrap_or_default();
+                match crate::password::supplied(typed) {
+                    Supplied::Open(password) => self.read(Some(password)),
+                    Supplied::Cancelled => self.password_not_given(),
+                }
+            }
+            About::Restricted(number) => self.goes_ahead(number, true),
+            About::Unconfined => self.converts_here(true),
+        }
+    }
+
+    fn password_not_given(&mut self) {
+        let name = self.file.as_ref().map_or_else(String::new, File::name);
+        self.ends_with(&about::not_opened(&name, CANCELLED));
+    }
+
+    fn goes_ahead(&mut self, question: QuestionNumber, proceed: bool) {
+        let Some(seat) = self.file.as_mut().and_then(|file| file.seat.as_mut()) else {
+            return;
+        };
+        let answer = Command::Answer {
+            document: DOCUMENT,
+            proceed,
+        };
+        let events = seat.handle(answer.in_answer_to(question));
+        if proceed {
+            self.take(events);
+        } else {
+            self.ends_with(&about::why_not("Nothing was done with the file."));
+        }
+    }
+
+    /// The dialogue of this stage was closed without an answer.
+    pub fn put_away(&mut self) {
+        match std::mem::take(&mut self.doing) {
+            Doing::Asks(About::Password, _) => self.password_not_given(),
+            Doing::Asks(About::Restricted(number), _) => self.goes_ahead(number, false),
+            Doing::Asks(About::Unconfined, _) => self.converts_here(false),
+            Doing::Choosing(_) => crate::tell!("note: {NOT_CHOSEN}"),
+            Doing::Nothing | Doing::Reading(_) | Doing::Smaller(_) | Doing::Converting => {}
+        }
+        if matches!(self.doing, Doing::Nothing) {
+            if self.says == READING {
+                self.says.clear();
+            }
+            self.file = None;
+            self.turns_to(Doing::Nothing);
+        }
+    }
+
+    /// A person did this in the dialogue of *Make Smaller…*.
+    pub fn smaller_did(&mut self, did: Did, wake: impl FnOnce() -> Wake) {
+        if let Doing::Smaller(making) = &mut self.doing {
+            making.did(did);
+            let _shown_again_whatever_came = making.look(wake);
+        }
+    }
+
+    /// The title of the dialogue for the place, the folder it begins in and the name it starts with.
+    #[must_use]
+    pub fn asks_where(&self) -> Option<(&'static str, Option<PathBuf>, String)> {
+        let file = self.file.as_ref()?;
+        let (folder, name) = Copying::Smaller.begins(&file.path);
+        Some((Copying::Smaller.place_title(), folder, name))
+    }
+
+    /// The file that is chosen in it is written at `place`. One that is not written leaves the dialogue, for
+    /// another place.
+    pub fn save(&mut self, place: &Path) {
+        let Doing::Smaller(making) = &self.doing else {
+            return;
+        };
+        let (saying, written) = making.saved(place);
+        tell(&saying);
+        if let Some(written) = written {
+            self.has_written(written, &saying);
+        } else {
+            self.says = crate::plain::plain(&saying.sentence).into_owned();
+            self.longer = crate::plain::plain(&saying.longer).into_owned();
+        }
+    }
+
+    fn has_written(&mut self, written: Written, saying: &Saying) {
+        self.ends_with(saying);
+        self.longer.clear();
+        self.hands.get_or_insert_with(Hands::of_this_system);
+        self.written = Some(written);
+    }
+
+    /// The person chose this in the dialogue of an archive copy.
+    pub fn archive_chosen(&mut self, asked: Archiving) {
+        self.turns_to(Doing::Nothing);
+        if let Some(seat) = self.file.as_mut().and_then(|file| file.seat.as_mut()) {
+            let events = seat.handle(Command::Archive(asked));
+            self.take(events);
+        }
+    }
+
+    /// The reader's level lets the copy be made: it is, in the worker.
+    fn convert(&mut self, bytes: FileBytes, asked: Archiving) {
+        let Some(file) = &self.file else {
+            return;
+        };
+        let password = file.password.as_ref().map(crate::password::copy);
+        let path = file.path.clone();
+        let started = self
+            .converter
+            .start(DOCUMENT, path, bytes, asked, password, None);
+        match started {
+            Ok(said) => {
+                crate::tell!("note: {said}");
+                ARCHIVING.clone_into(&mut self.says);
+                self.turns_to(Doing::Converting);
+            }
+            Err(NotStarted::WorkerMissing(question)) => {
+                self.ask(About::Unconfined, yes_or_no(&question));
+            }
+            Err(NotStarted::Busy(said) | NotStarted::NoThread(said)) => {
+                self.ends_with(&about::no_archive_copy(&said));
+            }
+            Err(NotStarted::Refused(lines)) => {
+                self.ends_with(&about::no_archive_copy(&lines.join("\n")));
+            }
+        }
+    }
+
+    fn converts_here(&mut self, proceed: bool) {
+        let said = self.converter.answer_unconfined(proceed, None);
+        if self.converter.is_running() {
+            crate::tell!("note: {said}");
+            ARCHIVING.clone_into(&mut self.says);
+            self.turns_to(Doing::Converting);
+        } else {
+            self.ends_with(&about::no_archive_copy(&said));
+        }
+    }
+
+    fn take_the_conversion(&mut self) -> bool {
+        let mut moved = false;
+        for arrived in self.converter.collect() {
+            match arrived {
+                Arrived::Started(_) => {}
+                Arrived::Said(line) => {
+                    crate::tell!("note: {line}");
+                    self.lines.push(line);
+                }
+                Arrived::Stopped(line) => {
+                    crate::tell!("note: {line}");
+                    self.ends_with(&about::archive_copy_stopped());
+                    moved = true;
+                }
+                Arrived::Finished { path, converted } => {
+                    self.converted(&path, &converted);
+                    moved = true;
+                }
+            }
+        }
+        moved
+    }
+
+    fn converted(&mut self, path: &Path, converted: &Converted) {
+        match crate::archiving::put_beside(path, converted) {
+            Ok(written) => {
+                let saying = about::archived(&written, converted);
+                tell(&saying);
+                self.has_written(written, &saying);
+            }
+            Err(why) => {
+                let hidden = self.lines.len().saturating_sub(MOST_LINES);
+                let mut longer = vec![why];
+                longer.extend(self.lines.drain(..).take(MOST_LINES));
+                if hidden > 0 {
+                    longer.push(format!("{hidden} more lines are on the terminal."));
+                }
+                self.ends_with(&about::no_archive_copy(&longer.join("\n")));
+            }
+        }
+    }
+}
+
+/// `saying` on the terminal.
+fn tell(saying: &Saying) {
+    crate::tell!("note: {} {}", saying.sentence, saying.longer);
+}
+
+/// A question with two answers as a list of no rows: going on is its button, and closing it is the other.
+fn yes_or_no(question: &crate::Question) -> ListAsked {
+    ListAsked {
+        title: "Before This Is Done".to_owned(),
+        about: vec![question.reasons.clone(), question.choice.clone()],
+        rows: Vec::new(),
+        go: GO_AHEAD.to_owned(),
+        other: None,
+        people: None,
+    }
+}

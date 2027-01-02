@@ -58,7 +58,7 @@ use viewer_host::trace::{Topic, Trace};
 pub(crate) mod annotating;
 #[cfg(test)]
 mod archive_in_the_worker;
-mod archiving;
+pub(crate) mod archiving;
 pub(crate) use archiving::archive_choice;
 #[cfg(test)]
 mod choice_rows_tests;
@@ -72,7 +72,7 @@ mod context_menu_tests;
 mod drawing;
 #[cfg(test)]
 mod early_zoom_tests;
-mod lists;
+pub(crate) mod lists;
 #[cfg(test)]
 mod note_box_tests;
 mod observation;
@@ -128,7 +128,7 @@ mod shown_here;
 mod signature_strip;
 #[cfg(test)]
 mod signature_strip_tests;
-mod smaller;
+pub(crate) mod smaller;
 mod sounds;
 pub(crate) mod stand_in;
 mod tabs;
@@ -137,7 +137,7 @@ mod test_application;
 #[cfg(test)]
 mod tests;
 mod text_box;
-mod tools;
+pub(crate) mod tools;
 #[cfg(test)]
 mod trusted_lists_shift_t;
 mod typing;
@@ -804,6 +804,10 @@ impl Host {
 /// Each forwards to this host's own method of the same name, which a path through the type
 /// reaches before the trait's: inherent methods are looked up first.
 impl NativeWindow for Host {
+    fn offer_the_next(&mut self, of: viewer_host::list_dialogue::ListOf) {
+        self.ask_a_list(of);
+    }
+
     fn state(&self) -> &WindowState {
         &self.state
     }

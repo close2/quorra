@@ -14,6 +14,7 @@
 use std::time::Instant;
 
 use pdf_model::view::WidgetAppearances;
+use viewer_host::errand::{self, Errand};
 use viewer_host::kept_settings::at_launch;
 use viewer_host::native_window::NativeWindow;
 use viewer_host::{IGNORE_RESTRICTIONS, Topic, Trace, parse_topics};
@@ -53,6 +54,8 @@ struct Arguments {
     /// `--cpu`: every page on the processor and no graphics device brought up, the word `quorra`
     /// takes for the same thing; the device draws otherwise (ADRs 2049, 2070).
     processor: bool,
+    /// `--errand`: what is done with the document, from a file manager's menu say (ADR 11657).
+    errand: Option<Errand>,
 }
 
 /// Why a command line opens no document.
@@ -87,6 +90,7 @@ fn arguments(
     let mut quit_after = 0;
     let mut proxy_pages = viewer_host::stand_in::RETAINED_PAGES;
     let mut processor = false;
+    let mut errand = None;
     let mut words = words.into_iter();
     while let Some(word) = words.next() {
         if said
@@ -104,6 +108,8 @@ fn arguments(
             proxy_pages = viewer_host::stand_in::retained_pages(words.next().as_deref())?;
         } else if word == viewer_host::start::CHOSEN {
             // What follows was chosen in the window without a document (ADR 11488).
+        } else if word == errand::WORD {
+            errand = Some(Errand::named(words.next().as_deref())?);
         } else if word == "--cpu" {
             processor = true;
         } else if word == "--trace" {
@@ -126,6 +132,12 @@ fn arguments(
         }
     }
     let mut documents = documents.into_iter();
+    if let Some(errand) = errand
+        && documents.len() == 0
+    {
+        let without = format!("{} {} needs a file after it", errand::WORD, errand.word());
+        return Err(Stops::Wrong(without));
+    }
     let document = documents.next().ok_or_else(|| {
         let usage = format!(
             "usage: quorra-qt [--trace[=topics]] [--draw-widget-appearances] \
@@ -135,8 +147,9 @@ fn arguments(
              [--launched-documents=refuse|ask|warn|open] \
              [--media-files=refuse|ask|warn|open] [--separations=on|off] {} \
              [--proxy-pages N] \
-             [--cpu] [--quit-after=<ms>] <file.pdf>...",
-            viewer_host::ReaderWords::USAGE
+             [--cpu] [--quit-after=<ms>] [--errand <{}>] <file.pdf>...",
+            viewer_host::ReaderWords::USAGE,
+            Errand::ALL.map(Errand::word).join("|")
         );
         Stops::NoDocument { usage, quit_after }
     })?;
@@ -151,17 +164,25 @@ fn arguments(
         reader,
         proxy_pages,
         processor,
+        errand,
     })
 }
 
 /// Nothing was named: a window to choose it in, and then this program again with what was chosen
-/// (ADR 11405).
+/// (ADR 11405). An errand that is `begun` is done in it.
 fn without_a_document(
     keeper: viewer_host::kept_settings::Keeper,
     typed: &[std::ffi::OsString],
     quit_after: i32,
+    settings: viewer_host::Settings,
+    begun: Option<(Errand, std::path::PathBuf)>,
 ) -> std::process::ExitCode {
-    let start = viewer_qt::choose(viewer_host::start::Start::new(keeper), quit_after);
+    let mut start = viewer_host::start::Start::new(keeper).under(settings);
+    if let Some((errand, path)) = begun {
+        // It is none on the pages, so the window is not done with it.
+        let _not_done = start.takes_up(errand, path);
+    }
+    let start = viewer_qt::choose(start, quit_after);
     if let Some(refused) = start.goes_on(typed) {
         viewer_host::say!("{refused}");
         return std::process::ExitCode::FAILURE;
@@ -191,13 +212,21 @@ fn main() -> std::process::ExitCode {
         Ok(arguments) => arguments,
         Err(Stops::NoDocument { usage, quit_after }) => {
             viewer_host::say!("{usage}");
-            return without_a_document(start.keeper(), &typed, quit_after);
+            let settings = start.words().into_parts().0;
+            return without_a_document(start.keeper(), &typed, quit_after, settings, None);
         }
         Err(Stops::Wrong(complaint)) => {
             viewer_host::say!("{complaint}");
             return std::process::ExitCode::FAILURE;
         }
     };
+    if let Some(errand) = arguments.errand.filter(|errand| !errand.needs_the_pages()) {
+        let path = arguments.document.path;
+        let typed = errand::without_it(&typed, Some(&path));
+        let (quit_after, settings) = (arguments.quit_after, arguments.settings);
+        let named = Some((errand, path));
+        return without_a_document(start.keeper(), &typed, quit_after, settings, named);
+    }
     let trace = if arguments.topics == 0 {
         Trace::off(began)
     } else {
@@ -225,6 +254,7 @@ fn main() -> std::process::ExitCode {
     host.state_mut().keeper = start.keeper();
     host.state_mut().shelf = start.keeper().shelf(viewer_qt::CODEC);
     host.state_mut().files = start.keeper().files();
+    host.state_mut().errand = arguments.errand;
     host.retain_pages(arguments.proxy_pages);
     if let Some(lane) = lane {
         host.draw_on_the_device(lane);
@@ -267,6 +297,17 @@ mod tests {
         };
         assert!(matches!(read("--cpu"), super::Stops::NoDocument { .. }));
         assert!(matches!(read("--no-such-word"), super::Stops::Wrong(_)));
+    }
+
+    /// An errand is one of the table's and has its file (ADR 11657).
+    #[test]
+    fn an_errand_is_named_with_its_file() {
+        let read = |words: &[&str]| arguments(words.iter().map(|&word| word.to_owned()));
+        let smaller = read(&["--errand", "smaller", "a.pdf"]).expect("an errand and its file");
+        assert_eq!(smaller.errand, Some(viewer_host::errand::Errand::Smaller));
+        assert_eq!(smaller.document.path.to_string_lossy(), "a.pdf");
+        assert!(read(&["--errand", "a.pdf"]).is_err());
+        assert!(read(&["--errand", "smaller"]).is_err());
     }
 
     #[test]

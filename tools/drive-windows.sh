@@ -187,6 +187,8 @@ WINDOW_STEPS+=(finds_counted)
 WINDOW_STEPS+=(made_smaller)
 # Pages taken out, brought back, moved and turned, saved and opened again (ADR 11675).
 WINDOW_STEPS+=(pages_in_order)
+# A tile of the window without a document, the line at its end and what is next (ADRs 11657, 11658).
+WINDOW_STEPS+=(errand_tiles)
 in_list() { # name item…
     local name=$1 item
     shift
@@ -6456,11 +6458,11 @@ errands() {
     mkdir -p "$XDG_CONFIG_HOME/quorra"
     echo 'remember-files = on' > "$XDG_CONFIG_HOME/quorra/settings-more.txt"
     launch "$FIXTURES/drive-errands.pdf"; sleep 2
-    local again open="125 436" opened='first frame on the screen at'
+    local again open="125 549" opened='first frame on the screen at'
     case "$WINDOW" in
-        quorra)     again="200 292"; opened='launch path, process start to first present' ;;
-        quorra-gtk) again="300 195" ;;
-        quorra-qt)  again="300 165" ;;
+        quorra)     again="200 411"; opened='launch path, process start to first present' ;;
+        quorra-gtk) again="306 426" ;;
+        quorra-qt)  again="264 374" ;;
     esac
     # shellcheck disable=SC2086 # a place is two words
     {
@@ -6470,8 +6472,9 @@ errands() {
     done_in yesterday-mouse 2 "$opened"
     }
     LAUNCHED=a_window launch -; sleep 1.5
-    begin; [ "$WINDOW" = quorra ] || by_chord Tab
-    by_chord Return; done_in yesterday-key 2 "$opened"
+    # In the two toolkits the tiles are a stop of Tab before the files (ADR 11657).
+    begin; [ "$WINDOW" = quorra ] || { by_chord Tab; by_chord Tab; }
+    by_chord Return; done_in yesterday-key 3 "$opened"
     # Closing it leads back to the window without a document (ADR 11488), which says the usage again.
     begin; by_chord ctrl+w; done_in back-to-the-files 1 '^usage: '
     sleep 1.5; shot errand-back-to-the-files
@@ -6516,7 +6519,7 @@ errands() {
     # The table's other half: what this program has no command for in a window.
     local gap
     for gap in "page-upright:a page the right way up, for good" "take-out-pages:three pages taken out" \
-        "two-files:two files put together" "smaller:the file made smaller" \
+        "two-files:two files put together" \
         "scan-text:a scan's text read" "sign:signing with a file"; do
         verdict "errand-${gap%%:*}" "not offered" "no command yet: ${gap#*:}"
     done
@@ -6713,6 +6716,82 @@ made_smaller() {
         verdict "$step-closed" wrong "still up or at work: $(heavy_descendants "$APP" | tr '\n' ' ')"
     fi
     shot "$step-closed"
+}
+
+# errand_tiles: a file made smaller with no document open, from its tile by mouse and by key and from a
+# command line; the line at its end, and *Next…* to the document with the tool in the hand. Everything is
+# asked of the window by name. A file dropped on a tile is not driven: xdotool can carry none.
+errand_tiles() {
+    local step=errand-tile copy="$FIXTURES/drive-drawing.smaller.pdf" from="$FIXTURES/drive-drawing.pdf"
+    local -x XDG_CONFIG_HOME="$OUT/errand-tiles-config"
+    local drawn way tile="233 240"
+    if [ -z "$BUS" ]; then verdict "$step" manual "no accessibility bus"; return; fi
+    mkdir -p "$XDG_CONFIG_HOME/quorra"
+    echo 'remember-files = off' > "$XDG_CONFIG_HOME/quorra/settings-more.txt"
+    drawn='first frame on the screen at\|launch path, process start to first present'
+    press() { in_front; xdotool key --delay 300 "$@"; sleep 0.5; }
+    # The file typed where the window asks for it, and the dialogue it leads to.
+    gives_the_file() { in_front; xdotool type --delay 30 "$from"; sleep 0.5
+                       # GTK's chooser may have added the end of a name it guessed while this was typed.
+                       [ "$WINDOW" = quorra-gtk ] && xdotool key --delay 300 shift+End Delete
+                       shot "$1-file"
+                       xdotool key --delay 300 Return; wait_for 30 named "Lose nothing"; }
+    goes_on_to_the_line() { # NAME
+        if [ "$WINDOW" = quorra ]; then press Down space; else press Down; fi
+        wait_for 60 named "Good for the screen" "% less" && wait_for 60 named "" " becomes " || return 1
+        shot "$1-sizes"
+        press Return; sleep 1; press Return
+        wait_for 30 grep -q "note: Written: drive-drawing.smaller.pdf, " "$LOG"
+    }
+
+    for way in mouse key; do
+        rm -f "$copy"
+        LAUNCHED=a_window launch -; sleep 1.5
+        [ "$way" = mouse ] && shot "$step-before"
+        # shellcheck disable=SC2086 # a place is two words
+        if [ "$way" = mouse ]; then
+            asked tile button "Make Smaller…"; click $tile
+        elif [ "$WINDOW" = quorra ]; then
+            key Home; key Return
+        else
+            key Tab; key Return
+        fi
+        sleep 1
+        if ! gives_the_file "$step-$way"; then
+            shot "$step-$way"; verdict "$step-$way" wrong "the dialogue does not come up"; continue
+        fi
+        if ! goes_on_to_the_line "$step-$way"; then
+            verdict "$step-$way" wrong "no line at the end: $LOG"
+        elif grep -q "$drawn" "$LOG"; then
+            verdict "$step-$way" wrong "a page was drawn for it: $LOG"
+        else
+            verdict "$step-$way" works "the file is written and no page was drawn"
+        fi
+        shot "$step-$way"
+    done
+
+    # What is next, with the file that was just written: a list, whose second is *Black Out…*.
+    if [ "$WINDOW" = quorra ]; then press Home Down Down Down Return; else pressed "Next…"; fi
+    sleep 1; press Down; shot "$step-next-asked"
+    press Return
+    # No window manager is here to hand the keyboard on when the chooser closes under the key that answered
+    # it, so GTK's windows never hear it let go, and take the next press for that key held down.
+    [ "$WINDOW" = quorra-gtk ] && named "With drive-drawing.smaller.pdf" && press Return
+    if wait_for 20 grep -q "$drawn" "$LOG" && title_has "drive-drawing.smaller.pdf"; then
+        verdict "$step-next" works "the written file is open: $(title)"
+    else
+        verdict "$step-next" wrong "the written file is not open: $(title)"
+    fi
+    shot "$step-next"
+
+    LAUNCHED=a_window launch "$from" --errand smaller
+    if wait_for 30 named "Lose nothing" && ! grep -q "$drawn" "$LOG"; then
+        verdict "$step-named" works "--errand leads to the dialogue and no page was drawn"
+    else
+        verdict "$step-named" wrong "no dialogue, or a page: $LOG"
+    fi
+    shot "$step-named"
+    rm -f "$copy"
 }
 
 # A list can name a function that is not there; the drive stops before its first window rather

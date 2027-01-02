@@ -372,6 +372,7 @@ fn main() {
         supersample,
         coverage,
         mut keeper,
+        errand,
     } = arguments(launch.began);
     // On the terminal, where this window says what it has to say.
     for owed in keeper.owed() {
@@ -516,6 +517,7 @@ fn main() {
 
     // Its own step, so that the event loop's below is `EventLoop::new` and nothing of this
     // program's (ADR 6238).
+    app.errand = errand;
     app.launch.mark("window state");
     let event_loop = EventLoop::new().expect("an event loop requires a display server");
     // The proxy is the only way into this loop from another thread: the accessibility bridge, the

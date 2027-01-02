@@ -230,8 +230,9 @@ tagged-PDF vocabulary, §7.11.4's embedded files, §14.13's associated files in 
 out loud when it opens, since following it is refused and naming it never needed a filesystem
 (ADR 0918), §14.13.10's form whose named resource is the array itself read beside the dictionary
 forms (ADR 1461), with §14.13.4's files of the page a reader is *on* listed beside the document's own,
-which is where the clause puts them and as far as a panel may reach without walking the page tree
-at launch (ADR 1186) — §12.2's viewer
+and the files of every other page, its content and the structure tree beside them once a person opens the
+list, found beside the thread that draws and never at launch (ADR 11687; a confined document keeps the
+shorter list) — §12.2's viewer
 preferences, §12.11's requirements, §7.12's extensions and §14.3.2's XMP.
 
 ### Fuzzing
@@ -558,6 +559,10 @@ switched by `remember-files`. *Open Recent…*, *Reopen Closed Tab*, *Open What 
 page is offered and never gone to; `--private` remembers nothing and says so in the title. Nothing of it is looked for before the first frame.
 Started without a document, every window shows *Open…*, a place to drop a file and the last files, each with a small picture of its first page unless it is encrypted (ADR 11536); Qt, GTK and the own-drawn one start again with
 what was chosen, the Windows one opens it in place (ADRs 11442 to 11444), and there the menu of the taskbar button holds the last files too. `viewer_host::remembered`, `viewer_host::start`. Not in the confined windows.
+
+**That window has a tile for each errand that is done with one file** (ADR 11657): *Make Smaller…*, *Make an Archive Copy…* and *Black Out…*, one table in `viewer_host::errand`. A tile asks for its file, or takes one
+dropped on it, and shows the errand's own dialogue with no page drawn; *Black Out…* opens the document with the tool in the hand. `--errand smaller file.pdf` leads to the same place. **The line at the end of whatever writes a file** has *Open*, *Show in Folder*, *Send…* and *Next…*, of which
+only what this system can do is there (ADR 11658). In GTK, Qt, `quorra` and the Windows window, where *Send…* is Windows' own sheet (ADR 11685).
 
 ### What a person chose, kept for the next window
 

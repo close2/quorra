@@ -132,6 +132,7 @@ impl Host {
         let in_sight = self.the_changes_are_in_sight();
         self.state.owe_the_changes(in_sight);
         self.look_at_the_steps_soon();
+        self.look_for_every_file(self.is_in_sight(Tab::Files));
         let owed = self.state.take_the_panels_owed();
         if owed.len() == Tab::ALL.len() {
             self.build_panels();
@@ -154,9 +155,14 @@ impl Host {
 
     /// Whether the panel that holds *What I Changed* is on the screen, turned to.
     fn the_changes_are_in_sight(&self) -> bool {
+        self.is_in_sight(Tab::Document)
+    }
+
+    /// Whether the panel `tab` is on the screen, turned to.
+    fn is_in_sight(&self, tab: Tab) -> bool {
         self.ui
             .slots
-            .get(Tab::Document.index())
+            .get(tab.index())
             .is_some_and(WidgetExt::is_mapped)
     }
 
@@ -559,21 +565,24 @@ pub(crate) const fn notebook_page(tab: Tab) -> u32 {
 }
 
 /// Fills *What I Changed* as a person turns to the panel that holds it, which is not kept up to date
-/// while nobody sees it (ADR 11280). A panel up before page one waits for the page, as every other does.
-pub(super) fn fill_the_changes_once_seen(slots: &[gtk4::Box], me: &Weak<RefCell<Host>>) {
-    let Some(slot) = slots.get(Tab::Document.index()) else {
-        return;
-    };
-    let me = me.clone();
-    slot.connect_map(move |_| {
+/// while nobody sees it (ADR 11280), and has every file looked for as a person turns to the list of
+/// files (ADR 11687). A panel up before page one waits for the page, as every other does.
+pub(super) fn fill_once_seen(slots: &[gtk4::Box], me: &Weak<RefCell<Host>>) {
+    for tab in [Tab::Document, Tab::Files] {
+        let Some(slot) = slots.get(tab.index()) else {
+            continue;
+        };
         let me = me.clone();
-        // The window may be the one that turned to it, and is then in the middle of an act.
-        glib::idle_add_local_once(move || {
-            with(&me, |host| {
-                if host.state.presented {
-                    host.build_the_panels_owed();
-                }
+        slot.connect_map(move |_| {
+            let me = me.clone();
+            // The window may be the one that turned to it, and is then in the middle of an act.
+            glib::idle_add_local_once(move || {
+                with(&me, |host| {
+                    if host.state.presented {
+                        host.build_the_panels_owed();
+                    }
+                });
             });
         });
-    });
+    }
 }

@@ -1,5 +1,7 @@
 //! The window of `quorra-gtk` started without a document (ADR 11405): *Open…*, a place to drop a file,
-//! and the last documents. What it shows and what each press means is [`viewer_host::start`]'s.
+//! a tile for each errand that needs no document on the screen (`errands`), and the last documents. What it shows and what each press means is [`viewer_host::start`]'s.
+
+mod errands;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -39,12 +41,15 @@ struct Window {
     says: gtk4::Label,
     /// The rooms of the small pictures that were not looked for yet, the last document's first.
     rooms: RefCell<Vec<(usize, gtk4::Overlay)>>,
+    errands: errands::Errands,
 }
 
 fn show(app: &gtk4::Application, start: &Rc<RefCell<Start>>) {
     let window = gtk4::ApplicationWindow::new(app);
     window.set_title(Some(TITLE));
     window.set_default_size(720, 640);
+    // A key that went down in one of its dialogues may come up here, and is down no longer.
+    crate::host::pressed_at::watch(&window);
     let column = gtk4::Box::new(gtk4::Orientation::Vertical, ROOM / 2);
     for set in [
         gtk4::Box::set_margin_top,
@@ -76,6 +81,8 @@ fn show(app: &gtk4::Application, start: &Rc<RefCell<Start>>) {
     let says = words("");
     says.set_visible(false);
     column.append(&says);
+    let errands = errands::Errands::new();
+    column.append(errands.line());
     let remembered = gtk4::Box::new(gtk4::Orientation::Vertical, ROOM / 4);
     column.append(&remembered);
 
@@ -90,7 +97,9 @@ fn show(app: &gtk4::Application, start: &Rc<RefCell<Start>>) {
         remembered,
         says,
         rooms: RefCell::default(),
+        errands,
     });
+    column.insert_child_after(&errands::tiles(&me), Some(me.errands.line()));
     me.list();
     let clicked = Rc::clone(&me);
     open.connect_clicked(move |_| clicked.choose_a_file());
@@ -126,6 +135,8 @@ fn show(app: &gtk4::Application, start: &Rc<RefCell<Start>>) {
     me.shown.add_controller(keys);
     open.grab_focus();
     me.shown.present();
+    // One that the command line began is read already.
+    me.errand();
 }
 
 impl Window {
@@ -368,7 +379,7 @@ impl Window {
     }
 
     fn choose_a_file(self: &Rc<Self>) {
-        self.asks_for_a_file(&gtk4::FileDialog::new());
+        self.asks_for_a_file(&gtk4::FileDialog::new(), |me, path| me.opens(path));
     }
 
     /// *Look for It…*: what is found is opened, and is known again by its sum.
@@ -380,15 +391,19 @@ impl Window {
         let dialog = gtk4::FileDialog::new();
         dialog.set_title(&sought.title);
         dialog.set_initial_folder(Some(&gio::File::for_path(&sought.folder)));
-        self.asks_for_a_file(&dialog);
+        self.asks_for_a_file(&dialog, |me, path| me.opens(path));
     }
 
-    fn asks_for_a_file(self: &Rc<Self>, dialog: &gtk4::FileDialog) {
+    fn asks_for_a_file(
+        self: &Rc<Self>,
+        dialog: &gtk4::FileDialog,
+        takes: impl FnOnce(&Rc<Self>, PathBuf) + 'static,
+    ) {
         dialog.set_modal(true);
         let me = Rc::clone(self);
         dialog.open(Some(&self.shown), gio::Cancellable::NONE, move |chosen| {
             match crate::controls::chooser_answered(chosen) {
-                Ok(Some(path)) => me.opens(path),
+                Ok(Some(path)) => takes(&me, path),
                 Ok(None) => {}
                 Err(said) => me.say(&said),
             }

@@ -65,6 +65,8 @@ pub(super) struct Shown {
     told_of: Option<viewer_host::native_window::Sitting>,
     /// Whether the caller shows the panel *What I Changed* stands in ([`Window::changes_in_sight`]).
     pub(super) changes: bool,
+    /// Whether the caller shows the list of files ([`Window::files_in_sight`]).
+    files: bool,
     /// The fields whose last change waited when the caller was last told of the controls: once one is
     /// made or given up the caller reads the values again (ADR 10263).
     waiting: Vec<pdf_model::view::QualifiedName>,
@@ -411,10 +413,19 @@ impl Window {
         self.settle();
     }
 
+    /// The list of files is on the caller's screen, or is no longer: once it is, every file the
+    /// document carries is looked for, and the panel is owed again when they are found (ADR 11687).
+    pub fn files_in_sight(&mut self, in_sight: bool) {
+        self.shown.files = in_sight;
+        self.owe_the_panels();
+        self.settle();
+    }
+
     /// The panels the window owes, as the one record that names those to be built again: once
     /// the core has the window's document in front, since the caller asks as soon as it is told.
     pub(super) fn owe_the_panels(&mut self) {
         self.owe_the_list_of_changes();
+        self.look_for_every_file(self.shown.files);
         let owed = self.state.take_the_panels_owed();
         if owed.is_empty() {
             return;
