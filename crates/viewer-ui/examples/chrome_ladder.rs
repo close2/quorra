@@ -113,6 +113,7 @@ fn main() {
         _ => (pdf_model::metadata::Information::default(), None),
     };
     let content = Content {
+        choice: None,
         outline: &outline,
         layers: &layers,
         attachments: &attachments,

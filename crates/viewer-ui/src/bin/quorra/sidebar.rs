@@ -116,7 +116,7 @@ impl App {
     }
 
     /// The three lists, gathered for one call into the sidebar.
-    fn content<'a>(&'a self, layers: &'a [Layer]) -> Content<'a> {
+    pub(crate) fn content<'a>(&'a self, layers: &'a [Layer]) -> Content<'a> {
         Content {
             outline: &self.outline,
             layers,
@@ -140,6 +140,7 @@ impl App {
             pages: Some(&self.pages),
             changes: &self.changes.rows,
             steps: Some(&self.steps),
+            choice: Some(&self.choice),
         }
     }
 
@@ -159,6 +160,8 @@ impl App {
     /// A document with no thumbnails at all still gets rows — the rows are its pages, and
     /// §12.3.4's NOTE is why a page without one is still a page.
     pub(crate) fn fill_visible_pages(&mut self) {
+        // What is chosen in a list that was put away is chosen no more for what is done to pages.
+        self.choice.seen(self.panel.shows_pages());
         if !self.panel.shows_pages() {
             return;
         }
@@ -476,6 +479,9 @@ impl App {
         if self.arranging_dragged() || self.about.shown {
             return;
         }
+        if self.drag_in_the_pages() {
+            return;
+        }
         if self.hover_the_comments() || self.hover_the_finds() {
             self.redraw();
         }
@@ -508,6 +514,7 @@ impl App {
                 pages: Some(&self.pages),
                 changes: &self.changes.rows,
                 steps: Some(&self.steps),
+                choice: Some(&self.choice),
             },
             scale,
         );
@@ -573,7 +580,7 @@ impl App {
 
     /// What a click inside the panel does.
     pub(crate) fn click_panel(&mut self) {
-        if self.press_the_comments() || self.press_the_finds() {
+        if self.press_the_comments() || self.press_the_finds() || self.press_the_pages() {
             return;
         }
         let scale = self.window().map_or(1.0, |(_, _, scale)| scale);
@@ -607,6 +614,7 @@ impl App {
                 pages: Some(&self.pages),
                 changes: &self.changes.rows,
                 steps: Some(&self.steps),
+                choice: Some(&self.choice),
             },
             scale,
         );
@@ -685,6 +693,12 @@ impl App {
         }
     }
 
+    /// Whether a key with these held is one the panel's list may take: only the list of pages has any with
+    /// Control, which choose there.
+    pub(crate) const fn the_panel_hears(&self) -> bool {
+        !self.alt && (!self.control || self.panel.shows_pages())
+    }
+
     /// A key pressed while the keyboard is in the panel's list, and whether the list took it: the ones
     /// that move among its rows, Enter, Space and Escape. Every other key keeps the meaning it has over
     /// the page, as in a toolkit's list.
@@ -693,6 +707,9 @@ impl App {
 
         if !self.panel.has_the_keyboard() {
             return false;
+        }
+        if self.panel.shows_pages() {
+            return self.key_in_the_pages(key);
         }
         let step = match key {
             Key::Up => Step::Up,
@@ -795,36 +812,9 @@ impl App {
                 return;
             };
             let layers = self.layers();
-            self.panel.scroll(
-                by,
-                Content {
-                    outline: &self.outline,
-                    layers: &layers,
-                    attachments: &self.attachments,
-                    external_files: &self.external_files,
-                    articles: &self.articles,
-                    collection: self
-                        .collection
-                        .as_ref()
-                        .map(
-                            |(collection, initial, order)| viewer_ui::chrome::Presentation {
-                                collection,
-                                initial,
-                                order,
-                                previews: &self.previews,
-                            },
-                        ),
-                    information: &self.information,
-                    metadata: self.metadata.as_ref(),
-                    page_count: self.page_count,
-                    pages: Some(&self.pages),
-                    changes: &self.changes.rows,
-                    steps: Some(&self.steps),
-                },
-                height,
-                scale,
-            );
-            drop(layers);
+            let mut panel = std::mem::take(&mut self.panel);
+            panel.scroll(by, self.content(&layers), height, scale);
+            self.panel = panel;
             self.redraw();
         } else {
             #[expect(

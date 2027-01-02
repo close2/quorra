@@ -220,6 +220,13 @@ impl Readings {
             }
             Method::Picture(what) => {
                 let reader = match what {
+                    PictureOf::Page(document, page) => {
+                        let (reader, page) = (viewer.pages_reader(*document)?, *page);
+                        return Some((
+                            reader.stop(),
+                            Box::new(move || Answered::Picture(reader.read(page).map(Arc::new))),
+                        ));
+                    }
                     PictureOf::Step(document, at) => match viewer.step_place(*document, *at) {
                         StepPlace::At(reader) => *reader,
                         StepPlace::Nowhere | StepPlace::Gone => return None,

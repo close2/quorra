@@ -332,105 +332,32 @@ impl ApplicationHandler for App {
         self.come_to_rest(event_loop);
         self.hand_out_what_was_put_off();
         // A press that waits is given up in its time, whatever else the loop rests on (ADR 10734).
-        if let Some(due) = self.give_up_the_presses() {
-            let flow = match event_loop.control_flow() {
-                ControlFlow::Poll => ControlFlow::Poll,
-                ControlFlow::Wait => ControlFlow::WaitUntil(due),
-                ControlFlow::WaitUntil(wake) => ControlFlow::WaitUntil(wake.min(due)),
-            };
-            event_loop.set_control_flow(flow);
-        }
-        if let Some(due) = printing
-            .then(|| std::time::Instant::now().checked_add(viewer_host::printing::POLL))
-            .flatten()
-        {
-            let flow = match event_loop.control_flow() {
-                ControlFlow::Poll => ControlFlow::Poll,
-                ControlFlow::Wait => ControlFlow::WaitUntil(due),
-                ControlFlow::WaitUntil(wake) => ControlFlow::WaitUntil(wake.min(due)),
-            };
-            event_loop.set_control_flow(flow);
-        }
+        wake_by(event_loop, self.give_up_the_presses());
+        wake_by(
+            event_loop,
+            printing
+                .then(|| std::time::Instant::now().checked_add(viewer_host::printing::POLL))
+                .flatten(),
+        );
         // What a person changed is written down a few seconds later (ADR 11291).
-        if let Some(due) = self.look_at_the_unsaved_changes() {
-            let flow = match event_loop.control_flow() {
-                ControlFlow::Poll => ControlFlow::Poll,
-                ControlFlow::Wait => ControlFlow::WaitUntil(due),
-                ControlFlow::WaitUntil(wake) => ControlFlow::WaitUntil(wake.min(due)),
-            };
-            event_loop.set_control_flow(flow);
-        }
+        wake_by(event_loop, self.look_at_the_unsaved_changes());
         // A line for something done goes in its time (ADR 11213).
-        if let Some(due) = self.look_at_the_line() {
-            let flow = match event_loop.control_flow() {
-                ControlFlow::Poll => ControlFlow::Poll,
-                ControlFlow::Wait => ControlFlow::WaitUntil(due),
-                ControlFlow::WaitUntil(wake) => ControlFlow::WaitUntil(wake.min(due)),
-            };
-            event_loop.set_control_flow(flow);
-        }
+        wake_by(event_loop, self.look_at_the_line());
         // A search for every place of a word is looked at.
-        if let Some(due) = self.look_for_places() {
-            let flow = match event_loop.control_flow() {
-                ControlFlow::Poll => ControlFlow::Poll,
-                ControlFlow::Wait => ControlFlow::WaitUntil(due),
-                ControlFlow::WaitUntil(wake) => ControlFlow::WaitUntil(wake.min(due)),
-            };
-            event_loop.set_control_flow(flow);
-        }
+        wake_by(event_loop, self.look_for_places());
         // The list of comments takes in what was read since.
-        if let Some(due) = self.look_at_the_comments() {
-            let flow = match event_loop.control_flow() {
-                ControlFlow::Poll => ControlFlow::Poll,
-                ControlFlow::Wait => ControlFlow::WaitUntil(due),
-                ControlFlow::WaitUntil(wake) => ControlFlow::WaitUntil(wake.min(due)),
-            };
-            event_loop.set_control_flow(flow);
-        }
+        wake_by(event_loop, self.look_at_the_comments());
+        // Pages looked at to be chosen are chosen once they are found.
+        wake_by(event_loop, self.look_at_the_looked_for());
         // And the pictures beside what was changed come as they are drawn.
-        if let Some(due) = self.look_at_the_steps() {
-            let flow = match event_loop.control_flow() {
-                ControlFlow::Poll => ControlFlow::Poll,
-                ControlFlow::Wait => ControlFlow::WaitUntil(due),
-                ControlFlow::WaitUntil(wake) => ControlFlow::WaitUntil(wake.min(due)),
-            };
-            event_loop.set_control_flow(flow);
-        }
+        wake_by(event_loop, self.look_at_the_steps());
         // And so do the finds, whose number stands in the bar.
-        if let Some(due) = self.look_at_the_finds() {
-            let flow = match event_loop.control_flow() {
-                ControlFlow::Poll => ControlFlow::Poll,
-                ControlFlow::Wait => ControlFlow::WaitUntil(due),
-                ControlFlow::WaitUntil(wake) => ControlFlow::WaitUntil(wake.min(due)),
-            };
-            event_loop.set_control_flow(flow);
-        }
+        wake_by(event_loop, self.look_at_the_finds());
         // And so does a size typed for *Make Smaller…*, which is taken once nobody types.
-        if let Some(due) = self.look_at_the_smaller() {
-            let flow = match event_loop.control_flow() {
-                ControlFlow::Poll => ControlFlow::Poll,
-                ControlFlow::Wait => ControlFlow::WaitUntil(due),
-                ControlFlow::WaitUntil(wake) => ControlFlow::WaitUntil(wake.min(due)),
-            };
-            event_loop.set_control_flow(flow);
-        }
+        wake_by(event_loop, self.look_at_the_smaller());
         // And the words about a button come in theirs.
-        if let Some(due) = self.look_at_the_tip() {
-            let flow = match event_loop.control_flow() {
-                ControlFlow::Poll => ControlFlow::Poll,
-                ControlFlow::Wait => ControlFlow::WaitUntil(due),
-                ControlFlow::WaitUntil(wake) => ControlFlow::WaitUntil(wake.min(due)),
-            };
-            event_loop.set_control_flow(flow);
-        }
-        if let Some(due) = next_picture {
-            let flow = match event_loop.control_flow() {
-                ControlFlow::Poll => ControlFlow::Poll,
-                ControlFlow::Wait => ControlFlow::WaitUntil(due),
-                ControlFlow::WaitUntil(wake) => ControlFlow::WaitUntil(wake.min(due)),
-            };
-            event_loop.set_control_flow(flow);
-        }
+        wake_by(event_loop, self.look_at_the_tip());
+        wake_by(event_loop, next_picture);
     }
 
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
@@ -647,6 +574,16 @@ impl ApplicationHandler for App {
             event_loop.exit();
         }
     }
+}
+
+/// Has the loop come round by `due` at the latest, where something is waited for.
+fn wake_by(event_loop: &ActiveEventLoop, due: Option<std::time::Instant>) {
+    let Some(due) = due else { return };
+    event_loop.set_control_flow(match event_loop.control_flow() {
+        ControlFlow::Poll => ControlFlow::Poll,
+        ControlFlow::Wait => ControlFlow::WaitUntil(due),
+        ControlFlow::WaitUntil(wake) => ControlFlow::WaitUntil(wake.min(due)),
+    });
 }
 
 impl App {
@@ -924,6 +861,9 @@ impl App {
         }
         if element == ElementState::Pressed {
             self.leave_the_line(false);
+        }
+        if element == ElementState::Released && self.let_go_of_the_pages() {
+            return;
         }
         if self.over_panel() {
             // Answered once, on the press: a panel that acted on both ends of a click
@@ -1204,7 +1144,7 @@ impl App {
             return;
         }
         if let Some(stated) = stated
-            && !(!self.control && !self.alt && self.panel_key(stated))
+            && !(self.the_panel_hears() && self.panel_key(stated))
         {
             self.key_on_the_page(stated);
         }
@@ -1283,7 +1223,10 @@ impl App {
             viewer_host::Decided::NotYet => {
                 tell!("note: {}", viewer_host::answering::NOT_ANSWERED_YET);
             }
-            viewer_host::Decided::Send(command) => self.send(command),
+            viewer_host::Decided::Send(command) => {
+                let command = self.for_the_chosen(command);
+                self.send(command);
+            }
             viewer_host::Decided::Fill(commands) => {
                 for command in commands {
                     self.dispatch(command);
@@ -1343,7 +1286,7 @@ impl App {
     }
 
     /// The panel comes up at the list a person asked for by name, with the keyboard in it.
-    fn show_the_panel(&mut self, tab: viewer_host::Tab) {
+    pub(crate) fn show_the_panel(&mut self, tab: viewer_host::Tab) {
         self.panel.show(tab);
         if tab == viewer_host::Tab::Finds && self.find.needle.is_empty() {
             // There is nothing in the list before words stand in the bar.
@@ -1400,6 +1343,7 @@ impl App {
             viewer_host::WindowAct::Find => self.open_the_find_bar(),
             viewer_host::WindowAct::FindAgain { backward } => self.find_again(backward),
             viewer_host::WindowAct::ShowPanel(tab) => self.show_the_panel(tab),
+            viewer_host::WindowAct::ChoosePages(which) => self.choose_pages(which),
             viewer_host::WindowAct::ShowChanges => self.show_the_changes(),
             viewer_host::WindowAct::BlackOut(act) => self.black_out_act(act),
             viewer_host::WindowAct::Panel => {

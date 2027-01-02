@@ -44,6 +44,8 @@ impl Host {
                         host.recent_chosen(listed, &answer);
                     } else if let ListOf::Next(written) = &of {
                         host.next_chosen(written, &answer);
+                    } else if let ListOf::PageRange(pages) = &of {
+                        viewer_host::page_choice::in_a_window::range_chosen(host, pages, &answer);
                     } else if of == ListOf::EarlierStates {
                         host.earlier_state_chosen(&answer);
                     }
@@ -212,9 +214,13 @@ impl Rows {
                     more.set_child(Some(&further));
                     into.append(&more);
                 }
-                Role::Password => {
+                Role::Password | Role::Line => {
                     let words = words_of(row);
-                    let line = password_line();
+                    let line = if row.role == Role::Line {
+                        plain_line()
+                    } else {
+                        password_line()
+                    };
                     let named = gtk4::accessible::Property::Label(&row.title);
                     line.update_property(&[named]);
                     words.append(&line);
@@ -240,6 +246,13 @@ fn password_line() -> gtk4::Entry {
     let line = gtk4::Entry::with_buffer(&gtk4::PasswordEntryBuffer::new());
     line.set_visibility(false);
     line.set_input_purpose(gtk4::InputPurpose::Password);
+    line.set_activates_default(true);
+    line
+}
+
+/// A line something is typed in that everybody may read.
+fn plain_line() -> gtk4::Entry {
+    let line = gtk4::Entry::new();
     line.set_activates_default(true);
     line
 }

@@ -519,7 +519,8 @@ extern "C" {
 #define QUORRA_ACT_COPY_FOR_PEOPLE    49u /* whom a copy is for put up, step by step, by the same call */
 #define QUORRA_ACT_MAKE_SMALLER       50u /* the dialogue of *Make Smaller* put up: quorra_window_smaller_open */
 #define QUORRA_ACT_NEXT_ERRAND        51u /* what is next with the file that was written put up: quorra_window_list_read */
-#define QUORRA_ACT_COUNT 52u
+#define QUORRA_ACT_PAGE_RANGE         52u /* the line a range of pages is typed in put up, by the same call */
+#define QUORRA_ACT_COUNT 53u
 
 /* What quorra_menu_text reads of a row of the menus (ADR 11172). */
 #define QUORRA_MENU_HEADING     0u
@@ -3187,6 +3188,36 @@ int32_t quorra_window_change(quorra_window *window, uint32_t kind, uint32_t edit
 int32_t quorra_window_panel_act(quorra_window *window, const quorra_panel *panel, size_t row,
                                 const char *typed);
 int32_t quorra_window_articles_read(const quorra_window *window, quorra_panel **panel);
+/* Choosing pages in the list a caller draws of them (ADR 11705). The caller says what was done, draws which
+ * pages are chosen, and decides nothing: what a press, a key and a rectangle choose is every window's rule.
+ * quorra_window_pages_seen first: a choice in a list nobody sees does nothing, and with one in sight the
+ * commands about pages, *Delete Page* and the others, are for the pages chosen and say how many.
+ *
+ * The button went down on `page`, counted from zero, with these keys held; and it came up, `dragged` where it
+ * had moved away meanwhile. A press alone goes to the page. QUORRA_OUT_OF_RANGE past the last page. */
+int32_t quorra_window_pages_seen(quorra_window *window, bool seen);
+int32_t quorra_window_page_press(quorra_window *window, size_t page, bool shift, bool ctrl);
+int32_t quorra_window_page_release(quorra_window *window, bool dragged);
+/* A rectangle dragged from a place between the pages touches these `count` now, and is finished where it
+ * `ends`. With a key held they come to what was chosen before. QUORRA_OUT_OF_RANGE, and nothing is chosen,
+ * where one of them is past the last page. */
+int32_t quorra_window_pages_round(quorra_window *window, const size_t *pages, size_t count, bool shift,
+                                  bool ctrl, bool ends);
+/* Whose a key in the list was: not the list's, so that it goes to quorra_key_press's table as over
+ * the page; the list's; the list's, and the keyboard goes back to the page. */
+#define QUORRA_CAME_NOT_HERE         0u
+#define QUORRA_CAME_HERE             1u
+#define QUORRA_CAME_BACK_TO_THE_PAGE 2u
+/* `key`, a QUORRA_KEY_*, went down in the list, whose pages stand `across` beside one another with `down`
+ * whole rows in sight. QUORRA_WRONG_KIND for a key this build does not define. */
+int32_t quorra_window_page_key(quorra_window *window, uint32_t key, bool shift, bool ctrl, size_t across,
+                               size_t down, uint32_t *came);
+/* Whether `page` is chosen; how many are, the page the keyboard is on, and a number that is another one
+ * whenever what is to be drawn of the choice is, each of which may be null; and what stands under the list,
+ * *3 of 12 pages chosen*, which is QUORRA_NO_ANSWER where one is chosen or none. */
+int32_t quorra_window_page_is_chosen(const quorra_window *window, size_t page, bool *chosen);
+int32_t quorra_window_pages_chosen(quorra_window *window, size_t *count, size_t *at, uint64_t *times);
+int32_t quorra_window_pages_say(const quorra_window *window, char *out, size_t cap, size_t *needed);
 /* Why the list of a panel is empty, `tab` a QUORRA_TAB_*: what its tab is dimmed for and says to who
  * rests on it, and what stands in the list. QUORRA_NO_ANSWER where it is not empty, or is not known to
  * be while the outline is still read; QUORRA_OUT_OF_RANGE past the panels (ADR 11274). A row whose

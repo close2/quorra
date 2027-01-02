@@ -218,7 +218,7 @@ There are two shapes of window, and the difference is who draws the field.
   while the keyboard is in them, or where F6 brings it there (`crates/viewer-ui/src/bin/quorra/tools.rs`, ADR 11297), then to the line above the page
   while the keyboard is in it, or where F6 brings it there (`crates/viewer-ui/src/bin/quorra/message_line.rs`, ADR 11213),
   then to the field being typed into, and, past the window's own surfaces — the side panel's
-  list among them, while the keyboard is in it (ADR 11250), a line typed there (ADR 11314), and the search above its
+  list among them, while the keyboard is in it (ADR 11250), where they also choose pages (ADR 11705), a line typed there (ADR 11314), and the search above its
   list of comments (ADR 11379), and the switches in the find bar, once Tab has brought it there (ADR 11481) — to
   `crates/viewer-host/src/keys.rs::decide`, which asks the field the focus is on — a button pressed, a
   check box or radio set moved, a choice walked or its list opened (ADR 10053), a comment's box opened by

@@ -57,6 +57,7 @@ fn every_method() -> Vec<Method> {
         },
         Method::Comments(6),
         Method::Picture(PictureOf::FirstPage(DOCUMENT)),
+        Method::Picture(PictureOf::Page(DOCUMENT, 4)),
         Method::Picture(PictureOf::Step(DOCUMENT, Moment { edits: 3, acts: 1 })),
     ]
 }

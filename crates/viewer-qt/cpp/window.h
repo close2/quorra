@@ -36,6 +36,7 @@
 
 #include "early_keys.h"
 #include "message_line.h"
+#include "page_list.h"
 #include "ribbon.h"
 #include "settings.h"
 #include "smaller.h"
@@ -273,7 +274,8 @@ public:
 
     PageModel(Fetch fetch, int kept, QObject* parent = nullptr);
 
-    /// How many pages the document has. Resets the model, because a new document is a new list.
+    /// How many pages the document has. Rows come and go at the end, so that the list stays where it is
+    /// scrolled to, and every row is asked for again.
     void setCount(int count);
 
     int rowCount(const QModelIndex& parent) const override;
@@ -914,8 +916,11 @@ private:
     void arrangeTheCollection();
     /// Whether the page has its half of the window beside the panel, which a collection may take.
     void shareTheWindow(bool panelShown);
-    /// ISO 32000-2 §12.3.4's panel: a `QListView` of miniatures, built once and filled on demand.
-    QListView* buildPages();
+    /// ISO 32000-2 §12.3.4's panel: a list of miniatures with the line under it that says how many are
+    /// chosen, built once and filled on demand.
+    QWidget* buildPages();
+    /// Shows what is chosen in it, going to the page the keyboard is on where `follow`.
+    void showTheChosenPages(bool follow);
     /// Puts the window in the state Table 29 and ISO 32000-2 §12.2 ask for.
     ///
     /// Four sentences, four widgets: `/HideMenubar` is the command menus on `QMainWindow::menuBar`
@@ -987,7 +992,12 @@ private:
     FindsPanel* finds_ = nullptr;
     QLabel* foundLabel_ = nullptr;
     /// §12.3.4's panel, which is the one that is not a tree.
-    QListView* pageView_ = nullptr;
+    PageListView* pageView_ = nullptr;
+    /// It with the line under it, and that line.
+    QWidget* pagesPanel_ = nullptr;
+    QLabel* pagesSay_ = nullptr;
+    /// The row the keyboard was on when the choice was last shown.
+    int pageAt_ = -1;
     /// §12.3.5's panel, which is a tree or a scatter depending on what the document asked for.
     ///
     /// Two widgets over one model: §12.3.6's `FreeForm` is "thumbnails … displayed at a random

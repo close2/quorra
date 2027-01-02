@@ -183,6 +183,7 @@ fn sidebar(viewer: &Viewer) -> (pdf_render::DisplayList, u32) {
     };
     let information = pdf_model::metadata::Information::default();
     let content = Content {
+        choice: None,
         outline: &outline,
         layers: &[],
         attachments: &[],

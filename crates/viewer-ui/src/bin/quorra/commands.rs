@@ -140,6 +140,7 @@ impl App {
     /// What *Undo* and *Redo* would do to the document in front.
     pub(crate) fn steps(&self) -> viewer_host::past::Steps {
         viewer_host::past::Steps::of(&self.viewer, self.documents.focused())
+            .for_pages(self.choice.for_how_many())
     }
 
     /// Why `entry` can do nothing in this window now.

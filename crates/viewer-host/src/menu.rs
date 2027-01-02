@@ -61,6 +61,7 @@ use crate::keys::{
     Decided, Hold, Key, Meaning, Mode, Modifiers, System, Waiting, WindowAct, meaning,
 };
 use crate::native_window::WindowState;
+use crate::page_choice::WhichOnes;
 use crate::remembered::Wants;
 use crate::saving::SaveTo;
 use crate::tools::Form;
@@ -315,8 +316,10 @@ pub enum Does {
     Layout(PageLayout),
     /// The view turned, and never the file (ADR 11248).
     RotateView(RotateView),
-    /// Something done to the page in front (ADR 11675).
+    /// Something done to the page in front (ADR 11675), or to those chosen (ADR 11705).
     Pages(PageWork),
+    /// Some of the pages chosen in their list.
+    ChoosePages(WhichOnes),
     /// The side panel shown, turned to this tab.
     Panel(Tab),
     /// The side panel shown at the list of what was changed, which no key states (ADR 11280).
@@ -569,6 +572,7 @@ impl Entry {
             | Does::BlackOut(_)
             | Does::RotateView(_)
             | Does::Pages(_)
+            | Does::ChoosePages(_)
             | Does::Panel(_)
             | Does::WhatIChanged
             | Does::StepComment { .. }
@@ -617,6 +621,7 @@ impl Entry {
             | Does::BlackOut(_)
             | Does::RotateView(_)
             | Does::Pages(_)
+            | Does::ChoosePages(_)
             | Does::Panel(_)
             | Does::WhatIChanged
             | Does::StepComment { .. }
@@ -744,6 +749,7 @@ pub fn chosen(system: System, window: &mut WindowState, entry: &Entry) -> Chosen
         | Does::Layout(_)
         | Does::RotateView(_)
         | Does::Pages(_)
+        | Does::ChoosePages(_)
         | Does::Panel(_)
         | Does::WhatIChanged
         | Does::BlackOut(_)
@@ -848,6 +854,7 @@ pub fn decided(
             which: WhichPages::InFront,
             work,
         })),
+        Does::ChoosePages(which) => Decided::Window(WindowAct::ChoosePages(which)),
         Does::Panel(tab) => Decided::Window(WindowAct::ShowPanel(tab)),
         Does::StepComment { .. } => Decided::Window(WindowAct::ShowPanel(Tab::Comments)),
         Does::WhatIChanged => Decided::Window(WindowAct::ShowChanges),

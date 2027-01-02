@@ -316,6 +316,8 @@ pub(crate) struct Showing {
     pub(crate) arranging: viewer_host::Annotating,
     /// The box of a note on this document's page, and what was typed there and not kept.
     pub(crate) noting: viewer_host::noting::Noting,
+    /// The pages chosen in the list of them (ADR 11705).
+    pub(crate) choice: viewer_host::page_choice::PageChoice,
     /// The list of all its comments (ADR 11378).
     pub(crate) comments: viewer_host::comment_list::CommentList,
     /// The places marked to be blacked out, as the line has them.
@@ -366,6 +368,7 @@ impl Showing {
             list_asked: None,
             arranging: viewer_host::Annotating::default(),
             noting: viewer_host::noting::Noting::default(),
+            choice: viewer_host::page_choice::PageChoice::default(),
             comments: viewer_host::comment_list::CommentList::default(),
             black_out: viewer_host::blackout::BlackOut::default(),
             comments_pane: viewer_ui::chrome::CommentsPane::default(),
@@ -981,8 +984,14 @@ pub(crate) struct App {
     pub(crate) arranging: viewer_host::Annotating,
     /// The box of a note on this document's page, and what was typed there and not kept.
     pub(crate) noting: viewer_host::noting::Noting,
+    /// The pages chosen in the list of them (ADR 11705).
+    pub(crate) choice: viewer_host::page_choice::PageChoice,
     /// The list of all its comments (ADR 11378).
     pub(crate) comments: viewer_host::comment_list::CommentList,
+    /// The button held down in the list of pages.
+    pub(crate) page_held: Option<crate::choosing::Held>,
+    /// The pages being looked at for *Empty Pages* and *Pages of the Same Size*.
+    pub(crate) pages_looked_at: Option<viewer_host::page_choice::looking::Looking>,
     /// The places marked to be blacked out, as the line has them.
     pub(crate) black_out: viewer_host::blackout::BlackOut,
     /// Where that list is scrolled and what is typed in.
@@ -1412,6 +1421,9 @@ impl App {
             drawing: None,
             arranging: viewer_host::Annotating::default(),
             noting: viewer_host::noting::Noting::default(),
+            choice: viewer_host::page_choice::PageChoice::default(),
+            page_held: None,
+            pages_looked_at: None,
             comments: viewer_host::comment_list::CommentList::default(),
             black_out: viewer_host::blackout::BlackOut::default(),
             comments_pane: viewer_ui::chrome::CommentsPane::default(),
@@ -1656,6 +1668,7 @@ impl App {
             list_asked: self.list_asked.take(),
             arranging: std::mem::take(&mut self.arranging),
             noting: std::mem::take(&mut self.noting),
+            choice: std::mem::take(&mut self.choice),
             comments: std::mem::take(&mut self.comments),
             black_out: std::mem::take(&mut self.black_out),
             comments_pane: std::mem::take(&mut self.comments_pane),
@@ -1695,6 +1708,7 @@ impl App {
             list_asked,
             arranging,
             noting,
+            choice,
             comments,
             black_out,
             comments_pane,
@@ -1729,6 +1743,7 @@ impl App {
         self.list_asked = list_asked;
         self.arranging = arranging;
         self.noting = noting;
+        self.choice = choice;
         self.comments = comments;
         self.black_out = black_out;
         self.comments_pane = comments_pane;
@@ -1786,6 +1801,7 @@ impl App {
         self.no_note_in_sight();
         self.black_out = viewer_host::blackout::BlackOut::default();
         self.drawing = None;
+        self.choice = viewer_host::page_choice::PageChoice::default();
         self.list_asked = None;
         self.signed_shown = 0;
         self.changes = crate::sidebar::Changes::default();

@@ -185,6 +185,8 @@ pub struct Showing {
     pub noting: crate::noting::Noting,
     /// The list of every comment of this document (ADR 11378).
     pub comments: crate::comment_list::CommentList,
+    /// The pages chosen in the list of them (ADR 11705).
+    pub choice: crate::page_choice::PageChoice,
     /// The small pictures beside the lines of *What I Changed* (ADR 11535).
     pub steps: crate::step_pictures::StepPictures,
     /// Every place of the words in the find bar (ADR 11480).
@@ -315,6 +317,7 @@ impl Showing {
             titled: None,
             measuring: crate::Measuring::default(),
             annotating: crate::Annotating::default(),
+            choice: crate::page_choice::PageChoice::default(),
             black_out: crate::blackout::BlackOut::default(),
             noting: crate::noting::Noting::default(),
             comments: crate::comment_list::CommentList::default(),
@@ -559,6 +562,8 @@ pub struct WindowState {
     /// The reader's words for whom this reader believes, which the trusted lists' fetch writes
     /// into and reads again (ADR 2886).
     pub trusting: crate::Trusting,
+    /// Pages being looked at for *Choose Pages*.
+    pub choosing: Option<crate::page_choice::looking::Looking>,
     /// What is asked of the issuers of certificates (ADR 11487).
     pub issuers: crate::issuers::Issuers,
     /// The trusted lists' refresh, on a `fetch-trusted-lists` thread of its own while one is out,
@@ -887,6 +892,7 @@ impl WindowState {
             kept: crate::password::Kept::new(),
             converter: crate::archiving::Converter::new(),
             trusting: crate::Trusting::default(),
+            choosing: None,
             issuers: crate::issuers::Issuers::default(),
             refresher: crate::trusted_list_fetch::Refresher::new(),
             hears_settings: false,
@@ -1212,6 +1218,7 @@ impl WindowState {
             .into_iter()
             .chain(self.signed_changes.interval())
             .chain(unsaved_changes::interval(self))
+            .chain(crate::page_choice::in_a_window::interval(self))
             .chain(self.looks_for_places())
             .min()
     }
@@ -1343,6 +1350,7 @@ pub trait NativeWindow {
             ListOf::TakeOut(taking) => taking.asked(),
             ListOf::Recent(listed) => crate::remembered::asked(listed),
             ListOf::Next(written) => written.next_asked(),
+            ListOf::PageRange(pages) => pages.asked(),
             ListOf::EarlierStates => {
                 let state = self.state();
                 crate::earlier_states::asked(
@@ -1351,6 +1359,10 @@ pub trait NativeWindow {
             }
         }
     }
+
+    /// The list of pages and its grid show the choice as it is now
+    /// ([`Showing::choice`]), and the line under them what it says.
+    fn show_the_choice(&mut self) {}
 
     /// The state that `answer` chose, opened.
     fn earlier_state_chosen(&mut self, answer: &crate::list_dialogue::ListAnswer) {
@@ -2097,6 +2109,7 @@ pub trait NativeWindow {
                 let caption =
                     crate::documents::caption(index, label.as_deref(), of, section.as_deref());
                 self.turned(document, caption);
+                crate::page_choice::in_a_window::turned(self, document, index);
                 remembering::turned(self.state_mut(), document, index);
             }
             Event::NeedsRender(request) => self.needs_render(request),
@@ -2299,7 +2312,8 @@ pub trait NativeWindow {
                 self.panel_moved(document, crate::panel::Tab::Layers);
             }
             // Each list names pages by where they stood.
-            Event::PagesRearranged { document } => {
+            Event::PagesRearranged { document, went } => {
+                crate::page_choice::in_a_window::rearranged(self, document, &went);
                 let state = self.state_mut();
                 if state.documents.focused() == document {
                     state.panels.owe_every();
@@ -4751,6 +4765,7 @@ pub trait NativeWindow {
         smaller::look(self);
         changes_since::look(self);
         unsaved_changes::look(self);
+        crate::page_choice::in_a_window::look(self);
         crate::blackout::in_a_window::look(self.state_mut());
     }
 

@@ -314,7 +314,7 @@ impl Events {
                 "the files of document {} or of its page in view changed; read the panel again",
                 document.0
             ),
-            Event::PagesRearranged { document } => format!(
+            Event::PagesRearranged { document, .. } => format!(
                 "the pages of document {} changed; read the outline and the pages again",
                 document.0
             ),
@@ -453,7 +453,7 @@ impl Events {
             | Event::AttachmentsChanged { document }
             | Event::LayersChanged { document }
             | Event::PassedNoEdit { document }
-            | Event::PagesRearranged { document }
+            | Event::PagesRearranged { document, .. }
             | Event::HeldInPlace { document, .. }
             | Event::Submit { document, .. }
             | Event::Copied { document, .. }

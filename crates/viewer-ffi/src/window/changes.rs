@@ -106,7 +106,7 @@ impl Window {
     }
 
     /// The words `part` of the row at `index` of the menus as they are now: *Undo* and *Redo* say what
-    /// they would do, and every other row its own.
+    /// they would do, the commands about pages for how many they are, and every other row its own.
     ///
     /// # Errors
     ///
@@ -122,6 +122,6 @@ impl Window {
 
     /// What an undo and a redo would do now.
     pub(crate) fn steps(&self) -> Steps {
-        Steps::of(&self.state.viewer, self.state.documents.focused())
+        Steps::now(&self.state)
     }
 }

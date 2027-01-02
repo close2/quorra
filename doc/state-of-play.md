@@ -468,12 +468,18 @@ that the flows are being reviewed as mockups first; the C ABI has `quorra_attach
 because an ABI has no gestures.
 
 **The pages of an open document can be deleted, moved, turned and duplicated** (ADR 11675), in the menu, the ribbon's *Pages* and the search
-of commands, for the page in front: *Delete Pages* (Ctrl+Shift+D), *Rotate Pages*, *Duplicate Page*, *Move Page Up*, *Move Page Down*. Each is
+of commands, for the pages chosen in the side panel and else for the page in front: *Delete Pages* (Ctrl+Shift+D), *Rotate Pages*, *Duplicate Page*, *Move Page Up*, *Move Page Down*. Each is
 one step to undo. The page in front and the selection follow their page; what led to a deleted page is counted and told once, its bookmarks
 go with it and links stay. A page keeps its label, and labels that only count count on. A save writes the order as an update that moves
 the fewest pages, and the deleted page's bytes stay in the file until a clean copy is made. A page with form fields is not duplicated, and a
-document divided into §14.12's parts is only turned, each with a sentence. Choosing several pages in the panel and dragging them is not there
-yet; `Edit::Pages` takes a set.
+document divided into §14.12's parts is only turned, each with a sentence. Dragging them is not there yet,
+and the list of pages has no grid.
+
+**Pages are chosen in the list of pages** (ADR 11705): a press, Shift, Ctrl, Ctrl+A, the arrows with Shift, a drag round them, and *Pages ▸ Choose Pages*
+for the odd, the even, the empty ones, those of the same size, a range by the names the document gives its pages, and the others. The rules are
+`viewer_host::page_choice`'s. The commands say how many pages they are for, a line under the list says how many are chosen, and a screen reader
+has it. After a change the list stays where it was; after a deletion the page that stands there now is chosen, and after its undo the pages that
+came back. With the list put away a choice does nothing. The C interface has the calls, and the Windows window does not make them yet.
 
 ### The tools beside the page
 

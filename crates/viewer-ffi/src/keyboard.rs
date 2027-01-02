@@ -463,12 +463,15 @@ pub enum ActKind {
     MakeSmaller = 50,
     /// What is next with the file that was written: a list put up by `quorra_window_list_read` (ADR 11659).
     NextErrand = 51,
+    /// *Page Range…*: the line the pages are typed in, put up by the same call (ADR 11705). The list of
+    /// pages is shown beside the document, as for [`Self::ShowPanel`].
+    PageRange = 52,
 }
 
 impl ActKind {
     /// How many acts this build answers with: `QUORRA_ACT_COUNT`. Not part of `quorra_abi_check`,
     /// for [`KeyKind::COUNT`]'s reason; `quorra_act_name` names one a caller has no arm for.
-    pub const COUNT: u32 = 52;
+    pub const COUNT: u32 = 53;
 
     /// The act a window act is, and the number it carries: [`WindowAct::ScrollBy`]'s distance, the
     /// place of [`WindowAct::ShowPanel`]'s tab or [`WindowAct::Layout`]'s arrangement, and zero for
@@ -525,6 +528,14 @@ impl ActKind {
             WindowAct::MakeSmaller => Self::MakeSmaller,
             WindowAct::CleanCopy => Self::CleanCopy,
             WindowAct::EarlierStates => Self::EarlierStates,
+            WindowAct::ChoosePages(viewer_host::page_choice::WhichOnes::Range) => Self::PageRange,
+            // The pages are chosen already, and the list that shows it comes beside the document.
+            WindowAct::ChoosePages(_) => {
+                return (
+                    Self::ShowPanel,
+                    place(crate::tabs::number(viewer_host::Tab::Pages)),
+                );
+            }
             WindowAct::Remembered(viewer_host::remembered::Wants::List) => Self::OpenRecent,
             WindowAct::BlackOut(viewer_host::blackout::Act::TakeOut) => Self::TakeOut,
             WindowAct::StopArchive => Self::StopArchive,
@@ -606,6 +617,7 @@ impl ActKind {
             49 => Self::CopyForPeople,
             50 => Self::MakeSmaller,
             51 => Self::NextErrand,
+            52 => Self::PageRange,
             _ => return None,
         })
     }
@@ -666,6 +678,7 @@ impl ActKind {
             Self::CopyForPeople => "CopyForPeople\0",
             Self::MakeSmaller => "MakeSmaller\0",
             Self::NextErrand => "NextErrand\0",
+            Self::PageRange => "PageRange\0",
         }
     }
 

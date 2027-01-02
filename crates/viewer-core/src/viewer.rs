@@ -1582,6 +1582,13 @@ impl Viewer {
         crate::StepPlaceReader::of_the_first_page(self.documents.get(&document)?)
     }
 
+    /// What reads the pages of `document`, as they stand now, for small pictures of them and for what each
+    /// of them is ([`crate::PagesReader`]). Nothing is read before the first page is asked of it.
+    #[must_use]
+    pub fn pages_reader(&self, document: DocumentId) -> Option<crate::PagesReader> {
+        self.documents.get(&document).map(crate::PagesReader::of)
+    }
+
     /// A number that is another one whenever [`Self::past`] may answer another list, and 0 while
     /// nothing was done: what a window compares before it asks for the list again.
     #[must_use]

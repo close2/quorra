@@ -2,7 +2,7 @@
 //! files, §12.4.3's threads and §14.3.3's information, flattened because Qt's item model wants
 //! them flat (ADR 0246; filed here by ADR 1908).
 
-use viewer_core::{Answer, Command, PageTarget, Query};
+use viewer_core::{Answer, Command, Query};
 use viewer_host::native_window::NativeWindow as _;
 use viewer_host::panel::{Icon, PanelRow, RowAction, Tab};
 use viewer_host::past::Stands;
@@ -303,15 +303,6 @@ impl Host {
         match self.state.viewer.query(Query::Collection) {
             Answer::Collection { collection, .. } => viewer_host::panel::whole_window(&collection),
             _ => false,
-        }
-    }
-
-    /// §12.3.4: "allowing the user to navigate to a page by clicking its thumbnail image".
-    ///
-    /// A page index rather than a destination, because a thumbnail *is* the page.
-    pub(crate) fn show_page(&mut self, index: usize) {
-        if self.a_row_may_act() {
-            self.dispatch(Command::GoTo(PageTarget::Index(index)));
         }
     }
 

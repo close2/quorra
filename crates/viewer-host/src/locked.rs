@@ -115,6 +115,7 @@ impl Told {
             go: GO.to_owned(),
             other: None,
             people: None,
+            pages: None,
         }
     }
 
@@ -131,6 +132,7 @@ impl Told {
             go: GO.to_owned(),
             other: None,
             people: None,
+            pages: None,
         }
     }
 }

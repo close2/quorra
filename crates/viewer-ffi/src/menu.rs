@@ -138,10 +138,7 @@ pub(crate) fn shape(entry: &Entry) -> (u32, u32) {
         | flag(!tools::stands_without_words(entry), MenuFlags::WORDS)
         | flag(tools::is_a_tool(entry), MenuFlags::TOOL)
         | flag(tools::can_stand_as_on(entry, SYSTEM), MenuFlags::HOLDS)
-        | flag(
-            matches!(entry.needs, menu::Needs::ToUndo | menu::Needs::ToRedo),
-            MenuFlags::STEPS,
-        );
+        | flag(entry.is_renamed(), MenuFlags::STEPS);
     (u32::from(entry.heading.letter()), flags)
 }
 

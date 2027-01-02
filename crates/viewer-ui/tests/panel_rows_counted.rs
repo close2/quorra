@@ -55,6 +55,7 @@ fn gestures(chrome: &Chrome, tab: Tab, length: usize) -> ([usize; 5], Option<Hit
     let information = Information::default();
     let outline = outline(length);
     let content = Content {
+        choice: None,
         outline: &outline,
         layers: &[],
         attachments: &[],

@@ -5,16 +5,18 @@ use std::rc::{Rc, Weak};
 
 use gtk4::glib;
 use gtk4::prelude::*;
-use viewer_core::{Answer, Command, PageTarget, Query};
+use viewer_core::{Answer, Command, Query};
 
 use viewer_host::answering::NotYet;
 use viewer_host::native_window::NativeWindow as _;
+use viewer_host::page_choice::{Came, in_a_window};
 use viewer_host::panel::{self, RowAction, Tab};
 use viewer_host::step_pictures::{self, LOOK};
 use viewer_host::trace::Topic;
 
 use crate::{page, pages, tree};
 
+use super::input::{key_pressed, modifiers};
 use super::{DOCUMENT, Host, Panel, with};
 
 impl Host {
@@ -237,8 +239,6 @@ impl Host {
     /// §7.11.4's files tab at `Event::AttachmentsChanged`.
     pub(super) fn rebuild_panel(&mut self, tab: Tab) {
         let act = self.row_sink();
-        let row = self.page_sink();
-        let show = self.show_page_sink();
         let filled = self.panel_of(tab);
         self.state.panel_is_built(tab);
         // The list of layers stays where the person scrolled and opened it when only its switches
@@ -267,7 +267,8 @@ impl Host {
             },
         );
         let leave = self.leave_sink();
-        while let Some(child) = slot.first_child() {
+        // The list of pages is kept.
+        while let Some(child) = slot.first_child().filter(|_| tab != Tab::Pages) {
             slot.remove(&child);
         }
         match &filled {
@@ -309,25 +310,63 @@ impl Host {
                     Topic::Panel,
                     format_args!("{}: {count} page(s), miniatures on demand", tab.label()),
                 );
-                // **On the idle queue, not here**, and the screen is what said so.
-                // `GtkListView` binds a row from GTK's layout, and putting the list into a
-                // realised window starts one *synchronously* — inside this method, which runs
-                // with the host's `RefCell` borrowed. The first run printed "the host was busy,
-                // so page 1's row was drawn without its /Thumb" and drew a page list with no
-                // pictures in it. Deferring lets the command that got here unwind first; it is
-                // the same move `find.connect_search_mode_enabled_notify` makes below, and
-                // `viewer-qt` makes with `Busy`.
-                let (slot, count, row, show) = (slot.clone(), *count, row.clone(), show.clone());
-                glib::idle_add_local_once(move || {
-                    // Emptied here as well as above: two builds inside one pump queue two of
-                    // these, and the slot holds one list rather than one per build.
-                    while let Some(child) = slot.first_child() {
-                        slot.remove(&child);
-                    }
-                    slot.append(&pages::page_list(count, &row, &show, &leave));
-                });
+                self.put_up_the_pages();
             }
         }
+    }
+
+    /// The list of pages with the document's pages in it. The list itself is made once.
+    fn put_up_the_pages(&mut self) {
+        let list = if let Some(list) = &self.page_list {
+            Rc::clone(list)
+        } else {
+            let list = pages::PageList::new(&self.page_sink(), &self.acts_on_pages());
+            if let Some(slot) = self.ui.slots.get(Tab::Pages.index()) {
+                slot.append(list.widget());
+            }
+            self.page_list = Some(Rc::clone(&list));
+            list
+        };
+        let document = self.state.documents.focused();
+        let another = self.pages_of.replace(document) != Some(document);
+        // What is kept of a page's row is of the page that stood there.
+        self.miniatures.borrow_mut().clear();
+        list.fill(in_a_window::choice(&mut self.state), another);
+    }
+
+    /// The list of pages shows what is chosen now.
+    pub(super) fn show_what_is_chosen(&mut self) {
+        if let Some(list) = self.page_list.clone() {
+            list.show(in_a_window::choice(&mut self.state));
+        }
+    }
+
+    /// What is done in the list of pages, told to the rules every window has.
+    fn acts_on_pages(&self) -> pages::Acts {
+        let me = self.me.clone();
+        let leave = self.leave_sink();
+        Rc::new(move |act| {
+            let mut came = Came::Here;
+            with(&me, |host| match act {
+                pages::Act::Press(page, held) => in_a_window::press(host, page, modifiers(held)),
+                pages::Act::Release(dragged) => in_a_window::release(host, dragged),
+                // GTK has reckoned the keys held in already.
+                pages::Act::Round(inside) => {
+                    in_a_window::round(host, Some(&inside), viewer_host::Modifiers::NONE);
+                    in_a_window::round(host, None, viewer_host::Modifiers::NONE);
+                }
+                pages::Act::Key(key, held, rows) => {
+                    came = key_pressed(key).map_or(Came::NotHere, |key| {
+                        in_a_window::key(host, key, modifiers(held), rows)
+                    });
+                }
+                pages::Act::Seen(seen) => in_a_window::choice(&mut host.state).seen(seen),
+            });
+            if matches!(came, Came::Read(_) | Came::Leave) {
+                leave();
+            }
+            came != Came::NotHere
+        })
     }
 
     /// What Enter in a list ends in: the keyboard back on the page (ADR 10758 point 5).
@@ -399,21 +438,6 @@ impl Host {
                     }),
                 }
             }))
-        })
-    }
-
-    /// §12.3.4: "allowing the user to navigate to a page by clicking its thumbnail image".
-    ///
-    /// A page index rather than a destination, because a thumbnail *is* the page and there is
-    /// nothing to resolve.
-    fn show_page_sink(&self) -> Rc<dyn Fn(usize)> {
-        let me = self.me.clone();
-        Rc::new(move |index| {
-            with(&me, |host| {
-                if host.a_row_may_act() {
-                    host.dispatch(Command::GoTo(PageTarget::Index(index)));
-                }
-            });
         })
     }
 

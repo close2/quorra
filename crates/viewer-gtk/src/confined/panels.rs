@@ -26,11 +26,13 @@ use std::rc::Rc;
 use gtk4::gdk;
 use gtk4::prelude::*;
 use viewer_core::{Command, PageTarget};
+use viewer_host::page_choice::{Came, PageChoice};
 use viewer_host::panel::{self, RowAction, Tab};
 use viewer_host::panel::{PanelRow, Previews};
 use viewer_host::{Held, Miniatures};
 
 use super::ConfinedWindow;
+use crate::host::{key_pressed, modifiers};
 use crate::pages;
 
 /// The panels this window shows, in the in-process window's order.
@@ -324,7 +326,7 @@ impl ConfinedWindow {
                 // Appended here rather than on the idle queue, which the in-process window needs
                 // because its rows read its viewer under its borrow: a row bound now is answered
                 // `Busy` and asked again by the list itself.
-                slot.append(&pages::page_list(count, &row, &show, &leave));
+                slot.append(&a_list_of(count, &row, &show, &leave));
                 continue;
             }
             if *tab == Tab::Files {
@@ -555,4 +557,49 @@ impl ConfinedWindow {
             }
         })
     }
+}
+
+/// A list of `count` pages that keeps its own choice.
+fn a_list_of(
+    count: usize,
+    row: &Rc<dyn Fn(usize) -> pages::Answer>,
+    show: &Rc<dyn Fn(usize)>,
+    leave: &Rc<dyn Fn()>,
+) -> gtk4::Widget {
+    let choice = Rc::new(RefCell::new(PageChoice::default()));
+    choice.borrow_mut().of(count, 0);
+    let list = Rc::new(RefCell::new(None::<Rc<pages::PageList>>));
+    let (chosen, shown) = (Rc::clone(&choice), Rc::clone(&list));
+    let (show, leave) = (Rc::clone(show), Rc::clone(leave));
+    let acts: pages::Acts = Rc::new(move |act| {
+        let Ok(mut choice) = chosen.try_borrow_mut() else {
+            return true;
+        };
+        let came = match act {
+            pages::Act::Press(page, held) => choice.press(page, modifiers(held)),
+            pages::Act::Release(dragged) => choice.release(dragged),
+            pages::Act::Key(key, held, rows) => {
+                key_pressed(key).map_or(Came::NotHere, |key| choice.key(key, modifiers(held), rows))
+            }
+            pages::Act::Round(_) | pages::Act::Seen(_) => Came::Here,
+        };
+        if let Some(list) = shown.borrow().as_ref() {
+            list.show(&choice);
+        }
+        match came {
+            Came::Show(page) => show(page),
+            Came::Read(page) => {
+                show(page);
+                leave();
+            }
+            Came::Leave => leave(),
+            Came::Here | Came::NotHere => {}
+        }
+        came != Came::NotHere
+    });
+    let made = pages::PageList::new(row, &acts);
+    made.fill(&choice.borrow(), true);
+    let widget = made.widget().clone().upcast();
+    *list.borrow_mut() = Some(made);
+    widget
 }

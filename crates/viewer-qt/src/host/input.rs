@@ -169,6 +169,7 @@ impl Host {
             viewer_host::Decided::Say(said) => self.say(&said),
             viewer_host::Decided::NotYet => self.say(viewer_host::answering::NOT_ANSWERED_YET),
             viewer_host::Decided::Send(command) => {
+                let command = self.state.showing.choice.aimed(command);
                 let marked = matches!(command, Command::Select(viewer_core::Selection::All));
                 self.dispatch(command);
                 if marked {
@@ -252,8 +253,7 @@ impl Host {
         let mut lines = viewer_host::command_search::found(keys::SYSTEM, typed, recent, &|entry| {
             entry.dimmed(&self.state)
         });
-        viewer_host::past::Steps::of(&self.state.viewer, self.state.documents.focused())
-            .beneath(&mut lines);
+        viewer_host::past::Steps::now(&self.state).beneath(&mut lines);
         lines
             .into_iter()
             .map(|line| crate::bridge::ffi::QtCommandLine {
@@ -371,6 +371,7 @@ impl Host {
             | viewer_host::WindowAct::CopyForPeople
             | viewer_host::WindowAct::EarlierStates
             | viewer_host::WindowAct::MakeSmaller
+            | viewer_host::WindowAct::ChoosePages(_)
             | viewer_host::WindowAct::Remembered(_) => self.ask_first(act),
             viewer_host::WindowAct::Find => self.update.find_bar = true,
             viewer_host::WindowAct::FindAgain { backward } => self.find_again(backward),

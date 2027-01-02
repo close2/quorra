@@ -49,6 +49,7 @@ bool putUpAList(QWidget& over, AList& list, const QString& folder)
     constexpr std::uint8_t kShows = 3;
     constexpr std::uint8_t kMore = 4;
     constexpr std::uint8_t kGone = 5;
+    constexpr std::uint8_t kLine = 6;
     constexpr std::uint8_t kFurther = 16;
     constexpr std::uint8_t kTicked = 32;
     QList<QCheckBox*> ticks;
@@ -117,12 +118,14 @@ bool putUpAList(QWidget& over, AList& list, const QString& folder)
             into->addWidget(further);
             continue;
         }
-        if (role == kPassword) {
+        if (role == kPassword || role == kLine) {
             auto* name = plainLabel(text(names[row]), parent);
             auto* line = new QLineEdit(parent);
-            line->setEchoMode(QLineEdit::Password);
-            line->setInputMethodHints(Qt::ImhHiddenText | Qt::ImhNoPredictiveText |
-                                      Qt::ImhNoAutoUppercase | Qt::ImhSensitiveData);
+            if (role == kPassword) {
+                line->setEchoMode(QLineEdit::Password);
+                line->setInputMethodHints(Qt::ImhHiddenText | Qt::ImhNoPredictiveText |
+                                          Qt::ImhNoAutoUppercase | Qt::ImhSensitiveData);
+            }
             line->setAccessibleName(text(names[row]));
             line->setAccessibleDescription(below);
             name->setBuddy(line);

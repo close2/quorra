@@ -371,6 +371,8 @@ pub struct Steps {
     pub undo: Option<String>,
     /// What a redo does again.
     pub redo: Option<String>,
+    /// How many pages the commands about pages are for ([`crate::page_choice::PageChoice::for_how_many`]).
+    pub pages: usize,
 }
 
 impl Steps {
@@ -388,17 +390,32 @@ impl Steps {
         Self {
             undo: undo.map(sentence),
             redo: redo.map(sentence),
+            pages: 1,
         }
+    }
+
+    /// What they are for the document in front of `window`, with the pages chosen in it.
+    #[must_use]
+    pub fn now(window: &crate::native_window::WindowState) -> Self {
+        Self::of(&window.viewer, window.documents.focused())
+            .for_pages(window.showing.choice.for_how_many())
+    }
+
+    /// The same where the commands about pages are for `pages` of them.
+    #[must_use]
+    pub fn for_pages(self, pages: usize) -> Self {
+        Self { pages, ..self }
     }
 
     /// Puts what would be taken back or done again beneath the two in the list of *Find a
     /// Command*, whose lines count from the first of [`crate::menu::ENTRIES`].
     pub fn beneath(&self, lines: &mut [crate::command_search::Line]) {
         for line in lines {
-            if let Some(sentence) = crate::menu::ENTRIES
-                .get(line.entry)
-                .and_then(|entry| self.behind(entry))
-            {
+            let entry = crate::menu::ENTRIES.get(line.entry);
+            if self.pages > 1 && entry.is_some_and(Entry::is_about_pages) {
+                line.way = format!("{}  ·  {} pages", line.way, self.pages);
+            }
+            if let Some(sentence) = entry.and_then(|entry| self.behind(entry)) {
                 line.way = format!("{}  ·  {}", line.way, behind_a_colon(sentence));
             }
         }
@@ -415,10 +432,34 @@ impl Steps {
 }
 
 impl Entry {
-    /// The entry's name in a menu: *Undo: page 3 deleted* where there is something to undo, and its
-    /// own name otherwise and for every other entry.
+    /// Whether what it is called in a menu depends on what stands before it: [`Self::label_with`].
+    #[must_use]
+    pub fn is_renamed(&self) -> bool {
+        matches!(
+            self.needs,
+            crate::menu::Needs::ToUndo | crate::menu::Needs::ToRedo
+        ) || self.is_about_pages()
+    }
+
+    /// Whether it does something to the chosen pages.
+    pub(crate) fn is_about_pages(&self) -> bool {
+        matches!(self.does, crate::menu::Does::Pages(_)) || self.label == "Delete Pages"
+    }
+
+    /// The entry's name in a menu: *Undo: page 3 deleted* where there is something to undo, *Delete 3
+    /// Pages* where so many are chosen, and its own name otherwise and for every other entry.
     #[must_use]
     pub fn label_with(&self, steps: &Steps) -> Cow<'static, str> {
+        if steps.pages > 1 && self.is_about_pages() {
+            let many = format!("{} Pages", steps.pages);
+            return Cow::Owned(if self.label.contains("Pages") {
+                self.label.replace("Pages", &many)
+            } else if self.label.contains("Page") {
+                self.label.replace("Page", &many)
+            } else {
+                format!("{} ({many})", self.label)
+            });
+        }
         match steps.behind(self) {
             Some(sentence) => Cow::Owned(format!("{}: {}", self.label, behind_a_colon(sentence))),
             None => Cow::Borrowed(self.label),
@@ -429,6 +470,9 @@ impl Entry {
     /// back or done again, and else the entry's own tip.
     #[must_use]
     pub fn tip_with(&self, steps: &Steps) -> Cow<'static, str> {
+        if steps.pages > 1 && self.is_about_pages() {
+            return Cow::Owned(format!("{} {} are chosen.", self.tip, steps.pages));
+        }
         let Some(sentence) = steps.behind(self) else {
             return Cow::Borrowed(self.tip);
         };

@@ -134,6 +134,7 @@ fn main() {
         .cpp_file("cpp/comments.cpp")
         .cpp_file("cpp/errands.cpp")
         .cpp_file("cpp/finds.cpp")
+        .cpp_file("cpp/page_list.cpp")
         .cpp_file("cpp/noting.cpp")
         .cpp_file("cpp/recent.cpp")
         .cpp_file("cpp/ribbon.cpp")
@@ -157,6 +158,8 @@ fn main() {
     println!("cargo::rerun-if-changed=cpp/errands.h");
     println!("cargo::rerun-if-changed=cpp/finds.cpp");
     println!("cargo::rerun-if-changed=cpp/finds.h");
+    println!("cargo::rerun-if-changed=cpp/page_list.cpp");
+    println!("cargo::rerun-if-changed=cpp/page_list.h");
     println!("cargo::rerun-if-changed=cpp/noting.cpp");
     println!("cargo::rerun-if-changed=cpp/noting.h");
     println!("cargo::rerun-if-changed=cpp/parts.h");

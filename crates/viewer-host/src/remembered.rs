@@ -843,5 +843,6 @@ pub fn asked(listed: &[Listed]) -> ListAsked {
         go: "Open".to_owned(),
         other: Some("Forget This File".to_owned()),
         people: None,
+        pages: None,
     }
 }

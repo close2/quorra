@@ -140,6 +140,7 @@ impl Written {
             go: "Go On".to_owned(),
             other: None,
             people: None,
+            pages: None,
         }
     }
 

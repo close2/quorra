@@ -217,6 +217,7 @@ impl Starting {
         let mut about = vec![how.to_owned(), format!("{FILE}{}|", self.path)];
         about.extend((!self.says.is_empty()).then(|| self.says.clone()));
         ListAsked {
+            pages: None,
             title,
             about,
             rows,
