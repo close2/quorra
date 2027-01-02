@@ -102,6 +102,13 @@ impl Smaller {
         self.0.asks_where()
     }
 
+    /// The number of the row that has the keyboard first: as the dialogue comes up, and where the row that had
+    /// it has gone.
+    #[must_use]
+    pub fn first(&self) -> u32 {
+        self.0.first.number()
+    }
+
     fn at(&self, row: usize) -> Result<&Row, Status> {
         self.0.rows.get(row).ok_or(Status::OutOfRange)
     }
@@ -180,8 +187,11 @@ impl Window {
     }
 
     /// The three steps of an archive copy of the document that is shown, once the level its reader set
-    /// grants it: the dialogue is then up, or a sentence or a question is owed.
+    /// grants it: the dialogue is then up, or a sentence or a question is owed. They come in the place of the
+    /// chooser that an [`Owed::Archive`](super::Owed::Archive) speaks of.
     pub fn archive_steps_open(&mut self) {
+        self.choosing = None;
+        self.state.archive_over = None;
         self.choose_the_archive_again();
         self.settle();
     }

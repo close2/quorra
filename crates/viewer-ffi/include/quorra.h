@@ -2633,7 +2633,8 @@ typedef struct quorra_owed quorra_owed;
 #define QUORRA_OWED_STRIP     12u  /* the strip of open documents: one added, closed, or brought
                                     * to the front */
 #define QUORRA_OWED_ARCHIVE   13u  /* ISO 19005's chooser: its title, a line feed, its sentence;
-                                    * quorra_owed_archive; quorra_window_archive */
+                                    * quorra_owed_archive; quorra_window_archive, or the three steps
+                                    * in its place by quorra_window_archive_steps_open */
 #define QUORRA_OWED_SCRIPT    14u  /* app.alert or app.response for quorra_owed_document: the
                                     * dialogue's title; quorra_owed_script_question and
                                     * quorra_owed_script_text; quorra_window_answer_script */
@@ -3657,13 +3658,17 @@ int32_t quorra_window_smaller_open(quorra_window *window);
 /* The three steps of an archive copy put up in the same dialogue (ADR 11667): for what, what may be lost, and
  * what will be lost, where the conversion runs. Each step is a QUORRA_SMALLER_KIND_MORE row, `on` while it is
  * open, and a press opens it. The document's level is asked first, so a question or a sentence can be owed
- * instead. A caller that does not call this has the chooser of quorra_window_archive as before. */
+ * instead. A caller that has the steps calls this for a QUORRA_OWED_ARCHIVE, whose chooser is then gone; one
+ * that does not has the chooser of quorra_window_archive as before. */
 int32_t quorra_window_archive_steps_open(quorra_window *window);
 int32_t quorra_window_smaller_read(const quorra_window *window, quorra_smaller **read);
 void quorra_smaller_free(quorra_smaller *read);
 /* Whether the button that goes on asks for the place of the file; otherwise quorra_window_smaller_goes opens
  * the next step and no place is to be asked for. */
 int32_t quorra_smaller_asks_where(const quorra_smaller *read, bool *asks);
+/* The `id` of the row that has the keyboard first: as the dialogue comes up, and where the row that had it has
+ * gone, which coming back from a page is. */
+int32_t quorra_smaller_first(const quorra_smaller *read, uint32_t *id);
 int32_t quorra_smaller_stands(const quorra_smaller *read, size_t *rows, bool *good, bool *works);
 /* `id` is the same for a row as long as it is there, so that a caller changes the controls it has and leaves
  * the keyboard where it is. */

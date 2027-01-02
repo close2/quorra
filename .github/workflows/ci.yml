@@ -1884,7 +1884,7 @@ jobs:
 
               pdf-sandbox-worker.exe       decodes JPEG, JPEG 2000, JBIG2 and CCITT fax images
               quorra-transform-worker.exe  makes clean copies, copies with a password, PDF/A, and takes out what you marked
-              pdf-difference-worker.exe    compares a signed file with what was signed
+              pdf-difference-worker.exe    compares a signed file with what was signed, and an archive with its document
               pdf-script-worker.exe        runs a document's scripts, if you allow them
               pdf-media-worker.exe         decodes sound and video, if you play them
               quorra-sound.exe             plays the sound

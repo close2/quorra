@@ -1228,7 +1228,7 @@ impl Window {
     }
 
     /// The archive key: what was chosen before, or the chooser where nothing was. A caller that has the
-    /// three steps opens them by [`Self::archive_steps_open`].
+    /// three steps answers the record by [`Self::archive_steps_open`].
     fn archive_or_offer(&mut self) {
         match viewer_host::archiving::pressed(self.state.archive.as_ref()) {
             viewer_host::archiving::Pressed::Convert(command) => {
@@ -1248,7 +1248,6 @@ impl Window {
         let choosing = Choosing::starting_on(self.state.archive.as_ref());
         self.state.archive_steps_for = None;
         self.state.archive_over = Some(viewer_host::OpenedOver::now(self, |_| ()));
-        self.say(&format!("{CHOOSING_TITLE}: {CHOOSING}"));
         self.owing.owe(Owed::Archive {
             target: choosing.target_index(),
             profile: choosing.profile_index(),

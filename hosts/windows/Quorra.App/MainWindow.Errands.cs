@@ -135,6 +135,7 @@ public sealed partial class MainWindow
         or Native.QUORRA_OWED_QUESTION
         or Native.QUORRA_OWED_ARCHIVE
         or Native.QUORRA_OWED_SMALLER
+        or Native.QUORRA_OWED_CLIPBOARD
         or Native.QUORRA_OWED_SHOW_FILE
         or Native.QUORRA_OWED_SEND_FILE
         or Native.QUORRA_OWED_BEGIN_ERRAND

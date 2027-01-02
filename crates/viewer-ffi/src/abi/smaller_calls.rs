@@ -53,6 +53,20 @@ pub unsafe extern "C" fn quorra_smaller_asks_where(read: *const Smaller, asks: *
     Status::Ok.code()
 }
 
+/// Which row has the keyboard first, by its `id`.
+///
+/// # Safety
+///
+/// See the module documentation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_smaller_first(read: *const Smaller, id: *mut u32) -> c_int {
+    let (Some(read), Some(id)) = (read.as_ref(), id.as_mut()) else {
+        return Status::NullArgument.code();
+    };
+    *id = read.first();
+    Status::Ok.code()
+}
+
 /// The dialogue as it is now.
 ///
 /// # Safety

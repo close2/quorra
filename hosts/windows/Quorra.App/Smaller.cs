@@ -1,8 +1,8 @@
-// The dialogue of Make Smaller… (ADRs 11587, 11588 and 11591): the library says which rows there are and what
-// each holds, and this draws them with WinUI's own controls and hands back what a person did. It counts, orders
-// and words nothing.
+// The dialogue of Make Smaller… and of an archive's three steps (ADRs 11587, 11588, 11591, 11667 and 11695): the
+// library says which rows there are and what each holds, and this draws them with WinUI's own controls and hands
+// back what a person did. It counts, orders and words nothing.
 //
-// The sizes come while it is open. A row that stays is changed where it stands, so that the keyboard, the
+// The sizes and the losses come while it is open. A row that stays is changed where it stands, so that the keyboard, the
 // scroll place and words somebody has marked in the line stay too.
 using System;
 using System.Collections.Generic;
@@ -16,6 +16,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Shapes;
 using Quorra.Interop;
 using Windows.System;
@@ -32,8 +33,14 @@ namespace Quorra.App;
 /// <param name="Sentence">The sentence under it.</param>
 /// <param name="Typed">What stands in its line.</param>
 /// <param name="Slices">Its parts of the bar: how wide of a thousand, and the colour.</param>
+/// <param name="Page">The page it shows, or null while there is none.</param>
 internal sealed record SmallerRow(uint Id, uint Kind, bool On, uint Of, string Title, string Value, string Sentence,
-    string Typed, IReadOnlyList<(uint Wide, uint Colour)> Slices);
+    string Typed, IReadOnlyList<(uint Wide, uint Colour)> Slices, SeenPage? Page);
+
+/// <summary>One of a page's two drawings, the same object as long as it is the same drawing.</summary>
+/// <param name="Drawing">Which drawing of a page it is.</param>
+/// <param name="Picture">Its dots.</param>
+internal sealed record SeenPage(ulong Drawing, WriteableBitmap Picture);
 
 /// <summary>The dialogue as it stood when it was read.</summary>
 /// <param name="Title">Its title.</param>
@@ -44,12 +51,19 @@ internal sealed record SmallerRow(uint Id, uint Kind, bool On, uint Of, string T
 /// <param name="Close">The button that puts it away.</param>
 /// <param name="Good">Whether there is a file to save.</param>
 /// <param name="Works">Whether something is being worked out.</param>
+/// <param name="AsksWhere">Whether the button that goes on asks for the place of the file, and not for the next
+/// step.</param>
+/// <param name="First">The number of the row that has the keyboard first.</param>
 /// <param name="Rows">The rows, from the top.</param>
 internal sealed record SmallerShown(string Title, string About, string Says, string Go, string Stop, string Close,
-    bool Good, bool Works, IReadOnlyList<SmallerRow> Rows);
+    bool Good, bool Works, bool AsksWhere, uint First, IReadOnlyList<SmallerRow> Rows);
 
 internal sealed unsafe partial class QuorraWindow
 {
+    // The page looked at last, as it will be and as it is now: the dialogue is read many times while one is in
+    // sight, its dots are copied once, and going from one to the other draws nothing.
+    private readonly SeenPage?[] seenPages = new SeenPage?[2];
+
     /// <summary>The dialogue is to be up over the document in front.</summary>
     internal void OpenSmaller() =>
         Library.Check("quorra_window_smaller_open", Native.quorra_window_smaller_open(handle));
@@ -70,8 +84,11 @@ internal sealed unsafe partial class QuorraWindow
             string Text(uint part, nuint row = 0) => Library.ReadText("quorra_smaller_text",
                 (into, cap, needed) => Native.quorra_smaller_text(read, part, row, into, cap, needed));
             nuint count = 0;
-            byte good = 0, works = 0;
+            byte good = 0, works = 0, asks = 0;
+            uint first = 0;
             Library.Check("quorra_smaller_stands", Native.quorra_smaller_stands(read, &count, &good, &works));
+            Library.Check("quorra_smaller_asks_where", Native.quorra_smaller_asks_where(read, &asks));
+            Library.Check("quorra_smaller_first", Native.quorra_smaller_first(read, &first));
             var rows = new List<SmallerRow>();
             for (nuint at = 0; at < count; at++)
             {
@@ -88,16 +105,43 @@ internal sealed unsafe partial class QuorraWindow
                 }
                 rows.Add(new SmallerRow(id, kind, on != 0, of, Text(Native.QUORRA_SMALLER_ROW, at),
                     Text(Native.QUORRA_SMALLER_VALUE, at), Text(Native.QUORRA_SMALLER_SENTENCE, at),
-                    Text(Native.QUORRA_SMALLER_TYPED, at), slices));
+                    Text(Native.QUORRA_SMALLER_TYPED, at), slices,
+                    kind == Native.QUORRA_SMALLER_KIND_PICTURE ? SmallerPage(read, at, on != 0) : null));
             }
             return new SmallerShown(Text(Native.QUORRA_SMALLER_TITLE), Text(Native.QUORRA_SMALLER_ABOUT),
                 Text(Native.QUORRA_SMALLER_SAYS), Text(Native.QUORRA_SMALLER_GO), Text(Native.QUORRA_SMALLER_STOP),
-                Text(Native.QUORRA_SMALLER_CLOSE), good != 0, works != 0, rows);
+                Text(Native.QUORRA_SMALLER_CLOSE), good != 0, works != 0, asks != 0, first, rows);
         }
         finally
         {
             Native.quorra_smaller_free(read);
         }
+    }
+
+    // The page that the row at `at` shows, the one held where it is the same drawing.
+    private SeenPage? SmallerPage(nint read, nuint at, bool asItIs)
+    {
+        ulong drawing = 0;
+        uint width = 0, height = 0;
+        nuint needed = 0;
+        int status = Native.quorra_smaller_picture(read, at, &drawing, &width, &height, null, 0, &needed);
+        if (status != Native.QUORRA_BUFFER_TOO_SMALL)
+        {
+            Library.Check("quorra_smaller_picture", status);
+            return null;
+        }
+        ref SeenPage? had = ref seenPages[asItIs ? 1 : 0];
+        if (had?.Drawing != drawing)
+        {
+            byte[] dots = new byte[checked((int)needed)];
+            fixed (byte* into = dots)
+            {
+                Library.Check("quorra_smaller_picture",
+                    Native.quorra_smaller_picture(read, at, &drawing, &width, &height, into, needed, &needed));
+            }
+            had = new SeenPage(drawing, WindowPanels.Bitmap(new Thumbnail(width, height, dots, 0)));
+        }
+        return had;
     }
 
     /// <summary>A person pressed the row with this number, or set it.</summary>
@@ -112,11 +156,27 @@ internal sealed unsafe partial class QuorraWindow
     internal void StopSmaller() =>
         Library.CheckStillThere("quorra_window_smaller_stop", Native.quorra_window_smaller_stop(handle));
 
-    /// <summary>The dialogue was put away: nothing of it is worked out any more.</summary>
-    internal void CloseSmaller() =>
-        Library.CheckStillThere("quorra_window_smaller_close", Native.quorra_window_smaller_close(handle));
+    /// <summary>The space bar or the pointer is down on the page that row shows, or was let go.</summary>
+    internal void HoldSmaller(uint id, bool held) => Library.CheckStillThere("quorra_window_smaller_hold",
+        Native.quorra_window_smaller_hold(handle, id, held));
 
-    /// <summary>The next copy that is saved is the smaller one; whether there is one.</summary>
+    /// <summary>Escape: whether that went back from a page to the rows, and is not to close the dialogue.</summary>
+    internal bool BackInSmaller()
+    {
+        byte went = 0;
+        Library.CheckStillThere("quorra_window_smaller_back", Native.quorra_window_smaller_back(handle, &went));
+        return went != 0;
+    }
+
+    /// <summary>The dialogue was put away: nothing of it is worked out any more.</summary>
+    internal void CloseSmaller()
+    {
+        Array.Clear(seenPages);
+        Library.CheckStillThere("quorra_window_smaller_close", Native.quorra_window_smaller_close(handle));
+    }
+
+    /// <summary>The button that goes on was pressed: the next step is there, or the next copy that is saved is
+    /// this one; whether it was to be pressed.</summary>
     internal bool SmallerGoes()
     {
         int status = Native.quorra_window_smaller_goes(handle);
@@ -177,6 +237,26 @@ internal sealed partial class FoldButton : Button
     }
 }
 
+/// <summary>A row that is there to be read, or looked at: Tab comes to it, so that the keyboard scrolls to it and a
+/// screen reader says it, and a press does nothing.</summary>
+/// <param name="kind">What it is to a screen reader.</param>
+/// <param name="barred">Whether it stands for a choice that cannot be made here.</param>
+internal sealed partial class ReadRow(AutomationControlType kind, bool barred = false) : ContentControl
+{
+    /// <inheritdoc/>
+    protected override AutomationPeer OnCreateAutomationPeer() => new Peer(this, kind, barred);
+
+    private sealed partial class Peer(ReadRow row, AutomationControlType kind, bool barred)
+        : FrameworkElementAutomationPeer(row)
+    {
+        protected override AutomationControlType GetAutomationControlTypeCore() => kind;
+
+        protected override string GetClassNameCore() => nameof(ReadRow);
+
+        protected override bool IsEnabledCore() => !barred;
+    }
+}
+
 /// <summary>The dialogue itself, from when it is asked for until it has gone.</summary>
 internal sealed class SmallerDialogue
 {
@@ -203,11 +283,15 @@ internal sealed class SmallerDialogue
     // The room before the words of such a box, which words without a box keep too.
     private const double Indent = FrameRoom + 28;
 
+    // What stands beside a page: the room of the scroll bar and of the keyboard's frame.
+    private const double BesideThePage = 16 + (2 * FrameRoom);
+
     private readonly XamlRoot root;
     private readonly Func<string, Style> look;
     private readonly Func<double> textScale;
     private readonly Action<string, Action> guard;
     private readonly Action<string, Action<QuorraWindow>> commit;
+    private readonly Action<bool> goes;
     private readonly ContentDialog card;
     private readonly Grid body = new() { RowSpacing = 12 };
     private readonly StackPanel column = new() { Spacing = 12 };
@@ -219,10 +303,16 @@ internal sealed class SmallerDialogue
     private bool beside = true;
     // While the controls are given what the library holds, which is no change of a person's.
     private bool filling;
+    private SmallerShown latest;
+    // The page that is looked at, which has as much room as the window gives: its size stays while the next is
+    // drawn, so that the dialogue does not go small and large again between two.
+    private WriteableBitmap? lookedAt;
 
     internal SmallerDialogue(XamlRoot root, SmallerShown shown, Func<string, Style> look, Func<double> textScale,
-        Action<string, Action> guard, Action<string, Action<QuorraWindow>> commit, Action goes)
+        Action<string, Action> guard, Action<string, Action<QuorraWindow>> commit, Action<bool> goes)
     {
+        latest = shown;
+        this.goes = goes;
         this.root = root;
         this.look = look;
         this.textScale = textScale;
@@ -243,16 +333,14 @@ internal sealed class SmallerDialogue
         card.PrimaryButtonClick += (_, pressed) =>
         {
             pressed.Cancel = true;
-            if (!TellWhatIsTyped())
-            {
-                goes();
-            }
+            Go();
         };
         card.SecondaryButtonClick += (_, pressed) =>
         {
             pressed.Cancel = true;
-            commit("the work on a smaller copy stopped", open => open.StopSmaller());
+            commit("the work on a copy stopped", open => open.StopSmaller());
         };
+        card.PreviewKeyDown += (_, pressed) => guard("a key in a dialogue", () => Key(pressed));
         scroller = new ScrollViewer
         {
             Content = column,
@@ -280,7 +368,7 @@ internal sealed class SmallerDialogue
     {
         void Moved(XamlRoot sender, XamlRootChangedEventArgs moved) => guard("the room of a dialogue", Fit);
         root.Changed += Moved;
-        card.Opened += (_, _) => guard("the keyboard given", ToTheChosen);
+        card.Opened += (_, _) => guard("the keyboard given", ToTheFirst);
         try
         {
             await Faces.WithWholeWords(card).ShowAsync();
@@ -298,8 +386,10 @@ internal sealed class SmallerDialogue
     internal void Become(SmallerShown shown)
     {
         filling = true;
+        latest = shown;
         try
         {
+            MakeRoom(shown);
             Put(about, shown.About);
             // What stands over the rows a screen reader says with the dialogue's name.
             AutomationProperties.SetHelpText(card, shown.About);
@@ -312,12 +402,16 @@ internal sealed class SmallerDialogue
                 FrameworkElementAutomationPeer.CreatePeerForElement(says)
                     ?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
             }
-            card.IsPrimaryButtonEnabled = shown.Good;
-            // The keyboard on a row that went, or on a button that is not to be pressed, would be nowhere.
-            bool onStop = !shown.Works && FocusManager.GetFocusedElement(root) is Button { Name: "SecondaryButton" };
-            if (onStop || (had is not null && !drawn.Contains(had)))
+            if (card.PrimaryButtonText != shown.Go)
             {
-                ToTheChosen();
+                card.PrimaryButtonText = shown.Go;
+            }
+            // The keyboard on a row that went, or on a button that is not to be pressed, would be nowhere.
+            string? on = (FocusManager.GetFocusedElement(root) as Button)?.Name;
+            bool onGreyed = (!shown.Works && on == "SecondaryButton") || (!shown.Good && on == "PrimaryButton");
+            if (onGreyed || (had is not null && !drawn.Contains(had)))
+            {
+                ToTheFirst();
             }
             else if (others && inSight && had is not null)
             {
@@ -325,6 +419,7 @@ internal sealed class SmallerDialogue
                 had.Whole.UpdateLayout();
                 had.Whole.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
             }
+            card.IsPrimaryButtonEnabled = shown.Good;
             card.IsSecondaryButtonEnabled = shown.Works;
         }
         finally
@@ -354,21 +449,43 @@ internal sealed class SmallerDialogue
                 others = true;
             }
             drawn[at].Become(rows[at]);
+            drawn[at].Scale(root.RasterizationScale);
         }
         return others;
+    }
+
+    // A page that is looked at makes the dialogue larger, and the list makes it what it was.
+    private void MakeRoom(SmallerShown shown)
+    {
+        SmallerRow? page = shown.Rows.FirstOrDefault(row => row.Kind == Native.QUORRA_SMALLER_KIND_PICTURE);
+        WriteableBitmap? now = page is null ? null : page.Page?.Picture ?? lookedAt;
+        if (!ReferenceEquals(now, lookedAt))
+        {
+            lookedAt = now;
+            Fit();
+        }
     }
 
     // The room the window has.
     private void Fit()
     {
         double text = textScale();
-        double wide = Math.Clamp(root.Size.Width - Around - 24, 200, Widest);
+        double widest = Widest, tallest = Tallest;
+        if (lookedAt is { } page)
+        {
+            // A dot of the page on a dot of the screen, where there is room.
+            widest = Math.Max(Widest, (page.PixelWidth / root.RasterizationScale) + BesideThePage);
+            tallest = double.PositiveInfinity;
+        }
+        double wide = Math.Clamp(root.Size.Width - Around - 24, 200, widest);
         body.Width = wide;
-        body.Height = Math.Clamp(root.Size.Height - Above * Math.Sqrt(text), 140, Tallest);
+        body.Height = Math.Clamp(root.Size.Height - Above * Math.Sqrt(text), 140, tallest);
+        GiveRoom(wide + Around);
         beside = wide >= ValuesBeside * text;
         foreach (Drawn one in drawn)
         {
             one.PutTheValue(beside);
+            one.Scale(root.RasterizationScale);
         }
         // Where there is hardly room for the rows, what is said is the first of what scrolls.
         bool beneath = body.Height >= SaysBeneath * text;
@@ -386,6 +503,30 @@ internal sealed class SmallerDialogue
         }
     }
 
+    // WinUI states the most a dialogue takes where it is drawn, and a page is given more than that.
+    private void GiveRoom(double wide)
+    {
+        DependencyObject? around = body;
+        while (around is not null and not FrameworkElement { Name: "BackgroundElement" })
+        {
+            around = VisualTreeHelper.GetParent(around);
+        }
+        if (around is not FrameworkElement ground)
+        {
+            return;
+        }
+        if (lookedAt is null)
+        {
+            ground.ClearValue(FrameworkElement.MaxWidthProperty);
+            ground.ClearValue(FrameworkElement.MaxHeightProperty);
+        }
+        else
+        {
+            ground.MaxWidth = Math.Max(wide, Widest + Around);
+            ground.MaxHeight = double.PositiveInfinity;
+        }
+    }
+
     private bool HasKeyboard(Drawn one) => one.Control is not null
         && Faces.IsWithin(FocusManager.GetFocusedElement(root) as DependencyObject, one.Control);
 
@@ -395,11 +536,56 @@ internal sealed class SmallerDialogue
         return top + one.ActualHeight > 0 && top < scroller.ActualHeight;
     }
 
-    private void ToTheChosen()
+    private void ToTheFirst()
     {
-        if (drawn.Find(one => one.Row is { Kind: Native.QUORRA_SMALLER_KIND_CHOICE, Of: 0, On: true })?.Control is Control chosen)
+        if (drawn.Find(one => one.Row.Id == latest.First)?.Control is Control first)
         {
-            Keyboard.Give(chosen, FocusState.Programmatic, guard);
+            Keyboard.Give(first, FocusState.Programmatic, guard);
+        }
+    }
+
+    private void Go()
+    {
+        if (!TellWhatIsTyped())
+        {
+            goes(latest.AsksWhere);
+        }
+    }
+
+    // Enter goes on from every row but one that leads somewhere, whose own press it is; the space bar presses a
+    // row. Escape goes back from a page, and out of the dialogue only from the rows. A key held down is one
+    // press, or the Enter that opened the dialogue would go through its steps.
+    private void Key(KeyRoutedEventArgs pressed)
+    {
+        if (pressed.Key is not (VirtualKey.Enter or VirtualKey.Escape))
+        {
+            return;
+        }
+        if (pressed.KeyStatus.WasKeyDown)
+        {
+            pressed.Handled = true;
+        }
+        else if (pressed.Key == VirtualKey.Escape)
+        {
+            bool went = false;
+            commit("back to the list", open => went = open.BackInSmaller());
+            pressed.Handled = went;
+        }
+        else if (drawn.Find(HasKeyboard) is { Row.Kind: not Native.QUORRA_SMALLER_KIND_OPENS })
+        {
+            pressed.Handled = true;
+            if (card.IsPrimaryButtonEnabled)
+            {
+                Go();
+            }
+        }
+    }
+
+    private void Hold(uint id, bool held)
+    {
+        if (!filling)
+        {
+            commit("a page as it is now", open => open.HoldSmaller(id, held));
         }
     }
 
@@ -420,7 +606,7 @@ internal sealed class SmallerDialogue
     {
         if (!filling)
         {
-            commit("a smaller copy chosen", open => open.PressSmaller(id));
+            commit("a row pressed", open => open.PressSmaller(id));
         }
     }
 
@@ -467,6 +653,35 @@ internal sealed class SmallerDialogue
                 fold.Click += (_, _) => Press(id);
                 one.Stands(fold);
                 break;
+            case Native.QUORRA_SMALLER_KIND_OPENS:
+                var opens = new Button
+                {
+                    Style = look("StartFile"),
+                    Content = one.Face,
+                    Padding = new Thickness(10, 6, 10, 6),
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                };
+                opens.Click += (_, _) => Press(id);
+                one.Stands(opens);
+                break;
+            case Native.QUORRA_SMALLER_KIND_BARRED:
+                // Windows' own look of a choice that is greyed. It takes no keyboard, so the row around it does.
+                var barred = new RadioButton
+                {
+                    Content = one.Face,
+                    IsEnabled = false,
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                };
+                AutomationProperties.SetAccessibilityView(barred, AccessibilityView.Raw);
+                one.Stands(Boxed(Read(new ReadRow(AutomationControlType.RadioButton, barred: true), barred)));
+                break;
+            case Native.QUORRA_SMALLER_KIND_ONE:
+                one.Stands(Boxed(Read(new ReadRow(AutomationControlType.Text), one.Face)));
+                break;
+            case Native.QUORRA_SMALLER_KIND_PICTURE:
+                one.Stands(Boxed(Held(Read(new ReadRow(AutomationControlType.Image), one.Face), one.Picture, id)));
+                break;
             case Native.QUORRA_SMALLER_KIND_CHOICE:
                 var choice = new RadioButton { Content = one.Face, GroupName = $"Smaller{row.Of}" };
                 choice.Checked += (_, _) => Press(id);
@@ -493,7 +708,6 @@ internal sealed class SmallerDialogue
                 break;
             case Native.QUORRA_SMALLER_KIND_BAR:
             case Native.QUORRA_SMALLER_KIND_REST:
-            case Native.QUORRA_SMALLER_KIND_ONE:
             case Native.QUORRA_SMALLER_KIND_WORDS:
                 break;
             default:
@@ -501,6 +715,58 @@ internal sealed class SmallerDialogue
         }
         one.PutTheValue(beside);
         return one;
+    }
+
+    private static ReadRow Read(ReadRow row, UIElement words)
+    {
+        row.Content = words;
+        row.IsTabStop = true;
+        row.UseSystemFocusVisuals = true;
+        return row;
+    }
+
+    // The space bar and the pointer show the page as it is now for as long as they are down. A row that loses the
+    // keyboard meanwhile lets go, and so does a pointer that a finger's scrolling takes.
+    private ReadRow Held(ReadRow page, UIElement picture, uint id)
+    {
+        bool down = false;
+        void Is(bool held)
+        {
+            // A key that is held is told again and again.
+            if (down != held)
+            {
+                down = held;
+                Hold(id, held);
+            }
+        }
+        page.PreviewKeyDown += (_, pressed) =>
+        {
+            if (pressed.Key == VirtualKey.Space)
+            {
+                pressed.Handled = true;
+                Is(true);
+            }
+        };
+        page.PreviewKeyUp += (_, pressed) =>
+        {
+            if (pressed.Key == VirtualKey.Space)
+            {
+                pressed.Handled = true;
+                Is(false);
+            }
+        };
+        page.LostFocus += (_, _) => Is(false);
+        picture.PointerPressed += (_, pressed) =>
+        {
+            page.Focus(FocusState.Pointer);
+            picture.CapturePointer(pressed.Pointer);
+            pressed.Handled = true;
+            Is(true);
+        };
+        picture.PointerReleased += (_, _) => Is(false);
+        picture.PointerCanceled += (_, _) => Is(false);
+        picture.PointerCaptureLost += (_, _) => Is(false);
+        return page;
     }
 
     // The keyboard's frame stands clear of the box and of the last letter of a line. A dialogue draws nothing
@@ -533,6 +799,12 @@ internal sealed class SmallerDialogue
         private readonly Border swatch = new() { Width = Swatch, Height = Swatch, Margin = new Thickness(0, 4, 8, 0) };
         private readonly Grid bar = new() { Height = Bar, Margin = new Thickness(0, 4, 0, 0) };
         private readonly FontIcon arrow = new() { FontSize = 12, Margin = new Thickness(8, 4, 0, 0) };
+        private readonly Image picture = new()
+        {
+            Stretch = Stretch.Uniform,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Margin = new Thickness(0, 8, 0, 0),
+        };
         private IReadOnlyList<(uint Wide, uint Colour)> slices = Array.Empty<(uint, uint)>();
 
         internal Drawn(SmallerRow row, Func<string, Style> look)
@@ -540,20 +812,26 @@ internal sealed class SmallerDialogue
             Row = row;
             sentence = new TextBlock { Style = look("SettingSentence") };
             if (row.Kind is Native.QUORRA_SMALLER_KIND_BAR or Native.QUORRA_SMALLER_KIND_CHOICE
-                or Native.QUORRA_SMALLER_KIND_TICK)
+                or Native.QUORRA_SMALLER_KIND_TICK or Native.QUORRA_SMALLER_KIND_PICTURE)
             {
                 title.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
             }
             bool folds = row.Kind is Native.QUORRA_SMALLER_KIND_PART or Native.QUORRA_SMALLER_KIND_MORE;
             bool coloured = row.Kind is Native.QUORRA_SMALLER_KIND_PART or Native.QUORRA_SMALLER_KIND_REST;
             swatch.Visibility = coloured ? Visibility.Visible : Visibility.Collapsed;
-            arrow.Visibility = folds ? Visibility.Visible : Visibility.Collapsed;
+            bool opens = row.Kind == Native.QUORRA_SMALLER_KIND_OPENS;
+            arrow.Visibility = folds || opens ? Visibility.Visible : Visibility.Collapsed;
+            if (opens)
+            {
+                arrow.Glyph = row.On ? "\uE76B" : "\uE76C";
+            }
+            picture.Visibility = row.Kind == Native.QUORRA_SMALLER_KIND_PICTURE ? Visibility.Visible : Visibility.Collapsed;
             bar.Visibility = row.Kind == Native.QUORRA_SMALLER_KIND_BAR ? Visibility.Visible : Visibility.Collapsed;
             // Words without a control begin and end where those of the rows about them do.
             Face.Margin = row.Kind switch
             {
                 Native.QUORRA_SMALLER_KIND_REST => new Thickness(10, 0, 30, 0),
-                Native.QUORRA_SMALLER_KIND_ONE => new Thickness(30, 0, 30, 0),
+                Native.QUORRA_SMALLER_KIND_ONE => new Thickness(30 - FrameRoom, 0, 30 - FrameRoom, 0),
                 Native.QUORRA_SMALLER_KIND_WORDS or Native.QUORRA_SMALLER_KIND_LINE => new Thickness(Indent, 0, 0, 0),
                 _ => default,
             };
@@ -571,10 +849,11 @@ internal sealed class SmallerDialogue
             Lay(arrow, 0, 3);
             Lay(sentence, 2, 0, 4);
             Lay(bar, 3, 0, 4);
+            Lay(picture, 4, 0, 4);
             // Pictures: the rows say the same in words.
-            foreach (FrameworkElement picture in new FrameworkElement[] { swatch, bar, arrow })
+            foreach (FrameworkElement shown in new FrameworkElement[] { swatch, bar, arrow, picture })
             {
-                AutomationProperties.SetAccessibilityView(picture, AccessibilityView.Raw);
+                AutomationProperties.SetAccessibilityView(shown, AccessibilityView.Raw);
             }
             swatch.VerticalAlignment = arrow.VerticalAlignment = VerticalAlignment.Top;
             Whole = Face;
@@ -590,6 +869,9 @@ internal sealed class SmallerDialogue
 
         /// <summary>The control the keyboard goes to; null for a row that takes none.</summary>
         internal Control? Control { get; private set; }
+
+        /// <summary>The page it shows.</summary>
+        internal UIElement Picture => picture;
 
         /// <summary>What the library was last told that stands in its line.</summary>
         internal string Told { get; set; } = string.Empty;
@@ -628,9 +910,20 @@ internal sealed class SmallerDialogue
             value.TextAlignment = beside ? TextAlignment.Right : TextAlignment.Left;
         }
 
+        /// <summary>How many dots of the screen are one of its own units: a page is not drawn larger than it
+        /// came.</summary>
+        internal void Scale(double now)
+        {
+            picture.MaxWidth = Row.Page is { } page ? page.Picture.PixelWidth / now : double.PositiveInfinity;
+        }
+
         internal void Become(SmallerRow row)
         {
             Row = row;
+            if (!ReferenceEquals(picture.Source, row.Page?.Picture))
+            {
+                picture.Source = row.Page?.Picture;
+            }
             Put(title, row.Title);
             Put(value, row.Value);
             Put(sentence, row.Sentence);

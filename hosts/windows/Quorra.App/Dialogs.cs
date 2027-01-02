@@ -184,28 +184,6 @@ internal sealed class WindowDialogs
                     }
                 };
                 break;
-            case Native.QUORRA_OWED_ARCHIVE:
-                ArchiveChoice choice = record.Archive ?? throw new QuorraException("an archive card has no choices");
-                var target = new ComboBox { Header = "Archive format", ItemsSource = choice.Targets,
-                    SelectedIndex = choice.Target, HorizontalAlignment = HorizontalAlignment.Stretch };
-                var profile = new ComboBox { Header = "Conversion policy", ItemsSource = choice.Profiles,
-                    SelectedIndex = choice.Profile, HorizontalAlignment = HorizontalAlignment.Stretch };
-                var sentence = Text(string.Empty);
-                void Selected()
-                {
-                    int at = profile.SelectedIndex;
-                    sentence.Text = at >= 0 && at < choice.Sentences.Count ? choice.Sentences[at] : string.Empty;
-                    card.IsPrimaryButtonEnabled = target.SelectedIndex >= 0 && at >= 0;
-                }
-                target.SelectionChanged += (_, _) => Selected();
-                profile.SelectionChanged += (_, _) => Selected();
-                Selected();
-                card.Content = Stack(target, profile, sentence);
-                card.PrimaryButtonText = "Convert";
-                answer = (open, result) => open.Archive(
-                    result == ContentDialogResult.Primary ? target.SelectedIndex : -1,
-                    result == ContentDialogResult.Primary ? profile.SelectedIndex : -1);
-                break;
             case Native.QUORRA_OWED_SCRIPT:
                 ScriptQuestion script = record.Script ?? throw new QuorraException("a script card has no question");
                 card.Title = script.Title ?? "Document script";
@@ -352,7 +330,6 @@ internal sealed class WindowDialogs
         {
             case Native.QUORRA_OWED_PASSWORD: open.Password(record.Document, null); break;
             case Native.QUORRA_OWED_QUESTION: open.Answer(record.Question, false); break;
-            case Native.QUORRA_OWED_ARCHIVE: open.Archive(-1, -1); break;
             case Native.QUORRA_OWED_SCRIPT:
                 open.AnswerScript(record.Document, Native.QUORRA_SCRIPT_ANSWER_UNANSWERABLE); break;
             case Native.QUORRA_OWED_PRINT: open.PrintFinished(); break;

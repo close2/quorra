@@ -649,7 +649,6 @@ public sealed partial class MainWindow : Window
                 break;
             case Native.QUORRA_OWED_PASSWORD:
             case Native.QUORRA_OWED_QUESTION:
-            case Native.QUORRA_OWED_ARCHIVE:
             case Native.QUORRA_OWED_SCRIPT:
             case Native.QUORRA_OWED_PRINT:
             case Native.QUORRA_OWED_FRESH_COPY:
@@ -662,6 +661,9 @@ public sealed partial class MainWindow : Window
                 break;
             case Native.QUORRA_OWED_SETTINGS:
                 settingsUp?.Heard(open);
+                break;
+            case Native.QUORRA_OWED_ARCHIVE:
+                open.OpenArchiveSteps();
                 break;
             case Native.QUORRA_OWED_SMALLER:
                 ChangeTheSmaller(open);
@@ -939,7 +941,8 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    // The dialogue of Make Smaller… as the library has it now: put up, changed, or taken down.
+    // The dialogue of Make Smaller… or of an archive's three steps as the library has it now: put up, changed, or
+    // taken down.
     private void ChangeTheSmaller(QuorraWindow open)
     {
         if (open.Smaller() is not SmallerShown shown)
@@ -954,7 +957,7 @@ public sealed partial class MainWindow : Window
         }
         else
         {
-            Begin("the dialogue for a smaller copy", () => ShowSmaller(open, shown));
+            Begin("the dialogue for a copy", () => ShowSmaller(open, shown));
         }
     }
 
@@ -966,7 +969,7 @@ public sealed partial class MainWindow : Window
             if (Area.XamlRoot is not null)
             {
                 up = new SmallerDialogue(Area.XamlRoot, shown, name => (Style)Root.Resources[name],
-                    () => system.TextScaleFactor, Guard, Commit, () => Begin("a smaller copy", () => SaveTheSmaller(over)));
+                    () => system.TextScaleFactor, Guard, Commit, asksWhere => GoOn(over, asksWhere));
                 smallerUp = up;
                 await dialogs.Alone(up.Show);
             }
@@ -977,18 +980,27 @@ public sealed partial class MainWindow : Window
             if (ReferenceEquals(smallerUp, up))
             {
                 smallerUp = null;
-                Commit("the dialogue for a smaller copy closed", open => open.CloseSmaller());
+                Commit("the dialogue for a copy closed", open => open.CloseSmaller());
             }
         }
         ToThePage();
     }
 
-    private async Task SaveTheSmaller(QuorraWindow over)
+    // The button that goes on, which is to the place for the file or to the next step.
+    private void GoOn(QuorraWindow over, bool asksWhere)
     {
-        if (over.SmallerGoes())
+        if (!asksWhere)
         {
-            await SaveCopy(over);
+            Commit("the next step", open => open.SmallerGoes());
+            return;
         }
+        Begin("a copy from a dialogue", async () =>
+        {
+            if (over.SmallerGoes())
+            {
+                await SaveCopy(over);
+            }
+        });
     }
 
     // The dialogue that is a list, and what its answer leaves this window to do: the place of a copy that is made,

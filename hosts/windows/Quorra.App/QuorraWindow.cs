@@ -18,14 +18,13 @@ namespace Quorra.App;
 /// for a CONTROLS record, whether each control is made again (ADR 9750); for a PANELS record, whether each panel is
 /// built again, by QUORRA_TAB_* (ADR 9827).</param>
 /// <param name="Script">The copied script question, for a SCRIPT record.</param>
-/// <param name="Archive">The archive chooser's starting selections and choices.</param>
 /// <param name="Panel">A one-shot CHROME panel request: null preserves choice, -1 closes, otherwise selects a tab.</param>
 /// <param name="Print">The print preview's page count and quality restriction.</param>
 /// <param name="Question">The number a QUESTION record is answered by; zero for others.</param>
 /// <param name="Labels">A QUESTION record's title and the words of its two buttons; null for others.</param>
 /// <param name="Errand">The errand a BEGIN_ERRAND record begins, by its place; -1 for others.</param>
 internal readonly record struct Owed(uint Kind, string Text, ulong Document, uint Changed, IReadOnlyList<bool> Fresh,
-    ScriptQuestion? Script, ArchiveChoice? Archive, PrintGrant? Print, int? Panel = null,
+    ScriptQuestion? Script, PrintGrant? Print, int? Panel = null,
     ulong Question = 0, QuestionLabels? Labels = null, int Errand = -1);
 
 /// <summary>What a question's dialogue is called and what its buttons say, in the words the question's
@@ -424,9 +423,9 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
         return act;
     }
 
-    /// <summary>The answer to an ARCHIVE record: a negative index is a chooser closed with nothing chosen.</summary>
-    internal void Archive(int target, int profile) =>
-        Library.CheckStillThere("quorra_window_archive", Native.quorra_window_archive(handle, target, profile));
+    /// <summary>The answer to an ARCHIVE record: the three steps are to be up, over the same document.</summary>
+    internal void OpenArchiveSteps() =>
+        Library.Check("quorra_window_archive_steps_open", Native.quorra_window_archive_steps_open(handle));
 
     /// <summary>The answer to a TYPING_LANGUAGE record: a BCP 47 tag, the empty text for none, or null where the question was closed and the held save is not made (ADR 5125).</summary>
     internal void TypingLanguage(string? answer) =>
@@ -622,7 +621,6 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
         }
         return new Owed(kind, text, document, changed, fresh,
             kind == Native.QUORRA_OWED_SCRIPT ? ReadScript(owed, at) : null,
-            kind == Native.QUORRA_OWED_ARCHIVE ? ReadArchive(owed, at) : null,
             kind == Native.QUORRA_OWED_PRINT ? ReadPrint(owed, at) : null, panel, question, labels,
             errand);
     }

@@ -1,6 +1,6 @@
 # 11695 — A loss opens its page in the place of the list
 
-Status: accepted and built, the Windows window excepted. Session 3559. Carries out points 1 to 3 of ADR 11054.
+Status: accepted and built, in the Windows window by ADR 11726. Session 3559. Carries out points 1 to 3 of ADR 11054.
 Code: `crates/viewer-host/src/before_and_after.rs`, `crates/viewer-host/src/archiving/steps.rs`, `crates/viewer-host/src/smaller/shown.rs`.
 
 ## Decision
