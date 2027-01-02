@@ -42,13 +42,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
+use std::sync::Arc;
 
 use pdf_model::Pages;
 use pdf_syntax::Document;
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
 
 use crate::Warning;
-use crate::form_subset::FormSubset;
+use crate::form_subset::{FormFields, FormSubset};
 use crate::merge::{catalog_dests, printable, tree_entries};
 
 /// How deep an outline is walked: the parser's own nesting bound, `MAX_DEPTH`'s reason.
@@ -136,15 +137,22 @@ impl Referrers {
         let survivors: BTreeSet<ObjectId> =
             every.iter().copied().filter(|id| *id != victim).collect();
         let alone: BTreeSet<ObjectId> = std::iter::once(victim).collect();
-        let without = FormSubset::of(document, &every, &survivors);
-        let only_it = FormSubset::of(document, &every, &alone);
+        let fields = Arc::new(FormFields::read(document));
+        let subset = |carried: &BTreeSet<ObjectId>| {
+            if every.is_subset(carried) {
+                FormSubset::default()
+            } else {
+                FormSubset::holding(document, &fields, carried)
+            }
+        };
+        let without = subset(&survivors);
+        let only_it = subset(&alone);
         // A field left behind by the pages that stay and kept by the deleted page alone is one
         // whose widgets were all on the deleted page; a field with no widget anywhere is left
         // behind by both, and it lost nothing.
-        let elsewhere: BTreeSet<&String> = only_it.names().iter().collect();
+        let elsewhere: BTreeSet<&String> = only_it.names().collect();
         found.fields = without
             .names()
-            .iter()
             .filter(|name| !elsewhere.contains(name))
             .cloned()
             .collect();
