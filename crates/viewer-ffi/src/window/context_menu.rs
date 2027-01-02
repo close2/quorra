@@ -25,6 +25,8 @@ pub enum AskedKind {
     AtTab = 2,
     /// In a field whose control has a menu of its own.
     InAField = 3,
+    /// In the list of pages, for the pages chosen there.
+    InThePages = 4,
 }
 
 impl AskedKind {
@@ -36,6 +38,7 @@ impl AskedKind {
             1 => Self::WithTheKeyboard,
             2 => Self::AtTab,
             3 => Self::InAField,
+            4 => Self::InThePages,
             _ => return None,
         })
     }
@@ -48,6 +51,7 @@ impl AskedKind {
             Self::WithTheKeyboard => Asked::WithTheKeyboard,
             Self::AtTab => Asked::AtTab(tab),
             Self::InAField => Asked::InAField,
+            Self::InThePages => Asked::InThePages,
         }
     }
 }

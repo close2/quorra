@@ -627,11 +627,12 @@ extern "C" {
 #define QUORRA_COMMANDS_KEYS    3u
 /* How a menu under the pointer is asked for (ADR 11232): at a point of the page, with the keyboard at
  * what has the focus, at the tab of a document, or in a field whose control has a menu of its own, for
- * the lines to put beneath that one's. */
+ * the lines to put beneath that one's; or in the list of pages, for the pages chosen there. */
 #define QUORRA_ASKED_AT_POINT          0u
 #define QUORRA_ASKED_WITH_THE_KEYBOARD 1u
 #define QUORRA_ASKED_AT_TAB            2u
 #define QUORRA_ASKED_IN_A_FIELD        3u
+#define QUORRA_ASKED_IN_THE_PAGES      4u
 
 /*
  * Which platform control a §12.7 field is — `viewer_host::ControlKind`, which is one variant per
@@ -3361,6 +3362,7 @@ int32_t quorra_tab_label(uint32_t tab, char *out, size_t cap, size_t *needed);
  * ------------------------------------------------------------------------------------------- */
 typedef struct quorra_print_job quorra_print_job;
 typedef struct quorra_print_loss_batch quorra_print_loss_batch;
+typedef struct quorra_print_document quorra_print_document;
 
 /* RFC 0017 section 4.2's exit statuses. */
 #define QUORRA_PRINT_PRINTED       0   /* spooled, or handed over, with no loss */
@@ -3390,6 +3392,33 @@ typedef struct quorra_print_loss_batch quorra_print_loss_batch;
 #define QUORRA_PRINT_FINDING_RESTRICTION_WARNED  1u
 #define QUORRA_PRINT_FINDING_RESTRICTION_ASKED   2u
 #define QUORRA_PRINT_FINDING_RESTRICTION_REFUSED 3u
+
+/* Printing what a quorra_window shows, after its QUORRA_OWED_PRINT (ADR 11757). The dialogue is the
+ * caller's: quorra_printers fills its list and quorra_window_print_wishes the rest. On its yes
+ * quorra_window_print_document hands over the document as it stands, and quorra_print_document_job
+ * opens the job, which is set, prepared and delivered with the calls below; quorra_window_print_finish
+ * ends the print however it came out. All but the two on the window may be made on another thread than
+ * the window's, one thread at a time for one handle.
+ *
+ * The document with everything done to it since it was opened, nothing of it saved, with the layers as
+ * they are on the screen and the levels the person set. QUORRA_NO_ANSWER where no print is standing;
+ * QUORRA_UNREADABLE where a change cannot be written into it, which the window says. */
+int32_t quorra_window_print_document(quorra_window *window, quorra_print_document **document);
+/* Its job. What the window asked before its PRINT record is not asked again; the one question is put
+ * where preparing finds a loss the window did not know of. */
+int32_t quorra_print_document_job(const quorra_print_document *document, quorra_print_job **job);
+void quorra_print_document_free(quorra_print_document *document);
+/* What a print dialogue opens with: at, the page on the screen, from one and 0 for none; and what the
+ * document in front asks for (§12.2, Table 147): copies, 0 for no number; sides, a QUORRA_DUPLEX_*
+ * or QUORRA_DUPLEX_INHERIT; pages as quorra_print_job_set_pages reads them, empty for all. */
+int32_t quorra_window_print_wishes(const quorra_window *window, size_t *at, uint32_t *copies,
+                                   uint32_t *sides, char *pages, size_t cap, size_t *needed);
+/* How many pages of a document of count pages the words name, 0 where they are of another form than
+ * quorra_print_job_set_pages takes or name none. */
+int32_t quorra_print_pages_named(const char *words, size_t count, size_t *named);
+/* This machine's printers, one a line, the default one first; it can wait for a print server.
+ * exit_status is 0 with the list, or QUORRA_PRINT_UNSENT with the sentence saying why there is none. */
+int32_t quorra_printers(char *out, size_t cap, size_t *needed, int32_t *exit_status);
 
 /* Opens bytes the caller owns (copied) as a job named name in the queue; password may be null. A
  * document that does not open is a job stopped at QUORRA_PRINT_UNOPENED. */

@@ -1,4 +1,4 @@
-// Read only the visible panel. Thumbnails are decoded only for realized page rows.
+// Read only the visible panel.
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -18,13 +18,14 @@ using DispatcherQueueTimer = Microsoft.UI.Dispatching.DispatcherQueueTimer;
 
 namespace Quorra.App;
 
-/// <summary>The native panels over the library's row vocabulary, with lazy page thumbnails.</summary>
+/// <summary>The native panels over the library's row vocabulary, beside those with rows of their own.</summary>
 internal sealed class WindowPanels
 {
     private readonly NavigationView navigation;
     private readonly ComboBox choice;
     private readonly ListView list;
     private readonly TextBlock empty;
+    private readonly PagesPanel pages;
     private readonly CommentsPanel comments;
     private readonly FindsPanel finds;
     private readonly Func<QuorraWindow?> window;
@@ -44,6 +45,7 @@ internal sealed class WindowPanels
     private int listed = -1;
     private bool changesInSight;
     private bool filesInSight;
+    private bool pagesInSight;
     // The same of the list of comments and the list of finds.
     private bool commentsInSight;
     // Until the small pictures beside the lines of What I Changed are looked at again (ADR 11535).
@@ -53,7 +55,7 @@ internal sealed class WindowPanels
     private bool findsInSight;
 
     internal WindowPanels(NavigationView navigation, ComboBox choice, ListView list, TextBlock empty,
-        CommentsPanel comments, FindsPanel finds,
+        PagesPanel pages, CommentsPanel comments, FindsPanel finds,
         Func<QuorraWindow?> window, Action<string, Action> guard,
         Action<string, Action<QuorraWindow>> commit, Action toThePage)
     {
@@ -61,6 +63,7 @@ internal sealed class WindowPanels
         this.choice = choice;
         this.list = list;
         this.empty = empty;
+        this.pages = pages;
         this.comments = comments;
         this.finds = finds;
         this.window = window;
@@ -95,12 +98,7 @@ internal sealed class WindowPanels
             // WinUI has one event for both. A click leaves the keyboard in the list, to go on choosing.
             bool goes = entered;
             entered = false;
-            if (args.ClickedItem is int page)
-            {
-                commit("a page selected", open => open.GoToPage(page));
-                if (goes) toThePage();
-            }
-            else if (args.ClickedItem is PanelRow row)
+            if (args.ClickedItem is PanelRow row)
             {
                 if (row.Kind == Native.QUORRA_ROW_ACTIVATE)
                 {
@@ -219,7 +217,7 @@ internal sealed class WindowPanels
 
     // The rows have what the pane's button and the choice over them leave, which is taller with large text.
     private void Fit() =>
-        list.Height = comments.Height = finds.Height = Math.Max(0, navigation.ActualHeight - 64 - Math.Max(32, choice.ActualHeight));
+        list.Height = pages.Height = comments.Height = finds.Height = Math.Max(0, navigation.ActualHeight - 64 - Math.Max(32, choice.ActualHeight));
 
     // A closed pane is a strip as wide as its button, in which a list and its choice are cut to nothing
     // a person can read.
@@ -228,8 +226,9 @@ internal sealed class WindowPanels
         Visibility open = navigation.IsPaneOpen ? Visibility.Visible : Visibility.Collapsed;
         choice.Visibility = open;
         Visibility rows = empty.Text.Length == 0 ? open : Visibility.Collapsed;
-        list.Visibility = Lists(Native.QUORRA_TAB_COMMENTS) || Lists(Native.QUORRA_TAB_FINDS)
+        list.Visibility = Lists(Native.QUORRA_TAB_PAGES) || Lists(Native.QUORRA_TAB_COMMENTS) || Lists(Native.QUORRA_TAB_FINDS)
             ? Visibility.Collapsed : rows;
+        pages.Visibility = Lists(Native.QUORRA_TAB_PAGES) ? rows : Visibility.Collapsed;
         comments.Visibility = Lists(Native.QUORRA_TAB_COMMENTS) ? rows : Visibility.Collapsed;
         finds.Visibility = Lists(Native.QUORRA_TAB_FINDS) ? rows : Visibility.Collapsed;
         empty.Visibility = empty.Text.Length == 0 ? Visibility.Collapsed : open;
@@ -238,7 +237,7 @@ internal sealed class WindowPanels
 
     private bool Lists(uint tab) => choice.SelectedIndex == (int)tab;
 
-    // Whether anybody sees What I Changed, the comments and the finds, which the library keeps up while somebody does.
+    // Whether anybody sees What I Changed, the pages, the comments and the finds, which the library keeps up while somebody does.
     private void Sight()
     {
         if (commentsInSight != (navigation.IsPaneOpen && Lists(Native.QUORRA_TAB_COMMENTS)) && window() is not null)
@@ -261,6 +260,8 @@ internal sealed class WindowPanels
                 if (seen == findsInSight) open.FindsInSight(seen);
             }));
         }
+        pagesInSight = navigation.IsPaneOpen && Lists(Native.QUORRA_TAB_PAGES);
+        TellOfThePages();
         if (filesInSight != (navigation.IsPaneOpen && Lists(Native.QUORRA_TAB_FILES)) && window() is not null)
         {
             filesInSight = !filesInSight;
@@ -278,6 +279,26 @@ internal sealed class WindowPanels
             if (now) StepsIn(StepsSoon);
             else steps.Stop();
         }
+    }
+
+    // Each document has a choice of its own, and each is told whether anybody sees it.
+    private void TellOfThePages()
+    {
+        if (window() is QuorraWindow open) open.PagesInSight(pagesInSight);
+    }
+
+    /// <summary>The choice in the list of pages, which every press and key may have changed.</summary>
+    internal void ThePagesChosen(QuorraWindow open)
+    {
+        TellOfThePages();
+        if (pagesInSight && !dirty) pages.Choice(open);
+    }
+
+    /// <summary>The keyboard back in the list of pages, where that is in sight.</summary>
+    internal bool ToThePages()
+    {
+        if (pagesInSight) pages.TakeTheKeyboard();
+        return pagesInSight;
     }
 
     internal void SetAvailable(bool shown, bool open, int? panel)
@@ -373,8 +394,8 @@ internal sealed class WindowPanels
         }
         else if (tab == Native.QUORRA_TAB_PAGES)
         {
-            // Enumerating indices does not read page dictionaries or decode thumbnails.
-            list.ItemsSource = Enumerable.Range(0, open.PageCount);
+            list.ItemsSource = null;
+            pages.Show(open);
         }
         else
         {
@@ -492,21 +513,6 @@ internal sealed class WindowPanels
         content.Opacity = 1;
         if (args.InRecycleQueue || window() is not QuorraWindow open) return;
         args.Handled = true;
-        if (args.Item is int page)
-        {
-            string label = open.PageLabel(page);
-            // A screen reader would read the place in the list, counted from nought.
-            AutomationProperties.SetName(args.ItemContainer, $"Page {label}");
-            content.Children.Add(Text(label));
-            if (open.Thumbnail(page) is Thumbnail thumbnail)
-            {
-                content.Children.Add(new Image { Source = Bitmap(thumbnail), MaxHeight = 180, MaxWidth = 220,
-                    Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Left });
-                if (thumbnail.Departures != 0)
-                    content.Children.Add(Text("The document's thumbnail does not meet its format constraints."));
-            }
-            return;
-        }
         if (args.Item is not PanelRow row) return;
         // What the look of a line of What I Changed says to the eye is in its second line in words, and a
         // field is read with what it holds.

@@ -16,7 +16,9 @@
 # organisation fixes (ADR 11537) is asked about with values of its own in the registry, which needs an administrator.
 # A smaller copy (ADR 11591) is asked for in every look, and once saved, stopped and closed over. So are the
 # three steps of an archive with a page before and after (ADRs 11725 and 11726), and the
-# tiles of a window without a document (ADR 11685), and once an errand is done from each of its beginnings.
+# tiles of a window without a document (ADR 11685), and once an errand is done from each of its beginnings. Pages
+# are chosen in their list (ADR 11755), a field for a file is given one (ADR 11756), and two pages are printed to a
+# printer of the check's own that writes them to a file (ADR 11757), which needs an administrator.
 #
 #   pwsh tools/check-winui-window.ps1 -Window <Quorra.App.exe> -Document <file.pdf> -Shots <directory>
 #
@@ -3762,7 +3764,212 @@ function Show-Look([string]$look) {
   Show-BlackOut $look
   Show-Finds $look
   Show-Rules $look
+  Show-Pages $look
+  Show-FileField $look
+  Show-Printing $look
 }
+
+# Three pages of 700 by 300 points: on the first a field for a file, which Table 231's bit 21 makes it, and on the
+# second a line of words. The next three ask about it.
+$filed = Join-Path ([IO.Path]::GetTempPath()) 'quorra-filed.pdf'
+$objects = @(
+  '<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [7 0 R] /DA (/F0 12 Tf 0 g) /DR << /Font << /F0 6 0 R >> >> >> >>'
+  '<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>'
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 700 300] /Resources << >> /Annots [7 0 R] >>'
+  "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 700 300] /Contents 8 0 R /Resources << /Font << /F0 6 0 R >> >> >>"
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 700 300] /Resources << >> >>'
+  '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'
+  '<< /Type /Annot /Subtype /Widget /FT /Tx /Ff 1048576 /T (name) /F 4 /Rect [60 80 260 110] /P 3 0 R >>'
+  "<< /Length 50 >>`nstream`nBT /F0 24 Tf 60 240 Td (harbour lights) Tj ET     `nendstream")
+Write-Objects $filed $objects
+
+# The pages chosen in their list (ADR 11755): by the pointer and by the keyboard, what is said of them, and the
+# commands of their own menu.
+function Get-Pages([int]$process) { @(Read-Elements $process | Where-Object { $_.Kind -eq 'ListItem' -and $_.Name -match '^Page \d+$' }) }
+function Get-ChosenPages([int]$process) { (Get-Pages $process | Where-Object { Test-Chosen $_ } | ForEach-Object { $_.Name -replace 'Page ' }) -join ' ' }
+function Wait-PagesSay([int]$process, [string]$wanted) {
+  $deadline = (Get-Date).AddSeconds(10)
+  do {
+    $said = (Get-Over $process 'PagesSay' 0).Name
+    if ($said -eq $wanted) { break }
+    Start-Sleep -Milliseconds 400
+  } while ((Get-Date) -lt $deadline)
+  $said
+}
+function Show-Pages([string]$look) {
+  $held = Start-Window "`"$filed`""
+  $id = $held.Id
+  try {
+    $null = Get-Spot $id 0 0
+    Set-Size $id $wide 760
+    Step "the pages chosen with the pointer in $look" {
+      Run-Command $id 'choose pages'
+      $rows = Get-Pages $id
+      $focus = Get-Focus
+      Verdict ($rows.Count -eq 3 -and $focus -like "ListItem 'Page 1*") 'Choose Pages shows the pages and gives their list the keyboard' "$($rows.Count) pages, the keyboard at $focus"
+      Click-On ($rows | Where-Object Name -eq 'Page 2')
+      [Quorra.Hand]::Key(0x11, $true)
+      try { Click-On (Get-Pages $id | Where-Object Name -eq 'Page 3') } finally { [Quorra.Hand]::Key(0x11, $false) }
+      $said = Wait-PagesSay $id '2 of 3 pages chosen'
+      Verdict ((Get-ChosenPages $id) -eq '2 3' -and $said -eq '2 of 3 pages chosen') 'a click chooses a page and Ctrl adds one, which is said under the list' "pages $(Get-ChosenPages $id), '$said'"
+      Shoot "$look-pages-chosen"
+      Click-On (Get-Pages $id | Where-Object Name -eq 'Page 1')
+      [Quorra.Hand]::Key(0x10, $true)
+      try { Click-On (Get-Pages $id | Where-Object Name -eq 'Page 2') } finally { [Quorra.Hand]::Key(0x10, $false) }
+      Verdict ((Get-ChosenPages $id) -eq '1 2') 'and Shift chooses those between' "pages $(Get-ChosenPages $id)"
+    }
+    Step "the pages chosen with the keyboard in $look" {
+      Type-Keys '^a'
+      Verdict ((Get-ChosenPages $id) -eq '1 2 3') 'Ctrl+A chooses every page' "pages $(Get-ChosenPages $id)"
+      Type-Keys '{HOME}'
+      Type-Keys '+{DOWN}'
+      Verdict ((Get-ChosenPages $id) -eq '1 2') 'an arrow moves, and with Shift it chooses' "pages $(Get-ChosenPages $id), the keyboard at $(Get-Focus)"
+      Type-Keys '+{F10}'
+      $menu = Read-Under $id 'For the chosen pages'
+      Verdict (Test-Lines $menu @('Quarter Right', 'Move Page Down', 'Duplicate Page', 'Delete 2 Pages', 'Every Page')) 'their menu says what it does, and to how many' $menu.Found
+      Shoot "$look-pages-menu"
+      Press (Get-Line $menu 'Delete 2 Pages')
+      $title = Get-Title $id '*page 1 of 1*'
+      Verdict ($title -like '*page 1 of 1*' -and (Get-Pages $id).Count -eq 1) 'two are taken out of the document' "'$title', $((Get-Pages $id).Count) page(s) in the list"
+      Type-Keys '^z'
+      $title = Get-Title $id '*of 3*'
+      Verdict ($title -like '*of 3*' -and (Get-Pages $id).Count -eq 3) 'and Ctrl+Z brings them back' "'$title', $((Get-Pages $id).Count) page(s), the keyboard at $(Get-Focus)"
+    }
+    Step "the pages in a narrow window in $look" {
+      Set-Size $id 500 620
+      Run-Command $id 'choose pages'
+      Type-Keys '^a'
+      $said = Wait-PagesSay $id '3 of 3 pages chosen'
+      $line = (Get-Over $id 'PagesSay').Element.Current.BoundingRectangle
+      $own = (Get-Window $id).Element.Current.BoundingRectangle
+      Verdict ($said -eq '3 of 3 pages chosen' -and $line.Right -le $own.Right -and $line.Bottom -le $own.Bottom) 'the line under the list is whole in a narrow window' "'$said' at $line in $own"
+      Shoot "$look-pages-narrow"
+    }
+  } finally { if (-not $held.HasExited) { Stop-Process -Id $id -Force } }
+}
+
+# The button in a field that asks for a file (ADR 11756).
+function Show-FileField([string]$look) {
+  $given = Join-Path ([IO.Path]::GetTempPath()) 'quorra-given.txt'
+  [IO.File]::WriteAllText($given, 'what is submitted')
+  $held = Start-Window "`"$filed`""
+  $id = $held.Id
+  try {
+    Step "a field for a file in $look" {
+      $field = Wait-For $id { $_.Name -eq 'name' -and $_.Kind -eq 'Edit' } 60
+      Set-Size $id $wide 760
+      $choose = Get-Over $id 'FieldChooseFile'
+      $room = (Wait-For $id { $_.Name -eq 'name' -and $_.Kind -eq 'Edit' }).Element.Current.BoundingRectangle
+      $at = $choose.Element.Current.BoundingRectangle
+      Verdict ($choose.Name -eq 'Choose a file for name' -and [Math]::Abs($at.Left - $room.Right) -le 2 -and [Math]::Abs($at.Height - $room.Height) -le 2) `
+        'the button stands in the field, after its text' "'$($choose.Name)' at $at, the text at $room"
+      (Wait-For $id { $_.Name -eq 'name' -and $_.Kind -eq 'Edit' }).Element.SetFocus()
+      Type-Keys '{TAB}'
+      $focus = Get-Focus
+      Verdict ($focus -eq "Button 'Choose a file for name'") 'Tab goes from the text to it' "the keyboard at $focus"
+      Shoot "$look-file-field"
+      if ($look -eq 'light') {
+        Type-Keys ' '
+        $asked = Give-Place $given 'file-field-chooser'
+        $has = Read-Field $id $given
+        Verdict ($asked.There -and $has -eq $given) 'it opens the system''s chooser, and the file chosen is in the field' "'$has', typed '$($asked.Typed)'"
+        Shoot 'file-field-chosen'
+      }
+    }
+  } finally {
+    if (-not $held.HasExited) { Stop-Process -Id $id -Force }
+    Remove-Item $given -ErrorAction SilentlyContinue
+  }
+}
+
+# Print… (ADRs 11757 to 11759): the dialogue in every look, and once two pages sent to a printer that writes a PDF
+# beside this script's other files, which is then opened; and a printer that went away meanwhile.
+function Get-Radio([int]$process, [string]$called) { Wait-For $process { $_.Kind -eq 'RadioButton' -and $_.Name -like $called } }
+function Show-Printing([string]$look, [switch]$Whole) {
+  $driver = Get-PrinterDriver -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'Microsoft Print To PDF' } | Select-Object -First 1
+  $printed = Join-Path ([IO.Path]::GetTempPath()) "quorra-printed-$look.pdf"
+  $printer = 'Quorra check'
+  Remove-Item $printed -ErrorAction SilentlyContinue
+  if ($driver) {
+    Add-PrinterPort -Name $printed
+    Add-Printer -Name $printer -DriverName $driver.Name -PortName $printed
+  }
+  $held = Start-Window "`"$filed`""
+  $id = $held.Id
+  try {
+    Step "the print dialogue in $look" {
+      $null = Get-Spot $id 0 0
+      Set-Size $id 500 620
+      Run-Command $id 'print…'
+      $list = Get-Over $id 'PrintPrinter' 20
+      $null = Wait-For $id { $_.Name -eq 'Print' -and $_.Kind -eq 'Button' -and $_.Element.Current.IsEnabled } 20
+      $focus = Get-Focus
+      Verdict ($list.Name -eq 'Printer' -and $list.Element.Current.IsEnabled -and $focus -like "ComboBox 'Printer'*") 'the printers are there, and the keyboard is on them' "'$($list.Name)', the keyboard at $focus"
+      $parts = @('PrintCopies', 'PrintSides' | ForEach-Object { (Get-Over $id $_).Name }) + (Get-Radio $id 'All 3 pages').Name
+      Verdict (($parts -join '|') -eq 'Copies|Sides|All 3 pages') 'the pages, the copies and the sides have names' ($parts -join ', ')
+      $cut = @(Get-CutButtons $id $look)
+      $inside = Test-Inside $id
+      Verdict ($cut.Count -eq 0 -and $inside.Whole) 'and all of it is whole in a narrow window' "$($cut -join '; '); $($inside.Found)"
+      Shoot "$look-print"
+      (Get-Pattern (Get-Radio $id 'Some pages') $selection).Select()
+      $line = Get-Over $id 'PrintPages'
+      (Get-Pattern $line $value).SetValue('4')
+      Start-Sleep -Milliseconds 700
+      $said = (Get-Over $id 'PrintCounted').Name
+      $go = Wait-For $id { $_.Name -eq 'Print' -and $_.Kind -eq 'Button' }
+      Verdict ($said -eq 'Type pages from 1 to 3, as 1-3, 7.' -and -not $go.Element.Current.IsEnabled) 'a page that is not there is said, and nothing is sent' "'$said'"
+      Shoot "$look-print-pages"
+      (Get-Pattern $line $value).SetValue('1-2')
+      Start-Sleep -Milliseconds 700
+      $said = (Get-Over $id 'PrintCounted').Name
+      Verdict ($said -eq '2 pages') 'and how many there are' "'$said'"
+    }
+    if ($Whole -and $driver) {
+      Step 'two pages printed' {
+        $list = Get-Over $id 'PrintPrinter'
+        (Get-Pattern $list $expand).Expand()
+        (Get-Pattern (Wait-For $id { $_.Name -eq $printer -and $_.Kind -eq 'ListItem' }) $selection).Select()
+        (Get-Pattern $list $expand).Collapse()
+        Press (Wait-For $id { $_.Name -eq 'Print' -and $_.Kind -eq 'Button' })
+        $sent = Wait-For $id { $_.Name -eq "Sent to $printer." -or $_.Name -eq 'Nothing was printed' } 120
+        Shoot 'printed'
+        Verdict ($sent.Name -eq "Sent to $printer.") 'the window says that the printer has it' "'$($sent.Name)' $((Get-Text $id 'Nothing was printed:*' 1).Name)"
+        for ($look_again = 0; $look_again -lt 60 -and -not ((Test-Path $printed) -and (Get-Item $printed).Length -gt 0); $look_again++) { Start-Sleep -Seconds 1 }
+        do { $size = (Get-Item $printed).Length; Start-Sleep -Seconds 2 } while ($size -ne (Get-Item $printed).Length)
+        $paper = Start-Window "`"$printed`""
+        try {
+          $title = Get-Title $paper.Id '*of 2*'
+          Verdict ($title -like '*of 2*') 'what was printed opens, and has two pages' "'$title'"
+          Push-Paper $paper.Id
+          Shoot 'printed-opened'
+        } finally { if (-not $paper.HasExited) { Stop-Process -Id $paper.Id -Force } }
+      }
+      Step 'a printer that went away' {
+        Come-Forward $id
+        Run-Command $id 'print…'
+        $null = Wait-For $id { $_.Name -eq 'Print' -and $_.Kind -eq 'Button' -and $_.Element.Current.IsEnabled } 20
+        $list = Get-Over $id 'PrintPrinter'
+        (Get-Pattern $list $expand).Expand()
+        (Get-Pattern (Wait-For $id { $_.Name -eq $printer -and $_.Kind -eq 'ListItem' }) $selection).Select()
+        (Get-Pattern $list $expand).Collapse()
+        Remove-Printer -Name $printer
+        Press (Wait-For $id { $_.Name -eq 'Print' -and $_.Kind -eq 'Button' })
+        $up = Wait-Dialogue $id 'Nothing was printed'
+        $why = Get-Text $id "*$printer*"
+        Shoot 'print-refused'
+        Verdict ($up -and $null -ne $why) 'it is said that nothing was printed, and why' "'$($why.Name)'"
+        $null = Close-Dialogue $id
+      }
+    }
+  } finally {
+    if (-not $held.HasExited) { Stop-Process -Id $id -Force }
+    Remove-Printer -Name $printer -ErrorAction SilentlyContinue
+    Remove-Item $printed -ErrorAction SilentlyContinue
+  }
+}
+Show-Pages 'light'
+Show-FileField 'light'
+Show-Printing 'light' -Whole
 
 # A setting changed for one look and put back, taken away again where there was none.
 function Use-Setting([string]$key, [string]$name, [int]$is, [scriptblock]$then) {

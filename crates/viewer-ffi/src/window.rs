@@ -120,6 +120,9 @@ mod placement;
 mod preferences_tests;
 #[cfg(test)]
 mod print_losses_tests;
+mod printing;
+#[cfg(test)]
+mod printing_tests;
 #[cfg(test)]
 mod question_tests;
 mod repainted;
@@ -186,6 +189,7 @@ pub use noting::{BarKind, BoxButtonKind, BoxTextKind, NoteBox};
 pub use owed::{OwedKind, Owing};
 pub use pictures::PictureInfo;
 pub use placement::{WindowExtents, WindowPlacement};
+pub use printing::{PrintDocument, PrintWishes, pages_named};
 pub use repainted::Repainted;
 pub use signatures::{Signatures, SignaturesLine, SignaturesLineKind, SignaturesTextKind};
 pub use smaller::{Smaller, SmallerRow, SmallerTextKind};
@@ -256,6 +260,8 @@ pub struct Window {
     /// A granted print held on its losses at the *ask* level, waiting for the answer before its
     /// `PRINT` record is owed (ADR 4829); `None` while no such question is out.
     print_question: Option<HeldPrint>,
+    /// What the print standing has settled, `None` while none was let through (ADR 11757).
+    print_let_through: Option<printing::LetThrough>,
     /// A granted print waiting for its count, `None` once it is counted or over.
     print_uncounted: Option<UncountedPrint>,
     /// Which document §7.6.4.1's prompt now out is about; `None` while no prompt is out, so that a
@@ -389,6 +395,7 @@ impl Window {
             questions_owed: 0,
             print_question: None,
             print_uncounted: None,
+            print_let_through: None,
             prompting: None,
             keys_told: pdf_model::view::Keys::default(),
             arrival_due: false,
@@ -1108,7 +1115,7 @@ impl Window {
                 .take_if(|held| held.number == question)
                 .ok_or(Status::NoAnswer)?;
             if proceed {
-                self.owe_the_print(held.pages, held.fidelity, held.scaling_held);
+                self.owe_the_print(held.pages, held.fidelity, held.scaling_held, true);
             } else {
                 self.print_not_sent(&held.declined);
             }
@@ -1765,6 +1772,8 @@ impl Window {
     /// comes out. Where the viewer has not answered for its pages yet the print stands and is held again
     /// at the next [`Self::tick`]; `again` is whether it already waited, which is said once.
     fn hold_the_print(&mut self, print: UncountedPrint, again: bool) {
+        // What an earlier print settled is not this one's.
+        self.print_let_through = None;
         let UncountedPrint {
             pages,
             fidelity,
@@ -1786,7 +1795,7 @@ impl Window {
                 if let Some(said) = said {
                     self.say(&said);
                 }
-                self.owe_the_print(pages, fidelity, scaling_held);
+                self.owe_the_print(pages, fidelity, scaling_held, false);
             }
             viewer_host::printing::Held::Ask {
                 question,
@@ -1822,8 +1831,19 @@ impl Window {
         self.open_the_next();
     }
 
-    /// The `PRINT` record a print the hold let through is owed as.
-    fn owe_the_print(&mut self, pages: usize, fidelity: viewer_core::Fidelity, scaling_held: bool) {
+    /// The `PRINT` record a print the hold let through is owed as; `agreed` is whether the person was
+    /// asked about its losses and said to print.
+    fn owe_the_print(
+        &mut self,
+        pages: usize,
+        fidelity: viewer_core::Fidelity,
+        scaling_held: bool,
+        agreed: bool,
+    ) {
+        self.print_let_through = Some(printing::LetThrough {
+            degraded: fidelity == viewer_core::Fidelity::Degraded,
+            agreed,
+        });
         let defaults = match self.state.viewer.query(Query::Preferences) {
             Answer::Preferences(preferences) => viewer_host::PrintDefaults::of(&preferences),
             _ => viewer_host::PrintDefaults::of(

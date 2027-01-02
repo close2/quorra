@@ -37,7 +37,7 @@ pub(super) fn written(path: &Path, objects: &[&str]) {
 
 /// ISO 32000-2 §12.5.5: a `Stamp` with no `/AP`, which no construction here draws (ADR 4337 point
 /// 4), as object 4 with Table 167's Print flag (`/F 4`) set.
-const STAMPED: &[&str] = &[
+pub(super) const STAMPED: &[&str] = &[
     "<< /Type /Catalog /Pages 2 0 R >>",
     "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
     "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Annots [4 0 R] >>",
@@ -53,7 +53,7 @@ const PLAIN: &[&str] = &[
 
 /// A window on `objects`, opened with the print-loss act at `level` where one is given and at the
 /// default otherwise, the document taken in and the records it owed so far taken away.
-fn opened(label: &str, objects: &[&str], level: Option<Level>) -> (Window, PathBuf) {
+pub(super) fn opened(label: &str, objects: &[&str], level: Option<Level>) -> (Window, PathBuf) {
     let path = std::env::temp_dir().join(format!(
         "quorra-window-print-losses-{}-{label}.pdf",
         std::process::id()
@@ -82,7 +82,7 @@ fn opened(label: &str, objects: &[&str], level: Option<Level>) -> (Window, PathB
 }
 
 /// The print operation granted, as a caller's print key has the core grant it.
-fn print(window: &mut Window) {
+pub(super) fn print(window: &mut Window) {
     window.dispatch(Command::Print(Printing::Start(Sheet {
         media: None,
         scale: 1.0,

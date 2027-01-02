@@ -16,7 +16,7 @@
 use std::path::{Path, PathBuf};
 
 use print_windows::confined::{
-    ANY_PACKAGE, APP_CONTAINER, WORKER_PROGRAM, container_may_run, shipped_workers,
+    ANY_PACKAGE, APP_CONTAINER, WORKER_PROGRAM, container_may_run, grant, shipped_workers,
 };
 use print_windows::job::Status;
 
@@ -94,20 +94,12 @@ fn granted() -> Result<Vec<Outcome>, String> {
         .parent()
         .ok_or_else(|| format!("{} is in no folder", own.display()))?;
     let workers = to_grant(folder)?;
-    let icacls = std::env::var_os("SystemRoot")
-        .map(|root| Path::new(&root).join("System32").join("icacls.exe"));
     Ok(each(
         &workers,
         // The print worker's container stands for them all: the grant is to every package, and the
         // entry of one container is what no install makes.
         |worker| container_may_run(worker, APP_CONTAINER).map_err(|error| error.to_string()),
-        |worker| match &icacls {
-            Some(icacls) => grant(icacls, worker),
-            None => Err(format!(
-                "{} was not granted: SystemRoot is not set, so Windows' icacls cannot be found",
-                worker.display()
-            )),
-        },
+        grant,
     ))
 }
 
@@ -146,32 +138,6 @@ fn each(
             }
         })
         .collect()
-}
-
-/// Read and execute granted on `worker` alone, with no inheritance flags, by `icacls`.
-fn grant(icacls: &Path, worker: &Path) -> Result<(), String> {
-    let output = std::process::Command::new(icacls)
-        .arg(worker)
-        .arg("/grant")
-        .arg(format!("*{ANY_PACKAGE}:(RX)"))
-        .output()
-        .map_err(|error| {
-            format!(
-                "{} was not granted: {} did not run: {error}",
-                worker.display(),
-                icacls.display()
-            )
-        })?;
-    if output.status.success() {
-        return Ok(());
-    }
-    Err(format!(
-        "{} refused the grant on {} ({}): {}",
-        icacls.display(),
-        worker.display(),
-        output.status,
-        String::from_utf8_lossy(&output.stderr).trim()
-    ))
 }
 
 #[cfg(test)]

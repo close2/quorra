@@ -143,6 +143,7 @@
                     <ComboBox x:Name="PanelChoice" Margin="8" HorizontalAlignment="Stretch" AutomationProperties.Name="Panel" />
                     <TextBlock x:Name="PanelEmpty" Margin="16,4" TextWrapping="Wrap" Visibility="Collapsed" />
                     <ListView x:Name="PanelRows" IsItemClickEnabled="True" SelectionMode="None" />
+                    <Grid x:Name="PagesRoom" Visibility="Collapsed" />
                     <Grid x:Name="CommentsRoom" Visibility="Collapsed" />
                     <Grid x:Name="FindsRoom" Visibility="Collapsed" />
                 </StackPanel>

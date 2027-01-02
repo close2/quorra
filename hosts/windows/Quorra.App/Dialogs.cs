@@ -222,15 +222,6 @@ internal sealed class WindowDialogs
                 }
                 else throw new QuorraException($"unknown script question {script.Kind}");
                 break;
-            case Native.QUORRA_OWED_PRINT:
-                PrintGrant print = record.Print ?? throw new QuorraException("a print card has no preview");
-                card.Title = "Print preview";
-                card.Content = Text($"{print.Pages} page(s). " +
-                    (print.Degraded ? "The document restricts printing quality. " : string.Empty) +
-                    "The page area shows the print preview. Printer selection and spooling are not available in this window yet.");
-                card.CloseButtonText = "Finish preview";
-                answer = (open, _) => open.PrintFinished();
-                break;
             case Native.QUORRA_OWED_FRESH_COPY:
                 // ADRs 4219 and 4331: the refused save's offer. The record is the default answer's
                 // label, the revision 6 answer's label and the words, a line feed between each.
@@ -332,7 +323,6 @@ internal sealed class WindowDialogs
             case Native.QUORRA_OWED_QUESTION: open.Answer(record.Question, false); break;
             case Native.QUORRA_OWED_SCRIPT:
                 open.AnswerScript(record.Document, Native.QUORRA_SCRIPT_ANSWER_UNANSWERABLE); break;
-            case Native.QUORRA_OWED_PRINT: open.PrintFinished(); break;
             case Native.QUORRA_OWED_TYPING_LANGUAGE: open.TypingLanguage(null); break;
             case Native.QUORRA_OWED_FREE_TEXT: open.SetFreeText(null); break;
         }

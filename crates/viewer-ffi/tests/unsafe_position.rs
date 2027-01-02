@@ -207,11 +207,11 @@ fn every_unsafe_token_in_this_crate_is_in_one_file_and_is_one_of_three_forms() {
     // ADR 11634 nine for what an assistive technology is told of the pages, ADR 11659 six for the errands,
     // ADR 11685 one for what a window is making, ADR 11667 two for the steps of an archive copy, ADR 11695
     // three for the page that is looked at in them and ADR 11725 one for the row the keyboard begins on.
-    // ADR 11705 adds eight for choosing pages.
-    assert_eq!(no_mangle, 706, "one `#[unsafe(no_mangle)]` per entry point");
+    // ADR 11705 adds eight for choosing pages and ADR 11757 six for printing what a window shows.
+    assert_eq!(no_mangle, 712, "one `#[unsafe(no_mangle)]` per entry point");
     assert_eq!(
-        signatures, 690,
-        "682 `unsafe` entry points and eight helpers"
+        signatures, 696,
+        "688 `unsafe` entry points and eight helpers"
     );
 }
 

@@ -59,6 +59,7 @@ const TYPEDEFS: &[(&str, &str)] = &[
     ("quorra_window", "Window"),
     ("quorra_owed", "Owing"),
     ("quorra_print_job", "PrintJob"),
+    ("quorra_print_document", "PrintDocument"),
     ("quorra_print_loss_batch", "PrintLosses"),
     ("quorra_geometry", "PdfvGeometry"),
     ("quorra_frame", "PdfvFrame"),

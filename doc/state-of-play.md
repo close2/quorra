@@ -479,7 +479,8 @@ and the list of pages has no grid.
 for the odd, the even, the empty ones, those of the same size, a range by the names the document gives its pages, and the others. The rules are
 `viewer_host::page_choice`'s. The commands say how many pages they are for, a line under the list says how many are chosen, and a screen reader
 has it. After a change the list stays where it was; after a deletion the page that stands there now is chosen, and after its undo the pages that
-came back. With the list put away a choice does nothing. The C interface has the calls, and the Windows window does not make them yet.
+came back. With the list put away a choice does nothing. The Windows window makes the same choices through the C interface
+(ADR 11755); a drag round the pages is not there.
 
 ### The tools beside the page
 
@@ -618,7 +619,8 @@ consulted at all because its own row says the annotation may be printed anyway �
 `Print` usage applications run over the reader's own layer switches for the duration and revert
 after, and §12.5.6.22's fixed print watermarks are placed against the sheet rather than against the
 media box. The window shows the same thing while the operation stands, so what a reader sees is
-what would print. **Two windows print.** `quorra-gtk` spools through `GtkPrintOperation` and
+what would print. **Every window prints, each its platform's way.** The WinUI window hands the document as it stands to
+`print-windows`, whose confined worker writes its pages as native XPS (ADR 11757). `quorra-gtk` spools through `GtkPrintOperation` and
 `quorra-qt` through a `QPrintDialog` and a `QPrinter` its own C++ names, each painting the page the
 processor backend drew — the same backend the oracle certifies — into the toolkit's context;
 `quorra-gtk` over workers runs the same GTK dialogue, the page sizes and Table 147
@@ -1285,12 +1287,14 @@ the compositor's first configure, so page one is asked for at the scale the wind
   toolkit windows commit it, the title and the status line, the keys, the pointer, the wheel and
   Control with the wheel (`quorra_window_zoom_wheel`, the fraction of a step carried by the
   library), each owed record copied into managed memory before the library frees it and answered on
-  a card — a password, a question, an archive's steps, a script's dialogue, a print
-  preview — one at a time, a withdrawn or replaced one never answered, the open panel's rows read and
+  a card — a password, a question, an archive's steps, a script's dialogue — one at a time, a withdrawn or replaced one never answered, the open panel's rows read and
   only its realised thumbnails, and the shared restriction menu, by its command or, where a document
   hides the menu bar, by a button (ADR 2185); the menus, the row of tools, the bar of a task and the
   find bar, each built from the library's one table over the C ABI, with the system's own dialogues for
-  *Open…* and *Save a Copy…*, and a window that opens without a document (ADRs 11172, 11173);
+  *Open…* and *Save a Copy…*, and a window that opens without a document (ADRs 11172, 11173); a button in a field for a file,
+  which asks Windows' own file dialogue (ADR 11756); *Print…*, which hands the document as it stands, its layers included, to a job
+  of `print-windows` on a thread of its own, after a dialogue for the printer, the pages, the copies and the sides, without a preview
+  (ADRs 11757 to 11759);
   the chrome the library says is in effect, read through the native window rather than from the
   document's preferences (ADR 2200), Table 29's `HideWindowUI` hiding the navigation toggle and the
   status line and never the document or its outline (ADR 2201); Table 29's full screen as the

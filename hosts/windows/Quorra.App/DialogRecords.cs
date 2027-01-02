@@ -8,7 +8,7 @@ namespace Quorra.App;
 internal sealed record ScriptQuestion(uint Kind, uint Icon, uint Buttons, uint Dismissed,
     bool Password, string Message, string? Title, string Default, string? Label);
 
-/// <summary>The print preview the library admitted, including its quality restriction.</summary>
+/// <summary>The print the library let through: the pages, and whether the document holds the quality down.</summary>
 internal sealed record PrintGrant(nuint Pages, bool Degraded);
 
 internal sealed unsafe partial class QuorraWindow

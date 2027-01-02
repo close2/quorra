@@ -34,6 +34,7 @@ namespace Quorra.App;
 /// <param name="Opening">A combo box's drop-down list asked for, which is displayed at
 /// QUORRA_OWED_LIST_OPENS: XFA 3.3 page 392's preOpen runs first (ADR 2791).</param>
 /// <param name="Opened">The list granted is displayed: page 392's postOpen (ADR 2791).</param>
+/// <param name="ChooseFile">The button in a file field pressed: a file to be chosen (ADR 11756).</param>
 internal sealed record Commits(
     Action<Placed, string> Typed,
     Action<Placed> Finished,
@@ -42,7 +43,8 @@ internal sealed record Commits(
     Action<Placed, bool> Toggled,
     Action<Placed, IReadOnlyList<nuint>> Chose,
     Action<Placed> Opening,
-    Action<Placed> Opened);
+    Action<Placed> Opened,
+    Action<Placed> ChooseFile);
 
 /// <summary>The controls placed over the page, rebuilt when the set changes and moved with the page.</summary>
 internal sealed class PageControls
@@ -221,9 +223,14 @@ internal sealed class PageControls
         into.Loaded += TakeIt;
     }
 
-    // The control a person types into or chooses in, which a comb keeps under its cells.
-    private static Control TypedInto(FrameworkElement element) =>
-        element is CombBox comb ? comb.Box : (Control)element;
+    // The control a person types into or chooses in, which a comb keeps under its cells and a file's
+    // field beside its button.
+    private static Control TypedInto(FrameworkElement element) => element switch
+    {
+        CombBox comb => comb.Box,
+        FileBox file => file.Box,
+        _ => (Control)element,
+    };
 
     /// <summary>
     /// Each placed control against the rectangle it was given, four logical pixels a control: the
@@ -263,7 +270,7 @@ internal sealed class PageControls
     {
         FrameworkElement measured = element switch
         {
-            CombBox comb => comb.Box,
+            CombBox or FileBox => TypedInto(element),
             ListBox { Items.Count: > 0 } list when list.ContainerFromIndex(0) is ListBoxItem row => row,
             _ => element,
         };
@@ -322,8 +329,8 @@ internal sealed class PageControls
         // Words that lie turned are the page's to draw, and the control is there for the
         // keyboard: seen while it has it, upright, as wide as the longer side (ADR 11251).
         bool turned = field.WordsTurned;
-        bool used = turned && element is Control control
-            && (HoldsTheKeyboard(control) || element is ComboBox { IsDropDownOpen: true });
+        bool used = turned
+            && (HoldsTheKeyboard(TypedInto(element)) || element is ComboBox { IsDropDownOpen: true });
         element.Opacity = turned && !used ? 0 : 1;
         Canvas.SetZIndex(element, used ? 1 : 0);
         if (element is CheckBox or RadioButton)
@@ -335,6 +342,7 @@ internal sealed class PageControls
         element.Width = width / placedScale;
         element.Height = (used ? Math.Min(right - left, bottom - top) : bottom - top) / placedScale;
         (element as CombBox)?.Divide(width);
+        (element as FileBox)?.Divide();
     }
 
     // A box to tick or a dot is drawn at one size, and in less room WinUI cuts it at the edges. Laid out with
@@ -382,6 +390,9 @@ internal sealed class PageControls
         {
             case TextBox box:
                 WriteText(index, box, field);
+                break;
+            case FileBox file:
+                WriteText(index, file.Box, field);
                 break;
             case CombBox comb:
                 WriteText(index, comb.Box, field);
@@ -465,6 +476,10 @@ internal sealed class PageControls
                 && !Has(field, Native.QUORRA_FIELD_MULTILINE)
                 && !Has(field, Native.QUORRA_FIELD_FILE_SELECT):
                 return new CombBox(TextControl(index, field, readOnly), field.Cells);
+            // Table 231 bit 21: the field's text is a file's pathname, which a chooser can give. A
+            // field whose value may not be changed offers none.
+            case Native.QUORRA_CONTROL_ENTRY when Has(field, Native.QUORRA_FIELD_FILE_SELECT) && !readOnly:
+                return FileControl(index, field);
             case Native.QUORRA_CONTROL_ENTRY:
                 return TextControl(index, field, readOnly);
             case Native.QUORRA_CONTROL_CHECK:
@@ -506,7 +521,7 @@ internal sealed class PageControls
             element.IsHitTestVisible = false;
         }
         AutomationProperties.SetIsRequiredForForm(
-            element is CombBox comb ? comb.Box : element, Has(field, Native.QUORRA_FIELD_REQUIRED));
+            TypedInto(element), Has(field, Native.QUORRA_FIELD_REQUIRED));
     }
 
     // A toggle's click, sent; or, where Table 227 bit 1 is set, put back with nothing sent — the
@@ -581,6 +596,16 @@ internal sealed class PageControls
         box.LostFocus += (_, _) => Left(box, field, Takes);
         box.KeyDown += (_, pressed) => ToPageOnEnter(field, pressed, Takes, multiline);
         return Fitted(box);
+    }
+
+    // A path can be typed as in any text field; the button's answer goes the same way and is a commit
+    // in itself. The keyboard going between the two stays in the field (see HoldsTheKeyboard).
+    private FileBox FileControl(int index, Placed field)
+    {
+        var file = new FileBox(TextControl(index, field, readOnly: false), field.Shown);
+        file.Choose.Click += (_, _) => commits.ChooseFile(Current(field));
+        file.Choose.LostFocus += (_, _) => Left(file.Box, field);
+        return file;
     }
 
     // Table 231 bit 14: "a secure password that should not be echoed visibly to the screen", which
@@ -760,11 +785,12 @@ internal sealed class PageControls
     }
 
     // Whether the keyboard is in a control or in a part of it: a list's LostFocus is raised as the
-    // keyboard goes from one of its rows to the next.
+    // keyboard goes from one of its rows to the next, and a file's field is its box and its button.
     private static bool HoldsTheKeyboard(Control control)
     {
+        DependencyObject whole = control.Parent is FileBox file ? file : control;
         var at = control.XamlRoot is XamlRoot root ? FocusManager.GetFocusedElement(root) as DependencyObject : null;
-        while (at is not null && !ReferenceEquals(at, control))
+        while (at is not null && !ReferenceEquals(at, whole))
         {
             at = VisualTreeHelper.GetParent(at);
         }
@@ -908,6 +934,46 @@ internal sealed class PageControls
                 cells[at].Text = characters.MoveNext() ? characters.GetTextElement() : string.Empty;
             }
         }
+    }
+
+    // ISO 32000-2 §12.7.5.3, Table 231 bit 21: "the text entered in the field represents the pathname
+    // of a file whose contents shall be submitted as the value of the field". The button stands inside
+    // the widget's own rectangle, which is the document's and not this window's to widen (ADR 11756).
+    private sealed class FileBox : Grid
+    {
+        // The side of the folder the button shows where there is room for it, in logical pixels.
+        private const double Folder = 14;
+
+        private readonly FontIcon folder = new() { Glyph = "\uE8E5", FontSize = Folder };
+
+        internal FileBox(TextBox box, string field)
+        {
+            Box = box;
+            Choose = Fitted(new Button { Content = folder, VerticalAlignment = VerticalAlignment.Stretch });
+            Choose.Padding = new Thickness(0);
+            ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            SetColumn(Choose, 1);
+            Children.Add(box);
+            Children.Add(Choose);
+            AutomationProperties.SetName(Choose, $"Choose a file for {field}");
+            AutomationProperties.SetAutomationId(Choose, "FieldChooseFile");
+            ToolTipService.SetToolTip(Choose, "Choose the file this field submits");
+        }
+
+        /// <summary>The button as high as the field and square, and no more than half of it.</summary>
+        internal void Divide()
+        {
+            Choose.Width = Math.Min(Height, Width / 2);
+            // A font of no size is refused, and the rectangle can be next to nothing far out.
+            folder.FontSize = Math.Clamp(Choose.Width * 0.7, 1, Folder);
+        }
+
+        /// <summary>The text box the path is typed into.</summary>
+        internal TextBox Box { get; }
+
+        /// <summary>The button that asks for the chooser.</summary>
+        internal Button Choose { get; }
     }
 
     // What this window last wrote into one text control.

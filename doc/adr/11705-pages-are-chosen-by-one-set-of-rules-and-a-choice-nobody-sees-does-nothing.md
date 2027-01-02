@@ -62,5 +62,5 @@ runs before a person asks, so a document nobody rearranges pays nothing.
 ## Consequences
 
 - The confined protocol carries one event more, and its number is one higher.
-- The C interface has eight calls for it. The Windows window does not make them yet.
+- The C interface has eight calls for it. The Windows window makes them as well (ADR 11755).
 - A rectangle in Qt's list chooses only rows it touches, and a row without a picture is as wide as its name.
