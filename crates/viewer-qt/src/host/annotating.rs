@@ -247,7 +247,8 @@ impl Host {
         if !annotation.still_shown(self) {
             return gone;
         }
-        let Some(found) = annotating::text_box(&self.state.viewer, *annotation.what()) else {
+        // The viewer of this window answers as it is asked.
+        let Ok(Some(found)) = annotating::text_box(&self.state.viewer, *annotation.what()) else {
             return gone;
         };
         let colours = annotating::colours_of(&self.state.viewer, &found);

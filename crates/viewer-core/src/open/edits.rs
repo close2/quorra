@@ -200,6 +200,7 @@ impl Open {
             crate::command::Edit::Markup { kind, colour } => self.marked_up(kind, colour),
             crate::command::Edit::Redact { at, fill } => self.marked_out(at, fill, drag),
             crate::command::Edit::DiscardRedactions => Some(Done::DiscardRedactions),
+            crate::command::Edit::Pages { which, work } => self.page_work(&which, work),
         }
     }
 
@@ -352,12 +353,14 @@ impl Open {
     pub(crate) fn replay(&mut self) {
         self.past_moved();
         self.keep_looks(false);
+        let stood = self.standing_pages(None);
         self.play();
         // Everything the replay moved is what the log and `beside` say already.
         let _ = self.view.take_moved_fields();
         let _ = self.view.take_looks();
         // An undo may have taken an added page away, the one being read among them.
         self.recount();
+        self.follow_the_pages(stood);
         self.page_index = self.page_index.min(self.page_count.saturating_sub(1));
         // And what a full field did not take was said when it was entered.
         let _ = self.view.take_left_out();
@@ -381,10 +384,13 @@ impl Open {
         let now = std::mem::replace(&mut self.view, then);
         let (document, stood) = (Arc::clone(&self.document), self.stood.clone());
         let (cursor, pages, act) = (self.cursor, self.page_count, self.beside.act);
+        let in_order = self.in_order.take();
         self.cursor = entries.min(self.log.len());
         self.play();
         self.recount();
+        self.in_order = self.view.has_page_order().then(Box::default);
         let read = reads(self);
+        self.in_order = in_order;
         (self.view, self.document, self.stood) = (now, document, stood);
         (self.cursor, self.page_count, self.beside.act) = (cursor, pages, act);
         read
@@ -843,6 +849,12 @@ impl Open {
             Done::Delete { annotation } => {
                 let _ = self.view.remove_annotation(&self.document, *annotation);
             }
+            // A refusal was said when the edit was made ([`Self::page_work_refused`]).
+            Done::Pages { pages, deed } => {
+                let _ = self.view.do_to_pages(&self.document, pages, *deed);
+                // A duplicate's objects are the document's from here on.
+                self.restand();
+            }
             Done::Comments { annotations, deed } => self.done_to_each(annotations, *deed),
             Done::Move { annotation, by } => {
                 let _ = self.view.move_annotation(&self.document, *annotation, *by);
@@ -941,7 +953,10 @@ impl Open {
         // alone (ADR 1787).
         self.keep_beside();
         let before = self.before(&done);
+        let stood = self.standing_pages(Some(&done));
         let took = self.apply(&done);
+        self.recount();
+        self.follow_the_pages(stood);
         self.log_applied(done, before);
         // Of what is read, the pages this reaches go ([`Self::stale`] asks the state which).
         self.stale();

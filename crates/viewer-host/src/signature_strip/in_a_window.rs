@@ -57,6 +57,15 @@ pub fn clicked(
         return at;
     };
     let link = viewer.link(viewer_core::Holding::At(at));
+    // Whether a link is here may not be said yet. The card comes all the same, and the click goes nowhere:
+    // where it might have led is what the card is there to warn of.
+    let unsure = viewer.answers_later()
+        && link.is_none()
+        && (!viewer.knows(viewer_core::Query::LinkAt(at))
+            || matches!(
+                viewer.query(viewer_core::Query::LinkAt(at)),
+                viewer_core::Answer::Link(true)
+            ));
     // A link in words that were changed is still a link; the flag beside them says the rest.
     if link.is_some() && of.is_a_flag() {
         return at;
@@ -66,7 +75,11 @@ pub fn clicked(
         return at;
     };
     noting.tell(card);
-    if link.is_some() { NOWHERE } else { at }
+    if link.is_some() || unsure {
+        NOWHERE
+    } else {
+        at
+    }
 }
 
 /// A plate was pressed: its card is put up, and its place brought into sight where that is elsewhere in

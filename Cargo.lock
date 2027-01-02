@@ -4883,6 +4883,7 @@ dependencies = [
  "libc",
  "pdf-archive",
  "pdf-archive-convert",
+ "pdf-difference-worker",
  "pdf-font",
  "pdf-model",
  "pdf-render",
@@ -6595,6 +6596,7 @@ dependencies = [
  "render-cpu",
  "serde_json",
  "tempfile",
+ "viewer-accessibility",
  "viewer-confined",
  "viewer-core",
  "viewer-host",
@@ -6692,6 +6694,7 @@ dependencies = [
 name = "viewer-seat"
 version = "0.1.0"
 dependencies = [
+ "pdf-archive",
  "pdf-font",
  "pdf-model",
  "pdf-render",

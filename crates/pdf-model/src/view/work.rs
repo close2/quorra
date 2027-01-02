@@ -70,6 +70,8 @@ static NONE: Work = Work {
         ids: Vec::new(),
         numbered: 0,
         supplement: None,
+        order: None,
+        own: 0,
     },
     added: Vec::new(),
     retyped: BTreeMap::new(),

@@ -53,7 +53,7 @@ mod table;
 
 use pdf_model::view::CommentState;
 use pdf_model::viewer_preferences::PageLayout;
-use viewer_core::{Answer, Command, Edit, Holding, Query, RotateView};
+use viewer_core::{Answer, Command, Edit, Holding, PageWork, Query, RotateView, WhichPages};
 
 use crate::Tab;
 use crate::attaching::Files;
@@ -315,6 +315,8 @@ pub enum Does {
     Layout(PageLayout),
     /// The view turned, and never the file (ADR 11248).
     RotateView(RotateView),
+    /// Something done to the page in front (ADR 11675).
+    Pages(PageWork),
     /// The side panel shown, turned to this tab.
     Panel(Tab),
     /// The side panel shown at the list of what was changed, which no key states (ADR 11280).
@@ -566,6 +568,7 @@ impl Entry {
             Does::Files(_)
             | Does::BlackOut(_)
             | Does::RotateView(_)
+            | Does::Pages(_)
             | Does::Panel(_)
             | Does::WhatIChanged
             | Does::StepComment { .. }
@@ -613,6 +616,7 @@ impl Entry {
             Does::Files(_)
             | Does::BlackOut(_)
             | Does::RotateView(_)
+            | Does::Pages(_)
             | Does::Panel(_)
             | Does::WhatIChanged
             | Does::StepComment { .. }
@@ -739,6 +743,7 @@ pub fn chosen(system: System, window: &mut WindowState, entry: &Entry) -> Chosen
         Does::Chord { .. }
         | Does::Layout(_)
         | Does::RotateView(_)
+        | Does::Pages(_)
         | Does::Panel(_)
         | Does::WhatIChanged
         | Does::BlackOut(_)
@@ -839,6 +844,10 @@ pub fn decided(
         Does::Files(files) => Decided::Window(WindowAct::Files(files)),
         Does::Layout(layout) => Decided::Window(WindowAct::Layout(layout)),
         Does::RotateView(asked) => Decided::Send(Command::RotateView(asked)),
+        Does::Pages(work) => Decided::Send(Command::Edit(Edit::Pages {
+            which: WhichPages::InFront,
+            work,
+        })),
         Does::Panel(tab) => Decided::Window(WindowAct::ShowPanel(tab)),
         Does::StepComment { .. } => Decided::Window(WindowAct::ShowPanel(Tab::Comments)),
         Does::WhatIChanged => Decided::Window(WindowAct::ShowChanges),

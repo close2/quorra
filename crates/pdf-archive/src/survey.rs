@@ -642,6 +642,45 @@ pub struct IccProfile {
     pub family: Option<DeviceFamily>,
 }
 
+/// What the array of an `ICCBased` colour space names where it leads to no stream: the object the
+/// file does not hold or that is no stream, or `None` where the array names no object at all.
+///
+/// Two arrays naming one object are one space, whichever resource each is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct MissingProfile(pub Option<ObjectId>);
+
+impl MissingProfile {
+    /// What the array's second element names, where `items` is an `ICCBased` array and that
+    /// element leads to no stream.
+    ///
+    /// ISO 32000-2 §8.6.5.5:
+    ///
+    /// > An ICCBased colour space shall be an array: \[/ICCBased stream ]
+    #[must_use]
+    pub fn of(document: &Document, items: &[Object]) -> Option<Self> {
+        let family = document.resolve(items.first()?);
+        if family.as_name()?.as_bytes() != b"ICCBased" {
+            return None;
+        }
+        let named = items.get(1);
+        if named.is_some_and(|named| matches!(document.resolve(named), Object::Stream(_))) {
+            return None;
+        }
+        Some(Self(named.and_then(Object::as_reference)))
+    }
+}
+
+/// How the content uses an `ICCBased` space that leads to no profile.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UsedWithoutAProfile {
+    /// How many numbers `sc`, `scn`, `SC` and `SCN` gave it, each count once. Empty where the
+    /// space was selected and no colour set in it.
+    pub operands: BTreeSet<usize>,
+    /// Whether anything but a `cs` or `CS` operator naming it uses it: an image, a shading, or
+    /// another space whose base or alternate it is.
+    pub elsewhere: bool,
+}
+
 /// One place a content stream selected an `ICCBased` colour space.
 ///
 /// ISO 19005-4 section 6.2.4.2's last requirement binds a profile that is *used*, which is the
@@ -671,6 +710,9 @@ pub struct IccSelection {
     /// The profile of ISO 32000-2 §11.3.4's current blending colour space, where that space is
     /// itself an `ICCBased` one.
     pub blending: Option<IccProfile>,
+    /// What the `/DefaultCMYK` of the resources in force names, where they state one: the space a
+    /// `DeviceCMYK` written in this one's place would be drawn in (§8.6.5.6).
+    pub default_cmyk: Option<SpaceKind>,
 }
 
 /// One painting operator that marked the page in an `ICCBased` CMYK colour space.
@@ -1000,6 +1042,8 @@ pub struct Survey {
     lexed: BTreeMap<ObjectId, PartLexing>,
     /// Every `ICCBased` colour space selection the walk reached.
     icc: Vec<IccSelection>,
+    /// How the content uses each `ICCBased` space that leads to no profile.
+    without_a_profile: BTreeMap<MissingProfile, UsedWithoutAProfile>,
     /// Every painting operator that marked the page in an `ICCBased` CMYK colour space.
     icc_paints: Vec<IccCmykPaint>,
     /// Every painting operator that marked the page in `DeviceCMYK` under a non-zero overprint
@@ -1223,6 +1267,16 @@ impl Survey {
     #[must_use]
     pub fn icc_selections(&self) -> &[IccSelection] {
         &self.icc
+    }
+
+    /// How the content uses each `ICCBased` space whose array leads to no stream.
+    ///
+    /// Such a space states no number of components, and this reader draws each colour set in it as
+    /// the device space of as many numbers as the operator gives: what those numbers are is then
+    /// all the file says of it.
+    #[must_use]
+    pub const fn spaces_without_a_profile(&self) -> &BTreeMap<MissingProfile, UsedWithoutAProfile> {
+        &self.without_a_profile
     }
 
     /// Every painting operator that marked a page in an `ICCBased` CMYK colour space.
@@ -1644,6 +1698,9 @@ enum Selected {
     Pattern,
     /// Any other space an operator selected.
     Plain,
+    /// An `ICCBased` space that leads to no profile stream, whose operands are counted
+    /// ([`Survey::spaces_without_a_profile`]).
+    WithoutAProfile(MissingProfile),
 }
 
 /// The operators this walk acts on. Everything else is a boundary that clears the operands.
@@ -2097,6 +2154,7 @@ enum Observation {
         Route,
         Option<ObjectId>,
         Option<ObjectId>,
+        Option<SpaceKind>,
     ),
     /// A painting operator marking in an `ICCBased` CMYK space, with the overprint parameters
     /// and the default that made it one, if one did.
@@ -2205,6 +2263,8 @@ struct Operands<'a> {
     names: &'a [Vec<u8>],
     /// Every string operand, which is what a text-showing operator draws.
     strings: &'a [Vec<u8>],
+    /// How many numbers stand among the operands.
+    numbers: usize,
     /// The last integer.
     integer: Option<i64>,
     /// Whether any numeric operand was other than zero: what `Tc` and `Tw` set, and what `"`
@@ -2674,6 +2734,46 @@ fn collect_icc(
         }
         _ => {}
     }
+}
+
+/// The `ICCBased` array without a profile stream that one colour space object reaches, and by
+/// which route: [`icc_uses`]' walk, for the arrays that one passes over.
+fn use_without_a_profile(
+    document: &Document,
+    space: &Object,
+    resources: &Dictionary,
+) -> Option<(MissingProfile, Route)> {
+    let (mut space, mut route) = (space.clone(), Route::Direct);
+    for depth in 0.. {
+        if space_too_deep(document, depth) {
+            return None;
+        }
+        let Object::Array(items) = resolve_space(document, &space, resources, 0) else {
+            return None;
+        };
+        if let Some(missing) = MissingProfile::of(document, &items) {
+            return Some((missing, route));
+        }
+        let family = items.first().map(|first| document.resolve(first));
+        let below = match family
+            .as_ref()
+            .and_then(Object::as_name)
+            .map(Name::as_bytes)
+        {
+            Some(b"Indexed" | b"I" | b"Pattern") => {
+                route = route.under();
+                items.get(1)
+            }
+            // §8.6.6.4, Table 74: the alternate space is the third element of both arrays.
+            Some(b"Separation" | b"DeviceN") => {
+                route = Route::Alternate;
+                items.get(2)
+            }
+            _ => None,
+        };
+        space = below?.clone();
+    }
+    None
 }
 
 /// The second element of an `ICCBased` array, as the profile it names.

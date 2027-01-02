@@ -9,7 +9,7 @@
 //! is a process: the hold and each page are errands (`exchange`), held behind a busy worker like
 //! any other request, and a worker that dies takes the job with it, said out loud.
 //!
-//! The card is modal while it is up, for the archive card's reason — its arrows choose a queue,
+//! The card is modal while it is up: its arrows choose a queue,
 //! not a page — and its keys are taken at once, even while the worker is busy, because none of
 //! them asks the worker anything directly: Enter's job and the hold go through `ask_print`, which
 //! holds them behind whatever is out.

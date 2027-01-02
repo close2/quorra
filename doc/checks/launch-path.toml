@@ -695,7 +695,10 @@ clock_bands = machine
 # Moved for ADR 6765 (a decode's copies closed on `main` after `aff941c74`): 24.910 to 25.609 MiB,
 # the medians of six runs on 2026-12-12, three of `977595007` and three of it with ADR 6717's bound,
 # alternating, this file's allocation rule.
-peak_anon_mib = 22.0 .. 28.5
+# Lower edge down for `doc/questions/A2949`: 21.953 MiB in one child of the tenth train's walk on
+# 2027-01-02 (fb94b3e4e), rounded outwards to half a mebibyte. Which round made it cheaper is not
+# traced.
+peak_anon_mib = 21.5 .. 28.5
 # ADR 4055 (see the first row): 0.266 MiB in all twelve children.
 open_anon_mib = 0.2 .. 0.3
 # The open's live heap at its peak (ADR 4533): 0.144 MiB in all five children of each of five

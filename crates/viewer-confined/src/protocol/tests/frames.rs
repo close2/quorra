@@ -742,6 +742,7 @@ fn a_read_ahead_and_its_cancel_cross_and_its_answer_round_trips() {
         FRAME_STEPS,
         FRAME_ALLOWED,
         FRAME_MARKED_PAGES,
+        FRAME_METHOD,
     ] {
         let header = confined_transport::frame::header(kind, 0);
         assert_eq!(parse_frame_header(header), Some((kind, 0)));
@@ -1907,4 +1908,24 @@ fn the_pages_not_to_be_read_ahead_cross_whole() {
         decode_not_ahead(&longer),
         Err(ProtocolError::Trailing { .. })
     ));
+}
+
+/// One answer read twice is two pictures of the same pixels: a window that keeps a picture by its number
+/// keeps neither for the other. The bytes are the fuzzer's, a page of no width and no height.
+#[test]
+fn an_answer_read_twice_is_two_pictures_alike() {
+    let mut crossed = vec![14, 0, 255, 255, 255, 16, 0, 0, 2];
+    crossed.extend(1_u64.to_be_bytes());
+    crossed.extend([0xc2, 0x20]);
+    crossed.resize(52, 0);
+    let read = || match decode_answer(&crossed).expect("it reads") {
+        Reply::Frame(pages) => match pages.into_iter().next().map(|page| page.payload) {
+            Some(crate::Payload::Raster(pixels)) => pixels,
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    };
+    let (first, second) = (read(), read());
+    assert_eq!(first.data, second.data);
+    assert_ne!(first.serial(), second.serial());
 }

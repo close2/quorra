@@ -126,6 +126,13 @@ internal sealed class MessageLine
         }
     }
 
+    /// <summary>No line stands: the window they were of has gone.</summary>
+    internal void PutAway()
+    {
+        all = Array.Empty<Message>();
+        Make();
+    }
+
     /// <summary>The keyboard to the first button of the line; whether there was one.</summary>
     internal bool TakeKeyboard() => IsShown
         && (FocusManager.FindFirstFocusableElement(over) as Control)?.Focus(FocusState.Keyboard) == true;

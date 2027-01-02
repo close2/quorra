@@ -80,18 +80,16 @@
 //! carries this tree's one artwork rather than a second (ADR 7301). Where the annotation sits when
 //! nobody says is a choice the standard leaves open, and [`OnPage::rect`] states it. ADR 0803.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::sync::Arc;
 
 use pdf_model::Pages;
+use pdf_model::attachment::everywhere::{Cut, Everywhere, Found, Home, everywhere};
 use pdf_model::attachment::filing::{self, Holder, Tree};
-use pdf_model::attachment::linked::{self, Carrier};
-use pdf_model::attachment::{Attachment, attachments, of_annotation};
+use pdf_model::attachment::linked::Carrier;
 use pdf_model::pdfua::{self, Unshown};
-use pdf_syntax::{
-    Date, Document, FilterRefusal, MalformedChain, Object, ObjectId, Stream, StreamRefusal,
-};
+use pdf_syntax::{Date, Document, FilterRefusal, MalformedChain, Object, ObjectId, StreamRefusal};
 
 use crate::json::Value;
 use crate::pattern::{Fill, Pattern};
@@ -313,7 +311,7 @@ pub(crate) fn run(
     sinks: &dyn Sinks,
     report: &mut Report,
 ) -> Result<(), Refusal> {
-    let (all, cut) = every_home(document);
+    let Everywhere { files: all, cut } = everywhere(document);
     // Only the actions that answer from the inventory are short by the cut; `attach` and
     // `remove` by name read the tree and say nothing about the pages' files.
     let answers_from_the_inventory =
@@ -423,7 +421,7 @@ fn remove_at(
 ) -> Result<(), Refusal> {
     let found = at_ordinal(plan.source, all, ordinal)?;
     let attachment = &found.attachment;
-    if let Some(home) = found.outside_the_catalog() {
+    if let Some(home) = outside_the_catalog(found) {
         return Err(Refusal::NotInTheTree {
             at: plan.source,
             name: attachment.name.clone(),
@@ -432,7 +430,7 @@ fn remove_at(
     }
     // The key alone is a spelling, and an `/AF` file's `/UF` can spell a key the tree
     // gives to a different file; the stream is the identity, shared by `Arc` because the
-    // document caches resolved objects (the argument `every_home` already rests on).
+    // document caches resolved objects (the argument `everywhere` already rests on).
     let this_file = |entries: &TreeEntries| {
         entries
             .iter()
@@ -1047,193 +1045,33 @@ pub fn parse_iso_8601(text: &str) -> Option<Date> {
     })
 }
 
-/// Most files listed from one document's pages and structure elements, beside the reader's own
-/// bound on the tree's: a page a producer fills with a thousand attachment icons is one making a
-/// reader work.
-const MAX_FILES_OUTSIDE_THE_CATALOG: usize = 4096;
-
-/// What of the document carries a file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Home {
-    /// §7.7.4's tree, the catalog's `/AF` or a document part's.
-    Document,
-    /// §12.5.6.15's file attachment annotation, by its `/FS`.
-    FileAttachment,
-    /// The `/AF` of a page or of something on it.
-    On(Carrier),
-    /// The `/AF` of a structure element.
-    StructureElement,
+/// What carries the file, in words, where that is no part of the catalog.
+fn outside_the_catalog(found: &Found) -> Option<String> {
+    let what = match found.home {
+        Home::Document => return None,
+        Home::FileAttachment => "a file attachment annotation",
+        Home::On(Carrier::Page) => "the associated files (/AF) of the page",
+        Home::On(Carrier::Annotation) => "the associated files (/AF) of an annotation",
+        Home::On(Carrier::XObject) => "the associated files (/AF) of a form or image",
+        Home::On(Carrier::MarkedContent) => "the associated files of a run of content",
+        Home::StructureElement => "the associated files (/AF) of a structure element",
+    };
+    Some(match found.page {
+        Some(page) => format!("{what} on page {page}"),
+        None => what.to_owned(),
+    })
 }
 
-/// One embedded file, and where it was found.
-#[derive(Debug)]
-struct Found {
-    attachment: Attachment,
-    home: Home,
-    /// The page of the home, counted from 1, where it has one.
-    page: Option<usize>,
-}
-
-impl Found {
-    /// What carries the file, in words, where that is no part of the catalog.
-    fn outside_the_catalog(&self) -> Option<String> {
-        let what = match self.home {
-            Home::Document => return None,
-            Home::FileAttachment => "a file attachment annotation",
-            Home::On(Carrier::Page) => "the associated files (/AF) of the page",
-            Home::On(Carrier::Annotation) => "the associated files (/AF) of an annotation",
-            Home::On(Carrier::XObject) => "the associated files (/AF) of a form or image",
-            Home::On(Carrier::MarkedContent) => "the associated files of a run of content",
-            Home::StructureElement => "the associated files (/AF) of a structure element",
-        };
-        Some(match self.page {
-            Some(page) => format!("{what} on page {page}"),
-            None => what.to_owned(),
-        })
-    }
-}
-
-/// Every embedded file [`every_home`] found, each once, and why there may be more.
-#[derive(Debug, Default)]
-struct Inventory {
-    all: Vec<Found>,
-    /// The streams of `all`. It holds every one of them, so each pointer stays the address of a
-    /// live stream for as long as the set is asked about it.
-    seen: HashSet<*const Stream>,
-    outside_the_catalog: usize,
-    cut: Option<Cut>,
-}
-
-/// Where [`every_home`] stopped short.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Cut {
-    /// The pages and elements carry more than [`MAX_FILES_OUTSIDE_THE_CATALOG`] files; the first
-    /// not listed is on this page, counted from 1, where it is on one.
-    TooMany(Option<usize>),
-    /// A part of the document was not looked through: content nested deeper than this program
-    /// draws, or structure elements past the bound of the tree's walk.
-    Unread(&'static str),
-}
-
-impl Inventory {
-    /// Takes `attachment` in, unless its stream is listed already. `false` where it is one more
-    /// than the bound, and nothing more is to be asked.
-    ///
-    /// The identities are kept in a set, so each candidate costs one lookup rather than a pass
-    /// over every file found so far (review 2500-W17).
-    fn take(&mut self, attachment: Attachment, home: Home, page: Option<usize>) -> bool {
-        let stream = Arc::as_ptr(&attachment.stream);
-        if self.seen.contains(&stream) {
-            return true;
-        }
-        if home != Home::Document {
-            if self.outside_the_catalog >= MAX_FILES_OUTSIDE_THE_CATALOG {
-                self.cut = Some(Cut::TooMany(page));
-                return false;
-            }
-            self.outside_the_catalog = self.outside_the_catalog.saturating_add(1);
-        }
-        self.seen.insert(stream);
-        self.all.push(Found {
-            attachment,
-            home,
-            page,
-        });
-        true
-    }
-}
-
-/// Every embedded file in every home, each stream once, with the page where the home has one, and
-/// where the search stopped if it did.
-///
-/// One payload filed in two homes is one file, and the home that comes first is the one kept: the
-/// streams share an `Arc` because the document caches resolved objects by identity, the
-/// argument `pdf_model::attachment::attachments` already rests on.
-fn every_home(document: &Document) -> (Vec<Found>, Option<Cut>) {
-    let mut inventory = Inventory::default();
-    for attachment in attachments(document) {
-        inventory.take(attachment, Home::Document, None);
-    }
-    gather(document, &mut inventory);
-    (inventory.all, inventory.cut)
-}
-
-/// The files [`every_home`] finds outside the catalog.
-fn gather(document: &Document, inventory: &mut Inventory) {
-    let pages = Pages::new(document);
-    let mut carried = linked::PageFiles::of(document);
-    for index in 0..pages.len() {
-        let Some(page) = pages.get(index) else {
-            continue;
-        };
-        let number = Some(index.saturating_add(1));
-        for annotation in pdf_model::retrieval::annotations(document, &page) {
-            let subtype = document.get_key(&annotation, "Subtype");
-            if subtype.as_name().and_then(|name| name.as_str()) != Some("FileAttachment") {
-                continue;
-            }
-            if let Some(attachment) = of_annotation(document, &annotation)
-                && !inventory.take(attachment, Home::FileAttachment, number)
-            {
-                return;
-            }
-        }
-        for (attachment, carrier) in carried.on(&page) {
-            if !inventory.take(attachment, Home::On(carrier), number) {
-                return;
-            }
-        }
-    }
-    if carried.truncated() {
-        inventory.cut = Some(Cut::Unread(
-            "forms nested deeper than this program draws were not searched",
-        ));
-    }
-    let structure = linked::of_the_structure(document);
-    if structure.truncated {
-        inventory.cut = Some(Cut::Unread(
-            "the structure tree has more elements than this program reads",
-        ));
-    }
-    // The page tree is walked for its indices only where an element names a page.
-    let mut indices = None;
-    for (attachment, page) in structure.files {
-        let page = page.and_then(|page| {
-            let indices = indices.get_or_insert_with(|| pages.indices());
-            pdf_model::page::index_in(document, indices, page)
-        });
-        let page = page.map(|index| index.saturating_add(1));
-        if !inventory.take(attachment, Home::StructureElement, page) {
-            return;
-        }
-    }
-}
-
-/// The warning that says [`every_home`] stopped, so that `list` and `extract` never leave
+/// The warning that says [`everywhere`] stopped, so that `list` and `extract` never leave
 /// files out without a word (review 2500-W17).
 fn cut_warning(source: usize, cut: Cut) -> Warning {
-    let (page, detail) = match cut {
-        Cut::TooMany(page) => {
-            let from = page.map_or_else(
-                || "the structure tree's files".to_owned(),
-                |page| format!("the files from page {page} on"),
-            );
-            (
-                page,
-                format!(
-                    "the document's pages and structure elements carry more than \
-                     {MAX_FILES_OUTSIDE_THE_CATALOG} embedded files; the first \
-                     {MAX_FILES_OUTSIDE_THE_CATALOG} are the ones answered, and {from} beyond \
-                     them are not"
-                ),
-            )
-        }
-        Cut::Unread(why) => (None, format!("there may be more embedded files: {why}")),
-    };
     Warning {
         source,
-        page,
-        detail,
+        page: match cut {
+            Cut::TooMany(page) => page,
+            Cut::Unread(_) => None,
+        },
+        detail: cut.said(),
     }
 }
 

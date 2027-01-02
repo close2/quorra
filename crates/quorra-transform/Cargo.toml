@@ -22,8 +22,10 @@ confined-transport.workspace = true
 inherited-descriptors.workspace = true
 pdf-archive.workspace = true
 pdf-archive-convert.workspace = true
+pdf-difference-worker.workspace = true
 pdf-font.workspace = true
 pdf-model.workspace = true
+pdf-render.workspace = true
 pdf-sandbox.workspace = true
 pdf-syntax.workspace = true
 terminal-password.workspace = true
@@ -43,7 +45,6 @@ libc.workspace = true
 # `render`'s pages to the oracle backend's raster byte for byte (`pdf-transform/tests/support`, which
 # the moved tests share with the library's rather than copy).
 png.workspace = true
-pdf-render.workspace = true
 
 # `tests/asked.rs` is the person at a terminal: it holds the other end of a pseudo-terminal.
 [target.'cfg(unix)'.dev-dependencies]

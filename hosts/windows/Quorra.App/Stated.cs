@@ -12,8 +12,11 @@ namespace Quorra.App;
 /// <param name="Settings">What is kept and stated.</param>
 /// <param name="Paths">The documents, in order.</param>
 /// <param name="Probed">Whether the window says what it does as it goes (ADR 2436).</param>
+/// <param name="Errand">The word of the errand that is done with the first document, or null.</param>
+/// <param name="Besides">The words that are neither a document nor an errand.</param>
 /// <param name="Refused">The sentence about the first word that was not taken, or null.</param>
-internal sealed partial record Stated(QuorraSettings Settings, IReadOnlyList<string> Paths, bool Probed, string? Refused)
+internal sealed partial record Stated(QuorraSettings Settings, IReadOnlyList<string> Paths, bool Probed, string? Errand,
+    IReadOnlyList<string> Besides, string? Refused)
 {
     /// <summary>The word that asks for the list of the settings instead of a window.</summary>
     internal const string ListWord = "--settings";
@@ -30,7 +33,9 @@ internal sealed partial record Stated(QuorraSettings Settings, IReadOnlyList<str
         QuorraSettings settings = QuorraSettings.Kept(arguments.Contains(AsDelivered));
         var paths = new List<string>();
         bool probed = false;
+        string? errand = null;
         string? refused = null;
+        var besides = new List<string>();
         for (int at = 0; at < arguments.Count; at++)
         {
             string argument = arguments[at];
@@ -38,19 +43,27 @@ internal sealed partial record Stated(QuorraSettings Settings, IReadOnlyList<str
             {
                 paths.Add(argument);
             }
+            else if (argument == ErrandTable.CommandWord)
+            {
+                at++;
+                errand = at < arguments.Count ? arguments[at] : string.Empty;
+            }
             else if (argument == WindowProbe.Word)
             {
                 probed = true;
+                besides.Add(argument);
             }
             else
             {
                 (int used, string? why) = settings.Take(argument, at + 1 < arguments.Count ? arguments[at + 1] : null);
                 refused ??= why;
                 // The word after it was its value.
-                at += Math.Max(used, 1) - 1;
+                used = Math.Max(used, 1);
+                besides.AddRange(arguments.Skip(at).Take(used));
+                at += used - 1;
             }
         }
-        return new Stated(settings, paths, probed, refused);
+        return new Stated(settings, paths, probed, errand, besides, refused);
     }
 
     /// <summary>Each setting, its value and where that is from, on the terminal this was

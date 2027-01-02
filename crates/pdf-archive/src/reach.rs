@@ -237,6 +237,25 @@ const CATEGORIES: [&str; 7] = [
     "Properties",
 ];
 
+/// The entries of a `/ColorSpace` category a content stream draws with and never names (ISO 32000-2
+/// §8.6.5.6, ADR 11665).
+///
+/// > If such an entry is present, its value shall be used as the colour space for the operation
+/// > currently being performed.
+///
+/// What selects one is a device colour space, and `rg`, an image's own `/ColorSpace`, a shading's
+/// and the black a page begins with all select one. So whether an entry is used is not read off a
+/// stream's names, and it is taken to be used.
+const DEFAULT_SPACES: [&str; 3] = ["DefaultGray", "DefaultRGB", "DefaultCMYK"];
+
+/// Whether `name` is one of the three names by which a `/ColorSpace` category stands in for a
+/// device colour space (ISO 32000-2 §8.6.5.6): a content stream draws through such an entry and
+/// does not state its name, so the name's absence from [`names_stated_in`] says nothing about it.
+#[must_use]
+pub fn stands_in_unnamed(name: &[u8]) -> bool {
+    DEFAULT_SPACES.iter().any(|space| space.as_bytes() == name)
+}
+
 /// The names one owner's content streams state as operands.
 type Names = BTreeSet<Vec<u8>>;
 
@@ -263,11 +282,12 @@ type Names = BTreeSet<Vec<u8>>;
 /// whose owner states no content at all, for the same reason and not a weaker one. `owners`
 /// carries both cases and what each cost when it was got wrong.
 ///
-/// # Two approximations, and both run the same way
+/// # Three approximations, and all run the same way
 ///
 /// **Every name operand of a content stream counts as a reference**, with no operator table, so
 /// `/F1` reaching a `Tf` and `/F1` reaching nothing are the same token. And a resources
-/// dictionary two owners share carries the union of their names. Both can only make the exempt
+/// dictionary two owners share carries the union of their names. An entry that stands in for a
+/// device colour space counts as used whatever the stream paints in. Each can only make the exempt
 /// set *smaller*, so this type under-exempts rather than over-exempts — the direction
 /// `doc/todo/62` section 3 argues every unit of risk in this work lies against.
 #[derive(Debug, Clone)]
@@ -656,6 +676,7 @@ impl<'a> Walker<'a> {
         for (key, value) in dict.iter() {
             if let Spot::Category(names) = spot
                 && !names.contains(key.0.as_ref())
+                && !stands_in_unnamed(key.0.as_ref())
             {
                 self.entries = self.entries.saturating_add(1);
                 if self.cuts.cutting {
@@ -1186,7 +1207,8 @@ fn read_names(streams: Streams<'_>, stated: &Object, into: &mut Names) -> bool {
 /// `stated` is a content stream or an array of them, as a page's `/Contents` holds them, by
 /// reference or directly. It is the question [`Exempt`] asks of an owner's streams, for a caller
 /// that asks it of the pages it keeps rather than of the file: a resource whose name is not in the
-/// answer is one these streams do not draw with (ISO 32000-2 §7.8.3).
+/// answer is one these streams do not draw with (ISO 32000-2 §7.8.3), save the three
+/// [`stands_in_unnamed`] knows.
 #[must_use]
 pub fn names_stated_in(document: &Document, stated: &Object) -> Option<BTreeSet<Vec<u8>>> {
     let streams = Streams {

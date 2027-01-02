@@ -209,6 +209,10 @@ pub fn restrictions(
 /// that the faces are then parsed in an *unconfined* process, and that is a reader's to make.
 pub const MACHINE_FONTS: &str = "--machine-fonts";
 
+/// The word that takes the faces of this machine away from the workers of a window that lends them unless
+/// it is told otherwise (`doc/questions/A2871`).
+pub const NO_MACHINE_FONTS: &str = "--no-machine-fonts";
+
 /// The environment name for the same setting, for a window nobody typed a command line at.
 ///
 /// A window is usually started from a desktop entry or a file manager, so the flag above reaches
@@ -1470,7 +1474,7 @@ pub fn resolve_uri(document: Option<&Path>, uri: &str) -> String {
 /// `None` for a relative path — a base has to be absolute for section 5's algorithm to mean
 /// anything — and for one that is not UTF-8, which is a narrowing this tree takes deliberately
 /// rather than guessing an encoding for somebody's directory name.
-fn file_url(path: &Path) -> Option<String> {
+pub(crate) fn file_url(path: &Path) -> Option<String> {
     use std::fmt::Write as _;
 
     let text = path.is_absolute().then(|| path.to_str())??;

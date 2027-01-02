@@ -41,6 +41,7 @@
 //! is the only crate permitted `unsafe`" was a rule about promises a reviewer has to check, and
 //! that one promise in one place, with a test on it, is what keeps it.
 
+use crate::asked::AList;
 use crate::host::{
     Host, command_not_found, command_prompt, in_two_lines, leader_cycles, no_page_field,
     outline_ink, reached_stop, rule_pieces, rule_thickness, wheel_in_pixels,
@@ -957,11 +958,6 @@ pub mod ffi {
         /// one. What it holds is `print_job`'s answers, and the job is driven from C++ through
         /// `print_paper`, `print_page_start` and `print_finish` (ADR 1203).
         print_dialogue: bool,
-        /// ISO 19005's conversion is to be chosen: the archive key was pressed with nothing
-        /// chosen yet. A flag for `print_dialogue`'s reason; what it holds is `archive_targets`,
-        /// `archive_profiles` and `archive_sentences`, and what comes back is `archive_answer`
-        /// (ADR 1966).
-        archive_dialogue: bool,
         /// The third-party notices should be put on the screen.
         ///
         /// `?`, and the same shape again. The *text* is `viewer_host::NOTICE`, shared with the
@@ -1147,8 +1143,10 @@ pub mod ffi {
         good: bool,
         /// Whether something is being worked out.
         works: bool,
-        /// The button that goes on to the place.
+        /// The button that goes on: to the next step, or to the place.
         go: String,
+        /// The row that has the keyboard first, and where the one that had it is gone.
+        first: u32,
         /// The one that ends the work.
         stop: String,
         /// The one that puts the dialogue away.
@@ -1178,6 +1176,19 @@ pub mod ffi {
         value: String,
         /// The sentence under it.
         sentence: String,
+        /// Which drawing a page has, for [`Host::smaller_drawing`]; nought for none.
+        drawing: u64,
+    }
+
+    /// One drawing of a page that is looked at in it: no dots where there is none.
+    #[derive(Debug, Clone)]
+    struct QtDrawing {
+        /// How many dots wide.
+        width: u32,
+        /// And high.
+        height: u32,
+        /// Four bytes for each, red, green, blue and how much of it there is.
+        dots: Vec<u8>,
     }
 
     /// The dialogue of settings: `viewer_host::settings_dialogue`'s pages, with the words of its buttons.
@@ -1463,6 +1474,48 @@ pub mod ffi {
         /// (`viewer_host::ItemStyle::ink_on`).
         fn outline_ink(ink: u32, ground: u32) -> u32;
 
+        /// A dialogue that is a list, and what stands in it, as `cpp/dialogues.cpp` shows it.
+        type AList;
+
+        /// Its title.
+        fn title(self: &AList) -> String;
+        /// The sentences over the list.
+        fn about(self: &AList) -> Vec<String>;
+        /// The rows' names.
+        fn rows(self: &AList) -> Vec<String>;
+        /// Each row's sentence, beside its name.
+        fn sentences(self: &AList) -> Vec<String>;
+        /// What each row is: 0 one of a list to choose from, 1 a tick, 2 a line for a password, 3 the
+        /// tick that shows the passwords, 4 what brings the rest into sight, 5 one of a list that cannot be
+        /// chosen any more; 16 more for a row that is out of sight until then, and 32 more for a tick that
+        /// is set.
+        fn roles(self: &AList) -> Vec<u8>;
+        /// What stands in the dialogue now: for each tick 1 where it is set, and the lines for
+        /// passwords from the top, with a line's end between them.
+        fn typed(self: &mut AList, ticked: &[u8], lines: &str);
+        /// What is said of it, under the rows.
+        fn says(self: &AList) -> String;
+        /// Whether something may be said there, so that room is kept for it.
+        fn says_something(self: &AList) -> bool;
+        /// Whether the button takes it.
+        fn good(self: &AList) -> bool;
+        /// What the button says that takes the answer.
+        fn go(self: &AList) -> String;
+        /// What a second button says; empty where there is none.
+        fn other(self: &AList) -> String;
+        /// What the chooser for files is called that the second button opens, after which the dialogue comes
+        /// again; empty where that button does something else.
+        fn files_title(self: &AList) -> String;
+        /// The names of the files that chooser shows first, with spaces between them.
+        fn files_shown(self: &AList) -> String;
+        /// A file was chosen there: told before `answered`.
+        fn file(self: &mut AList, path: &str);
+        /// The dialogue stands on this row, for `good`.
+        fn on(self: &mut AList, row: i32);
+        /// It was closed on this row; what stood in it is what `typed` said last. `other` where the second
+        /// button closed it.
+        fn answered(self: &mut AList, row: i32, other: bool);
+
         /// The window of a program started without a document, as `cpp/start.cpp` shows it (ADR 11405).
         type Starting;
 
@@ -1511,6 +1564,64 @@ pub mod ffi {
         fn forget_all(self: &mut Starting) -> String;
         /// The places the last of those two took out of the list.
         fn take_forgotten(self: &mut Starting) -> Vec<String>;
+        /// The tiles, three words for each: its name, the sentence under it and the title of the chooser for
+        /// its file (ADR 11657).
+        fn tiles(self: &Starting) -> Vec<String>;
+        /// The large picture of the tile `row`, as `Host::tool_picture` states one.
+        fn tile_picture(self: &Starting, row: usize, right_to_left: bool) -> Vec<f32>;
+        /// The tile `row` begins with the file at `path`. Whether the window is done.
+        fn takes_up(self: &mut Starting, row: usize, path: &str) -> bool;
+        /// Files were dropped on the tile `row`, one a line. Whether the window is done, or `refusal` says
+        /// why not.
+        fn dropped_on(self: &mut Starting, row: usize, named: &str) -> bool;
+        /// What `dropped_on` refused, or nothing.
+        fn refusal(self: &Starting) -> String;
+        /// What the errand shows: 0 no dialogue, 1 a list, 2 the one that is rows.
+        fn stage(self: &Starting) -> u8;
+        /// Another number is another dialogue.
+        fn stage_number(self: &Starting) -> u64;
+        /// The sentence of the errand and the words under it.
+        fn errand_says(self: &Starting) -> [String; 2];
+        /// The buttons beneath that: what stops it, or what can be done with the file.
+        fn errand_acts(self: &Starting) -> Vec<String>;
+        /// One of them was pressed: 0 for nothing more, 1 where the window is done, 2 where `next` asks.
+        fn errand_act(self: &mut Starting, act: usize) -> u8;
+        /// The list of what is next.
+        fn next(self: &Starting) -> Box<AList>;
+        /// It was answered. Whether the window is done.
+        fn next_chosen(self: &mut Starting, list: Box<AList>) -> bool;
+        /// In how many milliseconds to look again; −1 where nothing is waited for.
+        fn errand_interval(self: &Starting) -> i32;
+        /// Looks for what has come.
+        fn errand_look(self: &mut Starting);
+        /// The list of stage 1.
+        fn errand_list(self: &Starting) -> Box<AList>;
+        /// It was closed: `answered` where it was not dismissed.
+        fn errand_answered(self: &mut Starting, list: Box<AList>, answered: bool);
+        /// The dialogue of stage 2.
+        fn smaller(self: &Starting) -> QtSmaller;
+        /// A person pressed its row `id`, or set it.
+        fn smaller_pressed(self: &mut Starting, id: u32);
+        /// `typed` stands in its row `id`.
+        fn smaller_typed(self: &mut Starting, id: u32, typed: &str);
+        /// The key or the pointer is held down on its row `id`, or let go of.
+        fn smaller_held(self: &mut Starting, id: u32, down: bool);
+        /// The page that is looked at in it, as it is now where `original`, and as it will be.
+        fn smaller_drawing(self: &Starting, original: bool) -> QtDrawing;
+        /// The person wants out of what it shows; whether there was a way back in it.
+        fn smaller_goes_back(self: &mut Starting) -> bool;
+        /// The button that goes on was pressed; whether the place for the file is to be asked for.
+        fn smaller_goes_on(self: &mut Starting) -> bool;
+        /// What a press in it put on the clipboard, once; empty where it put nothing there.
+        fn smaller_copied(self: &mut Starting) -> String;
+        /// What it works out is not wanted.
+        fn smaller_stopped(self: &mut Starting);
+        /// It was closed.
+        fn smaller_closed(self: &mut Starting);
+        /// The title of the chooser for the place, and the file it starts on.
+        fn asks_where(self: &Starting) -> [String; 2];
+        /// The place was chosen.
+        fn save(self: &mut Starting, path: &str);
 
         /// One document, one viewer, and everything a window needs to draw it.
         type Host;
@@ -1757,12 +1868,18 @@ pub mod ffi {
         fn smaller_pressed(self: &mut Host, id: u32);
         /// `typed` stands in its row `id`.
         fn smaller_typed(self: &mut Host, id: u32, typed: &str);
+        /// The key or the pointer is held down on its row `id`, or let go of.
+        fn smaller_held(self: &mut Host, id: u32, down: bool);
+        /// The page that is looked at in it, as it is now or as it will be.
+        fn smaller_drawing(self: &Host, original: bool) -> QtDrawing;
+        /// The person wants out of what it shows; whether there was a way back in it, and it stays.
+        fn smaller_goes_back(self: &mut Host) -> bool;
         /// What it works out is not wanted.
         fn smaller_stopped(self: &mut Host);
         /// It was closed.
         fn smaller_closed(self: &mut Host);
         /// The file that is chosen is to be saved: the place is asked for next.
-        fn smaller_goes(self: &mut Host);
+        fn smaller_goes_on(self: &mut Host);
         /// The dialogue of settings as it stands now: the document's in front, or every document's
         /// (ADR 11346).
         fn settings_dialogue(self: &mut Host, document: bool) -> QtSettings;
@@ -1995,24 +2112,6 @@ pub mod ffi {
         /// taking the job already, it is cancelled there (ADR 9681).
         fn print_press_stop(self: &mut Host);
 
-        /// The archive dialogue's title (ADR 1966).
-        fn archive_title(self: &Host) -> String;
-        /// What it says under the title: what a profile is.
-        fn archive_about(self: &Host) -> String;
-        /// The six targets, in the order offered.
-        fn archive_targets(self: &Host) -> Vec<String>;
-        /// The shipped profiles' names, in the order offered.
-        fn archive_profiles(self: &Host) -> Vec<String>;
-        /// Each profile's one sentence about itself, beside its name.
-        fn archive_sentences(self: &Host) -> Vec<String>;
-        /// The target the dialogue starts on: the window's held choice where it holds one, else
-        /// the first (ADR 2001).
-        fn archive_target_start(self: &Host) -> i32;
-        /// The profile it starts on, likewise.
-        fn archive_profile_start(self: &Host) -> i32;
-        /// The indices the person chose, or a negative one for a dialogue closed without a choice.
-        fn archive_answer(self: &mut Host, target: i32, profile: i32);
-
         /// What has changed since this was last called, which also clears it.
         fn take_update(self: &mut Host) -> QtUpdate;
         /// Which pieces of chrome this window may show, and whether it is full screen.
@@ -2193,44 +2292,10 @@ pub mod ffi {
         fn copy_start(self: &Host) -> String;
         /// The place a person chose for the copy. Empty for a dialogue dismissed.
         fn copy_chosen(self: &mut Host, path: &str);
-        /// The title of the dialogue `QtUpdate::list` asked for.
-        fn list_title(self: &Host) -> String;
-        /// The sentences over the list.
-        fn list_about(self: &Host) -> Vec<String>;
-        /// The rows' names.
-        fn list_rows(self: &Host) -> Vec<String>;
-        /// Each row's sentence, beside its name.
-        fn list_sentences(self: &Host) -> Vec<String>;
-        /// What each row is: 0 one of a list to choose from, 1 a tick, 2 a line for a password, 3 the
-        /// tick that shows the passwords, 4 what brings the rest into sight, 5 one of a list that cannot be
-        /// chosen any more; 16 more for a row that is out of sight until then, and 32 more for a tick that
-        /// is set.
-        fn list_roles(self: &Host) -> Vec<u8>;
-        /// What stands in the dialogue now: for each tick 1 where it is set, and the lines for
-        /// passwords from the top, with a line's end between them.
-        fn list_typed(self: &mut Host, ticked: &[u8], lines: &str);
-        /// What is said of it, under the rows.
-        fn list_says(self: &Host) -> String;
-        /// Whether something may be said there, so that room is kept for it.
-        fn list_says_something(self: &Host) -> bool;
-        /// Whether the button takes it.
-        fn list_good(self: &Host) -> bool;
-        /// What the button says that takes the answer.
-        fn list_go(self: &Host) -> String;
-        /// What a second button says; empty where there is none.
-        fn list_other(self: &Host) -> String;
-        /// What the chooser for files is called that the second button opens, after which the dialogue comes
-        /// again; empty where that button does something else.
-        fn list_files_title(self: &Host) -> String;
-        /// The names of the files that chooser shows first, with spaces between them.
-        fn list_files_shown(self: &Host) -> String;
-        /// A file was chosen there: told before `list_answer`.
-        fn list_file(self: &mut Host, path: &str);
-        /// The dialogue stands on this row, for `list_good`.
-        fn list_on(self: &mut Host, row: i32);
-        /// The row chosen, negative for a dialogue closed without an answer; what stood in it is what
-        /// `list_typed` said last. `other` where the second button closed it.
-        fn list_answer(self: &mut Host, row: i32, other: bool);
+        /// The dialogue `QtUpdate::list` asked for.
+        fn a_list(self: &Host) -> Box<AList>;
+        /// It was closed: `answered` where it was not dismissed.
+        fn list_answer(self: &mut Host, list: Box<AList>, answered: bool);
         /// The title of the dialogue `QtUpdate::files` asked for.
         fn files_title(self: &Host, files: u8) -> String;
         /// The file a person chose to attach: into the document, or to the page at the next

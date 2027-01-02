@@ -37,6 +37,9 @@
 mod about;
 #[cfg(test)]
 mod about_tests;
+mod accessible;
+#[cfg(test)]
+mod accessible_tests;
 #[cfg(test)]
 mod activated_tests;
 mod annotating;
@@ -72,6 +75,9 @@ mod context_menu;
 mod context_menu_tests;
 #[cfg(test)]
 mod document_acts_tests;
+pub(crate) mod errands;
+#[cfg(test)]
+mod errands_tests;
 mod finding;
 #[cfg(test)]
 mod finding_tests;
@@ -159,11 +165,15 @@ use viewer_host::native_window::{
 };
 use viewer_host::trace::{Topic, Trace};
 
+pub use accessible::{
+    Accessible, AccessibleActKind, AccessibleElement, AccessibleTextKind, AccessibleUnitKind,
+};
 pub use chrome::WindowChrome;
 pub use commenting::{
     Comment, CommentAct, CommentActKind, CommentTextKind, Comments, CommentsTextKind, Run,
 };
 pub use context_menu::AskedKind;
+pub use errands::{ErrandTextKind, HAND_GOES_ON, HAND_SENDS, HAND_SHOWS, WorkKind};
 pub use finding::{FindBarTextKind, FindTextKind, Finds, FindsTextKind, FoundRow};
 pub(crate) use lists::HoldsSettings;
 pub use lists::{AskedList, ListTextKind, Listed, ListedKind};
@@ -262,6 +272,8 @@ pub struct Window {
     bar_said: bool,
     /// The controls and popups the caller was last told of (ADR 2104).
     shown: shown::Shown,
+    /// The errand this window was opened for without a page on the screen, until its document is there.
+    begins: Option<viewer_host::errand::Errand>,
     /// ISO 19005's chooser while it is out, answered once by [`Self::archive`] (ADR 2121).
     choosing: Option<viewer_host::archiving::Choosing>,
     /// What the copy is whose place the caller was asked for, `None` where the place is a plain
@@ -299,6 +311,8 @@ pub struct Window {
     typed_wrong: String,
     /// The line above the page (ADR 11272).
     line: message_line::Line,
+    /// How many commands that can change what an assistive technology is told were carried out.
+    told_changes: u64,
     /// While set, the window takes in nothing its threads have finished, so a turn's read stays out
     /// however soon it ends: a test holds the read open here, at something it owns, rather than
     /// racing it (ADR 2437).
@@ -355,6 +369,9 @@ impl Window {
             hearing,
         );
         let mut state = launch.state(path, Trace::off(std::time::Instant::now()));
+        // What is done with a file is the caller's, and it says what it can (`errands`).
+        state.endings =
+            viewer_host::errand::ending::Endings::with(viewer_host::errand::hands::Hands::NONE);
         let mut tools = crate::RibbonState::first();
         // The person's own form, where they stated one or their settings hold one.
         tools.form = state.look.tools.unwrap_or(tools.form); // not a repair: nothing was said.
@@ -376,6 +393,7 @@ impl Window {
             picture_count: 0,
             bar_said: false,
             shown: shown::Shown::default(),
+            begins: None,
             choosing: None,
             copying: None,
             next_list: None,
@@ -385,6 +403,7 @@ impl Window {
             look: None,
             typed_wrong: String::new(),
             line: message_line::Line::default(),
+            told_changes: 0,
             context_menu: None,
             marking: noting::Marking::default(),
             commenting: commenting::Commenting::default(),
@@ -1187,9 +1206,55 @@ impl Window {
         }
         choosing.set_target(target);
         choosing.set_profile(profile);
-        NativeWindow::archive_chosen(self, choosing.chosen());
+        self.archive_chosen(choosing.chosen());
         self.settle();
         Ok(())
+    }
+
+    /// The target and the profile are chosen: the window keeps the choice for its life, says so, and asks
+    /// for the conversion (ADR 1966) — of the file the chooser was put up over, and of none where another is
+    /// shown by now (ADR 10348).
+    fn archive_chosen(&mut self, asked: viewer_core::Archiving) {
+        self.say(&viewer_host::archiving::remembered(&asked));
+        self.state.archive = Some(asked.clone());
+        let over = self.state.archive_over.take();
+        if over.is_some_and(|over| {
+            over.take(self, viewer_host::archiving::CHOSEN_FOR_ANOTHER)
+                .is_none()
+        }) {
+            return;
+        }
+        self.dispatch(Command::Archive(asked));
+    }
+
+    /// The archive key: what was chosen before, or the chooser where nothing was. A caller that has the
+    /// three steps opens them by [`Self::archive_steps_open`].
+    fn archive_or_offer(&mut self) {
+        match viewer_host::archiving::pressed(self.state.archive.as_ref()) {
+            viewer_host::archiving::Pressed::Convert(command) => {
+                // Steps that were asked for and not granted are not what this key asks for.
+                self.state.archive_steps_for = None;
+                self.dispatch(command);
+            }
+            viewer_host::archiving::Pressed::Choose(_) => self.offer_to_archive(),
+        }
+    }
+
+    /// The chooser of `quorra_window_archive`, over the file that is shown now: held, and owed as one record
+    /// on the target and the profile it starts on. The lists are `quorra_archive_target`'s and
+    /// `quorra_archive_profile`'s, which are the chooser's own (ADRs 1966, 2121).
+    fn offer_to_archive(&mut self) {
+        use viewer_host::archiving::{CHOOSING, CHOOSING_TITLE, Choosing};
+        let choosing = Choosing::starting_on(self.state.archive.as_ref());
+        self.state.archive_steps_for = None;
+        self.state.archive_over = Some(viewer_host::OpenedOver::now(self, |_| ()));
+        self.say(&format!("{CHOOSING_TITLE}: {CHOOSING}"));
+        self.owing.owe(Owed::Archive {
+            target: choosing.target_index(),
+            profile: choosing.profile_index(),
+            words: format!("{CHOOSING_TITLE}\n{CHOOSING}"),
+        });
+        self.choosing = Some(choosing);
     }
 
     /// The person answered the script question `document` asked, as `viewer-qt`'s dialogue answers
@@ -1418,6 +1483,7 @@ impl Window {
         if self.state.viewer.is_scrolling() {
             self.read_ahead_at_rest();
         }
+        self.begin_what_is_due();
         self.look_at_the_comments();
         self.look_at_the_finds();
         self.ask_what_the_front_owes();
@@ -1476,8 +1542,8 @@ impl Window {
                     self.open_the_next();
                 }
             },
-            WindowAct::Archive => self.ask_to_archive(),
-            WindowAct::ChooseArchive => self.choose_the_archive_again(),
+            WindowAct::Archive => self.archive_or_offer(),
+            WindowAct::ChooseArchive => self.offer_to_archive(),
             WindowAct::Preferences => self.offer_preferences(),
             WindowAct::AbortDrawing => self.stop_the_long_draw(),
             WindowAct::StopArchive => self.stop_archiving(),
@@ -1573,6 +1639,10 @@ impl Window {
             command.bare(),
             Command::Supply { .. } | Command::SupplyFor { .. }
         );
+        // What an assistive technology was told may be so no longer, which one rule says for every window.
+        if viewer_accessibility::republishes(&command) {
+            self.told_changes = self.told_changes.wrapping_add(1);
+        }
         // A command that waits behind a turn's read is handed on when the read is in (ADR 2344).
         let Some(events) = self.through_the_viewer(command) else {
             return;
@@ -1791,6 +1861,28 @@ fn keep_for_the_notices(what: &str) {
 }
 
 impl NativeWindow for Window {
+    fn offer_the_next(&mut self, of: viewer_host::list_dialogue::ListOf) {
+        self.next_list = Some((self.state.showing.sitting(), of));
+    }
+
+    fn show_in_folder(&mut self, path: &Path) -> Result<(), String> {
+        self.for_the_hosts_hands(path, Owed::ShowFile)
+    }
+
+    fn send_the_file(&mut self, path: &Path) -> Result<(), String> {
+        self.for_the_hosts_hands(path, Owed::SendFile)
+    }
+
+    fn begin_beside(
+        &mut self,
+        errand: viewer_host::errand::Errand,
+        path: &Path,
+    ) -> Result<(), String> {
+        self.for_the_hosts_hands(path, |path| {
+            Owed::BeginErrand(errands::place_of(errand), path)
+        })
+    }
+
     fn state(&self) -> &WindowState {
         &self.state
     }
@@ -1891,6 +1983,17 @@ impl NativeWindow for Window {
                 }
             }
             Press::Measure(at) => self.measure_now(at),
+            Press::Chosen(index) => {
+                if let Some(entry) = viewer_host::menu::ENTRIES.get(index)
+                    && self.choose_entry(entry).0 != ActKind::Nothing
+                {
+                    self.say(KEPT_FOR_THE_CALLER);
+                }
+            }
+            Press::Type(at) => {
+                let pointed = viewer_host::annotating::type_at(self, at);
+                self.after_the_gesture(pointed);
+            }
             Press::Act(act) => {
                 self.window_act(act);
             }
@@ -1938,9 +2041,6 @@ impl NativeWindow for Window {
         self.owing.owe(Owed::Title(title));
     }
 
-    /// Held, and owed as one record on the target and the profile it starts on; the lists are
-    /// `quorra_archive_target`'s and `quorra_archive_profile`'s, which are the chooser's own
-    /// (ADRs 1966, 2121).
     /// The caller's dialogue, as a record: the three entries' text — the author, the memo budget
     /// and the language the reader types in — a line feed between each, answered by
     /// `quorra_window_preferences_typing`, or by `quorra_window_preferences` where the caller's
@@ -1979,17 +2079,6 @@ impl NativeWindow for Window {
             "{QUESTION_TITLE}\n{QUESTION}\n{}\n{}",
             question.offered, question.refused
         )));
-    }
-
-    fn offer_to_archive(&mut self, choosing: viewer_host::archiving::Choosing) {
-        use viewer_host::archiving::{CHOOSING, CHOOSING_TITLE};
-        self.say(&format!("{CHOOSING_TITLE}: {CHOOSING}"));
-        self.owing.owe(Owed::Archive {
-            target: choosing.target_index(),
-            profile: choosing.profile_index(),
-            words: format!("{CHOOSING_TITLE}\n{CHOOSING}"),
-        });
-        self.choosing = Some(choosing);
     }
 
     fn opened(&mut self, document: DocumentId, pages: usize, queue: &mut VecDeque<Command>) {

@@ -15,17 +15,18 @@
 //! last questions answered anew.
 
 use std::collections::VecDeque;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use pdf_model::progress::Progress;
 use pdf_sandbox::lockdown::Confinement;
 use pdf_syntax::FileBytes;
 use viewer_confined::wire::Question;
 use viewer_confined::{
     Answered as ByMethod, Canceller, Confined, ConfinedError, Method, Reply, Traffic,
 };
-use viewer_core::{Command, Event, Query};
+use viewer_core::{Command, Event, Matching, Query};
 
 use super::by_method::Made;
 use super::held::{is_always_asked, is_of_the_page};
@@ -64,6 +65,16 @@ pub(super) enum Ask {
     ByMethod(Method),
     /// The same in an exchange of its own.
     ByMethodAlone(Method),
+    /// Read this page for a list beside the page, and say so here: on a thread of the worker's, which this
+    /// one is told to ask again after a while (`Answered::Later`).
+    Beside(Method, Sender<Option<ByMethod>>),
+    /// Look for words so from here on, which is the window's `number`th command.
+    MatchAs {
+        /// How.
+        matching: Matching,
+        /// Its number.
+        number: u64,
+    },
     /// Answer this in an exchange of its own: a worker ended while it was among what was asked.
     AnswerAlone(Question),
     /// Read the page the document just opened stands at ([`Confined::anticipate`]).
@@ -125,6 +136,27 @@ pub(super) fn a_page_came(answers: &mut [Answered]) {
     }
 }
 
+/// Puts `answer` in the place of the one given to the same question before.
+///
+/// While a page is `reading` there is nothing on the screen for the worker to answer out of: no field, no
+/// link, nothing marked. The window still shows the page as it was, so what was said of that one stands
+/// until the other is there, and only counts as asked again. Taken for an answer, it would have the window
+/// take its controls down and put up new ones, and the person typing in one would lose the keyboard.
+pub(super) fn put_in_place(answers: &mut Vec<Answered>, answer: Answered, reading: bool) {
+    let standing = answers
+        .iter()
+        .position(|old| old.question == answer.question)
+        .map(|at| answers.remove(at));
+    // The last answered stands last, which is what the oldest are told by.
+    answers.push(match standing {
+        Some(standing) if reading && is_of_the_page(answer.question.as_query()) => Answered {
+            through: answer.through,
+            ..standing
+        },
+        _ => answer,
+    });
+}
+
 /// Where this thread leaves what was said, for the window to take when it comes to it.
 ///
 /// **Later answers take the place of earlier ones**, so a window that is slow to take them finds one
@@ -156,8 +188,7 @@ impl Inbox {
             a_page_came(&mut before.answers);
         }
         for answer in said.answers {
-            before.answers.retain(|old| old.question != answer.question);
-            before.answers.push(answer);
+            put_in_place(&mut before.answers, answer, said.reading);
         }
         for made in said.by_method {
             before.by_method.retain(|old| old.method != made.method);
@@ -235,6 +266,8 @@ pub(super) struct Beginning {
     pub(super) questions: Questions,
     /// Whether it is lent the faces of this machine from the first.
     pub(super) lends_faces: bool,
+    /// Where it says how far the page it reads has got.
+    pub(super) progress: Progress,
 }
 
 /// How the serving of one worker came to its end.
@@ -270,6 +303,7 @@ pub(super) fn run(
     wake: &dyn Fn(),
     beginning: Beginning,
 ) {
+    let progress = beginning.progress.clone();
     let mut courier = Courier::new(asks, inbox, wake, beginning);
     let mut again = None;
     let mut died = None;
@@ -279,6 +313,7 @@ pub(super) fn run(
         let over = match Confined::start_with(canceller) {
             Ok(mut confined) => {
                 confined.remember_in(courier.keeper.memory());
+                confined.report_progress_to(progress.clone());
                 let confinement = confined.confinement();
                 courier.serve(&mut confined, Some(confinement), again.take())
             }
@@ -322,7 +357,7 @@ trait Worker {
     /// Has `methods` go down with the next questions.
     fn asks_methods(&mut self, methods: &[Method]);
     /// The answer to one of them, which may be here already.
-    fn by_method(&mut self, method: Method) -> Result<ByMethod, ConfinedError>;
+    fn by_method(&mut self, method: &Method) -> Result<ByMethod, ConfinedError>;
     /// Reads the page further, with `questions` behind.
     fn read_on(&mut self, questions: &[Query<'_>]) -> Result<Vec<Event>, ConfinedError>;
     /// [`Confined::anticipate`].
@@ -359,7 +394,7 @@ impl Worker for Confined {
         self.ask_methods_behind(methods);
     }
 
-    fn by_method(&mut self, method: Method) -> Result<ByMethod, ConfinedError> {
+    fn by_method(&mut self, method: &Method) -> Result<ByMethod, ConfinedError> {
         Self::by_method(self, method)
     }
 
@@ -446,6 +481,8 @@ struct Batch {
     asked: Vec<Question>,
     /// The same of what is answered by a method.
     methods: Vec<Method>,
+    /// How words are looked for from here on.
+    matches: Option<Matching>,
 }
 
 impl Batch {
@@ -494,12 +531,12 @@ fn gather(
                 return (batch, None);
             }
             Ask::ByMethodAlone(method) if batch.is_silent() && !alone => {
-                standing.also_by_method([method]);
+                standing.also_by_method([method.clone()]);
                 batch.methods.push(method);
                 return (batch, None);
             }
             Ask::ByMethod(method) => {
-                standing.also_by_method([method]);
+                standing.also_by_method([method.clone()]);
                 batch.methods.push(method);
             }
             Ask::Answer(question) => {
@@ -542,6 +579,12 @@ fn gather(
                 }
                 standing.also(questions);
                 standing.also_by_method(methods);
+                standing.through = number;
+            }
+            Ask::MatchAs { matching, number } if batch.commands.is_empty() && !alone => {
+                batch.matches = Some(matching);
+                // What the window holds was looked for the other way.
+                batch.passes_over = true;
                 standing.through = number;
             }
             Ask::Rests if batch.commands.is_empty() => batch.rests = true,
@@ -676,8 +719,8 @@ fn answers_by_method(
         .iter()
         .map(|method| {
             Ok(Made {
-                method: *method,
-                answer: unless_refused(worker.by_method(*method), &mut Vec::new())?,
+                method: method.clone(),
+                answer: unless_refused(worker.by_method(method), &mut Vec::new())?,
                 through: standing.through,
             })
         })
@@ -728,6 +771,12 @@ struct Courier<'a> {
     asked: Suspects<Question>,
     /// The same of what is answered by a method.
     asked_by_method: Suspects<Method>,
+    /// How words are looked for.
+    matching: Matching,
+    /// The page the worker reads for a list beside the page, as far as it has said.
+    beside: Option<Method>,
+    /// Those a worker ended over, which are not asked for again.
+    given_up: Vec<Method>,
     /// Whether the worker is being brought to where the last one was.
     reopening: bool,
     /// What the new worker caused on the way there, which the window hears of when it is there.
@@ -755,6 +804,9 @@ impl<'a> Courier<'a> {
             crossed: Traffic::default(),
             asked: Suspects::default(),
             asked_by_method: Suspects::default(),
+            matching: Matching::default(),
+            beside: None,
+            given_up: Vec::new(),
             reopening: false,
             on_the_way: Vec::new(),
         }
@@ -804,6 +856,7 @@ impl<'a> Courier<'a> {
             .asked
             .died(|question| is_always_asked(question.as_query()));
         let methods = self.asked_by_method.died(|_| false);
+        self.given_up.extend(self.beside.take());
         self.standing
             .questions
             .retain(|question| !questions.contains(question));
@@ -832,14 +885,46 @@ impl<'a> Courier<'a> {
             confinement,
             ..Said::default()
         });
-        let over = match again {
-            Some(commands) => self.restore(worker, commands),
-            None => Ok(()),
-        }
-        .and_then(|()| self.answer_the_window(worker))
-        .map_or_else(|over| over, |()| Over::TheWindowWent);
+        let over = self
+            .tells_how_words_match(worker)
+            .and_then(|()| match again {
+                Some(commands) => self.restore(worker, commands),
+                None => Ok(()),
+            })
+            .and_then(|()| self.answer_the_window(worker))
+            .map_or_else(|over| over, |()| Over::TheWindowWent);
         self.crossed = self.crossed.and(&worker.traffic());
         over
+    }
+
+    /// Has `worker` look for words as the window does, where that is not how it begins.
+    fn tells_how_words_match(&self, worker: &mut impl Worker) -> Result<(), Over> {
+        if self.matching != Matching::default() {
+            worker.by_method(&Method::MatchAs(self.matching))?;
+        }
+        Ok(())
+    }
+
+    /// Has `worker` read the page `method` asks for, and tells `tells` what came of it.
+    ///
+    /// A page that ended a worker is given up: a list goes without it, and the document it is in stays.
+    fn reads_beside(
+        &mut self,
+        worker: &mut impl Worker,
+        method: &Method,
+        tells: &Sender<Option<ByMethod>>,
+    ) -> Result<(), Over> {
+        let mut answer = None;
+        if !self.given_up.contains(method) {
+            self.beside = Some(method.clone());
+            answer = unless_refused(worker.by_method(method), &mut Vec::new())?;
+            if !matches!(answer, Some(ByMethod::Later)) {
+                self.beside = None;
+            }
+        }
+        // A list that was closed meanwhile has nobody to tell.
+        let _nobody_there = tells.send(answer);
+        Ok(())
     }
 
     /// Brings a new worker to where the last one was: `commands` open the document, the edits are made
@@ -1023,6 +1108,13 @@ impl<'a> Courier<'a> {
     /// Takes what the window asks and has `worker` answer it, until the window lets go of its end.
     fn answer_the_window(&mut self, worker: &mut impl Worker) -> Result<(), Over> {
         while let Some(first) = self.next(worker)? {
+            let first = match first {
+                Ask::Beside(method, tells) => {
+                    self.reads_beside(worker, &method, &tells)?;
+                    continue;
+                }
+                ask => ask,
+            };
             let waiting = &mut self.waiting;
             let (mut batch, left) = gather(first, &mut self.standing, || waiting.now().ok());
             if let Some(left) = left {
@@ -1031,6 +1123,10 @@ impl<'a> Courier<'a> {
             if batch.lends_faces {
                 self.lends_faces = true;
                 worker.offer_machine_faces();
+            }
+            if let Some(matching) = batch.matches {
+                self.matching = matching;
+                worker.by_method(&Method::MatchAs(matching))?;
             }
             if !batch.is_silent() {
                 self.keeper.sending(&batch.commands);

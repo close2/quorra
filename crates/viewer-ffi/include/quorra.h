@@ -60,7 +60,7 @@ extern "C" {
  * This is what stands in for the Rust rule that a new message fails to compile in every consumer.
  * It cannot fail a build, so it fails a startup instead, once, naming the number that moved.
  */
-#define QUORRA_EVENT_KIND_COUNT 39u
+#define QUORRA_EVENT_KIND_COUNT 40u
 
 /* What an entry point returns. `QUORRA_OK` is zero; everything else is a refusal.
  *
@@ -212,6 +212,11 @@ extern "C" {
  * edit of the person's was crossed. A caller that keeps the person's edits to make them again in
  * another viewer leaves that undo out (ADR 10167). */
 #define QUORRA_EVENT_PASSED_NO_EDIT 38u
+
+/* The pages are in another order, or are others: one was deleted, moved, turned or duplicated, or that
+ * was undone. What was read of a page by its number is of another page now, so the outline and the
+ * list of pages are read again. The page in front follows in a PAGE_CHANGED (ADR 11675). */
+#define QUORRA_EVENT_PAGES_REARRANGED 39u
 
 /* §12.5.5's three situations, of which a press is two. What `quorra_pointer` takes. */
 #define QUORRA_POINTER_MOVED     0u
@@ -513,7 +518,8 @@ extern "C" {
 #define QUORRA_ACT_TAKE_OUT           48u /* what goes with the marks and what stays put up, by the same call */
 #define QUORRA_ACT_COPY_FOR_PEOPLE    49u /* whom a copy is for put up, step by step, by the same call */
 #define QUORRA_ACT_MAKE_SMALLER       50u /* the dialogue of *Make Smaller* put up: quorra_window_smaller_open */
-#define QUORRA_ACT_COUNT 51u
+#define QUORRA_ACT_NEXT_ERRAND        51u /* what is next with the file that was written put up: quorra_window_list_read */
+#define QUORRA_ACT_COUNT 52u
 
 /* What quorra_menu_text reads of a row of the menus (ADR 11172). */
 #define QUORRA_MENU_HEADING     0u
@@ -2687,7 +2693,13 @@ typedef struct quorra_owed quorra_owed;
                               * sight, quorra_window_finds_read */
 #define QUORRA_OWED_SMALLER 33u /* the dialogue of *Make Smaller* came, went or says something else:
                                 * quorra_window_smaller_read, QUORRA_NO_ANSWER for one that is to go */
-#define QUORRA_OWED_KIND_COUNT 34u
+#define QUORRA_OWED_SHOW_FILE 34u /* quorra_owed_text: the path of a file this window wrote, to be shown where it
+                                  * lies. This and the next two are owed only for the bits of
+                                  * quorra_window_hands (ADR 11659) */
+#define QUORRA_OWED_SEND_FILE 35u /* quorra_owed_text: the path of one that is to go to the program for mail */
+#define QUORRA_OWED_BEGIN_ERRAND 36u /* quorra_owed_text: the path of the file the errand quorra_owed_errand gives
+                                     * begins with, in a window beside this one */
+#define QUORRA_OWED_KIND_COUNT 37u
 
 /* What a REPAINT record changed since the caller was last told, quorra_owed_repaint's bits
  * (ADR 2168). */
@@ -2723,6 +2735,9 @@ typedef struct quorra_commands quorra_commands;
 typedef struct quorra_note_box quorra_note_box;
 /* The strip that says who signed, quorra_window_signature_strip_read's, freed with quorra_signature_strip_free. */
 typedef struct quorra_signature_strip quorra_signature_strip;
+/* What an assistive technology is told of the pages, quorra_window_accessible_read's, freed with
+ * quorra_accessible_free. */
+typedef struct quorra_accessible quorra_accessible;
 /* The list of every comment, quorra_window_comments_read's, freed with quorra_comments_free, and one row
  * of it, quorra_window_comment_read's, freed with quorra_comment_free. */
 typedef struct quorra_comments quorra_comments;
@@ -3059,7 +3074,8 @@ void quorra_owed_free(quorra_owed *owed);
 size_t quorra_owed_count(const quorra_owed *owed);
 int32_t quorra_owed_kind(const quorra_owed *owed, size_t index, uint32_t *kind);
 /* The text of a SAID, TITLE, PASSWORD, QUESTION, CLIPBOARD, ARCHIVE, SCRIPT, PRINT, LIST_OPENS,
- * OPEN_FILE, OPEN_URI, PREFERENCES, FRESH_COPY, TYPING_LANGUAGE, FREE_TEXT, FILE_OPENED or FILE_FORGOTTEN record, whose
+ * OPEN_FILE, OPEN_URI, PREFERENCES, FRESH_COPY, TYPING_LANGUAGE, FREE_TEXT, FILE_OPENED,
+ * FILE_FORGOTTEN, SHOW_FILE, SEND_FILE or BEGIN_ERRAND record, whose
  * QUORRA_OWED_* line says what it holds; QUORRA_WRONG_KIND for others. A host that asks for every
  * record's text and takes QUORRA_WRONG_KIND for none needs no list of its own. */
 int32_t quorra_owed_text(const quorra_owed *owed, size_t index, char *out, size_t cap,
@@ -3130,6 +3146,11 @@ int32_t quorra_window_properties_read(const quorra_window *window, quorra_panel 
  * when no longer; while it is not, nothing of the list is built. A list that moved is a QUORRA_OWED_PANELS
  * record as any panel is (ADR 11322). */
 int32_t quorra_window_changes_in_sight(quorra_window *window, bool in_sight);
+/* The list of files is on the screen and turned to, or is no longer. Until a caller says so,
+ * quorra_window_attachments_read lists the document's own files and those of the page in view. From then on
+ * every file the document carries is looked for beside the caller's thread, and a QUORRA_OWED_PANELS record
+ * names the list again once they are found (ADR 11687). */
+int32_t quorra_window_files_in_sight(quorra_window *window, bool in_sight);
 /* Whether the document has what a line says; one that was taken back is shown pale, one that was taken
  * out struck through. */
 #define QUORRA_STANDS_DONE       0u
@@ -3627,11 +3648,22 @@ int32_t quorra_window_copy_name(const quorra_window *window, char *out, size_t c
 #define QUORRA_SMALLER_KIND_TICK   6u /* a tick, set where `on` */
 #define QUORRA_SMALLER_KIND_MORE   7u /* what brings the rows after it into sight, and whether they are: `on` */
 #define QUORRA_SMALLER_KIND_WORDS  8u /* the sentence alone */
+#define QUORRA_SMALLER_KIND_BARRED 9u /* one of several that cannot be chosen here, greyed, its sentence the reason */
+#define QUORRA_SMALLER_KIND_OPENS  10u /* a press goes to a page, or does at once what it says; `on` for the way back */
+#define QUORRA_SMALLER_KIND_PICTURE 11u /* a page, quorra_smaller_picture; `on` while it is in sight as it is now */
 
 /* The dialogue put up over the document in front. Where that is not to be made smaller a sentence is owed. */
 int32_t quorra_window_smaller_open(quorra_window *window);
+/* The three steps of an archive copy put up in the same dialogue (ADR 11667): for what, what may be lost, and
+ * what will be lost, where the conversion runs. Each step is a QUORRA_SMALLER_KIND_MORE row, `on` while it is
+ * open, and a press opens it. The document's level is asked first, so a question or a sentence can be owed
+ * instead. A caller that does not call this has the chooser of quorra_window_archive as before. */
+int32_t quorra_window_archive_steps_open(quorra_window *window);
 int32_t quorra_window_smaller_read(const quorra_window *window, quorra_smaller **read);
 void quorra_smaller_free(quorra_smaller *read);
+/* Whether the button that goes on asks for the place of the file; otherwise quorra_window_smaller_goes opens
+ * the next step and no place is to be asked for. */
+int32_t quorra_smaller_asks_where(const quorra_smaller *read, bool *asks);
 int32_t quorra_smaller_stands(const quorra_smaller *read, size_t *rows, bool *good, bool *works);
 /* `id` is the same for a row as long as it is there, so that a caller changes the controls it has and leaves
  * the keyboard where it is. */
@@ -3647,9 +3679,23 @@ int32_t quorra_window_smaller_press(quorra_window *window, uint32_t id);
 int32_t quorra_window_smaller_type(quorra_window *window, uint32_t id, const char *typed);
 int32_t quorra_window_smaller_stop(quorra_window *window);
 int32_t quorra_window_smaller_close(quorra_window *window);
-/* The file that is chosen is to be saved: quorra_window_copy_name and quorra_window_save_copy are then about
+/* The button that goes on was pressed. Where quorra_smaller_asks_where says so the file that is chosen is to
+ * be saved: quorra_window_copy_name and quorra_window_save_copy are then about
  * it. The dialogue goes once it is written. QUORRA_NO_ANSWER while there is none to save. */
 int32_t quorra_window_smaller_goes(quorra_window *window);
+/* The page a QUORRA_SMALLER_KIND_PICTURE row shows (ADR 11695), which is the archive's or, while `on`, the
+ * document's own: four bytes a dot, red, green, blue and opacity, row after row from the top. `drawing` is
+ * another number for every other drawing, so that a caller makes a picture once of each and of `on`; its size
+ * and `needed` are 0 while there is none. `needed` is as quorra_event_bytes says. QUORRA_WRONG_KIND for any other
+ * row. */
+int32_t quorra_smaller_picture(const quorra_smaller *read, size_t row, uint64_t *drawing, uint32_t *width,
+                               uint32_t *height, uint8_t *out, size_t cap, size_t *needed);
+/* The space bar or the pointer went down on that row, and was let go: the page is in sight as it is now as long
+ * as it is held. */
+int32_t quorra_window_smaller_hold(quorra_window *window, uint32_t id, bool held);
+/* Escape. `went` is true where it went back from a page to the rows; where it is false the caller closes the
+ * dialogue with quorra_window_smaller_close. */
+int32_t quorra_window_smaller_back(quorra_window *window, bool *went);
 /* The notices this program is distributed under, for QUORRA_ACT_NOTICES. */
 int32_t quorra_notices(char *out, size_t cap, size_t *needed);
 /* The find bar's words as they are typed: the places on the page shown that hold them are marked,
@@ -3882,6 +3928,106 @@ int32_t quorra_signature_strip_line_read(const quorra_signature_strip *read, uin
                                     quorra_signature_strip_line *drawn, float *points, size_t cap);
 /* The plate at `index` of what was read was pressed: its card comes, and its place into sight. */
 int32_t quorra_window_signature_strip_press(quorra_window *window, const quorra_signature_strip *read, size_t index);
+
+/* ------------------------------------------------------------------------------------------------
+ * What an assistive technology is told of the pages (ADRs 11633, 11634), for a caller that hands it to its
+ * platform itself: the same elements, called the same and in the same order, as every other window of this
+ * program publishes. Nothing is made until it is read, so a caller reads only where somebody asks it. What
+ * was read is still so while quorra_window_accessible_stands says it is, which costs next to nothing to ask
+ * after each call; then it is read again. An untagged page says that it is one, and has its text. Where there
+ * is no element, its number is SIZE_MAX.
+ */
+#define QUORRA_ACCESSIBLE_KIND_GROUP         0u /* things that belong together, and what no other kind fits */
+#define QUORRA_ACCESSIBLE_KIND_PAGE          1u /* a page, which has a text */
+#define QUORRA_ACCESSIBLE_KIND_STATUS        2u /* what could not be drawn or read on the page before it */
+#define QUORRA_ACCESSIBLE_KIND_REGION        3u /* a section with a title */
+#define QUORRA_ACCESSIBLE_KIND_HEADING       4u /* `level` is its depth, 0 for a title */
+#define QUORRA_ACCESSIBLE_KIND_PARAGRAPH     5u
+#define QUORRA_ACCESSIBLE_KIND_WORDS         6u /* words in something else, or a sentence about the page */
+#define QUORRA_ACCESSIBLE_KIND_LINK          7u
+#define QUORRA_ACCESSIBLE_KIND_PICTURE       8u
+#define QUORRA_ACCESSIBLE_KIND_FORMULA       9u
+#define QUORRA_ACCESSIBLE_KIND_LIST          10u
+#define QUORRA_ACCESSIBLE_KIND_LIST_ITEM     11u
+#define QUORRA_ACCESSIBLE_KIND_TABLE         12u
+#define QUORRA_ACCESSIBLE_KIND_ROW           13u
+#define QUORRA_ACCESSIBLE_KIND_CELL          14u
+#define QUORRA_ACCESSIBLE_KIND_ROW_HEADER    15u
+#define QUORRA_ACCESSIBLE_KIND_COLUMN_HEADER 16u
+#define QUORRA_ACCESSIBLE_KIND_BUTTON        17u
+#define QUORRA_ACCESSIBLE_KIND_CHECK_BOX     18u
+#define QUORRA_ACCESSIBLE_KIND_RADIO_BUTTON  19u
+#define QUORRA_ACCESSIBLE_KIND_TEXT_FIELD    20u /* of one line or of many */
+#define QUORRA_ACCESSIBLE_KIND_PASSWORD      21u
+#define QUORRA_ACCESSIBLE_KIND_LIST_BOX      22u /* a list to choose in */
+#define QUORRA_ACCESSIBLE_KIND_COMBO_BOX     23u /* a menu to choose in */
+#define QUORRA_ACCESSIBLE_KIND_CHOICE        24u /* an entry of either */
+#define QUORRA_ACCESSIBLE_KIND_COUNT         25u
+#define QUORRA_ACCESSIBLE_IS_PLACED          1u /* `bounds` holds its place */
+#define QUORRA_ACCESSIBLE_IS_PRESSES         2u /* a press on it does something */
+#define QUORRA_ACCESSIBLE_IS_TICKS           4u /* it is a box that is ticked or not */
+#define QUORRA_ACCESSIBLE_IS_TICKED          8u /* it is ticked */
+#define QUORRA_ACCESSIBLE_IS_NEITHER         16u /* it is neither */
+#define QUORRA_ACCESSIBLE_IS_READ_ONLY       32u /* a person cannot change it */
+#define QUORRA_ACCESSIBLE_IS_REQUIRED        64u /* the form asks for it */
+#define QUORRA_ACCESSIBLE_IS_MANY            128u /* more than one of its entries may be chosen */
+#define QUORRA_ACCESSIBLE_IS_CHOICE          256u /* it can be chosen */
+#define QUORRA_ACCESSIBLE_IS_CHOSEN          512u /* it is chosen */
+#define QUORRA_ACCESSIBLE_IS_REPEATED        1024u /* its words are in the name of an element it stands in */
+#define QUORRA_ACCESSIBLE_IS_ANNOTATION      2048u /* it is the annotation `number` and `generation` name */
+#define QUORRA_ACCESSIBLE_NAME               0u /* what it is called */
+#define QUORRA_ACCESSIBLE_VALUE              1u /* what a field holds */
+#define QUORRA_ACCESSIBLE_DESCRIPTION        2u /* what is said about it beside its name; empty for most */
+#define QUORRA_ACCESSIBLE_LANGUAGE           3u /* the language of its words, a BCP 47 tag */
+#define QUORRA_ACCESSIBLE_ADDRESS            4u /* the address a link leads to */
+#define QUORRA_ACCESSIBLE_TEXT               5u /* the whole text of the page it is on */
+#define QUORRA_ACCESSIBLE_BY_WORD            0u
+#define QUORRA_ACCESSIBLE_BY_LINE            1u
+#define QUORRA_ACCESSIBLE_BY_PARAGRAPH       2u
+#define QUORRA_ACCESSIBLE_ACT_PRESS          0u /* what a press on it does */
+#define QUORRA_ACCESSIBLE_ACT_SHOW           1u /* it is scrolled into view, and no further */
+/* One element. Places are in device pixels of the viewport. */
+typedef struct quorra_accessible_element {
+    uint64_t id;     /* the same from one reading to the next for the same element of a page */
+    size_t   parent; /* the element it stands in, which is before it, or SIZE_MAX */
+    uint32_t kind;   /* a QUORRA_ACCESSIBLE_KIND_* */
+    uint32_t flags;  /* the QUORRA_ACCESSIBLE_IS_* that hold */
+    uint32_t level;
+    uint32_t number;
+    uint32_t generation;
+    float    bounds[4]; /* left, top, right, bottom */
+    size_t   text_from; /* its characters in its page's text: the first */
+    size_t   text_to;   /* and the one after the last */
+    size_t   table;     /* the table it is a cell of, or SIZE_MAX */
+    size_t   row;       /* from 0, as `column` is */
+    size_t   column;
+    size_t   row_span;
+    size_t   column_span;
+} quorra_accessible_element;
+/* Everything there is to tell now, freed with quorra_accessible_free. */
+int32_t quorra_window_accessible_read(const quorra_window *window, quorra_accessible **read);
+void quorra_accessible_free(quorra_accessible *read);
+/* Whether that is still what there is to tell. */
+int32_t quorra_window_accessible_stands(const quorra_window *window, const quorra_accessible *read, bool *stands);
+/* How many elements, each after the one it stands in, in the order a person meets them; and the one the
+ * page's own keyboard focus is on, or SIZE_MAX. Either may be NULL. */
+int32_t quorra_accessible_count(const quorra_accessible *read, size_t *count, size_t *focus);
+int32_t quorra_accessible_element_read(const quorra_accessible *read, size_t index,
+                                       quorra_accessible_element *element);
+/* `part` is one of the six texts. Two-call idiom; QUORRA_NO_ANSWER where the element has no such text. */
+int32_t quorra_accessible_text(const quorra_accessible *read, size_t index, uint32_t part, char *out, size_t cap,
+                               size_t *needed);
+/* The characters of the text of the page the element is on: how many bytes of it each is, and its place, four
+ * floats as `bounds` is. `cap` and `needed` are in characters. What the page drew as one is one character. */
+int32_t quorra_accessible_characters(const quorra_accessible *read, size_t index, uint32_t *bytes, float *places,
+                                     size_t cap, size_t *needed);
+/* The characters that each word, line or paragraph of it begins at, `unit` a QUORRA_ACCESSIBLE_BY_*. */
+int32_t quorra_accessible_starts(const quorra_accessible *read, size_t index, uint32_t unit, size_t *starts,
+                                 size_t cap, size_t *needed);
+/* Does a QUORRA_ACCESSIBLE_ACT_* with the element, wherever the page has moved since it was read.
+ * QUORRA_NO_ANSWER where it does no such thing, or is not in the window any more. */
+int32_t quorra_window_accessible_act(quorra_window *window, const quorra_accessible *read, size_t index,
+                                     uint32_t act);
 
 /* The small bar that comes beside words once they are marked, with commands of the menus. It takes no
  * keyboard and is no more than a second way: any key, a scroll or the pointer gone away ends it. */
@@ -4203,6 +4349,38 @@ int32_t quorra_settings_list_back(quorra_settings *settings, quorra_list *list, 
 #define QUORRA_START_SEARCH       15u /* the empty line that searches a long list; empty where the list is short */
 #define QUORRA_START_NONE_FOUND   16u /* what stands in the list's place while a search finds none */
 int32_t quorra_start_read(quorra_settings *settings, quorra_start **start);
+/* Errands (ADRs 11657, 11659): what a person comes for with a file in the hand, each a tile of a window without
+ * a document. `row` is the row of the menus that is its command, for quorra_menu_text's label and large picture;
+ * one that is done `on_the_pages` opens the file as a document. */
+#define QUORRA_ERRAND_SENTENCE 0u /* under its name */
+#define QUORRA_ERRAND_ASKS_FOR 1u /* the title of the chooser for its file */
+#define QUORRA_ERRAND_WORD     2u /* after --errand on a command line */
+#define QUORRA_ERRAND_HEADING  3u /* over all of them */
+#define QUORRA_ERRAND_WORKS    4u /* said while an archive copy is made */
+#define QUORRA_ERRAND_STOP     5u /* the button that ends it */
+#define QUORRA_ERRAND_ONE_AT_A_TIME 6u /* said of another that is begun meanwhile */
+size_t quorra_errand_count(void);
+int32_t quorra_errand_read(size_t errand, size_t *row, bool *on_the_pages);
+int32_t quorra_errand_text(size_t errand, uint32_t part, char *out, size_t cap, size_t *needed);
+/* `errand` begins with the file `window` was opened on. Called before its first quorra_window_resize, and not
+ * followed by one unless the errand is done on the pages: no page is drawn, and the dialogue of the errand is
+ * owed from quorra_window_tick once the file is read, QUORRA_OWED_SMALLER or QUORRA_OWED_ARCHIVE, after a
+ * QUORRA_OWED_PASSWORD where it needs one. The line at its end is read as every line is. *Open* there opens the
+ * new file in this window, which then wants a size. QUORRA_WRONG_KIND for a window that has one already. */
+int32_t quorra_window_begin(quorra_window *window, size_t errand);
+/* What the caller's program does with a file that was written, said before the first is: the line at the end
+ * offers these beside *Open*, and each is owed when it is pressed. A window that is told of none offers *Open*
+ * alone. */
+#define QUORRA_HAND_SHOWS   1u /* shows it in its folder: QUORRA_OWED_SHOW_FILE */
+#define QUORRA_HAND_SENDS   2u /* gives it to the program for mail: QUORRA_OWED_SEND_FILE */
+#define QUORRA_HAND_GOES_ON 4u /* begins an errand with it: QUORRA_OWED_BEGIN_ERRAND */
+int32_t quorra_window_hands(quorra_window *window, uint32_t hands);
+/* What `window` is making, which ends with it. Escape with Shift, by quorra_window_press, stops it. */
+#define QUORRA_WORK_NOTHING 0u
+#define QUORRA_WORK_ARCHIVE 1u /* an archive copy: no line above the page speaks of it while it is made */
+#define QUORRA_WORK_COPY    2u /* another copy, whose line has a button that stops it */
+int32_t quorra_window_work(const quorra_window *window, uint32_t *work);
+int32_t quorra_owed_errand(const quorra_owed *owed, size_t index, size_t *errand);
 void quorra_start_free(quorra_start *start);
 size_t quorra_start_len(const quorra_start *start);
 /* Whether the file in `row` is gone: it can be looked for, or forgotten. What is found is opened by its path. */

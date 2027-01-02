@@ -41,12 +41,13 @@ use pdf_transform::{Budget, Level, MemorySinks, Policy, Source};
 use viewer_core::{Archiving, Command, DocumentId, Secret};
 
 use crate::WordError;
+use crate::errand::ending::{Made, Written};
 
 /// The word that chooses a window's conversion: `--archive <target>:<profile>`.
 pub const ARCHIVE: &str = "--archive";
 
-/// What the confined window says when its archive key is pressed with nothing chosen: it draws
-/// no chooser, so the choice is the command line's (ADR 4444).
+/// What a confined window written for its boundary alone says when its archive key is pressed with nothing
+/// chosen: it draws no chooser, so the choice is the command line's (ADR 4444).
 pub const CHOOSE_ON_THE_COMMAND_LINE: &str = "nothing was converted: no target and profile were \
      chosen, and this window draws no chooser — start it with --archive <target>:<profile>, \
      2b:at-least-a-scan for one, and press Shift+A";
@@ -111,6 +112,29 @@ pub fn pressed(chosen: Option<&Archiving>) -> Pressed {
     }
 }
 
+/// What such a window says to Control+Shift+A, the other windows' steps again: the choice it holds stays, and
+/// another is the command line's (ADR 7198).
+pub const CHOOSE_AGAIN_ON_THE_COMMAND_LINE: &str = "nothing was converted, and the \
+     choice this window holds stays: this window draws no chooser, so another target or profile \
+     is chosen by starting it again with --archive <target>:<profile>";
+
+/// The archive key in a window that draws no chooser, pressed with `held` as the window holds it; `again` is
+/// Control held with it, which never converts under the choice it would change (ADR 7198).
+///
+/// # Errors
+///
+/// The sentence to say, where nothing is converted.
+pub fn pressed_without_a_chooser(
+    held: Option<&Archiving>,
+    again: bool,
+) -> Result<Archiving, &'static str> {
+    match held {
+        Some(_) if again => Err(CHOOSE_AGAIN_ON_THE_COMMAND_LINE),
+        Some(held) => Ok(held.clone()),
+        None => Err(CHOOSE_ON_THE_COMMAND_LINE),
+    }
+}
+
 /// One profile as a window offers it: the name a person chooses, and the one sentence the
 /// profile's file states about itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,16 +169,32 @@ pub fn offer_profiles_from(directory: PathBuf) {
     *held = Some(directory);
 }
 
-/// The operator's profiles and the files not offered, read now; empty where no directory is named.
+/// The operator's profiles, then the person's own ([`own`]), and the files not offered, read now.
 fn operators() -> (Vec<profiles::OperatorProfile>, Vec<profiles::NotOffered>) {
     let directory = OPERATORS_DIRECTORY
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone();
-    directory.map_or_else(
+    let (mut offered, mut refused) = directory.map_or_else(
         || (Vec::new(), Vec::new()),
         |directory| profiles::operators_profiles(&directory),
-    )
+    );
+    let (own, unread) = own::read();
+    refused.extend(unread);
+    for profile in own {
+        if offered.iter().any(|one| one.name == profile.name) {
+            refused.push(profiles::NotOffered {
+                path: profile.path,
+                why: format!(
+                    "the profile is named {:?}, which one of {ARCHIVE_PROFILES} already states",
+                    profile.name
+                ),
+            });
+        } else {
+            offered.push(profile);
+        }
+    }
+    (offered, refused)
 }
 
 /// Every shipped profile, in [`profiles::SHIPPED`]'s order, each with its sentence; then every
@@ -200,8 +240,7 @@ pub fn offered() -> Vec<Offered> {
     offered
 }
 
-/// What the chooser is called, in all three windows: its card's first line and the dialogues'
-/// title.
+/// What the chooser is called.
 pub const CHOOSING_TITLE: &str = "Convert to an Archive File (PDF/A)";
 
 /// What the chooser says under its title: what a profile is (ADR 1942), so that nobody reads
@@ -214,8 +253,8 @@ pub const CHOOSING: &str =
 /// confirms (ADR 1966).
 ///
 /// **The state is the window's and the lists are this module's**, the shape
-/// [`crate::Restrictions`] has: `quorra`'s card, the GTK dialogue and the Qt dialogue each draw
-/// these two lists and send back two indices, so three windows offer one list in one order. A
+/// [`crate::Restrictions`] has: a window of the C interface draws these two lists and sends back two
+/// indices; the others have [`steps`] (ADR 11667). A
 /// first choice starts on the first of each — PDF/A-2b and `refuse-any-loss`, the profile that
 /// loses nothing — and a choice made again starts on the one the window holds (ADR 2001); nothing
 /// converts until the person confirms.
@@ -390,7 +429,7 @@ pub fn beside(path: &Path, target: Target) -> PathBuf {
 }
 
 /// What a conversion to `target` puts in the place of its document's extension.
-fn ending(target: Target) -> String {
+pub(crate) fn ending(target: Target) -> String {
     let word = target
         .to_string()
         .to_ascii_lowercase()
@@ -527,7 +566,16 @@ struct Planned {
 /// The plan `asked` names, with the profile's own name, after the lines that say what the profile
 /// contributes; `None` where it cannot be made, and the last line says why.
 fn planned(asked: &Archiving, lines: &mut Vec<String>) -> Option<Planned> {
-    let (name, text, file) = the_profile(asked, lines)?;
+    let profile = the_profile(asked, lines)?;
+    planned_by(asked, profile, lines)
+}
+
+/// [`planned`], for a profile whose name, text and file are in hand.
+fn planned_by(
+    asked: &Archiving,
+    (name, text, file): (String, String, Option<PathBuf>),
+    lines: &mut Vec<String>,
+) -> Option<Planned> {
     let contribution = match Contribution::read(&text, asked.target) {
         Ok(contribution) => contribution,
         Err(error) => {
@@ -765,31 +813,87 @@ fn said(
 /// `crate::saving::write_after` does for a save (ADR 10550).
 #[must_use]
 pub fn write_beside(path: &Path, converted: &Converted) -> String {
-    let Some(bytes) = &converted.written else {
-        return format!(
-            "no {} file was written: the lines above say which requirement refused",
-            converted.asked.target
-        );
-    };
-    match crate::saving::write_after(path, &ending(converted.asked.target), bytes) {
-        Ok(to) => format!(
-            "converted to {} under the profile {:?}: wrote {} bytes to {}",
-            converted.asked.target,
-            converted.asked.profile,
-            bytes.len(),
-            crate::place::shown(&to)
-        ),
-        Err(refusal) => refusal,
-    }
+    put_beside(path, converted).map_or_else(|refusal| refusal, |written| wrote(&written, converted))
 }
 
+/// What the terminal says of `written`, the file of `converted`.
+#[must_use]
+pub fn wrote(written: &Written, converted: &Converted) -> String {
+    format!(
+        "converted to {} under the profile {:?}: wrote {} bytes to {}",
+        converted.asked.target,
+        converted.asked.profile,
+        written.bytes,
+        crate::place::shown(&written.path)
+    )
+}
+
+/// What is said after the reason where a worker is missing, in a window whose own process reads no document.
+pub const NOT_IN_THIS_PROCESS: &str = "This window reads no document in its own process, so it does not make the archive there either.";
+
+/// What kind of an archive `converted` is, for the line that says it is written.
+#[must_use]
+pub fn kind_of(converted: &Converted) -> String {
+    format!(
+        "It is an archive file of the kind {}, made by the profile {}.",
+        converted.asked.target, converted.asked.profile
+    )
+}
+
+/// [`write_beside`], for a window that goes on with the file.
+///
+/// # Errors
+///
+/// The sentence to say, where nothing was written.
+pub fn put_beside(path: &Path, converted: &Converted) -> Result<Written, String> {
+    let Some(bytes) = &converted.written else {
+        return Err(format!(
+            "no {} file was written: the lines above say which requirement refused",
+            converted.asked.target
+        ));
+    };
+    let written = crate::saving::write_after(path, &ending(converted.asked.target), bytes)?;
+    // A document that came out of another file has none of its own there to be measured.
+    let before = std::fs::metadata(path)
+        .ok()
+        .and_then(|found| usize::try_from(found.len()).ok());
+    Ok(Written {
+        path: written,
+        bytes: bytes.len(),
+        before,
+        made: Made::Archive,
+    })
+}
+
+mod own;
 pub(crate) mod runner;
+pub mod steps;
 
 pub use runner::{Arrived, Converter, NotStarted, STOP_KEY, Wake};
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// A window without a chooser converts to what it holds, and to nothing it would have to choose first.
+    #[test]
+    fn a_window_without_a_chooser_says_how_to_choose() {
+        let held = chosen("2b:at-least-a-scan").expect("a target and a shipped profile");
+        assert_eq!(
+            pressed_without_a_chooser(Some(&held), false),
+            Ok(held.clone())
+        );
+        assert_eq!(
+            pressed_without_a_chooser(Some(&held), true),
+            Err(CHOOSE_AGAIN_ON_THE_COMMAND_LINE)
+        );
+        for again in [false, true] {
+            assert_eq!(
+                pressed_without_a_chooser(None, again),
+                Err(CHOOSE_ON_THE_COMMAND_LINE)
+            );
+        }
+    }
 
     #[test]
     fn the_word_names_a_target_and_a_shipped_profile() {
@@ -1122,7 +1226,7 @@ mod tests {
     }
 
     /// `plain` under §7.6.4's standard security handler, with `user` as its user password.
-    pub(super) fn encrypted(plain: &[u8], user: &str) -> Vec<u8> {
+    pub(crate) fn encrypted(plain: &[u8], user: &str) -> Vec<u8> {
         use pdf_syntax::serialize::{
             Access, Assembly, Entropy, Form, Options, Protection, serialize_encrypted,
         };
@@ -1165,10 +1269,15 @@ mod tests {
 
     /// One page with one filled rectangle, its cross-reference table at the offsets it states:
     /// nothing in it a conversion to PDF/A-2b has to refuse.
-    pub(super) fn test_document() -> Vec<u8> {
+    pub(crate) fn test_document() -> Vec<u8> {
+        test_document_with("")
+    }
+
+    /// The same with `catalog` in its catalog.
+    pub(crate) fn test_document_with(catalog: &str) -> Vec<u8> {
         let content = b"0 0 1 rg 10 10 50 50 re f";
         let objects = [
-            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+            format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>"),
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R >>".to_owned(),
             format!(

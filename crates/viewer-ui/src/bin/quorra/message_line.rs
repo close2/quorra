@@ -85,6 +85,7 @@ impl App {
         let expected = self.viewer.may_have_something_to_say(document);
         self.issuers.forget(document);
         self.messages.forget(document);
+        self.endings.forget(document);
         self.messages.expect(document, expected);
         self.line = LineState::default();
         if self.give_the_line_its_row().is_some()
@@ -105,6 +106,10 @@ impl App {
         self.mind_the_marks();
         self.ask_what_was_left();
         self.remember_the_file_in_front();
+        if self.errand.take() == Some(viewer_host::errand::Errand::BlackOut) {
+            self.black_out_act(viewer_host::blackout::Act::Mark);
+            self.redraw();
+        }
     }
 
     /// The lines the document's own state makes, each once.

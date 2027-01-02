@@ -15,6 +15,7 @@
     reason = "test code: a fixture that cannot exercise the rule must fail loudly"
 )]
 
+use std::fmt::Write as _;
 use std::sync::{Mutex, PoisonError};
 
 use pdf_model::restriction::Operation;
@@ -167,11 +168,6 @@ const fn is_in_every_question(query: Query<'_>) -> bool {
     }
 }
 
-/// The one this seat does not put to its worker, whose answer would not be a viewer's.
-const fn is_owed(query: Query<'_>) -> bool {
-    matches!(query, Query::Attachments)
-}
-
 /// A window over the three pages, settled at page one.
 fn opened(endless: bool) -> Window {
     let mut window = Window::confined();
@@ -226,19 +222,13 @@ fn no_question_waits_for_a_worker_that_stands_still() {
         window.seat.ask(Query::CurrentPage),
         Ok(Answer::Page { index: 1, .. })
     ));
-    for query in every_question()
-        .into_iter()
-        .filter(|query| !is_owed(*query))
-    {
+    for query in every_question() {
         window.hear_of(query);
     }
     window.hear_until(|window| {
         window.seat.allowed(Operation::Extract).is_ok()
             && window.seat.marked_pages(DOCUMENT).is_ok()
     });
-    for query in every_question().into_iter().filter(|query| is_owed(*query)) {
-        assert!(!window.seat.knows(query), "{query:?} is never answered");
-    }
 }
 
 /// The rest of what a window asks of its seat.
@@ -315,6 +305,56 @@ fn a_page_without_end_holds_back_only_what_it_would_say() {
     assert!(matches!(window.seat.ask(Query::Focus), Err(NotYet)));
 }
 
+/// A page of `operators` that leave no mark.
+fn a_page_of_many(operators: usize) -> Vec<u8> {
+    let contents = "0 g\n".repeat(operators);
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        "<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Resources << >> /Contents 4 0 R >>"
+            .to_owned(),
+        format!(
+            "<< /Length {} >>\nstream\n{contents}\nendstream",
+            contents.len()
+        ),
+    ];
+    let mut out = String::from("%PDF-2.0\n");
+    let mut table = String::from("0000000000 65535 f \n");
+    for (number, object) in (1..).zip(&objects) {
+        let _ = writeln!(table, "{:010} 00000 n ", out.len());
+        let _ = writeln!(out, "{number} 0 obj\n{object}\nendobj");
+    }
+    let xref = out.len();
+    let _ = write!(
+        out,
+        "xref\n0 5\n{table}trailer << /Size 5 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF"
+    );
+    out.into_bytes()
+}
+
+/// How far a page has got is known while it is read, and only then: what a window says of a long wait.
+#[test]
+fn a_page_being_read_says_how_far_it_has_got() {
+    let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut window = Window::confined();
+    assert!(window.seat.being_read().is_none(), "nothing is open");
+    window.open(a_page_of_many(3_000_000));
+    let mut seen = Vec::new();
+    while window.seat.waits() {
+        // Nothing wakes the window for a figure: it looks.
+        window.hear();
+        if let Some((_, reading)) = window.seat.being_read()
+            && reading.operators > 0
+            && seen.last() != Some(&reading.operators)
+        {
+            seen.push(reading.operators);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(seen.len() > 2 && seen.is_sorted(), "{seen:?}");
+    assert!(window.seat.being_read().is_none(), "the page is there");
+}
+
 /// What was sent together is done in order, and heard in order.
 #[test]
 fn what_is_sent_together_is_done_in_order() {
@@ -350,12 +390,13 @@ fn what_is_sent_together_is_done_in_order() {
     );
 }
 
-/// Words that are to be matched otherwise than the worker matches them are not looked up in its stead.
+/// Words that are to be matched otherwise are not answered as they were matched before, and are as soon as
+/// the worker has looked for them so.
 #[test]
-fn a_search_read_otherwise_is_not_answered() {
+fn a_search_read_otherwise_is_answered_anew() {
     let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
     let mut window = opened(false);
-    let find = Query::Find("alpha");
+    let find = Query::Find("alph");
     window.hear_of(find);
     assert!(matches!(window.seat.ask(find), Ok(Answer::Found(places)) if places.len() == 1));
     window.seat.match_as(Matching {
@@ -363,7 +404,8 @@ fn a_search_read_otherwise_is_not_answered() {
         ..Matching::default()
     });
     assert!(matches!(window.seat.ask(find), Err(NotYet)));
-    assert!(matches!(window.seat.query(find), Answer::None));
+    window.hear_of(find);
+    assert!(matches!(window.seat.ask(find), Ok(Answer::Found(places)) if places.is_empty()));
 }
 
 /// **No worker, no reader**: the seat says which program is missing and answers nothing. It is run as a

@@ -14,7 +14,8 @@
 # 11444) are asked about in every look, in windows whose place for settings and lists is a folder of the check's own. So
 # is taking a word out of a document (ADR 11495), and the new file is opened and searched for it. What an
 # organisation fixes (ADR 11537) is asked about with values of its own in the registry, which needs an administrator.
-# A smaller copy (ADR 11591) is asked for in every look, and once saved, stopped and closed over.
+# A smaller copy (ADR 11591) is asked for in every look, and once saved, stopped and closed over. So are the
+# tiles of a window without a document (ADR 11685), and once an errand is done from each of its beginnings.
 #
 #   pwsh tools/check-winui-window.ps1 -Window <Quorra.App.exe> -Document <file.pdf> -Shots <directory>
 #
@@ -463,6 +464,13 @@ function Get-Button([int]$process, [string]$called, [int]$seconds = 12) {
 }
 function Get-Text([int]$process, [string]$called, [int]$seconds = 12) {
   Wait-For $process { $_.Name -like $called -and $_.Kind -eq 'Text' } $seconds
+}
+# What the line above the page offers: a button of its own, or in a narrow window one in the list behind it.
+function Get-Offer([int]$process, [string]$called) {
+  $beside = Get-Button $process $called 3
+  if ($beside) { return $beside }
+  Press (Get-Button $process 'What to Do')
+  Get-Button $process $called
 }
 # A command by its words, from the list of all of them.
 function Run-Command([int]$process, [string]$words) {
@@ -2143,7 +2151,7 @@ function Show-Smaller([string]$look, [switch]$Whole) {
         Type-Keys '{ENTER}'
         $asked = Give-Place $copy "$look-smaller-place"
         Verdict ($asked.There -and $asked.Typed -eq $copy) 'Enter goes on, and the system asks for the place' "proposed '$($asked.Proposed)'"
-        $said = Get-Text $id 'The smaller copy is written*' 30
+        $said = Get-Text $id 'Written: quorra-smaller-copy*' 30
         $gone = $null -eq (Get-Says $id '*' 1)
         Verdict ($null -ne $said -and $gone) 'the dialogue goes, and the line says what it came to' "'$($said.Name)'"
         $before, $after = (Get-Item $drawing).Length, $(if (Test-Path $copy) { (Get-Item $copy).Length } else { 0 })
@@ -2202,6 +2210,127 @@ function Show-Smaller([string]$look, [switch]$Whole) {
   }
 }
 Show-Smaller 'light' -Whole
+
+# One thing with a file (ADRs 11657 to 11659 and 11685): the tiles of a window without a document, an errand done
+# there without a page, and what is offered at its end. With `-Whole` once: the file is opened, one is begun on the
+# command line in each of its three ways, and a word that names none.
+function Show-Errands([string]$look, [switch]$Whole) {
+  $copy = Join-Path ([IO.Path]::GetTempPath()) 'quorra-errand-copy.pdf'
+  Remove-Item $copy -ErrorAction SilentlyContinue
+  $names = "Make Smaller$dots", "Make an Archive Copy$dots", "Black Out$dots"
+  $tiles = { @(Read-Elements $id | Where-Object { $_.Kind -eq 'Button' -and $_.Element.Current.AutomationId -like 'errand-*' }) }
+  $script:began = @()
+  try {
+    $one = Start-Window @()
+    $script:began += $one
+    $id = $one.Id
+    Step "the tiles in $look" {
+      $first = Wait-For $id { $_.Kind -eq 'Button' -and $_.Element.Current.AutomationId -eq 'errand-smaller' } 120
+      Set-Size $id $wide 760
+      Come-Forward $id
+      $has = & $tiles
+      Verdict ((($has | ForEach-Object Name) -join '|') -eq ($names -join '|') -and -not ($has | Where-Object { -not $_.Help })) `
+        'a window without a document has a tile for each errand, each with its sentence' (($has | ForEach-Object { "$($_.Name) $($_.Help)" }) -join ' | ')
+      $inside = Test-Inside $id
+      Verdict $inside.Whole 'the tiles end inside the window' $inside.Found
+      (Get-Button $id "Open$dots").Element.SetFocus()
+      $went = foreach ($key in '{TAB}', '{RIGHT}', '{RIGHT}', '{LEFT}', '{TAB}') { Type-Keys $key; Get-Focus }
+      $wanted = "Button '$($names[0])'", "Button '$($names[1])'", "Button '$($names[2])'", "Button '$($names[1])'"
+      Verdict ((($went | Select-Object -First 4) -join '|') -eq ($wanted -join '|') -and $went[4] -notin $wanted) `
+        'the tiles are one stop of Tab, with the arrows between them' ($went -join ', then ')
+      Shoot "$look-errands"
+      Set-Size $id 400 700
+      $has = & $tiles
+      $inside = Test-Inside $id
+      $tops = @($has | ForEach-Object { $_.Element.Current.BoundingRectangle.Top } | Select-Object -Unique)
+      Verdict ($inside.Whole -and $tops.Count -eq 3) 'in a narrow window they stand beneath each other' "$($inside.Found); tops at $($tops -join ', ')"
+      Shoot "$look-errands-narrow"
+      Set-Size $id $wide 760
+    }
+    Step "a smaller copy without a document in $look" {
+      (& $tiles)[0].Element.SetFocus()
+      Type-Keys '{ENTER}'
+      $asked = Give-Place $drawing "$look-errands-which"
+      Verdict ($asked.There -and $asked.Typed -eq $drawing) 'a tile pressed with the keyboard asks for its file' "'$($asked.Typed)'"
+      $way = Get-Way $id 'Lose nothing*' 60
+      $title = (Get-Window $id).Name
+      Verdict ($null -ne $way -and $title -eq 'quorra') 'the dialogue comes over this window, which shows no document' "'$($way.Name)', the title '$title'"
+      Shoot "$look-errands-smaller"
+      if (-not $Whole) {
+        $null = Close-Dialogue $id
+        $focus = Get-Focus
+        Verdict ($focus -eq "Button '$($names[0])'") 'once it is closed the keyboard is on its tile again' "the keyboard at $focus"
+        return
+      }
+      (Get-Pattern (Get-Way $id 'Good for the screen*') $selection).Select()
+      $null = Get-Says $id '* becomes *' 90
+      (Get-Way $id 'Good for the screen*').Element.SetFocus()
+      Type-Keys '{ENTER}'
+      $asked = Give-Place $copy "$look-errands-place"
+      $said = Get-Text $id '*quorra-errand-copy*' 60
+      $focus = Get-Focus
+      $offers = @('Open', 'Show in Folder', "Next$dots" | ForEach-Object { Get-Offer $id $_ })
+      $sends = Get-Button $id "Send$dots" 1
+      Verdict ((Test-Path $copy) -and $null -ne $said -and $offers.Count -eq 3) 'at its end a line says what was written and what can be done with it' "'$($said.Name)'; $(($offers | ForEach-Object Name) -join ', ')"
+      Write-Host "Send$dots is there: $($null -ne $sends)"
+      Verdict ($focus -eq "Button '$($names[0])'") 'and the keyboard is on its tile again' "the keyboard at $focus"
+      $under = (& $tiles)[0].Element.Current.BoundingRectangle.Top -gt $said.Element.Current.BoundingRectangle.Bottom
+      Verdict $under 'the line covers none of the tiles' "above them: $under"
+      Shoot "$look-errands-done"
+    }
+    if (-not $Whole) { return }
+    Step 'what is next with the new file' {
+      Press (Get-Offer $id "Next$dots")
+      $title = Get-Text $id 'What Next?'
+      $rows = @(Read-Elements $id | Where-Object { $_.Name -in $names -and $_.Kind -in 'RadioButton', 'ListItem' } | ForEach-Object Name)
+      Verdict ($null -ne $title -and $rows -contains $names[1] -and $rows -notcontains $names[0]) 'Next offers the others and not the one just done' ($rows -join ', ')
+      Shoot "$look-errands-next"
+      $null = Close-Dialogue $id
+      Press (Get-Offer $id 'Open')
+      $title = Get-Title $id '*quorra-errand-copy*' 30
+      Wait-Paper $id
+      $page = Read-Page $id
+      Verdict ($title -like '*quorra-errand-copy*' -and $page.Words -eq '1') 'Open shows the new file in this window' "'$title', page '$($page.Words)'"
+      Come-Forward $id
+      Shoot "$look-errands-opened"
+      Push-Paper $id
+      Run-Command $id 'next document'
+      $still = Get-Title $id '*quorra-errand-copy*'
+      Verdict ($still -like '*quorra-errand-copy*') 'and the file it was made of is no tab beside it' "'$still'"
+    }
+    Step 'an errand begun on the command line' {
+      $one = Start-Window '--errand', 'smaller', "`"$drawing`""
+      $script:began += $one
+      $id = $one.Id
+      $way = Get-Way $id 'Lose nothing*' 120
+      Verdict ($null -ne $way) '--errand smaller begins with the dialogue' "'$($way.Name)'"
+      Close-Dialogue $id | Out-Null
+      $one = Start-Window '--errand', 'archive', "`"$drawing`""
+      $script:began += $one
+      $id = $one.Id
+      $asks = Wait-For $id { $_.Kind -eq 'Button' -and $_.Element.Current.AutomationId -eq 'PrimaryButton' } 120
+      Verdict ($null -ne $asks) '--errand archive begins with the choice of an archive file' "'$($asks.Name)'"
+      Come-Forward $id
+      Shoot "$look-errands-archive"
+      $one = Start-Window '--errand', 'black-out', "`"$drawing`""
+      $script:began += $one
+      $id = $one.Id
+      $says = Get-Text $id 'Drag over words*' 120
+      Verdict ($null -ne $says) '--errand black-out opens the document with the tool in the hand' "'$($says.Name)'"
+      Come-Forward $id
+      Shoot "$look-errands-black-out"
+      $one = Start-Window '--errand', 'fold', "`"$drawing`""
+      $script:began += $one
+      $says = Get-Text $one.Id '--errand is followed by*' 120
+      Verdict ($says.Name -like '*smaller, archive, black-out') 'a word that names none is answered with those that do' "'$($says.Name)'"
+    }
+  } finally {
+    $script:began | Where-Object { $_ -and -not $_.HasExited } | ForEach-Object { Stop-Process -Id $_.Id -Force }
+    $script:began = @()
+    Remove-Item $copy -ErrorAction SilentlyContinue
+  }
+}
+Show-Errands 'light' -Whole
 
 Show-Papers 'light'
 Show-People 'light' -Whole
@@ -2956,10 +3085,10 @@ function Show-BlackOut([string]$look) {
       $came = $false
       for ($press = 0; $press -lt 8 -and -not $came; $press++) {
         Type-Keys '{F6}'
-        $came = (Get-Focus) -eq "Button 'Open the New File'"
+        $came = (Get-Focus) -in "Button 'What Was Taken Out'", "Button 'What to Do'"
       }
       Verdict $came 'F6 comes to the line and its first button' "the keyboard at $(Get-Focus)"
-      if ($came) { Type-Keys '{ENTER}' } else { Press (Get-Button $id 'Open the New File') }
+      Press (Get-Offer $id 'Open')
       $title = Get-Title $id '*quorra-to-give-away.pdf*page*'
       Verdict ($title -like '*quorra-to-give-away.pdf*page*') 'which opens the new file beside the first' "'$title'"
       Push $id 600 40
@@ -3226,6 +3355,7 @@ function Show-Look([string]$look) {
   Show-Papers $look
   Show-People $look
   Show-Smaller $look
+  Show-Errands $look
   Show-Comments $look
   Show-LastFiles $look
   Show-Signatures $look
@@ -3246,6 +3376,121 @@ function Use-Setting([string]$key, [string]$name, [int]$is, [scriptblock]$then) 
     else { Set-ItemProperty -Path $key -Name $name -Value $was -Type DWord }
   }
 }
+
+# What a screen reader is told of the pages (ADR 11635), on a document of this script's own: what each element
+# is called and is, and the order, are what its structure states. Two pages of 700 by 300 points: on the first a
+# heading, a paragraph with a link to the second in its midst, and a field that holds Ada; on the second a
+# heading. Without `$Tagged` it is the same pages and no structure.
+function New-Told([string]$path, [switch]$Tagged) {
+  $stream = { param($words) "<< /Length $($words.Length) >>`nstream`n$words`nendstream" }
+  $first = '/H1 <</MCID 0>> BDC BT /F0 24 Tf 60 240 Td (Harbour lights) Tj ET EMC ' +
+    '/P <</MCID 1>> BDC BT /F0 12 Tf 60 200 Td (They burn, as ) Tj ET EMC ' +
+    '/Link <</MCID 2>> BDC BT /F0 12 Tf 160 200 Td (the list) Tj ET EMC ' +
+    '/P <</MCID 3>> BDC BT /F0 12 Tf 220 200 Td ( says.) Tj ET EMC'
+  $structure = if ($Tagged) { '/MarkInfo << /Marked true >> /StructTreeRoot 10 0 R' } else { '' }
+  Write-Objects $path @(
+    "<< /Type /Catalog /Pages 2 0 R /Lang (en-GB) $structure /AcroForm << /Fields [9 0 R] /DA (/F0 12 Tf 0 g) /DR << /Font << /F0 7 0 R >> >> >> >>"
+    '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>'
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 700 300] /Contents 5 0 R /StructParents 0 /Tabs /S /Resources << /Font << /F0 7 0 R >> >> /Annots [8 0 R 9 0 R] >>'
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 700 300] /Contents 6 0 R /StructParents 1 /Resources << /Font << /F0 7 0 R >> >> >>'
+    (& $stream $first)
+    (& $stream '/H1 <</MCID 0>> BDC BT /F0 24 Tf 60 240 Td (The list) Tj ET EMC')
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'
+    '<< /Type /Annot /Subtype /Link /Rect [160 196 210 212] /StructParent 2 /Dest [4 0 R /Fit] >>'
+    '<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /TU (Your name) /V (Ada) /F 4 /Rect [60 80 260 110] /P 3 0 R /StructParent 3 >>'
+    '<< /Type /StructTreeRoot /K 11 0 R /ParentTreeNextKey 4 /ParentTree << /Nums [0 [12 0 R 13 0 R 14 0 R 13 0 R] 1 [16 0 R] 2 14 0 R 3 15 0 R] >> >>'
+    '<< /Type /StructElem /S /Document /P 10 0 R /K [12 0 R 13 0 R 15 0 R 16 0 R] >>'
+    '<< /Type /StructElem /S /H1 /P 11 0 R /Pg 3 0 R /K 0 >>'
+    '<< /Type /StructElem /S /P /P 11 0 R /Pg 3 0 R /K [1 14 0 R 3] >>'
+    '<< /Type /StructElem /S /Link /P 13 0 R /Pg 3 0 R /K [2 << /Type /OBJR /Obj 8 0 R >>] >>'
+    '<< /Type /StructElem /S /Form /P 11 0 R /Pg 3 0 R /K << /Type /OBJR /Obj 9 0 R >> >>'
+    '<< /Type /StructElem /S /H1 /P 11 0 R /Pg 4 0 R /K 0 >>')
+}
+# The page's own elements, in the order they are told in.
+function Read-Told([int]$process) {
+  @(Read-Elements $process | Where-Object { $_.Element.Current.AutomationId -like 'page-*' })
+}
+function Show-Told {
+  $tagged = Join-Path ([IO.Path]::GetTempPath()) 'quorra-told.pdf'
+  $plain = Join-Path ([IO.Path]::GetTempPath()) 'quorra-told-plain.pdf'
+  New-Told $tagged -Tagged
+  New-Told $plain
+  $pages = [System.Windows.Automation.TextPattern]
+  $reader = Start-Window $tagged
+  $id = $reader.Id
+  try {
+    Step 'a tagged page told to a screen reader' {
+      $null = Wait-For $id { $_.Name -eq 'Harbour lights' } 60
+      $told = Read-Told $id
+      $found = ($told | ForEach-Object { "$($_.Kind) '$($_.Name)'" }) -join ', '
+      Write-Host "the page is told as: $found"
+      $order = @('Document page 1 of 2', 'Text Harbour lights', 'Text They burn, as the list says.', 'Hyperlink the list', 'Edit Your name')
+      $named = @($told | Where-Object Name | ForEach-Object { "$($_.Kind) $($_.Name)" } | Where-Object { $_ -in $order })
+      Verdict (($named -join '|') -eq ($order -join '|')) 'a heading, a paragraph, a link and a field are told in the order of the structure' $found
+      $heading = $told | Where-Object Name -eq 'Harbour lights' | Select-Object -First 1
+      $level = $heading.Element.GetCurrentPropertyValue([System.Windows.Automation.AutomationElement]::HeadingLevelProperty)
+      Verdict ("$level" -match '(Level1|80051)$') 'the heading is one of the first level' "$level"
+      $field = $told | Where-Object { $_.Name -eq 'Your name' } | Select-Object -First 1
+      $holds = (Get-Pattern $field $value).Current.Value
+      Verdict ($holds -eq 'Ada') 'the field says what it holds' "'$holds'"
+      # Both begin 60 points from the page's left edge, and the field is 200 points wide.
+      $at = $heading.Element.Current.BoundingRectangle
+      $box = $field.Element.Current.BoundingRectangle
+      $point = $box.Width / 200
+      Verdict ([Math]::Abs($at.Left - $box.Left) -le 2 * $point + 2 -and $at.Top -ge $box.Top - 190 * $point -and $at.Bottom -le $box.Top - 110 * $point) `
+        'the heading is said to be where it is seen' "the heading at $at, the field at $box"
+    }
+    Step 'the text of a page by paragraph and by word' {
+      $page = Read-Told $id | Where-Object Kind -eq 'Document' | Select-Object -First 1
+      $range = (Get-Pattern $page $pages).DocumentRange
+      $all = $range.GetText(-1)
+      Verdict ($all.StartsWith("Harbour lights`nThey burn, as the list says.")) 'the page has its text' "'$all'"
+      $part = $range.FindText('burn', $false, $false)
+      $part.ExpandToEnclosingUnit([System.Windows.Automation.Text.TextUnit]::Paragraph)
+      $paragraph = $part.GetText(-1)
+      $null = $part.Move([System.Windows.Automation.Text.TextUnit]::Word, 1)
+      $word = $part.GetText(-1)
+      Verdict ($paragraph.Trim() -eq 'They burn, as the list says.' -and $word.Trim() -eq 'burn,') `
+        'it is read by paragraph and by word' "the paragraph '$paragraph', a word on '$word'"
+      $link = Read-Told $id | Where-Object Kind -eq 'Hyperlink' | Select-Object -First 1
+      $words = (Get-Pattern $page $pages).RangeFromChild($link.Element).GetText(-1)
+      Verdict ($words.Trim() -eq 'the list') 'a link has its place in the text' "'$words'"
+    }
+    Step 'a link followed by a screen reader' {
+      $page = Read-Told $id | Where-Object Kind -eq 'Document' | Select-Object -First 1
+      $page.Element.SetFocus()
+      Start-Sleep -Milliseconds 700
+      $before = Get-Focus
+      Press (Read-Told $id | Where-Object Kind -eq 'Hyperlink' | Select-Object -First 1)
+      $next = Wait-For $id { $_.Name -eq 'The list' -and $_.Kind -eq 'Text' }
+      $told = Read-Told $id
+      $found = ($told | ForEach-Object { "$($_.Kind) '$($_.Name)'" }) -join ', '
+      Verdict ($null -ne $next -and 'Harbour lights' -notin $told.Name) 'a link pressed turns the page, and the new page is told' $found
+      $after = Get-Focus
+      Verdict ($before -eq "Document 'page 1 of 2'" -and $after -eq "Document 'page 2 of 2'") 'the keyboard is on the page that is shown' "$before, then $after"
+    }
+    Shoot 'told'
+  } finally {
+    if (-not $reader.HasExited) { Stop-Process -Id $id -Force }
+  }
+  $reader = Start-Window $plain
+  $id = $reader.Id
+  try {
+    Step 'an untagged page told to a screen reader' {
+      $said = Wait-For $id { $_.Name -like 'this document states no logical structure*' } 60
+      $told = Read-Told $id
+      $found = ($told | ForEach-Object { "$($_.Kind) '$($_.Name)'" }) -join ', '
+      Verdict ($null -ne $said -and 'Your name' -in $told.Name) 'a page without a structure says so, and tells of its field' $found
+      # No structure says what its words are, so they are no elements of their own and stand in the page's text.
+      $page = $told | Where-Object Kind -eq 'Document' | Select-Object -First 1
+      $all = (Get-Pattern $page $pages).DocumentRange.GetText(-1)
+      Verdict ($all -like '*Harbour lights*They burn, as the list says.*') 'and its words are read in its text' "'$all'"
+    }
+  } finally {
+    if (-not $reader.HasExited) { Stop-Process -Id $id -Force }
+  }
+}
+Show-Told
 
 Step 'the dark theme' {
   Use-Setting 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' 'AppsUseLightTheme' 0 { Show-Look 'dark' }

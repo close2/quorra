@@ -461,12 +461,14 @@ pub enum ActKind {
     CopyForPeople = 49,
     /// *Make Smaller…*: its dialogue put up, `quorra_window_smaller_open` (ADR 11588).
     MakeSmaller = 50,
+    /// What is next with the file that was written: a list put up by `quorra_window_list_read` (ADR 11659).
+    NextErrand = 51,
 }
 
 impl ActKind {
     /// How many acts this build answers with: `QUORRA_ACT_COUNT`. Not part of `quorra_abi_check`,
     /// for [`KeyKind::COUNT`]'s reason; `quorra_act_name` names one a caller has no arm for.
-    pub const COUNT: u32 = 51;
+    pub const COUNT: u32 = 52;
 
     /// The act a window act is, and the number it carries: [`WindowAct::ScrollBy`]'s distance, the
     /// place of [`WindowAct::ShowPanel`]'s tab or [`WindowAct::Layout`]'s arrangement, and zero for
@@ -603,6 +605,7 @@ impl ActKind {
             48 => Self::TakeOut,
             49 => Self::CopyForPeople,
             50 => Self::MakeSmaller,
+            51 => Self::NextErrand,
             _ => return None,
         })
     }
@@ -662,6 +665,7 @@ impl ActKind {
             Self::TakeOut => "TakeOut\0",
             Self::CopyForPeople => "CopyForPeople\0",
             Self::MakeSmaller => "MakeSmaller\0",
+            Self::NextErrand => "NextErrand\0",
         }
     }
 

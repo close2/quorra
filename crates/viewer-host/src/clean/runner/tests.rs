@@ -166,11 +166,10 @@ fn made(copying: Copying, bytes: Vec<u8>, password: Option<&str>) -> (Cleaner, F
     (cleaner, finished)
 }
 
-/// What was marked is gone from the new file, the account of it came back, and the new file is the one
-/// *Open the New File* opens.
+/// What was marked is gone from the new file, and the account of it came back.
 #[test]
 fn what_is_marked_is_taken_out_in_the_worker() {
-    let (cleaner, finished) = made(Copying::BlackedOut, marked(""), None);
+    let (_, finished) = made(Copying::BlackedOut, marked(""), None);
     let bytes = finished.made.expect("made").expect("not stopped").bytes;
     let holds = |word: &[u8]| bytes.windows(word.len()).any(|part| part == word);
     assert!(!holds(b"Miller") && holds(b"Dear"));
@@ -179,20 +178,14 @@ fn what_is_marked_is_taken_out_in_the_worker() {
     };
     assert_eq!((page.page, page.places, page.letters), (1, 1, 6));
     assert_eq!(finished.account.sought, Some(1));
-    assert_eq!(
-        cleaner.new_file_of(DocumentId(7)),
-        Some(PathBuf::from("copy.pdf"))
-    );
-    assert_eq!(cleaner.new_file_of(DocumentId(8)), None);
 }
 
 /// Text that clips cannot be cut for certain (ISO 32000-2 §9.3.6): no file, and the page is named.
 #[test]
 fn what_cannot_be_taken_out_is_no_file_and_has_its_page() {
-    let (cleaner, finished) = made(Copying::BlackedOut, marked("7 Tr"), None);
+    let (_, finished) = made(Copying::BlackedOut, marked("7 Tr"), None);
     assert!(finished.made.is_err(), "{:?}", finished.made);
     assert_eq!(finished.account.kept, [(1, Obstacle::Letters)]);
-    assert_eq!(cleaner.new_file_of(DocumentId(7)), None);
 }
 
 /// A document that opens with a password makes a new file that opens with the same one, and only so.

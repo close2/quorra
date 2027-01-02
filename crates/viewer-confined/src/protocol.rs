@@ -40,13 +40,16 @@
 //! | `by_method` | whether an operation is allowed, and which pages have marks for removal |
 //! | `steps` | what *Undo* and *Redo* would do |
 //! | `measurement` | §12.9's measurement and a located point |
+//! | `address` | a table keyed by the addresses of this process's own objects |
 //! | `panels`, `display_list`, `windowed`, `script_dialogues`, `published_policy` | the larger payloads |
 //! | `script_calls` | a call on the window's script runner, and its answer |
 
+mod address;
 mod answer;
 mod by_method;
 pub(crate) mod changes;
 mod command;
+mod crosses;
 pub(crate) mod display_list;
 mod edit;
 mod error;
@@ -56,12 +59,15 @@ mod frame;
 mod last_sent;
 mod marks;
 mod measurement;
+mod methods;
 mod panels;
 mod payload;
 mod published_policy;
 mod query;
+mod readings;
 pub(crate) mod script_calls;
 mod script_dialogues;
+mod signed;
 mod steps;
 #[cfg(test)]
 mod tests;
@@ -83,6 +89,9 @@ pub use error::{ProtocolError, Uncarried};
 pub(crate) use event::{decode_events, encode_events};
 pub(crate) use frame::{encode_handshake, header, parse_frame_header};
 pub(crate) use marks::{Carries, Marks, decode_route, encode_route};
+pub(crate) use methods::{
+    body_of_answered, decode_answered, decode_method, encode_answered, encode_method, still_stands,
+};
 pub(crate) use payload::HeldLists;
 pub(crate) use query::{OwnedQuery, decode_query, encode_frame_query, encode_query};
 pub(crate) use steps::{decode_steps, decode_steps_of, encode_steps, encode_steps_of};
@@ -101,7 +110,7 @@ pub(crate) use wire::{Reader, Writer};
 /// question — and a host would discover that at the worst moment there is, in the middle of putting
 /// a reader back after a death, as a refusal of something the reader never asked for. The greeting
 /// is the cheap place to find it out instead.
-pub(crate) const MAGIC: &[u8; 8] = b"PDFVCF52";
+pub(crate) const MAGIC: &[u8; 8] = b"PDFVCF55";
 
 /// This protocol as its greeting names it: [`MAGIC`], and the build stamp of the sources on both
 /// ends, which refuses a worker built from another tree (ADR 4123).
@@ -227,6 +236,9 @@ pub(crate) const FRAME_ALLOWED: u8 = 18;
 /// Frame kind: which pages of one document have marks for removal on them, from the host with the
 /// document's number, and from the worker with the pages (`by_method`, ADR 11597).
 pub(crate) const FRAME_MARKED_PAGES: u8 = 19;
+/// Frame kind: what else a window asks that `viewer-core` answers by a method, from the host with the
+/// question, and from the worker with the answer (`methods`, ADR 11639).
+pub(crate) const FRAME_METHOD: u8 = 20;
 
 /// Writes a [`FRAME_READ_ON`]'s payload: whether the answer waits for the page's end.
 pub(crate) fn encode_read_on(to_its_end: bool) -> Vec<u8> {

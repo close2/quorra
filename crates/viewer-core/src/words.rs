@@ -18,21 +18,37 @@ use pdf_model::progress::Speculation;
 use pdf_model::view::{Drawn, Listed};
 use pdf_render::Command as Drawing;
 
+use crate::elsewhere::{ReadsElsewhere, unless_stopped};
 use crate::redaction::{Place, over_the_words};
 use crate::select::{Matching, Order};
 
 /// Reads the words of a document's pages: [`crate::Viewer::words`]'s answer.
 #[derive(Debug)]
 pub struct WordsReader {
+    from: From,
+    count: usize,
+    stop: Speculation,
+}
+
+/// Where a [`WordsReader`] reads.
+#[derive(Debug, Clone)]
+enum From {
+    /// In this process.
+    Here(Arc<Here>),
+    /// Where the document is, which was in this state ([`crate::Viewer::words_count`]).
+    Elsewhere(Arc<dyn ReadsElsewhere>, u64),
+}
+
+/// What a reading in this process holds.
+#[derive(Debug)]
+struct Here {
     document: Arc<pdf_syntax::Document>,
     /// The view as it stood, less what a window draws pale, which says nothing else.
     view: pdf_model::view::ViewState,
     fonts: Arc<pdf_model::FontCache>,
     references: Arc<pdf_model::reference::Supply>,
-    count: usize,
     tagged: bool,
     drawn: Drawn,
-    stop: Speculation,
 }
 
 /// What one page says.
@@ -84,13 +100,26 @@ impl WordsReader {
         let mut view = open.view.clone();
         view.draw_pale(std::collections::BTreeSet::new());
         Self {
-            document: Arc::clone(&open.document),
-            drawn: view.drawn(),
-            view,
-            fonts: Arc::clone(&open.fonts),
-            references: Arc::clone(&open.references),
+            from: From::Here(Arc::new(Here {
+                document: Arc::clone(&open.document),
+                drawn: view.drawn(),
+                view,
+                fonts: Arc::clone(&open.fonts),
+                references: Arc::clone(&open.references),
+                tagged: pdf_model::structure::MarkInfo::read(&open.document).marked,
+            })),
             count: open.page_count,
-            tagged: pdf_model::structure::MarkInfo::read(&open.document).marked,
+            stop: Speculation::new(),
+        }
+    }
+
+    /// The reader of a document of `count` pages that another process has open: it asks `there`, which
+    /// has the document in the state `words_count` names.
+    #[must_use]
+    pub fn elsewhere(there: Arc<dyn ReadsElsewhere>, count: usize, words_count: u64) -> Self {
+        Self {
+            from: From::Elsewhere(there, words_count),
+            count,
             stop: Speculation::new(),
         }
     }
@@ -107,10 +136,23 @@ impl WordsReader {
         self.stop.clone()
     }
 
+    /// This reader once more, stopped by nobody.
+    #[must_use]
+    pub fn again(&self) -> Self {
+        Self {
+            from: self.from.clone(),
+            count: self.count,
+            stop: Speculation::new(),
+        }
+    }
+
     /// The words of page `page`, or nothing where there is no such page or the reading was stopped.
     #[must_use]
     pub fn read(&self, page: usize) -> Option<PageWords> {
-        self.page(page).map(|read| read.words)
+        match &self.from {
+            From::Here(here) => here.page(page, &self.stop).map(|read| read.words),
+            From::Elsewhere(there, _) => unless_stopped(&self.stop, |stop| there.words(page, stop)),
+        }
     }
 
     /// Where `needle` stands on page `page`, as shapes a mark for removal is made of: the places
@@ -121,7 +163,15 @@ impl WordsReader {
     /// A page without an object of its own has no places: no save could write a mark on it.
     #[must_use]
     pub fn places(&self, page: usize, needle: &str, matching: Matching) -> Option<Vec<Place>> {
-        let read = self.page(page)?;
+        let here = match &self.from {
+            From::Here(here) => here,
+            From::Elsewhere(there, _) => {
+                return unless_stopped(&self.stop, |stop| {
+                    there.places(page, needle, matching, stop)
+                });
+            }
+        };
+        let read = here.page(page, &self.stop)?;
         if read.object.id.is_none() {
             return Some(Vec::new());
         }
@@ -142,13 +192,35 @@ impl WordsReader {
         Some(places)
     }
 
+    /// Whether `page`, read with an `earlier` reader of the same document, may say something else now:
+    /// what an edit changed is read again, and no other page.
+    #[must_use]
+    pub fn has_moved(&self, earlier: &Self, page: &PageWords) -> bool {
+        if self.count != earlier.count {
+            return true;
+        }
+        match (&self.from, &earlier.from) {
+            (From::Here(now), From::Here(earlier)) => {
+                !Arc::ptr_eq(&now.document, &earlier.document)
+                    || !Arc::ptr_eq(&now.references, &earlier.references)
+                    || earlier.drawn.moved_to(&now.drawn).reaches(&page.listed)
+            }
+            // Which page an edit changed is known where the document is, and a page that says the same
+            // costs there what finding that out does.
+            (From::Elsewhere(_, now), From::Elsewhere(_, earlier)) => now != earlier,
+            _ => true,
+        }
+    }
+}
+
+impl Here {
     /// Page `page` interpreted, with what each of the two readings above needs of it.
-    fn page(&self, page: usize) -> Option<Read> {
-        if self.stop.is_cancelled() {
+    fn page(&self, page: usize, stop: &Speculation) -> Option<Read> {
+        if stop.is_cancelled() {
             return None;
         }
         let object = self.view.pages_of(&self.document).get(page)?;
-        let read = self.stop.during(|| {
+        let read = stop.during(|| {
             pdf_model::content::interpret_importing(
                 &self.document,
                 &object,
@@ -158,7 +230,7 @@ impl WordsReader {
             )
         });
         // What a stopped reading left is a part of the page.
-        if self.stop.is_cancelled() {
+        if stop.is_cancelled() {
             return None;
         }
         let unnamed = read.codes_without_a_character;
@@ -181,16 +253,6 @@ impl WordsReader {
             placed: read.text_layer,
             object,
         })
-    }
-
-    /// Whether `page`, read with an `earlier` reader of the same document, may say something else now:
-    /// what an edit changed is read again, and no other page.
-    #[must_use]
-    pub fn has_moved(&self, earlier: &Self, page: &PageWords) -> bool {
-        !Arc::ptr_eq(&self.document, &earlier.document)
-            || self.count != earlier.count
-            || !Arc::ptr_eq(&self.references, &earlier.references)
-            || earlier.drawn.moved_to(&self.drawn).reaches(&page.listed)
     }
 }
 
@@ -220,7 +282,87 @@ fn has_a_picture(commands: &[Drawing]) -> bool {
     })
 }
 
+/// What a page says, taken apart to be carried to another process.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PageWordsParts {
+    /// The page's readback.
+    pub text: Arc<str>,
+    /// Each run of it that reads from right to left, and whether the page stored it the way it is
+    /// displayed (ISO 32000-2 §14.8.2.5.3).
+    pub runs: Vec<(Range<usize>, bool)>,
+    /// What of it §8.11 hides.
+    pub hidden: Vec<Range<usize>>,
+    /// Whether the document claims §14.8.1's conventions.
+    pub tagged: bool,
+    /// Why the page, or some of it, cannot be searched.
+    pub unsearched: Option<Unsearched>,
+}
+
 impl PageWords {
+    /// This page without its words: what [`WordsReader::has_moved`] asks of it, for whoever gave the
+    /// words away.
+    #[must_use]
+    pub fn emptied(&self) -> Self {
+        Self {
+            text: Arc::from(""),
+            order: Arc::default(),
+            unsearched: self.unsearched,
+            listed: self.listed.clone(),
+        }
+    }
+
+    /// What [`Self::from_parts`] makes this page's words of again.
+    #[must_use]
+    pub fn parts(&self) -> PageWordsParts {
+        let (runs, hidden, tagged) = self.order.parts();
+        PageWordsParts {
+            text: Arc::clone(&self.text),
+            runs,
+            hidden,
+            tagged,
+            unsearched: self.unsearched,
+        }
+    }
+
+    /// The words another process read. `None` where a range is none of the text, or the ranges are not
+    /// in order: nothing [`Self::parts`] answers.
+    ///
+    /// Only the reader that asked for them can say whether they still hold ([`WordsReader::has_moved`]).
+    #[must_use]
+    pub fn from_parts(parts: PageWordsParts) -> Option<Self> {
+        let PageWordsParts {
+            text,
+            runs,
+            hidden,
+            tagged,
+            unsearched,
+        } = parts;
+        let in_order = |mut ranges: &mut dyn Iterator<Item = &Range<usize>>| {
+            let ranges = &mut ranges;
+            let mut last = 0;
+            ranges.all(|range| {
+                let follows = range.start >= last && text.get(range.clone()).is_some();
+                last = range.start;
+                follows
+            })
+        };
+        let disjoint = hidden
+            .windows(2)
+            .all(|two| matches!(two, [one, next] if one.end < next.start));
+        if !(in_order(&mut runs.iter().map(|(range, _)| range))
+            && in_order(&mut hidden.iter())
+            && disjoint)
+        {
+            return None;
+        }
+        Some(Self {
+            order: Arc::new(Order::from_parts(runs, hidden, tagged)),
+            text,
+            unsearched,
+            listed: Listed::default(),
+        })
+    }
+
     /// Every place of `needle` on the page, as ranges of its readback, in their order. Nothing for an
     /// empty needle.
     #[must_use]

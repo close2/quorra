@@ -4,11 +4,13 @@
 use viewer_core::DocumentId;
 use viewer_host::answering::NOT_ANSWERED_YET;
 use viewer_host::clean::{Choosing as Cleaning, CopyTo};
+use viewer_host::errand::ending::Written;
+use viewer_host::errand::hands;
 use viewer_host::for_people::{Choosing, Next};
 use viewer_host::list_dialogue::{ListAsked, ListOf};
 use viewer_host::locked::Told;
-use viewer_host::message_line::about;
-use viewer_host::{clean, earlier_states, for_people};
+use viewer_host::message_line::{Reply, Saying, Subject, about};
+use viewer_host::{archiving, clean, earlier_states, for_people};
 use viewer_ui::chrome::ListPress;
 use winit::keyboard::Key;
 
@@ -142,6 +144,12 @@ impl App {
             self.ask_for_a_copy(Some(copying));
         } else if let ListOf::Recent(listed) = &asks {
             self.recent_chosen(listed, &answer);
+        } else if let ListOf::Next(written) = &asks {
+            if let Some(errand) = written.next_chosen(&answer)
+                && let Err(why) = hands::begin(errand, &written.path)
+            {
+                self.raise(about::why_not(&why));
+            }
         } else if asks == ListOf::EarlierStates {
             let many = self.viewer.states_of(document);
             if let Some(state) = earlier_states::answered(&answer, many) {
@@ -197,19 +205,74 @@ impl App {
         let Some(finished) = self.cleaner.collect() else {
             return;
         };
-        let saying = clean::landed(&finished);
+        let (saying, written) = clean::landed(&finished);
         clean::withdraw_the_answered(
             &mut self.messages,
             finished.document,
             &finished.copying,
             &saying,
+            written.is_some(),
         );
         viewer_host::tell!(
             "note: {} {}",
             crate::said(&saying.sentence),
             crate::said(&saying.longer)
         );
-        self.raise_about(finished.document, saying);
+        match written {
+            Some(written) => self.raise_the_end(finished.document, written, saying),
+            None => self.raise_about(finished.document, saying),
+        }
+    }
+
+    /// `saying` of `document`, which was made into `written`, with what can be done with that (ADR 11658).
+    pub(crate) fn raise_the_end(&mut self, document: DocumentId, written: Written, saying: Saying) {
+        let saying = self.endings.ended(document, written, saying);
+        self.raise_about(document, saying);
+    }
+
+    /// The archive copy of the document at `path` is made: it is written beside it, and said.
+    pub(crate) fn archive_copy_finished(
+        &mut self,
+        path: &std::path::Path,
+        converted: &archiving::Converted,
+    ) {
+        let document = converted.document;
+        match archiving::put_beside(path, converted) {
+            Ok(written) => {
+                viewer_host::tell!("note: {}", archiving::wrote(&written, converted));
+                let saying = about::a_new_file(&written, &archiving::kind_of(converted));
+                self.raise_the_end(document, written, saying);
+            }
+            Err(why) => {
+                viewer_host::tell!("note: {}", crate::said(&why));
+                self.raise_about(document, about::no_archive_copy(&why));
+            }
+        }
+    }
+
+    /// What is done with the file that was written of the document in front: a button of the line at its end.
+    pub(crate) fn with_the_written(&mut self, reply: Reply) {
+        let front = self.documents.focused();
+        let Some(written) = self.endings.of(front).cloned() else {
+            return;
+        };
+        let done = match reply {
+            Reply::OpenTheNewFile => {
+                self.messages.withdraw(Some(front), Subject::CleanCopy);
+                self.open_one(written.path);
+                return;
+            }
+            Reply::NextErrand => {
+                let asked = written.next_asked();
+                return self.put_up_the_list(ListOf::Next(written), asked);
+            }
+            Reply::ShowInFolder => hands::show_in_folder(&written.path),
+            Reply::SendTheFile => hands::send(&written.path),
+            _ => return,
+        };
+        if let Err(why) = done {
+            self.raise(about::why_not(&why));
+        }
     }
 
     /// Whether `notes` say that there was nothing to save, while the save is the first step of a copy

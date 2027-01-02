@@ -168,6 +168,7 @@ impl Conversion {
             unmapped_types: _,
             removed_files: _,
             removed_unreferenced_resources: _,
+            undecodable_profiles: _,
             attachments: _,
             collection: _,
             carried_transfers: _,

@@ -6,9 +6,12 @@ use pdf_syntax::Name;
 use pdf_syntax::Object;
 
 use super::{
-    Cmyk, Context, DeviceFamily, Route, Selected, SpaceKind, State, ThroughDefault, Walk, classify,
-    icc_profile, is_pattern, reaches_process_cmyk, resolve_space,
+    Cmyk, Context, DeviceFamily, MissingProfile, Route, Selected, SpaceKind, State, ThroughDefault,
+    Walk, classify, icc_profile, is_pattern, reaches_process_cmyk, resolve_space,
 };
+
+/// What a report calls the site of a `cs` or `CS` operator.
+pub(super) const SELECTED_BY_NAME: &str = "a colour space operator";
 
 impl Walk<'_> {
     /// A device colour operator — `g`, `rg`, `k` and their stroking twins — which selects its
@@ -73,6 +76,11 @@ impl Walk<'_> {
         };
         let selected = if is_pattern(self.document, &resolved) {
             Selected::Pattern
+        } else if let Some(missing) = resolved
+            .as_array()
+            .and_then(|items| MissingProfile::of(self.document, items))
+        {
+            Selected::WithoutAProfile(missing)
         } else {
             Selected::Plain
         };
@@ -99,7 +107,7 @@ impl Walk<'_> {
             &resolved,
             &place,
             context,
-            "a colour space operator",
+            SELECTED_BY_NAME,
             state.blending.kind,
             state.blending.profile.as_ref(),
         );

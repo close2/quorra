@@ -1,25 +1,16 @@
 //! The window's half: a comparison under way, on a thread that asks a worker one page after another.
 
 use std::path::PathBuf;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use confined_transport::{Canceller, Host, Provided, SentDescriptor, TransportError};
+use confined_transport::{Canceller, Host};
 use pdf_difference::{Report, Seen, Survey};
-use pdf_sandbox::lockdown::Profile;
-use pdf_sandbox::{Allowance, Ended};
 use pdf_syntax::{FileBytes, Secret};
 
-use crate::wire::{self, Held, Opening};
-use crate::{IDENTITY, WORKER_PATH_VARIABLE, WORKER_PROGRAM};
-
-/// How many threads of the worker spend processor time at once: the two it draws on, and the one that
-/// waits for them and does the rest.
-const THREADS: u32 = 3;
-
-/// The most bytes of a worker's sentence that are kept.
-const LONGEST_SENTENCE: usize = 512;
+use crate::asking::{Handed, Lost, Worker, refused};
+use crate::wire::{self, Opening};
 
 /// What a comparison may take. The worker ends each answer itself long before the first of these; they
 /// are for one that does not.
@@ -186,17 +177,6 @@ impl Drop for Comparison {
     }
 }
 
-/// Why a question has no answer.
-#[derive(Debug, thiserror::Error)]
-enum Lost {
-    /// The worker is gone, or not to be believed, and another may do better.
-    #[error("{0}")]
-    Worker(String),
-    /// No worker will answer it: the document does not open, or there is no worker.
-    #[error("{0}")]
-    ForGood(String),
-}
-
 /// The comparison's thread.
 struct Run<W> {
     asked: Asked,
@@ -281,44 +261,15 @@ impl<W: Fn()> Run<W> {
 
     /// Starts a worker and hands it the document.
     fn open(&self) -> Result<(Host, Survey), Lost> {
-        let program = match &self.asked.program {
-            Some(program) => program.clone(),
-            None => {
-                confined_transport::program_beside_executable(WORKER_PROGRAM, WORKER_PATH_VARIABLE)
-                    .map_err(|missing| {
-                        Lost::ForGood(format!(
-                            "{WORKER_PROGRAM} was {missing}; build it with `cargo build -p \
-                             {WORKER_PROGRAM}`, or name it in {WORKER_PATH_VARIABLE}"
-                        ))
-                    })?
-            }
-        };
-        let mut host =
-            Host::start_under(&program, &IDENTITY, Profile::Interpreter, &self.canceller)
-                .map_err(|error| Lost::ForGood(error.to_string()))?;
-        host.offer(Box::new(|request| {
-            pdf_font::provider::open_a_face(request)
-                .map(|(identity, content)| Provided { identity, content })
-        }));
-        let bytes = &self.asked.bytes;
-        #[cfg(unix)]
-        let descriptor = bytes.descriptor();
-        #[cfg(not(unix))]
-        let descriptor: Option<SentDescriptor<'_>> = None;
-        let whole = if descriptor.is_some() {
-            std::borrow::Cow::Borrowed(&[][..])
-        } else {
-            bytes.read(0..bytes.len())
-        };
+        let worker = self.worker();
+        let mut host = worker.start()?;
+        let (held, descriptor) = Handed::of(&self.asked.bytes);
         let payload = wire::encode_open(Opening {
-            document: match descriptor {
-                Some(_) => Held::OnDisk(u64::try_from(bytes.len()).unwrap_or(u64::MAX)),
-                None => Held::Bytes(&whole),
-            },
+            document: held.as_held(),
             password: self.asked.password.as_ref().map_or("", Secret::reveal),
         });
-        drop(whole);
-        let answer = self.exchange(&mut host, wire::FRAME_OPEN, &payload, descriptor)?;
+        drop(held);
+        let answer = worker.exchange(&mut host, wire::FRAME_OPEN, &payload, descriptor)?;
         let survey = match answer {
             (wire::FRAME_SURVEY, bytes) => pdf_difference::wire::read_survey(&bytes)
                 .map_err(|error| Lost::Worker(error.to_string()))?,
@@ -327,82 +278,24 @@ impl<W: Fn()> Run<W> {
         Ok((host, survey))
     }
 
+    fn worker(&self) -> Worker<'_> {
+        Worker {
+            program: self.asked.program.as_deref(),
+            an_answer: self.asked.bounds.an_answer,
+            canceller: &self.canceller,
+        }
+    }
+
     fn look(&self, host: &mut Host, page: usize) -> Result<Seen, Lost> {
         let question = wire::encode_look(page);
-        match self.exchange(host, wire::FRAME_LOOK, &question, None)? {
+        match self
+            .worker()
+            .exchange(host, wire::FRAME_LOOK, &question, None)?
+        {
             (wire::FRAME_SEEN, bytes) => pdf_difference::wire::read_seen(&bytes)
                 .map_err(|error| Lost::Worker(error.to_string())),
             (kind, bytes) => Err(refused(kind, &bytes, Lost::Worker)),
         }
-    }
-
-    /// One question and its answer, with the worker ended where it spends more than its time on it.
-    fn exchange(
-        &self,
-        host: &mut Host,
-        kind: u8,
-        payload: &[u8],
-        descriptor: Option<SentDescriptor<'_>>,
-    ) -> Result<(u8, Vec<u8>), Lost> {
-        let gone = || Lost::Worker("the worker is gone".to_owned());
-        let canceller = &self.canceller;
-        let process = canceller.process_id().ok_or_else(gone)?;
-        let allowance = Allowance::start_on(process, self.asked.bounds.an_answer, THREADS);
-        let (answered, ended) = std::thread::scope(|scope| {
-            let (done, waiting) = channel::<()>();
-            let watching = std::thread::Builder::new()
-                .name("what-changed-clock".to_owned())
-                .spawn_scoped(scope, move || watch(canceller, &allowance, &waiting))
-                .map_err(|error| Lost::ForGood(format!("no clock could be kept: {error}")))?;
-            let answered = host.exchange(kind, payload, descriptor);
-            drop(done);
-            // The watch ends the worker or nothing; a fault in it is a worker nobody timed.
-            let ended = watching.join().map_err(|_| gone())?;
-            Ok((answered, ended))
-        })?;
-        match (answered, ended) {
-            (_, Some(Ended::Spent)) => Err(Lost::Worker(
-                "the worker spent its time on one answer".to_owned(),
-            )),
-            (_, Some(Ended::Ceiling { after })) => Err(Lost::Worker(format!(
-                "the worker gave no answer in {} seconds",
-                after.as_secs()
-            ))),
-            (Err(TransportError::Cancelled), None) => Err(Lost::ForGood("stopped".to_owned())),
-            (Err(error), None) => Err(Lost::Worker(error.to_string())),
-            (Ok((_, bytes)), None) if bytes.len() > wire::MOST_ANSWERED => {
-                Err(Lost::Worker(format!("an answer of {} bytes", bytes.len())))
-            }
-            (Ok(answer), None) => Ok(answer),
-        }
-    }
-}
-
-/// Waits until the answer is there, and kills the worker where its time is over first.
-fn watch(canceller: &Canceller, allowance: &Allowance, answered: &Receiver<()>) -> Option<Ended> {
-    loop {
-        let wait = match allowance.next_wait() {
-            Ok(wait) => wait,
-            Err(ended) => {
-                canceller.kill();
-                return Some(ended);
-            }
-        };
-        if answered.recv_timeout(wait) != Err(RecvTimeoutError::Timeout) {
-            return None;
-        }
-    }
-}
-
-/// An answer that is not the one asked for: the worker's own sentence, or one about its kind.
-fn refused(kind: u8, bytes: &[u8], lost: fn(String) -> Lost) -> Lost {
-    if kind == wire::FRAME_REFUSED {
-        lost(confined_transport::untrusted::sentence(
-            bytes,
-            LONGEST_SENTENCE,
-        ))
-    } else {
-        Lost::Worker(format!("an answer of kind {kind}, which is none to this"))
     }
 }
 

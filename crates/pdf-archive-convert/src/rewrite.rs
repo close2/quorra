@@ -1168,6 +1168,9 @@ pub enum Rewrite {
     /// [`Decision::Stated`]: super::Decision::Stated
     /// [`Decision::Configured`]: super::Decision::Configured
     DerivedEmbeddedFile,
+    /// An attached PDF's stream holds the file this converter made of it, of a part of PDF/A the
+    /// target admits an attachment of (`super::attached_pdfs`, `doc/adr/11651`).
+    AttachedPdfConverted,
     /// Every associated file's stream states the media type the operator's configuration supplied.
     ///
     /// ISO 19005-4 section 6.9, by way of §14.13.2, requires an associated file's embedded stream to
@@ -1864,7 +1867,9 @@ impl Rewrite {
                  button's /N is a subdictionary holding that form alone, with the AS selecting it; \
                  a check box's or radio button's that states no caption is a subdictionary of the \
                  states its AS and section 12.7.5.2.3 name, each drawing the border and \
-                 background it states, or nothing where it states neither, as this viewer draws it"
+                 background it states, or nothing where it states neither, as this viewer draws \
+                 it; and a line or a mark drawn by hand that reaches past its annotation's Rect \
+                 has the Rect made large enough, without which section 8.10.2 cuts it off"
             }
             Self::SubstituteFontProgram => {
                 "a font the file renders and does not embed gains one of the faces this program \
@@ -2181,6 +2186,11 @@ impl Rewrite {
                  permission handler ISO 32000 does not define and no conforming processor can \
                  consult"
             }
+            Self::AttachedPdfConverted => {
+                "an attached PDF the target does not admit is converted to a part of PDF/A it does \
+                 admit and stays an attached file, and the report names each with what its own \
+                 conversion lost"
+            }
             Self::DerivedEmbeddedFile => {
                 "an embedded file the target does not admit is replaced by what a program this \
                  configuration declares derived from it, so the attachment in the archive is a \
@@ -2406,7 +2416,8 @@ impl Rewrite {
             Self::ProfileAlternateWritten => {
                 "an ICCBased colour space whose profile this reader cannot draw through is \
                  written as the Alternate space ISO 32000-2 \u{a7}8.6.5.5 draws it in, or the \
-                 device space of its N"
+                 device space of its N; one that names no stream as the device space of as many \
+                 components as its colours state, and a default colour space entry naming one goes"
             }
             Self::IccComponentCountRestated => {
                 "an ICCBased profile stream whose N is missing or disagrees with its profile \
@@ -2551,6 +2562,7 @@ impl Rewrite {
             Self::Jpeg2000ColourSpecifications => "jpeg2000-colour-specifications",
             Self::SignatureValueRemoved => "signature-value-removed",
             Self::ForeignPermissionHandlers => "foreign-permission-handlers",
+            Self::AttachedPdfConverted => "attached-pdf-converted",
             Self::DerivedEmbeddedFile => "derived-embedded-file",
             Self::SuppliedMediaType => "supplied-media-type",
             Self::PreservedAsPage => "preserved-as-page",
@@ -4185,7 +4197,7 @@ struct Rewriter<'a> {
     /// The graphics states whose overprint mode becomes 0.
     overprint_modes: Option<&'a super::overprint::OverprintModes>,
     /// The space each unreadable ICC profile's `ICCBased` arrays are written as, by profile.
-    profile_alternates: Option<&'a BTreeMap<ObjectId, Object>>,
+    profile_alternates: Option<&'a super::icc::Spaces>,
     /// The profiles whose `ICCBased` arrays are written `DeviceCMYK` (`doc/adr/2098`).
     duplicate_profiles: Option<&'a BTreeSet<ObjectId>>,
     /// The `N` each `ICCBased` profile stream restates, by stream (`doc/adr/2099`).
@@ -4719,6 +4731,11 @@ impl Rewriter<'_> {
             let mut appearance = Dictionary::new();
             appearance.insert(Name::new(&b"N"[..]), normal);
             out.insert(Name::new(&b"AP"[..]), Object::Dictionary(appearance));
+            if let Some(rect) = appearances.rects.get(&id) {
+                // The stream is clipped to its box, and the box is mapped onto this rectangle.
+                let edges = rect.iter().map(|edge| Object::Real(f64::from(*edge)));
+                out.insert(Name::new(&b"Rect"[..]), Object::Array(edges.collect()));
+            }
             count(applied, Rewrite::AppearanceDictionary);
             changed = true;
         }

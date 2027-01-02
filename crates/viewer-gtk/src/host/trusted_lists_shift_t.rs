@@ -70,6 +70,9 @@ fn shift_t(host: &Rc<RefCell<Host>>) -> Option<(gtk4::Window, String)> {
         .borrow_mut()
         .key(gtk4::gdk::Key::T, viewer_host::Modifiers::SHIFT);
     assert!(taken, "Shift + T is a key the window binds");
+    turn_until(host, "decided the key", |host| {
+        host.state.behind_the_turn.is_empty()
+    });
     let dialogue = the_question(host)?;
     let text = descendants(dialogue.upcast_ref())
         .into_iter()
@@ -148,6 +151,7 @@ fn a_bound_policy_s_reference_goes_with_shift_t_to_the_refresh() {
     // about fetching the policy itself, and Shift + T is declined while that one waits.
     {
         let mut host = host.borrow_mut();
+        host.waits_for_the_worker(&mut std::collections::VecDeque::new());
         host.state.restrictions = host
             .state
             .restrictions
@@ -172,7 +176,7 @@ fn a_bound_policy_s_reference_goes_with_shift_t_to_the_refresh() {
         let mut host = host.borrow_mut();
         let focused = host.state.documents.focused();
         assert_eq!(
-            signed_under_a_policy::bind(|command| host.state.viewer.handle(command), focused),
+            signed_under_a_policy::bind(|command| host.came_of(command), focused),
             1,
             "the signature publishes its policy"
         );

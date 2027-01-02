@@ -20,7 +20,7 @@
 //! destinations, and why it can be finished here while the panel that would show it does not
 //! exist.
 
-use pdf_syntax::{Dictionary, Document, Object, Site, tree};
+use pdf_syntax::{Dictionary, Document, Name, Object, Site, tree};
 
 use crate::displayed_text::DisplayedText;
 
@@ -505,6 +505,97 @@ impl PageLabels {
                 .then(|| usize::try_from(index).ok())
                 .flatten()
         })
+    }
+
+    /// Whether these say no more than how many pages there are before one: none are stated, or one
+    /// range of decimal numbers without a prefix covers the whole document (ADR 11675).
+    pub(crate) fn only_count(&self) -> bool {
+        match self.ranges.as_slice() {
+            [] => true,
+            [only] => {
+                only.first <= 0
+                    && matches!(only.style, Some(Style::Decimal))
+                    && only.prefix.is_empty()
+            }
+            _ => false,
+        }
+    }
+
+    /// The labels of pages that stand in another order than the one these are of: page `n` of the
+    /// answer bears the label of the `n`th of `pages`, and pages that go on numbering as their
+    /// neighbour does are one range.
+    ///
+    /// A page these state no label for bears an empty one, since a range ends only where the next
+    /// begins.
+    pub(crate) fn over(&self, pages: impl Iterator<Item = crate::page_order::PageOfFile>) -> Self {
+        let mut ranges: Vec<Range> = Vec::new();
+        for (first, page) in pages.enumerate() {
+            // not a repair: page indices of this reader's, not values the file states.
+            let (Ok(first), Ok(of)) = (i64::try_from(first), i64::try_from(page.index())) else {
+                break;
+            };
+            let at = self.ranges.partition_point(|range| range.first <= of);
+            let stated = at.checked_sub(1).and_then(|at| self.ranges.get(at));
+            let new = stated.map_or_else(
+                || Range {
+                    first,
+                    style: None,
+                    prefix: String::new(),
+                    start: 1,
+                },
+                |range| Range {
+                    first,
+                    style: range.style,
+                    prefix: range.prefix.clone(),
+                    // not a repair: an offset this program computes from page indices.
+                    start: range
+                        .start
+                        .saturating_add(u32::try_from(of.saturating_sub(range.first)).unwrap_or(0)),
+                },
+            );
+            let goes_on = ranges.last().is_some_and(|last| {
+                // not a repair: as above.
+                let offset = u32::try_from(first.saturating_sub(last.first)).unwrap_or(0);
+                last.style == new.style
+                    && last.prefix == new.prefix
+                    && (new.style.is_none() || last.start.saturating_add(offset) == new.start)
+            });
+            if !goes_on {
+                ranges.push(new);
+            }
+        }
+        Self { ranges }
+    }
+
+    /// The number tree of these (§7.9.7), for a catalog's `/PageLabels`: one `/Nums` array, each range
+    /// under the page it begins at.
+    pub(crate) fn number_tree(&self) -> Dictionary {
+        let mut nums = Vec::with_capacity(self.ranges.len().saturating_mul(2));
+        for range in &self.ranges {
+            let mut entry = Dictionary::new();
+            if let Some(style) = range.style {
+                entry.insert(Name::new(&b"S"[..]), Object::Name(Name::new(style.name())));
+                if range.start != 1 {
+                    entry.insert(
+                        Name::new(&b"St"[..]),
+                        Object::Integer(i64::from(range.start)),
+                    );
+                }
+            }
+            if !range.prefix.is_empty() {
+                entry.insert(
+                    Name::new(&b"P"[..]),
+                    Object::String(
+                        pdf_syntax::text_string::encode_text_string(&range.prefix).into(),
+                    ),
+                );
+            }
+            nums.push(Object::Integer(range.first));
+            nums.push(Object::Dictionary(entry));
+        }
+        let mut tree = Dictionary::new();
+        tree.insert(Name::new(&b"Nums"[..]), Object::Array(nums.into()));
+        tree
     }
 
     /// Whether the document states any labels at all.

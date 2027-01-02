@@ -160,7 +160,14 @@ fn movie_clip(
             .content_type
             .as_deref()
             .is_some_and(super::container::is_mp4_video);
-    if shows_it {
+    let coding = match (&clip.data, clip.content_type.as_deref()) {
+        (Data::Embedded(file), Some(kind)) if shows_it => super::undecoded(document, kind, file),
+        _ => None,
+    };
+    if let Some(coding) = &coding {
+        clip.unhonoured.push(super::without_our_player(coding));
+    }
+    if shows_it && coding.is_none() {
         let stated = |key: &str| {
             action
                 .map(|action| document.get_key(action, key))

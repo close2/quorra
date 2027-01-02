@@ -23,6 +23,10 @@ fn offered(system: System, entry: &Entry) -> Option<String> {
         Does::Files(files) => Meaning::Window(WindowAct::Files(files)),
         Does::Layout(layout) => Meaning::Window(WindowAct::Layout(layout)),
         Does::RotateView(asked) => Meaning::Send(viewer_core::Command::RotateView(asked)),
+        Does::Pages(work) => Meaning::Send(viewer_core::Command::Edit(viewer_core::Edit::Pages {
+            which: viewer_core::WhichPages::InFront,
+            work,
+        })),
         Does::Panel(tab) => Meaning::Window(WindowAct::ShowPanel(tab)),
         Does::StepComment { onward } => return Some(format!("a step, onward: {onward}")),
         Does::WhatIChanged => Meaning::Window(WindowAct::ShowChanges),
@@ -304,6 +308,13 @@ const EXPECTED: &[(&str, &str)] = &[
     ("Undecided", "Window(Decide(NothingIndicated))"),
     ("Ticked", "Window(Decide(Marked))"),
     ("Not Ticked", "Window(Decide(Unmarked))"),
+    ("Quarter Left", "work: Turn(ThreeQuarters)"),
+    ("Quarter Right", "work: Turn(Quarter)"),
+    ("Half Way Round", "work: Turn(Half)"),
+    ("Delete Pages", "work: Delete"),
+    ("Duplicate Page", "work: Duplicate"),
+    ("Move Page Up", "work: Up"),
+    ("Move Page Down", "work: Down"),
     ("Is This Signed?", "Window(IsThisSigned)"),
     ("Show the Signed Version", "Window(SignedRevision)"),
     ("Show the Signed Page", "Window(AsSigned(Turned))"),
@@ -521,7 +532,7 @@ fn a_heading_is_shown_once_a_command_stands_under_it() {
     assert_eq!(
         shown,
         [
-            "File", "Edit", "View", "Go", "Comment", "Sign", "Document", "Help"
+            "File", "Edit", "View", "Go", "Comment", "Pages", "Sign", "Document", "Help"
         ]
     );
     let mut letters = BTreeSet::new();

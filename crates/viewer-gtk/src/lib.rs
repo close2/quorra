@@ -91,7 +91,7 @@ mod pcm_stream;
 mod showing;
 
 pub use confined::{ConfinedDevice, ConfinedWindow, Confining, DELIVERED as CONFINED_AS_DELIVERED};
-pub use host::{DELIVERED, Host, HostError, Opening, device_lane};
+pub use host::{DELIVERED, Host, HostError, Opening, confined_side, device_lane};
 
 /// How a command becomes bytes in the list of what a person has not saved: as it crosses to a confined
 /// worker (ADR 11291).

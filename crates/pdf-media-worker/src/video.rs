@@ -34,8 +34,8 @@
 //! # What is refused
 //!
 //! Interlaced H.264 — field pictures or MBAFF — which the decoder refuses by name and no decoder
-//! this program admits reads: [`VideoError::Interlaced`], which the host hands to this machine's
-//! own player and says so. Every other refusal of the decoder's is [`VideoError::Refused`] with the
+//! this program admits reads: [`VideoError::Interlaced`]. Such a clip is this machine's own
+//! player's, and is known by its headers before it is played (ADR 11636). Every other refusal of the decoder's is [`VideoError::Refused`] with the
 //! decoder's own words, and a picture past [`MAX_PICTURE_PIXELS`] is refused by its size.
 
 use rusty_h264_decoder::{DecodeError, Decoder};
@@ -108,11 +108,8 @@ pub struct Picture {
 /// Why a session stopped.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum VideoError {
-    /// Field or MBAFF coding, which no admitted decoder reads: handed to this machine's own player.
-    #[error(
-        "an interlaced H.264 stream ({0}), which no decoder this program admits reads; it is \
-         handed to this machine's own player"
-    )]
+    /// Field or MBAFF coding, which no admitted decoder reads.
+    #[error("an interlaced H.264 stream ({0}), which no decoder this program admits reads")]
     Interlaced(String),
     /// Anything else the stream or the decoder refuses, in its own words.
     #[error("{0}")]

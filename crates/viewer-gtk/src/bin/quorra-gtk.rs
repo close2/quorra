@@ -17,8 +17,10 @@ use pdf_model::view::WidgetAppearances;
 use gtk4::prelude::*;
 use gtk4::{gio, glib};
 use viewer_gtk::{Host, Opening};
+use viewer_host::errand::{self, Errand};
 use viewer_host::kept_settings::at_launch;
 use viewer_host::native_window::NativeWindow;
+use viewer_host::policy::NO_MACHINE_FONTS;
 use viewer_host::{IGNORE_RESTRICTIONS, Topic, Trace, parse_topics};
 
 /// What the command line asked for.
@@ -48,11 +50,19 @@ struct Arguments {
     /// `--cpu`: every page on the processor and no graphics device brought up, the word `quorra`
     /// takes for the same thing; the device draws otherwise (ADRs 2049, 2070).
     processor: bool,
-    /// `--confined`: the document opened in `pdf-view-worker` and every page taken from it, in a
-    /// window that serves what that boundary carries so far and names the rest (ADR 5005). Off by
-    /// default until the window on it does everything this one does (`doc/todo/15`).
-    confined: bool,
+    /// `--errand`: what is done with the document, from a file manager's menu say (ADR 11657).
+    errand: Option<Errand>,
+    /// [`FORMER_WINDOW`]: the window that was written for the confined boundary alone.
+    former_window: bool,
 }
+
+/// The documents are read by confined workers, in the window this program always opens
+/// (`doc/questions/A2871`). Off unless it is said.
+const CONFINED: &str = "--confined";
+
+/// The window that was written for the confined boundary alone and does less, until it is taken out
+/// (ADR 11640).
+const FORMER_WINDOW: &str = "--former-confined-window";
 
 /// Why a command line opens no document.
 #[derive(Debug, PartialEq, Eq)]
@@ -80,7 +90,8 @@ fn arguments(
     let mut widget_appearances = WidgetAppearances::Delegated;
     let mut proxy_pages = viewer_host::stand_in::RETAINED_PAGES;
     let mut processor = false;
-    let mut confined = false;
+    let mut errand = None;
+    let (mut confined, mut former_window, mut machine_faces) = (false, false, true);
     let mut words = words.into_iter();
     while let Some(word) = words.next() {
         if said
@@ -98,10 +109,16 @@ fn arguments(
             proxy_pages = viewer_host::stand_in::retained_pages(words.next().as_deref())?;
         } else if word == viewer_host::start::CHOSEN {
             // What follows was chosen in the window without a document (ADR 11488).
+        } else if word == errand::WORD {
+            errand = Some(Errand::named(words.next().as_deref())?);
         } else if word == "--cpu" {
             processor = true;
-        } else if word == "--confined" {
+        } else if word == CONFINED {
             confined = true;
+        } else if word == FORMER_WINDOW {
+            former_window = true;
+        } else if word == NO_MACHINE_FONTS {
+            machine_faces = false;
         } else if word == "--trace" {
             topics = parse_topics("")?;
         } else if let Some(list) = word.strip_prefix("--trace=") {
@@ -117,7 +134,25 @@ fn arguments(
             )));
         }
     }
+    if !machine_faces && !confined {
+        return Err(
+            format!("{NO_MACHINE_FONTS} is about the workers that {CONFINED} starts").into(),
+        );
+    }
     let mut documents = documents.into_iter();
+    if let Some(errand) = errand
+        && (confined || former_window || documents.len() == 0)
+    {
+        let without = format!("{} {} needs a file after it", errand::WORD, errand.word());
+        let with = |window: &str| format!("{} is not done with {window}", errand::WORD);
+        return Err(Stops::Wrong(if former_window {
+            with(FORMER_WINDOW)
+        } else if confined {
+            with(CONFINED)
+        } else {
+            without
+        }));
+    }
     let document = documents.next().ok_or_else(|| {
         let usage = format!(
             "usage: quorra-gtk [--trace[=topics]] [--draw-widget-appearances] \
@@ -127,17 +162,21 @@ fn arguments(
              [--submissions=refuse|ask|warn|send] \
              [--launched-documents=refuse|ask|warn|open] \
              [--media-files=refuse|ask|warn|open] [--separations=on|off] {} \
-             [--proxy-pages N] [--cpu] [--confined] <file.pdf>...",
-            viewer_host::ReaderWords::USAGE
+             [--proxy-pages N] [--cpu] [{CONFINED} [{NO_MACHINE_FONTS}]] [--errand <{}>] <file.pdf>...",
+            viewer_host::ReaderWords::USAGE,
+            Errand::ALL.map(Errand::word).join("|")
         );
-        // The confined window is asked for by the word that names it, and has no window of this kind.
-        if confined {
+        // The former window is asked for by the word that names it, and has no window of this kind.
+        if former_window {
             Stops::Wrong(usage)
         } else {
             Stops::NoDocument(usage)
         }
     })?;
-    let (settings, reader) = said.into_parts();
+    let (settings, mut reader) = said.into_parts();
+    if confined {
+        reader.side = viewer_gtk::confined_side(machine_faces);
+    }
     Ok(Arguments {
         document,
         also: documents.collect(),
@@ -147,19 +186,30 @@ fn arguments(
         reader,
         proxy_pages,
         processor,
-        confined,
+        errand,
+        former_window,
     })
 }
 
 /// Nothing was named: a window to choose it in, and then this program again with what was chosen
-/// (ADR 11405).
+/// (ADR 11405). An errand that is `begun` is done in it.
 fn without_a_document(
     keeper: viewer_host::kept_settings::Keeper,
     typed: &[std::ffi::OsString],
+    settings: viewer_host::Settings,
+    begun: Option<(Errand, std::path::PathBuf)>,
 ) -> glib::ExitCode {
-    let start = std::rc::Rc::new(std::cell::RefCell::new(viewer_host::start::Start::new(
-        keeper,
-    )));
+    let over_workers = typed
+        .iter()
+        .any(|word| word == CONFINED || word == FORMER_WINDOW);
+    let mut window = viewer_host::start::Start::new(keeper)
+        .under(settings)
+        .over_workers(over_workers);
+    if let Some((errand, path)) = begun {
+        // It is none on the pages, so the window is not done with it.
+        let _not_done = window.takes_up(errand, path);
+    }
+    let start = std::rc::Rc::new(std::cell::RefCell::new(window));
     let shown = viewer_gtk::start::choose(&start);
     let refused = start.borrow().goes_on(typed);
     if let Some(refused) = refused {
@@ -173,7 +223,7 @@ fn main() -> glib::ExitCode {
     let began = Instant::now();
     // What the person changed, read once and before the words that are nearer than it (ADR 11240).
     let typed: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
-    let delivered = if typed.iter().any(|word| word == "--confined") {
+    let delivered = if typed.iter().any(|word| word == FORMER_WINDOW) {
         viewer_gtk::CONFINED_AS_DELIVERED
     } else {
         viewer_gtk::DELIVERED
@@ -196,21 +246,28 @@ fn main() -> glib::ExitCode {
         Ok(arguments) => arguments,
         Err(Stops::NoDocument(usage)) => {
             viewer_host::say!("{usage}");
-            return without_a_document(start.keeper(), &typed);
+            let settings = start.words().into_parts().0;
+            return without_a_document(start.keeper(), &typed, settings, None);
         }
         Err(Stops::Wrong(complaint)) => {
             viewer_host::say!("{complaint}");
             return glib::ExitCode::FAILURE;
         }
     };
+    if let Some(errand) = arguments.errand.filter(|errand| !errand.needs_the_pages()) {
+        let path = arguments.document.path;
+        let typed = errand::without_it(&typed, Some(&path));
+        let named = Some((errand, path));
+        return without_a_document(start.keeper(), &typed, arguments.settings, named);
+    }
     let trace = if arguments.topics == 0 {
         Trace::off(began)
     } else {
         Trace::of(arguments.topics, began)
     };
     trace.say(Topic::Launch, format_args!("arguments read"));
-    if arguments.confined {
-        return confined(&arguments, start.keeper(), trace);
+    if arguments.former_window {
+        return former_window(&arguments, start.keeper(), trace);
     }
     let settings = arguments.settings;
     // **The document opens, and page one is interpreted, before GTK is asked for anything**
@@ -250,6 +307,7 @@ fn main() -> glib::ExitCode {
         host.borrow_mut().state_mut().keeper = start.keeper();
         host.borrow_mut().state_mut().shelf = start.keeper().shelf(viewer_gtk::CODEC);
         host.borrow_mut().state_mut().files = start.keeper().files();
+        host.borrow_mut().state_mut().errand = arguments.errand;
         host.borrow_mut().retain_pages(arguments.proxy_pages);
         if let Some(lane) = lane.take() {
             host.borrow_mut().draw_on_the_device(lane);
@@ -269,11 +327,11 @@ fn main() -> glib::ExitCode {
     ended
 }
 
-/// The window on the confined boundary: nothing of the document is read on this side, so there is
+/// [`FORMER_WINDOW`]: nothing of the document is read on this side, so there is
 /// no opening to start before GTK, and the worker's start overlaps GTK's own on the courier's
 /// thread instead (ADR 5005). Every document named after the first opens behind it in a worker
 /// and a tab of its own (ADR 5166).
-fn confined(
+fn former_window(
     arguments: &Arguments,
     keeper: viewer_host::kept_settings::Keeper,
     trace: Trace,
@@ -333,6 +391,18 @@ mod tests {
         assert!(matches!(read("--no-such-word"), super::Stops::Wrong(_)));
     }
 
+    /// An errand is one of the table's and has its file (ADR 11657).
+    #[test]
+    fn an_errand_is_named_with_its_file() {
+        let read = |words: &[&str]| arguments(words.iter().map(|&word| word.to_owned()));
+        let smaller = read(&["--errand", "smaller", "a.pdf"]).expect("an errand and its file");
+        assert_eq!(smaller.errand, Some(viewer_host::errand::Errand::Smaller));
+        assert_eq!(smaller.document.path.to_string_lossy(), "a.pdf");
+        assert!(read(&["--errand", "a.pdf"]).is_err());
+        assert!(read(&["--errand", "smaller"]).is_err());
+        assert!(read(&["--confined", "--errand", "smaller", "a.pdf"]).is_err());
+    }
+
     #[test]
     fn a_fragment_is_split_off_the_path_undecoded() {
         // Annex O, and ADR 0209's rule: the text after `#` crosses exactly as it was written,
@@ -376,19 +446,31 @@ mod tests {
         );
     }
 
-    /// `--confined` is a word of its own, off unless it is said: the window on the confined
-    /// boundary does not yet do everything the in-process one does (ADRs 5005, 5006).
+    /// Who reads the documents is this process unless the person says otherwise, and a worker is lent this
+    /// machine's faces unless they say that too.
     #[test]
-    fn the_confined_window_is_opened_only_where_it_is_asked_for() {
+    fn the_documents_are_read_by_whom_the_person_says() {
+        let read = |words: &[&str]| arguments(words.iter().map(|word| (*word).to_owned()));
+        assert_eq!(
+            read(&["x.pdf"]).expect("one document").reader.side,
+            viewer_host::Side::Here
+        );
+        for (words, lent) in [
+            (&["--confined", "x.pdf"][..], true),
+            (&["--confined", "--no-machine-fonts", "x.pdf"][..], false),
+        ] {
+            let read = read(words).expect("one document");
+            assert_eq!(read.reader.side, viewer_gtk::confined_side(lent));
+            assert!(!read.former_window);
+        }
         assert!(
-            !arguments(["x.pdf".to_owned()].into_iter())
-                .expect("one document")
-                .confined
+            read(&["--no-machine-fonts", "x.pdf"]).is_err(),
+            "this process has the faces already"
         );
         assert!(
-            arguments(["--confined".to_owned(), "x.pdf".to_owned()].into_iter())
-                .expect("the switch and one document")
-                .confined
+            read(&["--former-confined-window", "x.pdf"])
+                .expect("one document")
+                .former_window
         );
     }
 

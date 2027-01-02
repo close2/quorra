@@ -29,6 +29,7 @@ mod fragments;
 mod interpretation;
 pub(crate) mod kept;
 mod magnification;
+pub(crate) mod page_order;
 mod pages;
 mod past;
 
@@ -192,6 +193,11 @@ pub(crate) struct Open {
     pub(crate) articles: OnceLock<pdf_model::article::Articles>,
     /// How many pages, counting §12.7.8.3.3's imported template pages after the document's own.
     pub(crate) page_count: usize,
+    /// What the file says by page as a person's order of the pages has it, where there is one
+    /// (ADR 11675).
+    pub(crate) in_order: Option<Box<page_order::InOrder>>,
+    /// That the pages changed, until a window is told.
+    pub(crate) rearranged: Option<page_order::Rearranged>,
     /// Which page is showing, zero-based.
     ///
     /// **Under an arrangement that shows more than one page it is the *current* page**, which is
@@ -631,6 +637,9 @@ pub(crate) struct Open {
     pub(crate) judged: u64,
     /// The [`Preparation`]s that make the report and have not been handed back.
     pub(crate) reporting: Arc<()>,
+    /// Every file the document carries, once a person opened the list of them
+    /// ([`crate::Viewer::look_at_every_file`]); `None` until then.
+    pub(crate) every_file: Option<EveryFile>,
     /// The copies of its signatures' policy documents a host fetched and handed back, at most one
     /// for each copy [`crate::notes::About::published`] lists (ADR 2624).
     pub(crate) policy_copies: Vec<crate::notes::FetchedCopy>,
@@ -645,6 +654,18 @@ pub(crate) struct Open {
     pub(crate) kept: kept::Kept,
     /// The pages a host said are not to be read ahead ([`crate::Viewer::read_nothing_ahead_of`]).
     pub(crate) not_ahead: Vec<usize>,
+}
+
+/// The files of a whole document, asked for and perhaps read.
+#[derive(Debug)]
+pub(crate) struct EveryFile {
+    /// The document asked about: an import puts another in its place, which is asked about anew.
+    pub(crate) of: Arc<Document>,
+    /// Whether a [`Preparation`] took the reading. Once only, so that a thread that ended without an
+    /// answer leaves the shorter list standing and is not started for ever.
+    pub(crate) taken: AtomicBool,
+    /// What was found.
+    pub(crate) found: Vec<pdf_model::attachment::everywhere::Found>,
 }
 
 /// Which way a scroll moves the view over a continuous arrangement ([`Open::travel`]).
@@ -1076,6 +1097,13 @@ pub(crate) enum Done {
         /// What is done to each.
         deed: crate::command::CommentDeed,
     },
+    /// Something done to pages, each named by what it is wherever it stands (ADR 11675).
+    Pages {
+        /// Which.
+        pages: Vec<pdf_model::page_order::PageSource>,
+        /// What.
+        deed: pdf_model::page_order::PageDeed,
+    },
     /// §12.7.8.3.4's annotations of an import the reader's level let through, each replacing the
     /// page's annotation of the same Table 166 `/NM` (ADR 8357).
     ///
@@ -1163,6 +1191,7 @@ impl Done {
             | Self::Move { .. }
             | Self::Resize { .. }
             | Self::Comments { .. }
+            | Self::Pages { .. }
             | Self::Import { .. }
             | Self::Acted
             | Self::TakeOut { .. } => None,
@@ -1192,6 +1221,7 @@ impl Done {
             | Self::Move { .. }
             | Self::Resize { .. }
             | Self::Comments { .. }
+            | Self::Pages { .. }
             | Self::Import { .. }
             | Self::Acted
             | Self::TakeOut { .. } => None,
@@ -1830,6 +1860,8 @@ impl Open {
             pointed: None,
             on_screen: Vec::new(),
             files_of: None,
+            in_order: None,
+            rearranged: None,
             layers_at: None,
             shown_for: 0.0,
             node: None,
@@ -1886,6 +1918,7 @@ impl Open {
             earlier: Arc::default(),
             judged: 0,
             reporting: Arc::new(()),
+            every_file: None,
             policy_copies: Vec::new(),
             revocation_fetched: Vec::new(),
             revocation_stored: false,
@@ -2147,7 +2180,8 @@ fn read(open: &Open, index: usize, view: &ViewState, turned: Turned) -> Option<R
 ///
 /// **Or the report of a signed document**, or of one that may have been, where a person waits for it:
 /// §12.8's digests read every signed octet and so cost what the file is long, which the outline is
-/// not made to wait for (ADRs 10232, 10466). What it is judged under crosses with it: the reader's trust policy and what a host
+/// not made to wait for (ADRs 10232, 10466). **Or every file the document carries**, where a person
+/// opened the list of them (ADR 11687). What a report is judged under crosses with it: the reader's trust policy and what a host
 /// fetched, as they stood when this was taken.
 #[derive(Debug)]
 pub struct Preparation {
@@ -2157,6 +2191,8 @@ pub struct Preparation {
     pub(crate) document: Arc<Document>,
     /// What the report is made from, where this makes a report and reads nothing else.
     pub(crate) judging: Option<Judging>,
+    /// Whether this looks for every file the document carries and reads nothing else.
+    pub(crate) files: bool,
     /// Raised by a host that no longer wants the answer ([`Self::stopper`]).
     pub(crate) stop: PreparationStop,
 }
@@ -2223,7 +2259,7 @@ impl Preparation {
     /// rest is read where it is first used, as for a host that never prepared.
     ///
     /// A report is one part, begun or not: its bound is the length of the file for each signature it
-    /// checks.
+    /// checks. The search for files looks at the flag before each page.
     #[must_use]
     pub fn run(self) -> Prepared {
         self.read_parts(|| {})
@@ -2233,6 +2269,12 @@ impl Preparation {
     #[must_use]
     pub const fn makes_a_report(&self) -> bool {
         self.judging.is_some()
+    }
+
+    /// Whether the outline is among what this reads, which a window's contents wait for.
+    #[must_use]
+    pub const fn reads_the_outline(&self) -> bool {
+        self.judging.is_none() && !self.files
     }
 
     /// A handle that stops this preparation from another thread: the host's, once it has dropped
@@ -2254,6 +2296,22 @@ impl Preparation {
                 sections: None,
                 labels: None,
                 report: self.stop.wanted().then(|| judging.report()),
+                every_file: None,
+            };
+        }
+        if self.files {
+            let found = pdf_model::attachment::everywhere::while_wanted(&self.document, &|| {
+                self.stop.wanted()
+            });
+            return Prepared {
+                id: self.id,
+                document: self.document,
+                outline: None,
+                indices: None,
+                sections: None,
+                labels: None,
+                report: None,
+                every_file: found,
             };
         }
         let pages = Pages::new(&self.document);
@@ -2281,6 +2339,7 @@ impl Preparation {
             sections,
             labels,
             report: None,
+            every_file: None,
         }
     }
 }
@@ -2334,6 +2393,8 @@ pub struct Prepared {
     pub(crate) labels: Option<PageLabels>,
     /// The report, where the document is signed and the preparation was not stopped first.
     pub(crate) report: Option<Reported>,
+    /// Every file the document carries, where that was asked and not stopped.
+    pub(crate) every_file: Option<pdf_model::attachment::everywhere::Everywhere>,
 }
 
 #[cfg(test)]

@@ -145,6 +145,8 @@ pub enum Keyed {
     },
     /// What the frame holds is marked: send this.
     Marks(Command),
+    /// The viewer has not said where a frame can stand: the key is decided again when it has.
+    NotYet,
 }
 
 impl Annotating {
@@ -200,7 +202,10 @@ impl Annotating {
         }
         match blacking {
             Blacking::Ready if key == Key::Enter && !held.shift => {
-                let (from, to) = box_in_the_middle(viewer, viewport)?;
+                let Ok(place) = box_in_the_middle(viewer, viewport) else {
+                    return Some(Keyed::NotYet);
+                };
+                let (from, to) = place?;
                 self.state = State::BlackingOut(Blacking::ByKey(from, to));
                 Some(Keyed::Framed { came: true })
             }

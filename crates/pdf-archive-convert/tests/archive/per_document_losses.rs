@@ -403,17 +403,11 @@ fn no_data_loss_takes_none_of_the_losses_a_document_decides() {
         let (site, target) = (case.site, case.target);
         let (report, output) = convert_with_plan(&case.source, &under("no-data-loss", target));
         assert!(
-            !matches!(decision(&report, site), Decision::Authorised { .. }),
-            "{site} at {target}: no-data-loss names no such row, so its default stops"
+            matches!(decision(&report, site), Decision::Unauthorised { .. }),
+            "{site} at {target}: no-data-loss names no such row, so its default stops: {:?}",
+            decision(&report, site)
         );
-        assert!(
-            output.is_none()
-                || conversion(&report)
-                    .statement
-                    .as_ref()
-                    .is_none_or(|page| !page.sites.contains(&site)),
-            "{site} at {target} is listed by nothing"
-        );
+        assert!(output.is_none(), "{site} at {target}: nothing is written");
     }
 }
 

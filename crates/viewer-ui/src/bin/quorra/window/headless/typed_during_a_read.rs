@@ -555,7 +555,7 @@ fn a_file_opened_in_the_tab_behind_changes_nothing_of_the_front() {
 }
 
 /// **An embedded file that takes the tab takes what was put to the document before it** (review 3359's
-/// C09): it comes under the tab's own name and none of its own, and the archive card, the field being
+/// C09): it comes under the tab's own name and none of its own, and the archive's steps, the field being
 /// typed into and the menu stayed up over it.
 #[test]
 fn a_file_under_no_name_of_its_own_puts_the_cards_down() {
@@ -567,8 +567,8 @@ fn a_file_under_no_name_of_its_own_puts_the_cards_down() {
     press(&mut app, 120.0, 35.0);
     app.pressed(&Key::Character("a"));
     assert!(app.typing.is_some(), "the control");
-    app.archive_card
-        .show(viewer_host::archiving::Choosing::starting_on(None));
+    app.archive_in_steps();
+    assert!(app.smaller_card.shown(), "the control");
     let bytes = app.viewer.file_of(crate::DOCUMENT).expect("it is open");
     app.dispatch(Command::Open {
         id: crate::DOCUMENT,
@@ -576,7 +576,7 @@ fn a_file_under_no_name_of_its_own_puts_the_cards_down() {
         password: None,
         fragment: None,
     });
-    assert!(!app.archive_card.shown());
+    assert!(!app.smaller_card.shown() && app.smaller.is_none());
     assert!(app.typing.is_none());
 }
 

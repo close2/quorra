@@ -12,9 +12,11 @@ use pdf_font::shaping::Label;
 use pdf_render::{Command, DisplayList, Image, Transform};
 use viewer_accessibility::{Asked, Part};
 use viewer_host::list_dialogue::{ListAnswer, ListAsked, ListRow, Role, Typed};
+use viewer_host::picture::PictureSize;
 use viewer_host::remembered::pictures;
 use winit::keyboard::{Key, NamedKey};
 
+use super::commands::draw_picture_of;
 use super::{
     CARD_INK, CARD_PADDING, CARD_PAPER, Chrome, DIMMED, RESTRICTION_CURSOR, Style, TEXT_SIZE,
     dimmed, rectangle, rows_in_view, wrap,
@@ -63,6 +65,8 @@ pub enum Room {
     Empty,
     /// It.
     Picture(Image),
+    /// The picture of this command of the menus, in the same room.
+    Command(&'static str),
 }
 
 impl Room {
@@ -87,6 +91,8 @@ struct Up {
     more: bool,
     /// What stands before each row's words, for as many rows as were told of.
     pictures: Vec<Room>,
+    /// How many of the first rows a press of the pointer chooses at once.
+    at_once: usize,
 }
 
 impl Up {
@@ -143,7 +149,7 @@ impl Up {
             Some(Role::Password) => Mark::Line,
             Some(Role::Choice | Role::Gone) | None => match self.pictures.get(row) {
                 None | Some(Room::None) => Mark::Nothing,
-                Some(Room::Empty | Room::Picture(_)) => Mark::Picture,
+                Some(Room::Empty | Room::Picture(_) | Room::Command(_)) => Mark::Picture,
             },
         }
     }
@@ -195,6 +201,7 @@ impl ListCard {
             shows: false,
             more: false,
             pictures: Vec::new(),
+            at_once: 0,
         });
     }
 
@@ -203,6 +210,21 @@ impl ListCard {
     pub fn picture(&mut self, pictures: Vec<Room>) {
         if let Some(up) = &mut self.up {
             up.pictures = pictures;
+        }
+    }
+
+    /// The keys begin on `row` of the card that is up, where it has as many.
+    pub fn begin_at(&mut self, row: usize) {
+        if let Some(up) = &mut self.up {
+            up.at = row.min(up.rows().len().saturating_sub(1));
+        }
+    }
+
+    /// The first `rows` of the card that is up are commands: a press of the pointer on one is the answer,
+    /// as on a button, and on any other row it only moves the keys there.
+    pub fn at_once(&mut self, rows: usize) {
+        if let Some(up) = &mut self.up {
+            up.at_once = rows;
         }
     }
 
@@ -302,6 +324,10 @@ impl ListCard {
             Some(row) if matches!(up.mark(row), Mark::Tick(_) | Mark::More(_)) => {
                 let _moved = self.on(row);
                 self.tick(row)
+            }
+            Some(row) if row < up.at_once => {
+                let _moved = self.on(row);
+                self.go()
             }
             Some(row) => self.on(row),
             None => ListPress::Nothing,
@@ -543,6 +569,13 @@ fn draw_picture(
     (left, top): (f32, f32),
     (wide, high): (f32, f32),
 ) {
+    if let Some(Room::Command(name)) = picture {
+        let size = PictureSize::Ribbon;
+        // As much of the room's height as a ribbon's picture has of its button's.
+        let extent = (high * 0.55).min(wide);
+        let at = (left + (wide - extent) / 2.0, top + (high - extent) / 2.0);
+        return draw_picture_of(list, name, at, extent / size.extent(), false, size);
+    }
     let Some(Room::Picture(image)) = picture else {
         let across = high * std::f32::consts::FRAC_1_SQRT_2;
         let place = (left + (wide - across) / 2.0, top, across, high);
@@ -833,6 +866,24 @@ mod tests {
 
     fn middle((x, y, wide, tall): (f32, f32, f32, f32)) -> (f32, f32) {
         (x + wide / 2.0, y + tall / 2.0)
+    }
+
+    /// A command is pressed as a button is, and a row under the commands only takes the keys.
+    #[test]
+    fn a_command_answers_at_the_first_press() {
+        let chrome = Chrome::new().expect("the faces are compiled in");
+        let window = (900, 700, 1.0);
+        let mut card = ListCard::default();
+        card.show(asked(3, Role::Choice));
+        card.at_once(1);
+        let layout = Layout::of(&chrome, card.up.as_ref().expect("up"), window);
+        let (command, below) = (middle(layout.row(0)), middle(layout.row(1)));
+        assert_eq!(card.press(&chrome, below, window), ListPress::Moved);
+        let ListPress::Chosen(answer) = card.press(&chrome, command, window) else {
+            panic!("the command is the answer");
+        };
+        assert_eq!(answer.row, 0);
+        assert!(!card.shown());
     }
 
     /// A press on a row ticks it, Space ticks it back, and the button answers with the rows as they

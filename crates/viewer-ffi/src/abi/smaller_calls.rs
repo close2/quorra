@@ -1,8 +1,8 @@
-//! *Make Smaller…*, called from C (ADR 11588).
+//! *Make Smaller…* and the three steps of an archive copy, called from C (ADRs 11588, 11667).
 //!
 //! The pointer contract and the one `unsafe` position are stated in [`super`] (ADR 2272).
 
-use super::shared::{copy_out, hand_over, owned_text};
+use super::shared::{copy_file_out, copy_out, hand_over, owned_text};
 use crate::status::Status;
 use crate::window::{Smaller, SmallerTextKind, Window};
 use core::ffi::{c_char, c_int};
@@ -22,6 +22,34 @@ pub unsafe extern "C" fn quorra_window_smaller_open(window: *mut Window) -> c_in
         return Status::NullArgument.code();
     };
     window.smaller_open();
+    Status::Ok.code()
+}
+
+/// The three steps of an archive copy put up over the document in front, in the same dialogue.
+///
+/// # Safety
+///
+/// See the module documentation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_window_archive_steps_open(window: *mut Window) -> c_int {
+    let Some(window) = window.as_mut() else {
+        return Status::NullArgument.code();
+    };
+    window.archive_steps_open();
+    Status::Ok.code()
+}
+
+/// Whether the button that goes on asks for the place, and not for the next step.
+///
+/// # Safety
+///
+/// See the module documentation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_smaller_asks_where(read: *const Smaller, asks: *mut bool) -> c_int {
+    let (Some(read), Some(asks)) = (read.as_ref(), asks.as_mut()) else {
+        return Status::NullArgument.code();
+    };
+    *asks = read.asks_where();
     Status::Ok.code()
 }
 
@@ -252,4 +280,73 @@ pub unsafe extern "C" fn quorra_window_smaller_goes(window: *mut Window) -> c_in
         return Status::NullArgument.code();
     };
     answered(window.smaller_goes())
+}
+
+/// The page a row shows, as it is in sight: which drawing it is, its size in dots, and the dots.
+///
+/// # Safety
+///
+/// See the module documentation. `out` is null or writable for `cap` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_smaller_picture(
+    read: *const Smaller,
+    row: usize,
+    drawing: *mut u64,
+    width: *mut u32,
+    height: *mut u32,
+    out: *mut u8,
+    cap: usize,
+    needed: *mut usize,
+) -> c_int {
+    let (Some(read), Some(drawing), Some(width), Some(height)) = (
+        read.as_ref(),
+        drawing.as_mut(),
+        width.as_mut(),
+        height.as_mut(),
+    ) else {
+        return Status::NullArgument.code();
+    };
+    match read.picture(row) {
+        Ok((number, wide, high, dots)) => {
+            (*drawing, *width, *height) = (number, wide, high);
+            copy_file_out(dots, out, cap, needed)
+        }
+        Err(status) => status.code(),
+    }
+}
+
+/// The space bar or the pointer went down on the page a row shows, or was let go.
+///
+/// # Safety
+///
+/// See the module documentation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_window_smaller_hold(
+    window: *mut Window,
+    id: u32,
+    held: bool,
+) -> c_int {
+    let Some(window) = window.as_mut() else {
+        return Status::NullArgument.code();
+    };
+    answered(window.smaller_held(id, held))
+}
+
+/// Escape: back from a page that is looked at to the rows, where one is.
+///
+/// # Safety
+///
+/// See the module documentation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_window_smaller_back(window: *mut Window, went: *mut bool) -> c_int {
+    let (Some(window), Some(went)) = (window.as_mut(), went.as_mut()) else {
+        return Status::NullArgument.code();
+    };
+    match window.smaller_back() {
+        Ok(back) => {
+            *went = back;
+            Status::Ok.code()
+        }
+        Err(status) => status.code(),
+    }
 }

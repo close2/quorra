@@ -444,7 +444,7 @@ pub(super) fn build_window(
     // One notebook page per `viewer_host::Tab`, in that list's own order and with that list's own
     // wording — so a panel added there has its page here without a line changing.
     let (tabs, slots) = panel_notebook(Tab::ALL);
-    super::panels::fill_the_changes_once_seen(&slots, me);
+    super::panels::fill_once_seen(&slots, me);
     super::comments::read_while_seen(&slots, me);
     super::finds::fill_once_seen(&slots, me);
     tabs.set_size_request(PANEL_WIDTH - 20, -1);

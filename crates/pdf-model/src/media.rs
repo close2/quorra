@@ -378,6 +378,7 @@ pub fn judge(document: &Document, rendition: &Object, processor: Processor<'_>) 
         bounded: false,
         report: Report::default(),
         timelines: RefCell::new(Vec::new()),
+        codings: RefCell::new(Vec::new()),
     };
     walk.rendition(rendition, 0);
     walk.report
@@ -408,6 +409,7 @@ pub fn clip_timeline(
         bounded: false,
         report: Report::default(),
         timelines: RefCell::new(Vec::new()),
+        codings: RefCell::new(Vec::new()),
     };
     walk.timeline(Some(data))
 }
@@ -425,6 +427,24 @@ struct Walk<'a> {
     /// Each embedded clip's timeline once read, by its stream, so that a chain of sections reads
     /// its data once. The stream is held, not its address, so no entry can name another stream.
     timelines: RefCell<Vec<(Arc<Stream>, TimelineRead)>>,
+    /// What [`undecoded`] said of each embedded clip, by its stream as above.
+    codings: RefCell<Vec<(Arc<Stream>, Option<String>)>>,
+}
+
+/// How `file`, of the type `content_type`, is coded where this program's own player does not decode it
+/// (ADR 11636); `None` where it does, or where the file does not tell.
+///
+/// The file is decoded whole for it, as [`Walk::timeline`] has it, and only where its type is one the
+/// player takes.
+fn undecoded(document: &Document, content_type: &str, file: &Attachment) -> Option<String> {
+    // not a repair: a file that will not decode is told of where it is taken to be played.
+    let decoded = document.decoded_stream_data_reported(&file.stream).ok()?;
+    container::undecoded(content_type, &decoded.data)
+}
+
+/// What [`Clip::unhonoured`] says of a clip that this program's own player would have taken by its type.
+fn without_our_player(coding: &str) -> String {
+    format!("this program's own player, which does not decode {coding}")
 }
 
 /// What reading one clip's container gave: its timeline, or the sentence a person is told.
@@ -506,7 +526,7 @@ impl Walk<'_> {
             Some(b"MR") => {
                 let mut set_aside = Vec::new();
                 let verdict = if reasons.is_empty() {
-                    self.media_rendition(dict, &mut set_aside)
+                    self.say_the_coding(dict, self.media_rendition(dict, &mut set_aside))
                 } else {
                     Err(reasons)
                 };
@@ -696,18 +716,45 @@ impl Walk<'_> {
             .is_some_and(|data| matches!(self.data(&data, &mut Vec::new()), Some(Data::Form(_))))
     }
 
-    /// Whether this program's own player takes `clip`: the host plays here, and the clip is
+    /// `verdict` on the rendition `dict`, with the coding that kept its clip from this program's own player
+    /// where one did: a person whose clip goes elsewhere, or nowhere, reads why.
+    fn say_the_coding(
+        &self,
+        dict: &Dictionary,
+        mut verdict: Result<Clip, Vec<String>>,
+    ) -> Result<Clip, Vec<String>> {
+        let clip = self.document.get_key(dict, "C");
+        let coding = clip
+            .as_dict()
+            .filter(|clip| self.is_of_our_types(clip))
+            .and_then(|clip| self.coding(clip));
+        if let Some(coding) = coding {
+            match &mut verdict {
+                Ok(clip) => clip.unhonoured.push(without_our_player(&coding)),
+                Err(reasons) => reasons.push(format!(
+                    "this program's own player does not decode {coding}"
+                )),
+            }
+        }
+        verdict
+    }
+
+    /// Whether this program's own player takes `clip`, by its type and by what is in it.
+    fn played_here(&self, clip: &Dictionary) -> bool {
+        self.is_form(clip) || self.is_of_our_types(clip) && self.coding(clip).is_none()
+    }
+
+    /// Whether `clip` is of a type this program's own player takes: the host plays here, and the clip is
     /// §13.2.4.2's media clip data, or a chain of §13.2.4.3's sections ending in it (ADR 3398),
     /// holding an embedded file whose Table 285 `/CT` names a RIFF WAVE file or an MP4 file of
     /// sound alone (ADR 3384), or, for a host that also shows video, an MP4 file of `video/` type
     /// (ADR 3538) — "If D references a file specification that has an embedded file
-    /// stream … the media clip data dictionary's CT entry shall identify the type of data". A
-    /// form `XObject` clip is this program's for every host, because Table 285 names this
+    /// stream … the media clip data dictionary's CT entry shall identify the type of data". The
+    /// type is a container's, so what is in it is [`Self::coding`]'s to say (ADR 11636).
+    ///
+    /// A form `XObject` clip is this program's for every host, because Table 285 names this
     /// processor its player and nothing is decoded but the form (ADR 4179).
-    fn played_here(&self, clip: &Dictionary) -> bool {
-        if self.is_form(clip) {
-            return true;
-        }
+    fn is_of_our_types(&self, clip: &Dictionary) -> bool {
         let document = self.document;
         let plays = |kind: &str| match self.processor.players {
             Players::HandOff => false,
@@ -721,6 +768,28 @@ impl Walk<'_> {
                 content_type(document, &data).is_some_and(|kind| plays(&kind))
                     && matches!(self.data(&data, &mut Vec::new()), Some(Data::Embedded(_)))
             })
+    }
+
+    /// How the file of `clip` is coded, where this program's own player does not decode it.
+    fn coding(&self, clip: &Dictionary) -> Option<String> {
+        let data = self.terminal(clip, 0)?;
+        let kind = content_type(self.document, &data)?;
+        let Some(Data::Embedded(file)) = self.data(&data, &mut Vec::new()) else {
+            return None;
+        };
+        if let Some((_, told)) = self
+            .codings
+            .borrow()
+            .iter()
+            .find(|(held, _)| Arc::ptr_eq(held, &file.stream))
+        {
+            return told.clone();
+        }
+        let told = undecoded(self.document, &kind, &file);
+        self.codings
+            .borrow_mut()
+            .push((Arc::clone(&file.stream), told.clone()));
+        told
     }
 
     /// Table 284's two subtypes: §13.2.4.2's data and §13.2.4.3's section.

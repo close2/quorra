@@ -726,6 +726,8 @@ pub(crate) fn line_compared(facts: &Facts, report: &Report) -> Option<Saying> {
             another.and_then(|by| show("Show What Was Signed", by)),
             Some(Act::notices("Details")),
             None,
+            None,
+            None,
         ]
     };
     Some(Saying {

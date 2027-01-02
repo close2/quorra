@@ -38,6 +38,7 @@ use pdf_model::view::WidgetAppearances;
 use viewer_core::{Answer, Command, DocumentId, Event, Purpose, Query, SaveNumber};
 use viewer_seat::Seat;
 
+use crate::answering::NotYet;
 use crate::in_order::{Behind, Given, Press};
 use crate::list_dialogue::ListOf;
 use crate::opened_for::OpenedOver;
@@ -46,6 +47,7 @@ use crate::trace::{Topic, Trace};
 mod changes_since;
 pub(crate) mod clean_copies;
 mod closing;
+mod hearing;
 mod launch;
 mod placing;
 mod remembering;
@@ -375,7 +377,7 @@ pub struct WindowState {
     pub close_asked: bool,
     /// What the running drains hold of the commands that waited ([`Self::still_waits`]).
     pub order: crate::in_order::Order,
-    /// The file the archive chooser that is up was put up over ([`NativeWindow::archive_chosen`]).
+    /// The file the archive chooser that is up was put up over, in the window of the C interface.
     pub archive_over: Option<OpenedOver<()>>,
     /// The file whose levels the rows of what this document may do were last built from
     /// ([`NativeWindow::level_chosen`]).
@@ -390,8 +392,19 @@ pub struct WindowState {
     pub copy_to: Option<crate::clean::CopyTo>,
     /// The clean copy being made (ADR 11330).
     pub cleaner: crate::clean::Cleaner,
-    /// The dialogue of *Make Smaller…*, while it is open.
-    pub smaller: Option<crate::smaller::Making>,
+    /// The files that were written of this window's documents, and what it can do with one (ADR 11658).
+    pub endings: crate::errand::ending::Endings,
+    /// The errand this window was opened for, until the first page is on the screen (ADR 11657).
+    pub errand: Option<crate::errand::Errand>,
+    /// The dialogue of *Make Smaller…*, or the three steps of an archive copy, while it is open.
+    pub smaller: Option<crate::smaller::InRows>,
+    /// What the dialogue of *Make Smaller…* says of the document it was asked for, until a save brings the
+    /// bytes: a viewer in a worker has nothing to say of it while that save is under way.
+    pub smaller_told: Option<crate::locked::Told>,
+    /// The document the three steps were asked for, until the grant brings its bytes.
+    pub archive_steps_for: Option<DocumentId>,
+    /// What the person chose in the three steps, and answered for the file they were opened over.
+    pub archive_kept: Option<OpenedOver<crate::archiving::steps::Kept>>,
     /// Where lists of unsaved changes are kept; `None` in a window that keeps none (ADR 11291).
     pub shelf: Option<crate::left_unsaved::Shelf>,
     /// The files a person opened, where they are remembered (ADR 11402).
@@ -433,6 +446,8 @@ pub struct WindowState {
     /// owed here, and taken by the window at the end of its pump
     /// ([`WindowState::take_the_panels_owed`]).
     pub panels: crate::panel::PanelsOwed,
+    /// What the viewer was asked and has not said yet, of one that answers later.
+    pub to_hear: hearing::ToHear,
     /// Which list of what was changed the panel shows ([`viewer_seat::Seat::past_count`]), or
     /// nothing while nobody can see one ([`Self::owe_the_changes`]).
     pub changes_shown: Option<u64>,
@@ -816,7 +831,12 @@ impl WindowState {
             fresh_copy_for: None,
             copy_to: None,
             cleaner: crate::clean::Cleaner::default(),
+            endings: crate::errand::ending::Endings::default(),
+            errand: None,
             smaller: None,
+            smaller_told: None,
+            archive_steps_for: None,
+            archive_kept: None,
             shelf: None,
             files: crate::remembered::Files::default(),
             save_held_for: None,
@@ -833,6 +853,7 @@ impl WindowState {
             trace,
             needle: String::new(),
             panels: crate::panel::PanelsOwed::default(),
+            to_hear: hearing::ToHear::default(),
             changes_shown: None,
             title_shown: (DOCUMENT, 0),
             clock: None,
@@ -1038,6 +1059,7 @@ impl WindowState {
         if self.still_waits() {
             Vec::new()
         } else {
+            self.owe_the_panels_known();
             self.panels.take()
         }
     }
@@ -1068,6 +1090,10 @@ impl WindowState {
                 }
                 _ => false,
             })
+            || self
+                .to_hear
+                .typed()
+                .contains(&hearing::Typed::TextBox(annotation))
     }
 
     /// Whether words typed into `note` wait to be carried out, so that its window says what the note
@@ -1078,13 +1104,20 @@ impl WindowState {
         self.waiting()
             .filter_map(Behind::command)
             .any(|command| crate::loading::note_changed_by(command) == Some(note))
+            || self.to_hear.typed().contains(&hearing::Typed::Note(note))
     }
 
     /// The fields whose last change waits to be carried out ([`crate::loading::fields_changed_behind`]),
     /// for a window that places controls over them.
     #[must_use]
     pub fn fields_waiting(&self) -> Vec<pdf_model::view::QualifiedName> {
-        crate::loading::fields_changed_behind(self.waiting())
+        let on_their_way = self.to_hear.typed().iter().filter_map(|typed| match typed {
+            hearing::Typed::Field(field) => Some(field.clone()),
+            _ => None,
+        });
+        let mut fields = crate::loading::fields_changed_behind(self.waiting());
+        fields.extend(on_their_way);
+        fields
     }
 
     /// What was given and is not carried out: behind a read, come to its turn, or behind a print job.
@@ -1171,7 +1204,7 @@ impl WindowState {
             .or(self
                 .smaller
                 .as_ref()
-                .and_then(crate::smaller::Making::interval))
+                .and_then(crate::smaller::InRows::interval))
             .or(self.refresher.interval())
             .or(self.portal_calls.interval())
             .or(self.sounds.interval());
@@ -1260,6 +1293,9 @@ pub trait NativeWindow {
     /// The document in front as the signature at `place` signed it, in a tab of its own beside it
     /// ([`viewer_core::SignedBy::place`], ADR 10906).
     fn show_as_signed(&mut self, place: usize) {
+        if self.state_mut().signed_waits(place) {
+            return;
+        }
         let state = self.state();
         let Answer::Signatures(signatures) = state.viewer.query(Query::Signatures) else {
             return;
@@ -1306,6 +1342,7 @@ pub trait NativeWindow {
             ListOf::ForPeople(choosing) => choosing.asked(),
             ListOf::TakeOut(taking) => taking.asked(),
             ListOf::Recent(listed) => crate::remembered::asked(listed),
+            ListOf::Next(written) => written.next_asked(),
             ListOf::EarlierStates => {
                 let state = self.state();
                 crate::earlier_states::asked(
@@ -1382,6 +1419,14 @@ pub trait NativeWindow {
             remembering::first_page_is_up(self);
         }
         settings::listens(self);
+        self.begin_the_errand();
+    }
+
+    /// Takes in what a viewer that answers later has said, with what that leads to put on `queue`: at every
+    /// turn of the window's loop, and when such a viewer has asked for one. Nothing, of one that answers at
+    /// once.
+    fn hear_the_viewer(&mut self, queue: &mut VecDeque<Command>) {
+        hearing::hear(self, queue);
     }
 
     /// The window put up its first frame: what [`Self::first_page_seen`] left for it.
@@ -1473,6 +1518,7 @@ pub trait NativeWindow {
         let expected = state.viewer.may_have_something_to_say(document);
         state.issuers.forget(document);
         state.messages.forget(document);
+        state.endings.forget(document);
         state.messages.expect(document, expected);
     }
 
@@ -1866,6 +1912,17 @@ pub trait NativeWindow {
         smaller::did(self, did);
     }
 
+    /// The person wants out of what its dialogue shows: back from a page that is looked at to the rows, and
+    /// whether that was all. Where it was not, the window closes the dialogue.
+    fn smaller_goes_back(&mut self) -> bool {
+        let up = self.state_mut().smaller.as_mut();
+        let back = up.is_some_and(crate::smaller::InRows::goes_back);
+        if back {
+            self.show_smaller();
+        }
+        back
+    }
+
     /// The person put its dialogue away: what is being worked out is stopped, and nothing is kept.
     fn close_smaller(&mut self) {
         self.state_mut().smaller = None;
@@ -1950,6 +2007,23 @@ pub trait NativeWindow {
         }
     }
 
+    /// Has every file of the document in front looked for, its list of files being `in_sight`: asked
+    /// after each command and when the list is turned to, and begun once, on the thread of
+    /// [`Self::prepare`] and never before the document's first page is on the screen (ADR 11687). The
+    /// list is owed again by the answer's `Event::AttachmentsChanged`.
+    ///
+    /// A document read by a confined worker keeps the shorter list: no message asks the worker.
+    fn look_for_every_file(&mut self, in_sight: bool) {
+        let state = self.state_mut();
+        if !in_sight || state.waits_for_its_document() || !state.presented {
+            return;
+        }
+        if let Seat::Here(viewer) = &mut state.viewer {
+            viewer.look_at_every_file();
+            self.prepare_what_waits();
+        }
+    }
+
     /// Puts how far page one has got on the status line, while the document is still opening.
     fn show_the_opening(&mut self);
 
@@ -2005,6 +2079,7 @@ pub trait NativeWindow {
             Event::Closed(document) => {
                 let state = self.state_mut();
                 state.messages.forget(document);
+                state.endings.forget(document);
                 state.signed_changes.stop(document);
             }
             Event::Damage(_) | Event::PassedNoEdit { .. } => {}
@@ -2222,6 +2297,13 @@ pub trait NativeWindow {
             }
             Event::LayersChanged { document } => {
                 self.panel_moved(document, crate::panel::Tab::Layers);
+            }
+            // Each list names pages by where they stood.
+            Event::PagesRearranged { document } => {
+                let state = self.state_mut();
+                if state.documents.focused() == document {
+                    state.panels.owe_every();
+                }
             }
         }
     }
@@ -3534,7 +3616,10 @@ pub trait NativeWindow {
             ));
             return;
         }
-        if copying == Some(crate::clean::Copying::Smaller) {
+        if copying
+            .as_ref()
+            .is_some_and(crate::clean::Copying::is_made_first)
+        {
             smaller::save(self, &place);
             return;
         }
@@ -3650,9 +3735,10 @@ pub trait NativeWindow {
         {
             return;
         }
+        // A viewer that has not said where the page is has not said that it is nowhere.
         let shown = matches!(
-            self.state().viewer.query(Query::PageGeometry(page)),
-            Answer::Geometry(_)
+            self.state().viewer.ask(Query::PageGeometry(page)),
+            Ok(Answer::Geometry(_)) | Err(NotYet)
         );
         if self.state_mut().drawing.superseded(shown) {
             self.state().trace.say(
@@ -3850,13 +3936,14 @@ pub trait NativeWindow {
         // handled whole and what it uncovers waits for `Self::take_the_turn`.
         let note = self.state_mut().turn_note.owed(&command);
         let recorded = unsaved_changes::goes(self.state_mut(), &command);
+        self.state_mut().types(&command);
         let again = self.state().showing.keeping.is_putting_back();
         let mut events = if !out && !again && crate::loading::may_turn(&command) {
             self.turn(command)
         } else {
             self.state_mut().viewer.handle(command)
         };
-        unsaved_changes::came(self, recorded.as_ref(), &mut events);
+        unsaved_changes::came(self, recorded, &mut events);
         crate::blackout::in_a_window::attend(self.state_mut());
         self.prepare_what_waits();
         if let Some(note) = note {
@@ -4115,7 +4202,7 @@ pub trait NativeWindow {
         if !held.ctrl
             && !held.alt
             && key.writes()
-            && crate::in_order::a_press_waits(&state.behind_the_turn)
+            && (state.keyboard_is_owed() || crate::in_order::a_press_waits(&state.behind_the_turn))
         {
             self.say(crate::in_order::KEYBOARD_NOT_SETTLED);
             return true;
@@ -4156,6 +4243,18 @@ pub trait NativeWindow {
             self.keep_a_press(Press::Act(act), given);
         }
         waits
+    }
+
+    /// Whether `act` was kept because the viewer has not answered what it is made out of: it is done as the
+    /// answer comes, or given up where none does. Never of a viewer that answers at once.
+    fn keep_until_answered(&mut self, act: crate::WindowAct) -> bool {
+        hearing::keep_until_answered(self, act)
+    }
+
+    /// Whether the command chosen at `index` of [`crate::menu::ENTRIES`] was kept because the viewer has not
+    /// answered whether there is anything for it to do.
+    fn keep_the_choice(&mut self, index: usize) -> bool {
+        hearing::keep_the_choice(self, index)
     }
 
     /// Carries out `press`, whose turn has come.
@@ -4398,7 +4497,16 @@ pub trait NativeWindow {
         if !self.state_mut().showing.measuring.point(at) {
             return;
         }
+        self.say_what_is_measured();
+    }
+
+    /// Says what the points put down so far come to, or, where the viewer has not answered for them, says
+    /// it as the answer is heard.
+    fn say_what_is_measured(&mut self) {
         let points = self.state().showing.measuring.points().to_vec();
+        if points.is_empty() || self.state_mut().measure_waits(&points) {
+            return;
+        }
         let (traced, located) = match self.state().viewer.query(Query::Measure(&points)) {
             Answer::Measured { traced, located } => (Some(traced), located),
             _ => (None, None),
@@ -4492,6 +4600,9 @@ pub trait NativeWindow {
     /// first page too, and that page is not the one a presented page turn leaves (ADR 1303).
     fn face_arrived(&mut self, request: &viewer_core::RenderRequest) {
         if request.document != self.state().documents.focused() {
+            return;
+        }
+        if self.state_mut().face_waits(request) {
             return;
         }
         let origin = self.stands_at(request.page).unwrap_or((0.0, 0.0));
@@ -4643,32 +4754,28 @@ pub trait NativeWindow {
         crate::blackout::in_a_window::look(self.state_mut());
     }
 
-    /// The archive key: the conversion chosen already, or the choice put in front of the person
-    /// (ADR 1966).
+    /// The archive key: to what was chosen at launch, or the three steps where nothing was (ADR 11667).
     fn ask_to_archive(&mut self) {
         match crate::archiving::pressed(self.state().archive.as_ref()) {
-            crate::archiving::Pressed::Convert(command) => self.dispatch(command),
-            crate::archiving::Pressed::Choose(choosing) => self.offer_the_archive(choosing),
+            crate::archiving::Pressed::Convert(command) => {
+                // Steps that were asked for and not granted are not what this key asks for.
+                self.state_mut().archive_steps_for = None;
+                self.dispatch(command);
+            }
+            crate::archiving::Pressed::Choose(_) => self.choose_the_archive_again(),
         }
     }
 
-    /// The chooser again, in a window that has chosen: it starts on the choice the window holds
-    /// (ADR 2001), the next conversion is to what is chosen on it, and closing it leaves the choice
-    /// the window held (ADR 1985).
+    /// The button of the dialogue in rows was pressed that goes on.
+    fn smaller_goes(&mut self) {
+        smaller::goes(self);
+    }
+
+    /// The three steps of an archive copy of the document in front, whether or not the window holds a choice:
+    /// they begin on it, and closing them before the third leaves it as it was (ADR 11667).
     fn choose_the_archive_again(&mut self) {
-        let choosing = crate::archiving::Choosing::starting_on(self.state().archive.as_ref());
-        self.offer_the_archive(choosing);
+        smaller::ask_for_an_archive(self);
     }
-
-    /// [`Self::offer_to_archive`], over the file shown now.
-    fn offer_the_archive(&mut self, choosing: crate::archiving::Choosing) {
-        self.state_mut().archive_over = Some(OpenedOver::now(self, |_| ()));
-        self.offer_to_archive(choosing);
-    }
-
-    /// Puts the six targets and the shipped profiles in front of the person, in this toolkit's
-    /// dialogue; the answer is [`Self::archive_chosen`], or nothing where it was closed.
-    fn offer_to_archive(&mut self, choosing: crate::archiving::Choosing);
 
     /// Puts the dialogue of settings up in this toolkit's own controls: [`Self::settings_offered`], then
     /// [`Self::settings_pages`], each change handed to [`Self::setting_given`] as it is made. The window
@@ -4737,7 +4844,8 @@ pub trait NativeWindow {
     /// told that it is already up. Every window's loop runs it before each command (ADR 5125).
     fn typing_ahead(&mut self, command: &Command) -> crate::typing::Ahead {
         use crate::typing::{Ahead, Step};
-        if crate::blackout::in_a_window::holds_a_save(self, command)
+        if hearing::keeps_a_save(self, command)
+            || crate::blackout::in_a_window::holds_a_save(self, command)
             || saves::asks_where(self, command)
             || saves::is_not_what_was_signed(self, command)
         {
@@ -4818,8 +4926,25 @@ pub trait NativeWindow {
                 self.state_mut()
                     .messages
                     .withdraw(Some(document), Subject::CleanCopy);
-                if let Some(path) = self.state().cleaner.new_file_of(document) {
+                let written = self.state().endings.of(document);
+                if let Some(path) = written.map(|written| written.path.clone()) {
                     remembering::open_one(self, path);
+                }
+            }
+            Reply::ShowInFolder | Reply::SendTheFile | Reply::NextErrand => {
+                let Some(written) = self.state().endings.of(document).cloned() else {
+                    return;
+                };
+                let done = match reply {
+                    Reply::ShowInFolder => self.show_in_folder(&written.path),
+                    Reply::SendTheFile => self.send_the_file(&written.path),
+                    _ => {
+                        self.offer_the_next(ListOf::Next(written));
+                        Ok(())
+                    }
+                };
+                if let Err(why) = done {
+                    self.say_why_not(&why);
                 }
             }
             Reply::CopyTheCommand => {
@@ -4901,22 +5026,6 @@ pub trait NativeWindow {
             }
             Err(refused) => self.say(&refused.to_string()),
         }
-    }
-
-    /// The person chose a target and a profile: the window keeps the choice for its life, says
-    /// so, and asks for the conversion (ADR 1966) — of the file the chooser was put up over, and of
-    /// none where another is shown by now (ADR 10348).
-    fn archive_chosen(&mut self, asked: viewer_core::Archiving) {
-        self.say(&crate::archiving::remembered(&asked));
-        self.state_mut().archive = Some(asked.clone());
-        let over = self.state_mut().archive_over.take();
-        if over.is_some_and(|over| {
-            over.take(self, crate::archiving::CHOSEN_FOR_ANOTHER)
-                .is_none()
-        }) {
-            return;
-        }
-        self.dispatch(Command::Archive(asked));
     }
 
     /// The rows of what this document may do are built from the levels that stand for the file shown
@@ -5029,6 +5138,10 @@ pub trait NativeWindow {
         else {
             return;
         };
+        if self.state_mut().archive_steps_for.take() == Some(document) {
+            smaller::begin_the_steps(self, document, bytes);
+            return;
+        }
         // The copy goes beside the document it is of, which may not be the one in front by the time
         // its question is answered (ADR 9789).
         let Some(path) = self.path_of(document) else {
@@ -5052,7 +5165,23 @@ pub trait NativeWindow {
                 }
             }
             Err(crate::archiving::NotStarted::WorkerMissing(question)) => {
-                self.ask(Asked::Unconfined { document }, &question);
+                if matches!(self.state().viewer, Seat::Here(_)) {
+                    self.ask(Asked::Unconfined { document }, &question);
+                    return;
+                }
+                // The yes would read the document in this process, where a worker reads it so that this one
+                // does not (ADR 11701).
+                let _said_below = self.state_mut().converter.answer_unconfined(false, None);
+                let why = format!(
+                    "{} {}",
+                    question.reasons,
+                    crate::archiving::NOT_IN_THIS_PROCESS
+                );
+                self.say(&why);
+                self.raise(
+                    Some(document),
+                    crate::message_line::about::no_archive_copy(&why),
+                );
             }
         }
     }
@@ -5088,10 +5217,83 @@ pub trait NativeWindow {
                     self.say(&line);
                 }
                 crate::archiving::Arrived::Finished { path, converted } => {
-                    let written = crate::archiving::write_beside(&path, &converted);
-                    self.say(&written);
+                    self.archive_copy_finished(&path, &converted);
                 }
             }
+        }
+    }
+
+    /// The archive copy is written beside its document and said: on the terminal as what it is, and in the
+    /// line with what can be done with it (ADR 11658).
+    fn archive_copy_finished(&mut self, path: &Path, converted: &crate::archiving::Converted) {
+        use crate::message_line::about;
+        let document = converted.document;
+        match crate::archiving::put_beside(path, converted) {
+            Ok(written) => {
+                self.say(&crate::archiving::wrote(&written, converted));
+                let saying = about::a_new_file(&written, &crate::archiving::kind_of(converted));
+                let saying = self.state_mut().endings.ended(document, written, saying);
+                self.raise(Some(document), saying);
+            }
+            Err(why) => {
+                self.say(&why);
+                self.raise(Some(document), about::no_archive_copy(&why));
+            }
+        }
+    }
+
+    /// The file at `path` is shown where it lies ([`crate::errand::hands`]).
+    ///
+    /// # Errors
+    ///
+    /// The sentence to say, where it could not be.
+    fn show_in_folder(&mut self, path: &Path) -> Result<(), String> {
+        crate::errand::hands::show_in_folder(path)
+    }
+
+    /// The file at `path` goes to the program for mail.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::show_in_folder`].
+    fn send_the_file(&mut self, path: &Path) -> Result<(), String> {
+        crate::errand::hands::send(path)
+    }
+
+    /// `errand` begins with the file at `path`, beside this window and its documents.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::show_in_folder`].
+    fn begin_beside(&mut self, errand: crate::errand::Errand, path: &Path) -> Result<(), String> {
+        match self.state().viewer {
+            Seat::Here(_) => crate::errand::hands::begin(errand, path),
+            Seat::Confined(_) => Err(crate::errand::not_over_workers(errand)),
+        }
+    }
+
+    /// Puts up the short list `of` what is next, whose answer is [`Self::next_chosen`].
+    fn offer_the_next(&mut self, of: ListOf);
+
+    /// The person chose what is next with `written`.
+    fn next_chosen(
+        &mut self,
+        written: &crate::errand::ending::Written,
+        answer: &crate::list_dialogue::ListAnswer,
+    ) {
+        if let Some(errand) = written.next_chosen(answer)
+            && let Err(why) = self.begin_beside(errand, &written.path)
+        {
+            self.say_why_not(&why);
+        }
+    }
+
+    /// The errand this window was opened for begins, now that its first page is there to be seen.
+    fn begin_the_errand(&mut self) {
+        if self.state_mut().errand.take() == Some(crate::errand::Errand::BlackOut) {
+            // The tool is in the hand, and nothing is marked yet that could be asked about.
+            let _asks_nothing = crate::blackout::in_a_window::act(self, crate::blackout::Act::Mark);
+            self.apply_the_chrome();
         }
     }
 

@@ -51,9 +51,12 @@ impl ViewState {
                 })
             })
         };
+        // What is on a page a person took out went with it.
+        let gone = self.pages_taken_out(document);
         let mut lost: Vec<ObjectId> = self
             .added
             .iter()
+            .filter(|added| !gone.contains(&added.page))
             .filter(|added| {
                 !listed(added.page, added.id)
                     || update
@@ -67,7 +70,7 @@ impl ViewState {
         said.extend(
             self.removed
                 .iter()
-                .filter(|(annotation, page)| listed(**page, **annotation))
+                .filter(|(annotation, page)| !gone.contains(page) && listed(**page, **annotation))
                 .map(|(annotation, _)| {
                     format!(
                         "the deletion of annotation {} {}",
@@ -75,6 +78,7 @@ impl ViewState {
                     )
                 }),
         );
+        let gone_with_a_page = self.marks_taken_out(document, &gone);
         let changed: BTreeSet<ObjectId> = self
             .moved
             .keys()
@@ -82,7 +86,9 @@ impl ViewState {
             .chain(self.recoloured.keys())
             .chain(self.retyped.keys())
             .copied()
-            .filter(|annotation| !self.removed.contains_key(annotation))
+            .filter(|annotation| {
+                !self.removed.contains_key(annotation) && !gone_with_a_page.contains(annotation)
+            })
             .filter(|annotation| !update.writes(*annotation))
             .collect();
         said.extend(changed.into_iter().map(|annotation| {

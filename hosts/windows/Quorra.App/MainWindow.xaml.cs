@@ -88,6 +88,7 @@ public sealed partial class MainWindow : Window
     private bool chromed;
     private bool menusBuilt;
     private QuorraWindow? window;
+    private readonly PageTelling telling;
     // Set by the --probe word alone, before the first document opens (ADR 2436).
     private WindowProbe? probe;
     private double scale;
@@ -141,14 +142,14 @@ public sealed partial class MainWindow : Window
         menus = new WindowMenus(Menu, FromAMenu, ShowCommands);
         Style Look(string name) => (Style)Root.Resources[name];
         panels = new WindowPanels(Navigation, PanelChoice, PanelRows, PanelEmpty,
-            new CommentsPanel(CommentsRoom, Look, () => window, Guard, Commit, Say, ToThePage),
-            new FindsPanel(FindsRoom, Look, () => window, Guard, Commit, ToTheWords, ToThePage),
-            () => window, Guard, Commit, ToThePage);
-        commandList = new CommandList(CommandsOver, Look, () => Area.ActualHeight, () => window, Guard,
+            new CommentsPanel(CommentsRoom, Look, () => InFront, Guard, Commit, Say, ToThePage),
+            new FindsPanel(FindsRoom, Look, () => InFront, Guard, Commit, ToTheWords, ToThePage),
+            () => InFront, Guard, Commit, ToThePage);
+        commandList = new CommandList(CommandsOver, Look, () => Area.ActualHeight, () => InFront, Guard,
             FromAMenu, Say, ToThePage);
         ribbon = new Ribbon(new RibbonRooms(RibbonBar, RibbonLine, RibbonBeneath, RibbonOver), Look,
             StepTheRibbon, ToThePage);
-        tools = new WindowTools(ToolRow, TaskBar, TaskOver, ribbon, commandList, () => window, Do, Commit, ToThePage);
+        tools = new WindowTools(ToolRow, TaskBar, TaskOver, ribbon, commandList, () => InFront, Do, Commit, ToThePage);
         system.TextScaleFactorChanged += (_, _) => DispatcherQueue.TryEnqueue(() => Guard("another size of text", () =>
         {
             ribbon.KeepRoom(ribbonStands);
@@ -156,15 +157,19 @@ public sealed partial class MainWindow : Window
             ShowCommands();
             // The line above the page has another height.
             Resize();
+            if (startPage!.Stands)
+            {
+                startPage.Show();
+            }
         }));
         // The line and the bar lie over the page and not over the strip beside it, where a plate would be hidden.
         Area.SizeChanged += (_, room) => Guard("the bar's room",
             () => tools.SetBarRoom(room.NewSize.Width - TaskOver.Padding.Left - TaskOver.Padding.Right));
         messages = new MessageLine(MessageOver, TaskOver, Area, Area, Look, () => window, Commit, FromTheLine,
             () => system.TextScaleFactor);
-        pointerMenu = new PointerMenu(Area, () => window, () => commands, Guard, FromThePointersMenu);
+        pointerMenu = new PointerMenu(Area, () => InFront, () => commands, Guard, FromThePointersMenu);
         find = new FindBar(Find, FindWords, FindStanding, FindPrevious, FindNext, FindClose,
-            () => window, Commit, Guard, ToThePage, () => panels.Show((int)Native.QUORRA_TAB_FINDS));
+            () => InFront, Commit, Guard, ToThePage, () => panels.Show((int)Native.QUORRA_TAB_FINDS));
         Navigation.PaneOpened += (_, _) => ShowCommands();
         Navigation.PaneClosed += (_, _) => ShowCommands();
         controls = new PageControls(
@@ -179,12 +184,14 @@ public sealed partial class MainWindow : Window
                 field => Commit("a drop-down list asked for", open => open.OpeningList(field.Field)),
                 field => Commit("a drop-down list displayed", open => open.OpenedList(field.Field))),
             () => Area.Focus(FocusState.Programmatic));
+        telling = new PageTelling(Area, () => InFront, () => scale, controls.Over, Guard, Commit);
+        Area.Telling = telling;
         notes = new PageNotes(
             Area.NoteLayer,
             note => Commit("a popup closed", open => open.Activate(note.Number, note.Generation)),
             note => Commit("a note opened", open => open.OpenNote(note.Number, note.Generation)),
             Log);
-        noteBox = new NoteBox(Area, FreeOfRows, Look, () => system.TextScaleFactor, () => window, Guard, Commit, Say,
+        noteBox = new NoteBox(Area, FreeOfRows, Look, () => system.TextScaleFactor, () => InFront, Guard, Commit, Say,
             ToThePage);
         jumpList = new JumpList(DispatcherQueue, () => settings, Guard, Log);
         startPage = new StartPage(StartRoom, Area, Look, () => settings, Guard, () => Begin("a file to open", OpenChosen),
@@ -192,13 +199,23 @@ public sealed partial class MainWindow : Window
             {
                 jumpList.Forgotten(null);
                 Say(said);
-            });
+            },
+            () => new ErrandTiles(Errands, Look, system.TextScaleFactor, errand =>
+            {
+                startPage!.Pressed(errand.Place);
+                ChooseFor(errand);
+            }, DropFor), StopTheWork);
+        // The line lies over the top of what stands there, which begins beneath it.
+        void BeneathTheLine() => StartRoom.Margin = new Thickness(
+            0, MessageOver.Visibility == Visibility.Visible ? MessageOver.ActualHeight : 0, 0, 0);
+        MessageOver.SizeChanged += (_, _) => BeneathTheLine();
+        MessageOver.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => BeneathTheLine());
         markedBar = new MarkedBar(Area, FreeOfRows, Look, () => commands, Commit, FromAMenu, ToThePage);
         strip = new SignatureStrip(StripRoom, Area, Look, () => system.TextScaleFactor, Commit);
         // Its lines have colours of their own, for a light window, a dark one and high contrast.
         system.ColorValuesChanged += (_, _) => DispatcherQueue.TryEnqueue(() => Guard("other colours", () =>
         {
-            if (window is QuorraWindow open)
+            if (InFront is QuorraWindow open)
             {
                 strip.Show(open, scale);
             }
@@ -251,6 +268,7 @@ public sealed partial class MainWindow : Window
             smallerUp?.Leave();
             settingsWatch?.Dispose();
             CompositionTarget.Rendered -= OnRendered;
+            telling.Leave();
             window?.Dispose();
             window = null;
             startPage.Leave();
@@ -282,6 +300,7 @@ public sealed partial class MainWindow : Window
         // Kept with the window: a document opened from its menu opens under the same words.
         Stated stated = Stated.Read(arguments);
         settings = stated.Settings;
+        besides = stated.Besides;
         // This window draws a clip's pictures over its screen annotation (ADR 3578).
         settings.ShowPictures();
         if (stated.Probed)
@@ -294,25 +313,37 @@ public sealed partial class MainWindow : Window
         double at = WindowRoom.Scale(WinRT.Interop.WindowNative.GetWindowHandle(this));
         WindowRoom.Take(AppWindow, at, settings.WindowSize());
         IReadOnlyList<string> paths = stated.Paths;
-        if (paths.Count == 0 || stated.Refused is not null)
+        Errand? asked = stated.Errand is null ? null : Errands.FirstOrDefault(one => one.Word == stated.Errand);
+        string? refused = stated.Refused ?? (stated.Errand is null || (asked is not null && paths.Count > 0) ? null
+            : $"{ErrandTable.CommandWord} is followed by one of these, and by a file: {string.Join(", ", Errands.Select(one => one.Word))}");
+        if (paths.Count == 0 || refused is not null || asked is { OnThePages: false })
         {
             // No document is opened under fewer words than were stated: the person who reads why goes on
             // from here (ADR 11530). A window begun anew would only refuse the same word again.
-            begunWith = stated.Refused is null ? arguments : null;
+            begunWith = refused is null ? besides : null;
             ShowCommands();
-            Say(stated.Refused ?? "No document is open. Open… in the File menu opens one.");
+            Say(refused ?? "No document is open. Open… in the File menu opens one.");
             // The window first, and then what the disk has to say.
             DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => Guard("the last files", () =>
             {
                 if (window is null)
                 {
                     startPage.Show();
+                    if (refused is null && asked is Errand errand)
+                    {
+                        startPage.Pressed(errand.Place);
+                        BeginHere(errand, paths[0]);
+                    }
                     ToThePage();
                 }
             }));
             return;
         }
         window = QuorraWindow.Open(paths[0], settings);
+        if (asked is not null)
+        {
+            window.Begin(asked);
+        }
         behind.AddRange(paths.Skip(1));
         // Before the first layout, so that a document with something to say has its first page drawn once.
         messages.Foresee(at);
@@ -324,7 +355,7 @@ public sealed partial class MainWindow : Window
     {
         // The settings item is the preferences chord pressed, so the window owes the dialogue
         // holding what it holds now, as the menu and the key put it up in GTK and Qt (ADR 4191).
-        if (args.IsSettingsInvoked && window is QuorraWindow open)
+        if (args.IsSettingsInvoked && InFront is QuorraWindow open)
         {
             Guard("the preferences opened", () => Press(open, Native.QUORRA_KEY_P, true, true));
         }
@@ -334,7 +365,7 @@ public sealed partial class MainWindow : Window
 
     private void Resize()
     {
-        if (window is null || Area.XamlRoot is null)
+        if (InFront is null || window is null || Area.XamlRoot is null)
         {
             return;
         }
@@ -405,7 +436,11 @@ public sealed partial class MainWindow : Window
             {
                 // Nothing is owed: the loop rests, which is when the next page is read ahead, and
                 // the interval read below then includes the look that takes the read in (ADR 4243).
-                window.Idle();
+                // An errand has no next page.
+                if (InFront is not null)
+                {
+                    window.Idle();
+                }
                 timer.Stop();
                 int interval = window.Interval;
                 if (interval >= 0)
@@ -414,6 +449,8 @@ public sealed partial class MainWindow : Window
                     timer.Start();
                 }
                 atRest = sized && interval < 0 && !presentOwed;
+                telling.Look();
+                ShowTheWork();
                 ShowCommands();
                 return;
             }
@@ -549,7 +586,7 @@ public sealed partial class MainWindow : Window
 
     private void Act(Owed owed)
     {
-        if (window is not QuorraWindow open)
+        if (window is not QuorraWindow open || (errandStands && !IsForAnErrand(owed.Kind)))
         {
             return;
         }
@@ -661,6 +698,15 @@ public sealed partial class MainWindow : Window
             case Native.QUORRA_OWED_OPEN_URI:
                 Launch(owed.Kind, owed.Text);
                 break;
+            case Native.QUORRA_OWED_SHOW_FILE:
+                Begin("a file shown in its folder", () => ShowInFolder(owed.Text));
+                break;
+            case Native.QUORRA_OWED_SEND_FILE:
+                Begin("a file sent", () => Send(owed.Text));
+                break;
+            case Native.QUORRA_OWED_BEGIN_ERRAND:
+                GoOnWith(owed.Errand, owed.Text);
+                break;
             // The strip of tabs and the system sound are later steps
             // (RFC 0010 step N3a). Each is named in the log the first time it is owed rather
             // than dropped.
@@ -762,8 +808,12 @@ public sealed partial class MainWindow : Window
     // Files a person named here, beside what is open, or the first of them as the window's first.
     private void OpenAll(IReadOnlyList<string> paths)
     {
-        if (window is null && settings is QuorraSettings words)
+        if (InFront is null && settings is QuorraSettings words)
         {
+            if (StillAtWork())
+            {
+                return;
+            }
             Guard("the open", () =>
             {
                 QuorraWindow opened = QuorraWindow.Open(paths[0], words);
@@ -793,6 +843,10 @@ public sealed partial class MainWindow : Window
     // The window's first document, once the window itself has stood without one.
     private void Stand(QuorraWindow opened)
     {
+        if (!ReferenceEquals(window, opened))
+        {
+            PutTheErrandAway();
+        }
         window = opened;
         startPage.Leave();
         // The tools go on as they stood without a document.
@@ -804,7 +858,11 @@ public sealed partial class MainWindow : Window
     // One of the last files, or all that were open the last time.
     private void OpenFromTheStart(Func<QuorraWindow?> opens) => Guard("the open", () =>
     {
-        if (window is null && opens() is QuorraWindow opened)
+        if (StillAtWork())
+        {
+            return;
+        }
+        if (InFront is null && opens() is QuorraWindow opened)
         {
             Stand(opened);
         }
@@ -828,21 +886,24 @@ public sealed partial class MainWindow : Window
 
     private void OnDrop(object sender, DragEventArgs e) => Begin("a file dropped", async () =>
     {
+        IReadOnlyList<string> paths = await Dropped(e);
+        if (paths.Count > 0)
+        {
+            OpenAll(paths);
+            ToThePage();
+        }
+    });
+
+    // The files among what was let go.
+    private static async Task<IReadOnlyList<string>> Dropped(DragEventArgs e)
+    {
         if (!e.DataView.Contains(StandardDataFormats.StorageItems))
         {
-            return;
+            return Array.Empty<string>();
         }
         IReadOnlyList<Windows.Storage.IStorageItem> items = await e.DataView.GetStorageItemsAsync();
-        Guard("a file dropped", () =>
-        {
-            List<string> paths = items.OfType<StorageFile>().Select(file => file.Path).Where(path => path.Length > 0).ToList();
-            if (paths.Count > 0)
-            {
-                OpenAll(paths);
-                ToThePage();
-            }
-        });
-    });
+        return items.OfType<StorageFile>().Select(file => file.Path).Where(path => path.Length > 0).ToList();
+    }
 
     // Save a Copy…: where the person says, by the system's own dialogue, which asks before it names a
     // file that is there. The document is the one in front as the dialogue opened, and no other.
@@ -1186,7 +1247,7 @@ public sealed partial class MainWindow : Window
             commit(open);
             Settle();
             // A value refused leaves the field as it was, of which nothing is owed, and the control beside it.
-            if (window is QuorraWindow still && !valuesRead)
+            if (InFront is QuorraWindow still && !valuesRead)
             {
                 controls.Place(still.Controls(), scale);
             }
@@ -1228,7 +1289,7 @@ public sealed partial class MainWindow : Window
 
     private void LetGo() => Guard("a key let go", () =>
     {
-        if (window is not null)
+        if (InFront is not null && window is not null)
         {
             window.LetGo();
             Settle();
@@ -1336,7 +1397,7 @@ public sealed partial class MainWindow : Window
     // A step the ribbon takes by itself, shown at once: a letter typed next is looked for in what stands.
     private void StepTheRibbon(uint step, int tab) => Guard("a tab of the tools", () =>
     {
-        ribbonStands = QuorraWindow.RibbonStep(window, ribbonStands, step, tab);
+        ribbonStands = QuorraWindow.RibbonStep(InFront, ribbonStands, step, tab);
         ribbon.Show(ribbonStands);
         Settle();
         ShowCommands();
@@ -1394,7 +1455,7 @@ public sealed partial class MainWindow : Window
         Guard("a key", () =>
         {
             uint? act = QuorraWindow.Press(
-                window, key, shift, Held(VirtualKey.Control), Held(VirtualKey.Menu), out float by);
+                InFront, key, shift, Held(VirtualKey.Control), Held(VirtualKey.Menu), out float by);
             if (act is uint left)
             {
                 e.Handled = true;
@@ -1415,12 +1476,12 @@ public sealed partial class MainWindow : Window
     // A command chosen in a menu, or its button pressed.
     private void Do(int row) => Guard("a command", () =>
     {
-        if (QuorraWindow.Choose(window, row, out float by) is uint act)
+        if (QuorraWindow.Choose(InFront, row, out float by) is uint act)
         {
             Settle();
             WindowAct(act, by);
         }
-        else if (QuorraWindow.WhyNot(window, row) is string why)
+        else if (QuorraWindow.WhyNot(InFront, row) is string why)
         {
             Say(why);
         }
@@ -1460,9 +1521,9 @@ public sealed partial class MainWindow : Window
         bool first = lastInside is null;
         (uint width, uint height) = ((uint)Math.Round(inside.Width), (uint)Math.Round(inside.Height));
         lastInside = (width, height);
-        if (window is not null || first)
+        if (InFront is not null || first)
         {
-            kept.TakesSize(window, width, height);
+            kept.TakesSize(InFront, width, height);
         }
     }
 
@@ -1470,7 +1531,7 @@ public sealed partial class MainWindow : Window
     {
         if (settings is QuorraSettings kept && lastInside is (uint width, uint height))
         {
-            string why = kept.ClosesAt(window, width, height);
+            string why = kept.ClosesAt(InFront, width, height);
             if (why.Length > 0)
             {
                 Log(why);
@@ -1491,15 +1552,20 @@ public sealed partial class MainWindow : Window
             showingCommands = false;
             Guard("the commands shown", () =>
             {
-                ToolsShown? moved = window?.ToolsMoved(Navigation.IsPaneOpen);
-                tools.Know(moved, window?.Strip ?? default);
-                if (window is not null)
+                if (framed || atRest)
                 {
-                    ribbonStands = QuorraWindow.Ribbon(window);
+                    TellTheHands();
                 }
-                ShowRooms(ToolRooms.MayBeFilled(window is not null, framed, atRest));
-                byte[] states = QuorraWindow.CommandStates(window);
-                menus.Show(states, new WordsNow(() => window));
+                QuorraWindow? front = InFront;
+                ToolsShown? moved = front?.ToolsMoved(Navigation.IsPaneOpen);
+                tools.Know(moved, front?.Strip ?? default);
+                if (front is not null)
+                {
+                    ribbonStands = QuorraWindow.Ribbon(front);
+                }
+                ShowRooms(ToolRooms.MayBeFilled(front is not null, framed, atRest));
+                byte[] states = QuorraWindow.CommandStates(front);
+                menus.Show(states, new WordsNow(() => InFront));
                 tools.Show(moved, states);
                 find.Refresh();
             });
@@ -1514,6 +1580,7 @@ public sealed partial class MainWindow : Window
             Begin("what was said", () => ShowSaid(sentence));
             return;
         }
+        StandOnWhatWasWritten();
         WindowAct(act, by);
     }
 
@@ -1537,7 +1604,7 @@ public sealed partial class MainWindow : Window
             case Native.QUORRA_ACT_FIND_COMMAND:
                 Guard("the list of commands", commandList.Open);
                 return;
-            case Native.QUORRA_ACT_PREFERENCES when window is null:
+            case Native.QUORRA_ACT_PREFERENCES when InFront is null:
                 Begin("the settings", () => ShowSettings(null, act));
                 return;
             default:
@@ -1563,6 +1630,7 @@ public sealed partial class MainWindow : Window
             case Native.QUORRA_ACT_COPY_FOR_PEOPLE:
             case Native.QUORRA_ACT_OPEN_RECENT:
             case Native.QUORRA_ACT_TAKE_OUT:
+            case Native.QUORRA_ACT_NEXT_ERRAND:
                 Begin("a list to answer", () => AskAList(open, act));
                 return;
             case Native.QUORRA_ACT_MAKE_SMALLER:
@@ -1699,7 +1767,7 @@ public sealed partial class MainWindow : Window
     // menu before it comes here.
     private void OnMenuAsked(UIElement sender, ContextRequestedEventArgs e)
     {
-        if (window is not QuorraWindow open || scale <= 0)
+        if (InFront is not QuorraWindow open || scale <= 0)
         {
             return;
         }

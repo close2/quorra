@@ -200,7 +200,8 @@ its AAC decoded by `rusty_aac`'s scalar build in the worker with the track's edi
 `MH` volume, duration, repeat count and auto-play, a sound held at its start played by Space (ADRs
 3349 to 3351); an MP4 clip's progressive H.264 video track is decoded in the same worker by
 `rusty_h264-decoder`'s scalar build, its pictures written into a sealed ring a run at a time and
-checked by the host, an interlaced track handed off by name (ADRs 3526 to 3528), each picture
+checked by the host, an interlaced track left to this machine's player (ADRs 3526 to 3528), as is every clip whose file says it is
+coded in a way the worker does not decode, before it is played (ADR 11636), each picture
 carrying its sequence's VUI signal and converted to RGB by that signal's matrix, range and chroma
 siting on the device (`render-raster`) and on the processor as the oracle (`render-cpu`, ADR 3529)
 — drawn over the screen annotation in `quorra`, GTK, Qt and the C ABI's window and fitted by
@@ -229,8 +230,9 @@ tagged-PDF vocabulary, §7.11.4's embedded files, §14.13's associated files in 
 out loud when it opens, since following it is refused and naming it never needed a filesystem
 (ADR 0918), §14.13.10's form whose named resource is the array itself read beside the dictionary
 forms (ADR 1461), with §14.13.4's files of the page a reader is *on* listed beside the document's own,
-which is where the clause puts them and as far as a panel may reach without walking the page tree
-at launch (ADR 1186) — §12.2's viewer
+and the files of every other page, its content and the structure tree beside them once a person opens the
+list, found beside the thread that draws and never at launch (ADR 11687; a confined document keeps the
+shorter list) — §12.2's viewer
 preferences, §12.11's requirements, §7.12's extensions and §14.3.2's XMP.
 
 ### Fuzzing
@@ -465,6 +467,14 @@ arrives as `Command::Clock` the way every other fact about the reader's machine 
 that the flows are being reviewed as mockups first; the C ABI has `quorra_attach` and `quorra_detach`,
 because an ABI has no gestures.
 
+**The pages of an open document can be deleted, moved, turned and duplicated** (ADR 11675), in the menu, the ribbon's *Pages* and the search
+of commands, for the page in front: *Delete Pages* (Ctrl+Shift+D), *Rotate Pages*, *Duplicate Page*, *Move Page Up*, *Move Page Down*. Each is
+one step to undo. The page in front and the selection follow their page; what led to a deleted page is counted and told once, its bookmarks
+go with it and links stay. A page keeps its label, and labels that only count count on. A save writes the order as an update that moves
+the fewest pages, and the deleted page's bytes stay in the file until a clean copy is made. A page with form fields is not duplicated, and a
+document divided into §14.12's parts is only turned, each with a sentence. Choosing several pages in the panel and dragging them is not there
+yet; `Edit::Pages` takes a set.
+
 ### The tools beside the page
 
 **A row of buttons, and a bar for a task.** `quorra-qt` has the row under its menu bar; `quorra-gtk` divides it between its header bar and the foot of
@@ -516,6 +526,14 @@ three ways and *At most … MB*, each with the size of a file that is made alrea
 lost, and is never drawn unasked. `quorra-transform-worker` makes them one after another while the dialogue is up, and stops with it. `viewer_host::smaller`; in GTK, Qt and `quorra`, and through
 the C interface in the Windows window (ADR 11591). No window shows a page old and new beside each other.
 
+***Make an Archive Copy…* goes in three steps** (ADRs 11053, 11667): for what, what may be lost, and what will be lost, which is the archive itself, made in memory by
+`quorra-transform-worker` and saved as it is shown. A kind the document cannot reach is grey with the reason. Where the profile stops, the third step asks what to do, with
+what each answer costs, and an answer runs it again. A press on a loss opens its page as it will be, and the space bar held, or the pointer, shows it as it is now; the pages
+that look different are listed while one reads, and one that no loss announced is marked (ADRs 11693, 11695). The answers can be kept as a profile of the person's own, and
+*Copy as a command* gives the line that writes the same bytes (ADR 11697). On the command line `archive --show-changes` names the pages that differ (ADR 11694).
+`viewer_host::archiving::steps`, drawn in the rows of *Make Smaller…* in GTK, Qt and `quorra`; the C interface has
+it, and the Windows window still has the chooser of a target and a profile.
+
 ***Save a Copy with a Password…* locks a copy, and *without a Password…* unlocks one** (ADRs 11370 to 11375): the password is typed twice, one sentence follows
 every key and says how long somebody would guess, and under *More* a second password lets the first hold something back. The worker writes the copy whole at revision 6
 and opens it with the password and without one before the line says it is done. `pdf_transform::protect`, `pdf_transform::guessing`, `viewer_host::locked`; the verb is `protect`,
@@ -549,6 +567,10 @@ switched by `remember-files`. *Open Recent…*, *Reopen Closed Tab*, *Open What 
 page is offered and never gone to; `--private` remembers nothing and says so in the title. Nothing of it is looked for before the first frame.
 Started without a document, every window shows *Open…*, a place to drop a file and the last files, each with a small picture of its first page unless it is encrypted (ADR 11536); Qt, GTK and the own-drawn one start again with
 what was chosen, the Windows one opens it in place (ADRs 11442 to 11444), and there the menu of the taskbar button holds the last files too. `viewer_host::remembered`, `viewer_host::start`. Not in the confined windows.
+
+**That window has a tile for each errand that is done with one file** (ADR 11657): *Make Smaller…*, *Make an Archive Copy…* and *Black Out…*, one table in `viewer_host::errand`. A tile asks for its file, or takes one
+dropped on it, and shows the errand's own dialogue with no page drawn; *Black Out…* opens the document with the tool in the hand. `--errand smaller file.pdf` leads to the same place. **The line at the end of whatever writes a file** has *Open*, *Show in Folder*, *Send…* and *Next…*, of which
+only what this system can do is there (ADR 11658). An archive goes through its three steps there too and ends in the same line; a program started over workers refuses an errand in words (ADR 11701). In GTK, Qt, `quorra` and the Windows window, where *Send…* is Windows' own sheet (ADR 11685).
 
 ### What a person chose, kept for the next window
 
@@ -594,7 +616,7 @@ media box. The window shows the same thing while the operation stands, so what a
 what would print. **Two windows print.** `quorra-gtk` spools through `GtkPrintOperation` and
 `quorra-qt` through a `QPrintDialog` and a `QPrinter` its own C++ names, each painting the page the
 processor backend drew — the same backend the oracle certifies — into the toolkit's context;
-`quorra-gtk --confined` runs the same GTK dialogue over its worker, the page sizes and Table 147
+`quorra-gtk` over workers runs the same GTK dialogue, the page sizes and Table 147
 crossing with the grant, the job held over the losses its courier counts at the first deferred page,
 and each page's marks drawn on this side (ADR 5261) — and it offers the press's route too, the
 worker sending each page's marks with the press its output intent names and this side, which holds
@@ -982,7 +1004,7 @@ list goes there and gives the keyboard to the page** (ADR 11250).
 (`viewer_host::Tab`, ADR 0564), which is what `viewer_host::keys` is for a key press — and a key
 press carries `viewer_host::Modifiers`, so **Control means something** rather than falling through
 to the unmodified row: the conventional bindings — copy, save, print, find, the next document, close
-and open, and Ctrl+Shift+A's archive chooser, which starts on the choice the window already holds (ADR 2001) — are held in one place, `viewer_host::keys`'s
+and open, and Ctrl+Shift+A's three steps of an archive copy, which begin on the choice the window already holds (ADR 11667) — are held in one place, `viewer_host::keys`'s
 `ctrl_meaning` (ADR 1985), and an unbound Control means
 nothing at all, threaded through GTK, the Qt bridge's own signature and winit alike (ADR 1192). A sidebar of
 seven tabs, drawn in `viewer-ui` with `pdf-font`'s compiled-in Helvetica and a `pdf-render` display
@@ -1045,7 +1067,7 @@ the close act at once, and every other key is held and done in order once the wo
 1827); a page that is what the worker last sent is named and does not cross again, which the host checks
 against what it holds (ADR 10210); a turn back onto a page of marks names it too (ADR 11198), an edit on a
 page of pixels sends the rows that differ (ADR 11199), and in `quorra-confined` what is asked after a
-command goes behind it, so that one act is one wait (ADR 11197); and in `quorra-gtk --confined` a page's last picture stands, scaled,
+command goes behind it, so that one act is one wait (ADR 11197); and in `quorra-gtk` over a worker a page's last picture stands, scaled,
 while its next draw is out — `quorra-confined` keeps its last frame until the next is whole, and Qt has
 no confined window (ADR 10211). **The page a person comes to next is read ahead of
 them**, at rest and beside a scroll, in the direction it goes; a page reached first goes on being read,
@@ -1157,10 +1179,9 @@ pass.
   device draws its pages on a render thread of the window's own, the CPU thread kept for the
   frames the device refuses and each said in the title (ADRs 0725, 1466), `--cpu` the window with
   no device; every request that can interpret a page goes to the worker as an errand on a thread
-  of its own, which wakes the loop with the answer (ADR 9086). `quorra-gtk --confined` is the same boundary in GTK, for pages, selecting all,
-  copying and find — asked through `viewer_host::answering`, the seam every window's decisions now
-  take (ADR 5069) — and off by default until the rest of what that window does crosses too (ADRs
-  5005, 5006). The three
+  of its own, which wakes the loop with the answer (ADR 9086). `quorra-gtk --confined` is the ordinary GTK window, everything it does included, with a worker for
+  each document (ADRs 11640 to 11642); it is off by default, and the former window over the same boundary stands
+  under `--former-confined-window` (ADR 5005). Without that word the three
   established windows stay in process; for `viewer-ui` the move is a change
   of tier whose number is measured (ADR 0597). ADRs 0218, 0223, 0235, 0241, 0889; `doc/todo/34`,
   `doc/todo/15`, `doc/todo/59`, `doc/todo/61`.
@@ -1259,7 +1280,7 @@ the compositor's first configure, so page one is asked for at the scale the wind
   toolkit windows commit it, the title and the status line, the keys, the pointer, the wheel and
   Control with the wheel (`quorra_window_zoom_wheel`, the fraction of a step carried by the
   library), each owed record copied into managed memory before the library frees it and answered on
-  a card — a password, a question, an archive target and profile, a script's dialogue, a print
+  a card — a password, a question, an archive's steps, a script's dialogue, a print
   preview — one at a time, a withdrawn or replaced one never answered, the open panel's rows read and
   only its realised thumbnails, and the shared restriction menu, by its command or, where a document
   hides the menu bar, by a button (ADR 2185); the menus, the row of tools, the bar of a task and the
@@ -1358,7 +1379,9 @@ withheld is named in the report and in the output's `xmpMM:History` (ADR 1187); 
 to repair is written from the repaired reading, a stream decoded only in part written as the bytes
 decoded under the loss `damaged-data-as-decoded`, and a repair inside a content stream, which crosses
 byte for byte, refused by name unless a photograph or the run rewrite writes it again (ADRs 3521,
-3522, 3543); and where a fact is
+3522, 3543); an attached PDF is
+converted by this same converter and stays an attached file where the profile says so (ADR 11651), and an `ICCBased` space that names no
+stream is written as the window draws it (ADR 11649); and where a fact is
 the operator's to state — which font program may be embedded, which of an ink's two definitions
 wins, what a stream outside the file holds, what an unnamed optional content configuration is
 called, what their own metadata field means (ADR 2082) — the operator states it and the report says whose
@@ -1423,9 +1446,8 @@ profiles under `doc/profiles/` answer them for a purpose each (RFC 0007, ADR 101
 bound on what may be lost, never an instruction to lose it, `at-least-a-scan` and `as-shown` among them,
 named with `--profile` (ADR 1942). **It is `quorra-transform archive`, a library verb, and Shift+A in
 `quorra`, `quorra-gtk` and `quorra-qt`**, the target and profile chosen with `--archive
-<target>:<profile>` or on the card or dialogue Shift+A puts up, which offers each profile with its own
-sentence and is kept for the window's life (ADR 1966), and Ctrl+Shift+A puts it up again (ADR
-1985): the core asks Table 22's bit 11 and grants the
+<target>:<profile>` or in the three steps Shift+A opens where nothing was, and Ctrl+Shift+A in any
+case (ADR 11667): the core asks Table 22's bit 11 and grants the
 file, every window converts it in `quorra-transform-worker` behind the broker's fences, one at a time
 and stopped by Shift+Escape (ADRs 4441, 4442) — under the password a protected document opened with
 (ADRs 1967, 4554), or on the command line under one of a list of passwords, `--password-list`, whose
@@ -1730,7 +1752,8 @@ article order where a thread has beads on the page — saying that the author di
 reading order (ADR 3993), and its fields, links and notes cross as nodes a client can press, a field named by
 Table 226's `/TU` and the others by their `/Contents` or what stands in for one, in §12.5.1's tab order (ADRs 1369, 10055); a tagged page's
 annotation its structure left out crosses the same way, after the structure's own nodes (ADR 1381). The tree is published again wherever the page
-moved, and its focus is the annotation the keyboard is on (ADR 10055). A client's click on a text field or a choice gives the keyboard to that field in all three windows (ADR 1566), and each window tells the bridge whether it has the keyboard, so a client following the active window reaches the page (ADR 1565). A tagged document's page its
+moved, and its focus is the annotation the keyboard is on (ADR 10055). The Windows application tells UI Automation the same of its pages, and nothing is read for it before a
+program asks (ADRs 11633 to 11635). A client's click on a text field or a choice gives the keyboard to that field in all three windows (ADR 1566), and each window tells the bridge whether it has the keyboard, so a client following the active window reaches the page (ADR 1565). A tagged document's page its
 structure reaches nothing on says that instead of the untagged sentence, and names the producer's
 omission where the catalog claims §14.8.1's tagged PDF (ADR 1393); a `Form` element with no text of
 its own is named by its `/T`, else its field's `/TU` or §12.7.4.2 name (ADR 1394), any element with

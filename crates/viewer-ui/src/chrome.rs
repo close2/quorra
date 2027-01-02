@@ -53,7 +53,6 @@ use viewer_core::{Layer, Moment};
 use listing::{Listed, Listing};
 
 mod about;
-mod archive;
 mod commands;
 mod comments;
 mod context_menu;
@@ -72,7 +71,6 @@ mod spoken;
 mod tools;
 
 pub use about::Said;
-pub use archive::{ArchiveCard, ArchivePress};
 pub use commands::{CommandCard, CommandPress};
 pub use comments::{CommentsPane, On, Seen};
 pub use context_menu::{ContextCard, ContextLine, ContextLineDoes, ContextPress};

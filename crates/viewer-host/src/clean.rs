@@ -16,10 +16,11 @@ use std::path::{Path, PathBuf};
 pub use pdf_transform::clean::Without;
 use viewer_core::DocumentId;
 
+use crate::errand::ending::Written;
 use crate::for_people::ForPeople;
 use crate::list_dialogue::{ListAnswer, ListAsked, ListRow, Role};
 use crate::locked::NewLock;
-use crate::message_line::{Messages, Reply, Saying, Subject, about};
+use crate::message_line::{Messages, Saying, Subject, about};
 
 pub use runner::{Cleaner, Finished, Made};
 
@@ -54,9 +55,18 @@ pub enum Copying {
     /// One that takes less room ([`crate::smaller`]). The save that comes first has no place yet: its bytes
     /// open the dialogue, in which the file is made, and the place is asked for that file.
     Smaller,
+    /// The archive made in three steps ([`crate::archiving::steps`]), for which as for [`Self::Smaller`] the
+    /// file is made before the place is asked for.
+    Archive(pdf_archive::Target),
 }
 
 impl Copying {
+    /// Whether the file is there when its place is asked for, made in the dialogue that is open.
+    #[must_use]
+    pub const fn is_made_first(&self) -> bool {
+        matches!(self, Self::Smaller | Self::Archive(_))
+    }
+
     /// What the dialogue for the place is called.
     #[must_use]
     pub const fn place_title(&self) -> &'static str {
@@ -68,6 +78,7 @@ impl Copying {
             Self::Unsigned => "Save this document without its signatures",
             Self::BlackedOut => "Save a new file without what is marked",
             Self::Smaller => crate::smaller::PLACE_TITLE,
+            Self::Archive(_) => crate::archiving::steps::PLACE_TITLE,
         }
     }
 
@@ -75,6 +86,7 @@ impl Copying {
     /// `path`, and never the document's own.
     #[must_use]
     pub fn begins(&self, path: &Path) -> (Option<PathBuf>, String) {
+        let of_the_target;
         let ending = match self {
             Self::Clean(_) => ".clean.pdf",
             Self::Locked(_) => ".with-password.pdf",
@@ -83,6 +95,10 @@ impl Copying {
             Self::Unsigned => "-unsigned.pdf",
             Self::BlackedOut => ".blacked-out.pdf",
             Self::Smaller => ".smaller.pdf",
+            Self::Archive(target) => {
+                of_the_target = crate::archiving::ending(*target);
+                &of_the_target
+            }
         };
         crate::saving::folder_and_name(path, ending)
     }
@@ -100,10 +116,11 @@ pub struct CopyTo {
 }
 
 impl CopyTo {
-    /// Whether the place is chosen, as it is for every copy but [`Copying::Smaller`].
+    /// Whether the place is chosen, as it is for every copy but those made before it is asked for
+    /// ([`Copying::is_made_first`]).
     #[must_use]
     pub fn has_a_place(&self) -> bool {
-        self.copying != Some(Copying::Smaller)
+        !self.copying.as_ref().is_some_and(Copying::is_made_first)
     }
 }
 
@@ -260,48 +277,53 @@ pub fn is_signed(viewer: &viewer_seat::Seat) -> bool {
 }
 
 /// Takes away the lines that `saying`, [`landed`]'s of `copying`, answers: that the copy is being made, and, where a new
-/// file is there without what was marked, that nothing is removed yet. That one comes back with the next
+/// file is there without what was marked (`written`), that nothing is removed yet. That one comes back with the next
 /// change to the marks, which the document still has.
 pub fn withdraw_the_answered(
     messages: &mut Messages,
     document: DocumentId,
     copying: &Copying,
     saying: &Saying,
+    written: bool,
 ) {
     messages.withdraw(Some(document), saying.subject);
-    if *copying == Copying::BlackedOut && saying.offers(Reply::OpenTheNewFile) {
+    if *copying == Copying::BlackedOut && written {
         messages.withdraw(Some(document), Subject::Marks);
     }
 }
 
-/// Writes a finished copy at the place the person chose, and answers what is said of it.
+/// Writes a finished copy at the place the person chose, and answers what is said of it, and the file where
+/// it is written.
 #[must_use]
-pub fn landed(finished: &Finished) -> Saying {
+pub fn landed(finished: &Finished) -> (Saying, Option<Written>) {
     let copying = &finished.copying;
     let made = match &finished.made {
         Err(_) if !finished.account.kept.is_empty() => {
-            return crate::message_line::taken_out::not_done(&finished.account);
+            let saying = crate::message_line::taken_out::not_done(&finished.account);
+            return (saying, None);
         }
-        Err(why) => return about::no_copy(copying, why),
-        Ok(None) => return about::copy_stopped(copying),
+        Err(why) => return (about::no_copy(copying, why), None),
+        Ok(None) => return (about::copy_stopped(copying), None),
         Ok(Some(made)) => made,
     };
-    let name = finished
-        .place
-        .file_name()
-        .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+    let written = Written {
+        path: finished.place.clone(),
+        bytes: made.bytes.len(),
+        before: Some(made.before),
+        made: crate::errand::ending::Made::by(copying),
+    };
     match crate::saving::copied(&finished.place, &made.bytes) {
         Ok(_) => {
-            let mut saying = about::copy_made(copying, &name, made, &finished.account);
+            let mut saying = about::copy_made(copying, &written, made, &finished.account);
             if let Copying::For(people) = copying
                 && let Err(why) = people.keep()
             {
                 saying.longer.push(' ');
                 saying.longer.push_str(&why);
             }
-            saying
+            (saying, Some(written))
         }
-        Err(why) => about::no_copy(copying, &why),
+        Err(why) => (about::no_copy(copying, &why), None),
     }
 }
 

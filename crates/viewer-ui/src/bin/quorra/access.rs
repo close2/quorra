@@ -133,7 +133,7 @@ impl App {
         false
     }
 
-    /// The card that is up, as it is read out: the one that has the keys. The archive card is not said yet.
+    /// The card that is up, as it is read out: the one that has the keys.
     fn card_aloud(&self) -> Option<viewer_accessibility::Asked> {
         let Some(card) = self.card_up() else {
             return match &self.context_menu {
@@ -159,7 +159,6 @@ impl App {
                 .map(viewer_ui::chrome::panel_aloud),
             Card::List => self.list_card.aloud(),
             Card::Smaller => self.smaller_card.aloud(),
-            Card::Archive => None,
         }
     }
 

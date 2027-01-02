@@ -397,6 +397,10 @@ impl Kept {
                 Edit::Comments { annotations, .. } => {
                     annotations.len().saturating_mul(size_of::<ObjectId>())
                 }
+                Edit::Pages {
+                    which: viewer_core::WhichPages::These(pages),
+                    ..
+                } => size_of_val(pages.as_slice()),
                 Edit::Redact {
                     at: Marking::Places { words, places },
                     ..
@@ -408,6 +412,7 @@ impl Kept {
                     })
                     .fold(words.len(), usize::saturating_add),
                 Edit::Markup { .. }
+                | Edit::Pages { .. }
                 | Edit::Redact { .. }
                 | Edit::DiscardRedactions
                 | Edit::FreeText { .. }
@@ -439,6 +444,7 @@ impl Kept {
             Edit::ChooseFile { field, .. } => format!("the file you chose for the field {field}"),
             Edit::Markup { .. } => "a markup of selected text".to_owned(),
             Edit::Redact { .. } => "places you marked to be blacked out".to_owned(),
+            Edit::Pages { .. } => "what you did to the pages".to_owned(),
             Edit::DiscardRedactions => "that you discarded the black-out marks".to_owned(),
             Edit::FreeText { .. } => "a text box".to_owned(),
             Edit::SetFreeText { .. } => "the text of a text box".to_owned(),
@@ -1070,6 +1076,8 @@ impl KeptEdits {
             | Edit::Note { .. }
             | Edit::Move { .. }
             | Edit::Resize { .. }
+            // The page in front is the one of then.
+            | Edit::Pages { .. }
             | Edit::Redact {
                 at: Marking::Area { .. },
                 ..
@@ -2043,6 +2051,7 @@ pub fn field_changed(edit: &Edit) -> Option<&QualifiedName> {
         Edit::Markup { .. }
         | Edit::Redact { .. }
         | Edit::DiscardRedactions
+        | Edit::Pages { .. }
         | Edit::FreeText { .. }
         | Edit::SetFreeText { .. }
         | Edit::SetNoteText { .. }

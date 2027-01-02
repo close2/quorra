@@ -91,6 +91,8 @@ mod event_kind {
     pub(in crate::protocol) const PASSED_NO_EDIT: u8 = 38;
     /// `Event::HeldInPlace`.
     pub(in crate::protocol) const HELD_IN_PLACE: u8 = 39;
+    /// The pages are in another order, or are others. ADR 11675.
+    pub(in crate::protocol) const PAGES_REARRANGED: u8 = 40;
 }
 
 /// Encodes one event.
@@ -382,6 +384,9 @@ pub(super) fn encode_event(event: &Event) -> Result<Vec<u8>, Uncarried> {
                 .document(*document)
                 .u8(operation_code(*operation))
                 .strings(notes);
+        }
+        Event::PagesRearranged { document } => {
+            writer.u8(k::PAGES_REARRANGED).document(*document);
         }
         Event::AttachmentsChanged { document } => {
             writer.u8(k::ATTACHMENTS_CHANGED).document(*document);
@@ -794,6 +799,9 @@ fn read_event(reader: &mut Reader<'_>) -> Result<Event, ProtocolError> {
             document: reader.document(what)?,
             operation: operation_of(reader)?,
             notes: reader.strings("a warning's notes")?,
+        },
+        k::PAGES_REARRANGED => Event::PagesRearranged {
+            document: reader.document(what)?,
         },
         k::ATTACHMENTS_CHANGED => Event::AttachmentsChanged {
             document: reader.document(what)?,

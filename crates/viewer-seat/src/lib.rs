@@ -37,6 +37,9 @@ pub mod stamp;
 #[cfg(any(test, feature = "unheard"))]
 pub mod unheard;
 
+use std::time::Instant;
+
+use pdf_model::progress::Reading;
 use pdf_sandbox::lockdown::Confinement;
 use viewer_confined::{ConfinedError, Traffic};
 use viewer_core::{Answer, Command, DocumentId, Event, Query, Viewer};
@@ -109,6 +112,13 @@ impl Seat {
         }
     }
 
+    /// Whether the viewer answers what it is asked after a while, through [`Self::hear`]: a window then puts
+    /// off what costs the first page to ask.
+    #[must_use]
+    pub const fn answers_later(&self) -> bool {
+        matches!(self, Self::Confined(_))
+    }
+
     /// Whether the viewer has yet to be heard on something it was sent, or is reading a page of the
     /// screen: what a window says of a wait, and what [`Self::hear`] ends.
     #[must_use]
@@ -116,6 +126,28 @@ impl Seat {
         match self {
             Self::Here(_) => false,
             Self::Confined(across) => across.waits(),
+        }
+    }
+
+    /// Since when the viewer has been waited for ([`Self::waits`]), and how far the page has got that it
+    /// reads meanwhile, for a window to say of a long wait. `None` where nothing is waited for, and of a
+    /// viewer in this process, whose pages the window reads.
+    #[must_use]
+    pub fn being_read(&self) -> Option<(Instant, Reading)> {
+        match self {
+            Self::Here(_) => None,
+            Self::Confined(across) => across.being_read(),
+        }
+    }
+
+    /// Whether something that was asked is still to be answered, though nothing may have been sent: where a
+    /// window asked for the first time what it draws, [`Self::hear`] brings that. Never of a viewer in this
+    /// process.
+    #[must_use]
+    pub fn owes_an_answer(&self) -> bool {
+        match self {
+            Self::Here(_) => false,
+            Self::Confined(across) => across.owes_an_answer(),
         }
     }
 

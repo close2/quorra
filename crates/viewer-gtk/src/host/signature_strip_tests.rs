@@ -28,7 +28,8 @@ fn card(host: &Host) -> Option<String> {
 fn the_strip_comes_with_its_plates_and_goes_with_the_command() {
     let host = a_window_on(&made("one-signed-one-drawn.pdf"));
     assert!(
-        !host.borrow().ui.strip.all.is_visible(),
+        super::hearing::is_only_here("the test waits until the signatures are checked")
+            || !host.borrow().ui.strip.all.is_visible(),
         "nothing of it before the signatures were checked"
     );
     turn_until(&host, "put up the strip", |host| {

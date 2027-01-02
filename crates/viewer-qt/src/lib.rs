@@ -63,6 +63,7 @@
 #![deny(unsafe_code)]
 
 mod access;
+mod asked;
 
 // The one exemption, and the reason is in `bridge`'s own documentation: `#[cxx::bridge]` is a
 // procedural macro whose expansion is `unsafe` by construction, and the lint sees expanded code.

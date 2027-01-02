@@ -16,8 +16,9 @@
 //!    because leaving it out would say that nothing changed.
 //!
 //! [`Baselines`] asks it once for every signature that holds (ADR 11104). [`Plan`] and [`look()`] know
-//! nothing of signatures: they take two documents, so that comparing any two files (ADR 10950) and
-//! a conversion with its original (ADR 11054) are the same comparison.
+//! nothing of signatures: they take two documents, so that comparing any two files (ADR 10950) is the same
+//! comparison. Where a document was written anew and only what is seen counts, as in an archive
+//! (ADR 11054), [`beside()`] draws a page of both and holds the drawings against each other by the same rule.
 //!
 //! [`Survey`] and [`Seen`] are what comes of it as values, which hold no document, and a [`Report`] is
 //! filled with them as they come: each [`Change`] with its kind and how loud it is (ADR 11105). [`wire`]
@@ -33,6 +34,7 @@
 #![forbid(unsafe_code)]
 
 mod baselines;
+mod beside;
 mod budget;
 mod dots;
 mod elsewhere;
@@ -48,6 +50,7 @@ pub mod wire;
 mod words;
 
 pub use baselines::{Baseline, Baselines, Found, NoBaseline, Seen, Since};
+pub use beside::{Beside, Drawn, beside, drawn};
 pub use budget::Budget;
 pub use elsewhere::{Elsewhere, Property, WhatHappened};
 pub use look::{Page, look};

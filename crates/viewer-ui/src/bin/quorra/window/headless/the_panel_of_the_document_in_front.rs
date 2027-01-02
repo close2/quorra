@@ -149,3 +149,31 @@ fn an_outline_read_beside_page_one_ends_the_reading() {
         assert_eq!(app.why_no_contents().is_some(), items == 0);
     }
 }
+
+#[path = "../../../../../../../tools/conformance/test-support/files_everywhere.rs"]
+mod files_everywhere;
+
+/// Every file the document carries is listed once the list of files is in sight, and the document is not
+/// gone through before (ADR 11687).
+#[test]
+fn every_file_is_listed_once_the_list_of_files_is_in_sight() {
+    let path = temporary("every-file.pdf");
+    std::fs::write(&path, files_everywhere::bytes()).expect("the fixture is written");
+    let mut app = window_on(&path, ReaderWords::default());
+    let _ = std::fs::remove_file(&path);
+    let read = |app: &mut App| {
+        while app.preparing.is_some() {
+            std::thread::yield_now();
+            app.take_the_preparation();
+        }
+    };
+    read(&mut app);
+    app.dispatch(Command::Presented);
+    read(&mut app);
+    assert_eq!(app.attachments.len(), 1, "nobody saw the list");
+    app.panel.show(viewer_host::Tab::Files);
+    app.look_for_every_file();
+    read(&mut app);
+    let names: Vec<_> = app.attachments.iter().map(|file| &file.name).collect();
+    assert_eq!(names, files_everywhere::EVERY_NAME);
+}

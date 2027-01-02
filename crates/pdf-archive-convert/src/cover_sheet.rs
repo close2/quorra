@@ -52,6 +52,14 @@ fn files(document: &Document) -> Vec<(String, Option<ObjectId>, Object)> {
         .collect()
 }
 
+/// The specifications the catalog's `/EmbeddedFiles` names that are objects.
+pub(super) fn specifications(document: &Document) -> BTreeSet<ObjectId> {
+    files(document)
+        .into_iter()
+        .filter_map(|(_, at, _)| at)
+        .collect()
+}
+
 /// Whether the document is a folder and taking `removed` out leaves no file in it.
 pub(super) fn is_emptied_by(document: &Document, removed: &BTreeSet<ObjectId>) -> bool {
     if removed.is_empty() || Collection::read(document).is_none() {

@@ -86,8 +86,8 @@ pub enum MediaError {
     /// The wire or the worker failed.
     #[error("{0}")]
     Transport(#[from] TransportError),
-    /// An interlaced H.264 track, which no decoder this program admits reads: the caller hands it
-    /// to this machine's own player and says so, in this sentence (ADR 3526).
+    /// An interlaced H.264 track, which no decoder this program admits reads (ADR 3526). One whose
+    /// headers say so is not sent here (ADR 11636).
     #[error("{0}")]
     Interlaced(String),
     /// A video run's stream failed or broke its contract, and the worker was stopped.

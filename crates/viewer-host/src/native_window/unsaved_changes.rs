@@ -6,7 +6,7 @@
 
 use viewer_core::{Command, DocumentId, Event};
 
-use super::{NativeWindow, WindowState, saves};
+use super::{NativeWindow, WindowState, hearing, saves};
 use crate::keeping::OnItsWay;
 use crate::left_unsaved::{Fits, Source};
 use crate::message_line::{Subject, about};
@@ -33,9 +33,52 @@ pub(super) fn goes(state: &mut WindowState, command: &Command) -> Option<OnItsWa
 
 /// What came of it, `events` the window has not acted on yet. What the document asks for while
 /// changes are made again is taken out of them: it was asked for when they were first made.
+///
+/// Of a viewer that answers later, what came of it is [`heard`].
 pub(super) fn came(
     window: &mut (impl NativeWindow + ?Sized),
-    recorded: Option<&OnItsWay>,
+    recorded: Option<OnItsWay>,
+    events: &mut Vec<Event>,
+) {
+    let state = window.state_mut();
+    if state.viewer.waits() {
+        let front = state.documents.focused();
+        if let Some(recorded) = recorded {
+            state.to_hear.records(front, recorded);
+        }
+        return;
+    }
+    settle(window, recorded, events);
+}
+
+/// The viewer was heard, and said `events`: what was recorded of the commands that caused them is settled
+/// where it has now answered every one it was sent.
+pub(super) fn heard(
+    window: &mut (impl NativeWindow + ?Sized),
+    settled: bool,
+    events: &mut Vec<Event>,
+) {
+    let recorded = if settled {
+        hearing::recorded_of(window.state_mut())
+    } else {
+        Vec::new()
+    };
+    let front = window.state().documents.focused();
+    for (document, recorded) in recorded {
+        let state = window.state_mut();
+        if document == front {
+            state.showing.keeping.came(&recorded, events, &state.viewer);
+        } else if let Some(parked) = state.documents.parked_mut(document) {
+            parked.keeping.came(&recorded, events, &state.viewer);
+        }
+    }
+    settle(window, None, events);
+}
+
+/// [`came`], once it is known.
+fn settle(
+    window: &mut (impl NativeWindow + ?Sized),
+    recorded: Option<OnItsWay>,
     events: &mut Vec<Event>,
 ) {
     let first = !window.state().looking();
@@ -54,7 +97,7 @@ pub(super) fn came(
     {
         state.showing.keeping.another_file();
     } else if let Some(recorded) = recorded {
-        state.showing.keeping.came(recorded, events, &state.viewer);
+        state.showing.keeping.came(&recorded, events, &state.viewer);
     }
     if first && window.state().looking() {
         window.look_for_answers();
@@ -194,6 +237,18 @@ fn put_back(window: &mut (impl NativeWindow + ?Sized)) {
     let around = (&state.viewer, extent.as_ref(), levels);
     let commands = state.showing.keeping.puts_back(list, saved, front, around);
     window.drain(commands);
+    let state = window.state_mut();
+    if state.viewer.waits() {
+        state.to_hear.puts_back(hides);
+    } else {
+        are_back(window, hides);
+    }
+}
+
+/// The changes of an earlier sitting are in the document, `hides` saying whether some of their words are
+/// to be typed again.
+pub(super) fn are_back(window: &mut (impl NativeWindow + ?Sized), hides: bool) {
+    let front = window.state().documents.focused();
     let first = !window.state().looking();
     window.state_mut().showing.keeping.is_put_back();
     window.say(crate::left_unsaved::ARE_BACK);

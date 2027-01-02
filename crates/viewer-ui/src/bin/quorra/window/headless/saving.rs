@@ -293,6 +293,52 @@ fn a_document_is_made_smaller_by_the_keys() {
     let _ = std::fs::remove_dir_all(&directory);
 }
 
+/// The archive's three steps as a person goes through them in this window: Enter goes on, the archive is made
+/// before its place is asked for, and the next time the steps begin on what was chosen.
+#[test]
+fn an_archive_is_made_in_three_steps() {
+    super::super::worker_programs::require(&super::super::worker_programs::TRANSFORM);
+    let directory = super::scratch_dir::ScratchDir::until_the_test_ends("archive-steps");
+    let document = directory.join("form.pdf");
+    let loose = include_bytes!("../../../../../../viewer-host/tests/fixtures/packed-loosely.pdf");
+    std::fs::write(&document, loose).expect("the document");
+    let mut app = window_on(&document, viewer_host::ReaderWords::default());
+    app.first_page_seen();
+    let until_done = |app: &mut App| {
+        let begun = std::time::Instant::now();
+        while app.look_at_the_smaller().is_some() {
+            assert!(begun.elapsed() < std::time::Duration::from_mins(1));
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+    app.archive_or_choose();
+    assert!(app.smaller_card.shown(), "the first step");
+    for key in [
+        NamedKey::Enter,
+        NamedKey::ArrowDown,
+        NamedKey::Space,
+        NamedKey::Enter,
+    ] {
+        app.pressed(&Key::Named(key));
+    }
+    until_done(&mut app);
+    assert_eq!(files(&directory), ["form.pdf"], "nothing is written yet");
+    app.pressed(&Key::Named(NamedKey::Enter));
+    assert!(!app.smaller_card.shown(), "the place is asked for");
+    let place = app.filing.line.needle.clone();
+    app.pressed(&Key::Named(NamedKey::Enter));
+    assert!(app.smaller.is_none() && !app.smaller_card.shown());
+    let written = std::fs::read(&place).expect("the archive");
+    pdf_syntax::Document::open(written).expect("a document");
+
+    assert!(app.archive.is_none(), "the key opens the steps again");
+    app.archive_or_choose();
+    let Some(viewer_host::smaller::InRows::Archive(steps)) = &app.smaller else {
+        panic!("the steps are up");
+    };
+    assert_eq!(steps.asked().profile, "as-shown");
+}
+
 /// *Save a Copy with a Password…* as a person goes through it: the password twice, the place, the copy,
 /// which holds what they changed and opens with the password alone. Neither the files beside it nor
 /// anything the window said or keeps to say has the password.

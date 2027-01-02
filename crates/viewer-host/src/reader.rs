@@ -85,6 +85,8 @@ pub struct ReaderWords {
     /// The window's size, the form of its tools and the arrangement of a document that states none,
     /// where the person said, in words or in their file of settings (ADR 11240).
     pub look: crate::kept_settings::Look,
+    /// Which process reads the documents.
+    pub side: crate::Side,
 }
 
 /// The word a person types to be named on the annotations they add — ISO 32000-2 §12.5.6.2,

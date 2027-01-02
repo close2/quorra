@@ -40,6 +40,9 @@ impl Host {
             {
                 Panel::Rows(vec![panel::PanelRow::saying(panel::READING_THE_OUTLINE)])
             }
+            Tab::Contents if self.state.outline_waits() => {
+                Panel::Rows(vec![panel::PanelRow::saying(panel::READING_THE_OUTLINE)])
+            }
             // The three panels whose whole content is one answer, in the confined window's words
             // as well (ADR 5189).
             Tab::Contents | Tab::Layers | Tab::Articles => {
@@ -132,6 +135,7 @@ impl Host {
         let in_sight = self.the_changes_are_in_sight();
         self.state.owe_the_changes(in_sight);
         self.look_at_the_steps_soon();
+        self.look_for_every_file(self.is_in_sight(Tab::Files));
         let owed = self.state.take_the_panels_owed();
         if owed.len() == Tab::ALL.len() {
             self.build_panels();
@@ -146,6 +150,14 @@ impl Host {
         }
     }
 
+    /// The first page is up: a panel that was left for after it is built at the loop's next turn.
+    pub(super) fn build_what_waited(&mut self) {
+        if self.state.owe_what_waited() {
+            let me = self.me.clone();
+            glib::idle_add_local_once(move || with(&me, Self::build_the_panels_owed));
+        }
+    }
+
     /// The list of all that is known about the file, beside the document.
     fn save_what_is_known(&mut self) {
         let said = viewer_host::about::saved_beside(&self.state.viewer, &self.state.showing.path);
@@ -154,9 +166,14 @@ impl Host {
 
     /// Whether the panel that holds *What I Changed* is on the screen, turned to.
     fn the_changes_are_in_sight(&self) -> bool {
+        self.is_in_sight(Tab::Document)
+    }
+
+    /// Whether the panel `tab` is on the screen, turned to.
+    fn is_in_sight(&self, tab: Tab) -> bool {
         self.ui
             .slots
-            .get(Tab::Document.index())
+            .get(tab.index())
             .is_some_and(WidgetExt::is_mapped)
     }
 
@@ -223,6 +240,7 @@ impl Host {
         let row = self.page_sink();
         let show = self.show_page_sink();
         let filled = self.panel_of(tab);
+        self.state.panel_is_built(tab);
         // The list of layers stays where the person scrolled and opened it when only its switches
         // moved, the one just pressed among them.
         if let (Tab::Layers, Panel::Rows(rows)) = (tab, &filled)
@@ -356,6 +374,15 @@ impl Host {
                 );
                 return pages::Answer::Busy;
             };
+            // What the viewer has not said yet is asked for again like a host that is held: a row made now
+            // would be kept without its picture.
+            let asked = [Query::PageLabel(index), Query::Thumbnail(index)];
+            let unknown = asked
+                .iter()
+                .filter(|query| !host.state.viewer.knows(**query));
+            if !held.borrow().holds(index) && unknown.count() > 0 {
+                return pages::Answer::Busy;
+            }
             pages::Answer::Row(held.borrow_mut().row(index, || {
                 let entry = viewer_host::page_entry(&host.state.viewer, index);
                 viewer_host::Held {
@@ -559,21 +586,24 @@ pub(crate) const fn notebook_page(tab: Tab) -> u32 {
 }
 
 /// Fills *What I Changed* as a person turns to the panel that holds it, which is not kept up to date
-/// while nobody sees it (ADR 11280). A panel up before page one waits for the page, as every other does.
-pub(super) fn fill_the_changes_once_seen(slots: &[gtk4::Box], me: &Weak<RefCell<Host>>) {
-    let Some(slot) = slots.get(Tab::Document.index()) else {
-        return;
-    };
-    let me = me.clone();
-    slot.connect_map(move |_| {
+/// while nobody sees it (ADR 11280), and has every file looked for as a person turns to the list of
+/// files (ADR 11687). A panel up before page one waits for the page, as every other does.
+pub(super) fn fill_once_seen(slots: &[gtk4::Box], me: &Weak<RefCell<Host>>) {
+    for tab in [Tab::Document, Tab::Files] {
+        let Some(slot) = slots.get(tab.index()) else {
+            continue;
+        };
         let me = me.clone();
-        // The window may be the one that turned to it, and is then in the middle of an act.
-        glib::idle_add_local_once(move || {
-            with(&me, |host| {
-                if host.state.presented {
-                    host.build_the_panels_owed();
-                }
+        slot.connect_map(move |_| {
+            let me = me.clone();
+            // The window may be the one that turned to it, and is then in the middle of an act.
+            glib::idle_add_local_once(move || {
+                with(&me, |host| {
+                    if host.state.presented {
+                        host.build_the_panels_owed();
+                    }
+                });
             });
         });
-    });
+    }
 }

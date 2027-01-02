@@ -12,7 +12,7 @@ use gtk4::gdk::{Key, ModifierType};
 use gtk4::glib;
 use gtk4::prelude::*;
 use viewer_core::{Command, Edit};
-use viewer_host::archiving::{CHOOSING_TITLE, chosen};
+use viewer_host::archiving::chosen;
 
 use super::pointer::{both_sides, on_page_one};
 use super::saving::descendant;
@@ -67,30 +67,36 @@ fn said_starting(window: &super::ConfinedWindow, start: &str) -> bool {
         .is_some_and(|said| said.starts_with(start))
 }
 
-/// **Shift+A with nothing chosen puts the in-process chooser, and its choice converts through the
-/// worker** (ADR 5413): the worker's viewer grants Table 22's bit 11, the conversion runs in
-/// `quorra-transform-worker` over this side's copy of the file, and the file is written beside the
-/// document by this side. The choice is the window's for its life.
+/// **Shift+A converts through the worker to what `--archive` chose** (ADR 5413): the worker's viewer grants
+/// Table 22's bit 11, the conversion runs in `quorra-transform-worker` over this side's copy of the file, and
+/// the file is written beside the document by this side. With Control held the choice stays, and nothing is
+/// converted to it on the way.
 #[gtk4::test]
-fn shift_a_chooses_and_the_grant_converts_beside_the_document() {
+fn shift_a_converts_to_the_target_held_beside_the_document() {
     crate::worker_programs::require(&crate::worker_programs::TRANSFORM);
     let document = the_application_note("archive-chosen");
-    let target = chosen("2b:at-least-a-scan")
-        .expect("a shipped profile")
-        .target;
-    let _ = std::fs::remove_file(viewer_host::archiving::beside(&document, target));
-    let window = a_window(&document);
+    let held = chosen("2b:at-least-a-scan").expect("a shipped profile");
+    let beside = viewer_host::archiving::beside(&document, held.target);
+    let _ = std::fs::remove_file(&beside);
+    let mut confining = nothing_restricted();
+    confining.reader.archive = Some(held);
+    let window = a_window_confined(&document, None, confining);
     super::filling::settled(&window);
     let strip = Rc::clone(&window.borrow().strip);
+    assert!(strip.pressed(
+        Key::A,
+        ModifierType::SHIFT_MASK | ModifierType::CONTROL_MASK
+    ));
+    turn_until(&window, "said how to choose again", |window| {
+        said_starting(
+            window,
+            viewer_host::archiving::CHOOSE_AGAIN_ON_THE_COMMAND_LINE,
+        )
+    });
     assert!(strip.pressed(Key::A, ModifierType::SHIFT_MASK));
-    let dialogue = put_up(CHOOSING_TITLE);
-    // The chooser opens on the first target, ISO 19005-2's level B, and the first shipped profile.
-    button(&dialogue, "Convert").emit_clicked();
     turn_until(&window, "said what the conversion wrote", |window| {
         said_starting(window, "converted to") || said_starting(window, "no ")
     });
-    let held = strip.archive.borrow().clone().expect("the choice is kept");
-    let beside = viewer_host::archiving::beside(&document, held.target);
     assert!(
         said_starting(&window.borrow(), "converted to"),
         "{:?}",
@@ -104,6 +110,19 @@ fn shift_a_chooses_and_the_grant_converts_beside_the_document() {
         "a conversion, not the document"
     );
     let _ = std::fs::remove_file(beside);
+}
+
+/// **With nothing chosen the archive key says how to choose** (ADR 11701): this window draws no chooser.
+#[gtk4::test]
+fn shift_a_with_nothing_chosen_says_how_to_choose() {
+    let document = the_application_note("archive-unchosen");
+    let window = a_window(&document);
+    super::filling::settled(&window);
+    let strip = Rc::clone(&window.borrow().strip);
+    assert!(strip.pressed(Key::A, ModifierType::SHIFT_MASK));
+    turn_until(&window, "said how to choose", |window| {
+        said_starting(window, viewer_host::archiving::CHOOSE_ON_THE_COMMAND_LINE)
+    });
 }
 
 /// A program that never greets, named as the transform worker: started as the conversion's worker,
@@ -251,35 +270,4 @@ fn an_update_that_does_not_extend_the_document_is_not_written() {
         "{:?}",
         window.borrow().said
     );
-}
-
-/// **A target chosen for one file converts no other** (review 3359's C06): Shift+A puts the chooser up, a
-/// link's file takes this tab, and Convert is pressed. The choice is kept, since it is the window's; the
-/// file shown now was not what it was made for.
-#[gtk4::test]
-fn a_target_chosen_over_another_document_converts_nothing() {
-    let document = the_application_note("archive-another");
-    let window = a_window(&document);
-    super::filling::settled(&window);
-    let strip = Rc::clone(&window.borrow().strip);
-    assert!(strip.pressed(Key::A, ModifierType::SHIFT_MASK));
-    let dialogue = put_up(CHOOSING_TITLE);
-    let _ = window
-        .borrow_mut()
-        .kept
-        .opened(viewer_host::kept_edits::Shown::Another);
-    button(&dialogue, "Convert").emit_clicked();
-    turn_until(&window, "said for which file it was chosen", |window| {
-        said_starting(window, viewer_host::archiving::CHOSEN_FOR_ANOTHER)
-    });
-    assert!(
-        !window
-            .borrow()
-            .held
-            .iter()
-            .any(|command| matches!(command, Command::Archive(_))),
-        "nothing waits to be sent either"
-    );
-    assert!(strip.archive.borrow().is_some(), "the choice is kept");
-    let _ = std::fs::remove_file(&document);
 }

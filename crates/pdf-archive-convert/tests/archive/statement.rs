@@ -31,7 +31,7 @@ fn planned(text: &str, target: Target) -> ArchivePlan {
 }
 
 /// The text a page of the output shows, zero-based.
-fn text_of_page(output: &[u8], index: usize) -> String {
+pub(super) fn text_of_page(output: &[u8], index: usize) -> String {
     let document = Document::open_with_limits(output.to_vec(), Limits::DEFAULT).expect("it opens");
     let page = pdf_model::Pages::new(&document)
         .get(index)
@@ -1246,4 +1246,28 @@ fn a_private_use_actual_text_is_stated_and_reads_back_against_the_source() {
     });
     assert!(!states_it, "no object of the output states /ActualText");
     assert_eq!(conversion.removed_actual_texts.len(), 1);
+}
+
+#[test]
+fn a_statement_written_because_the_pages_did_not_fit_is_reported() {
+    // 3168-R11. Two PDFs of forty pages are drawn at first, so nothing is to be stated; together they
+    // pass the pages one conversion appends, and then both are removed and the page states them.
+    let target = Target::Two(Level::B);
+    let long = drawn_attachments::a_plain_pdf_of(40);
+    let source = a_document_holding(&[("first.pdf", &long), ("second.pdf", &long)]);
+    let text = row(r#"try = ["preserve:append", "append-statement"]"#);
+    let (report, output) = convert_with_plan(&source, &planned(&text, target));
+    let conversion = conversion(&report);
+    let output = output.unwrap_or_else(|| panic!("{:?}", conversion.decided));
+    assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+    let statement = conversion.statement.as_ref().expect("the page is reported");
+    assert_eq!(statement.listed.removed_objects, 2);
+    assert_eq!(statement.sites, [SITE]);
+    assert_eq!(pages_of(&output), 1 + statement.pages.len());
+    for outcome in &conversion.attachments {
+        assert_eq!(outcome.stated_on, statement.pages.first().copied());
+    }
+    let page = stated(&output, statement);
+    assert!(holds_fact(&page, "Name: first.pdf"), "{page}");
+    assert!(holds_fact(&page, "Name: second.pdf"), "{page}");
 }

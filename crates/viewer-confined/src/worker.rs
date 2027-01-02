@@ -38,8 +38,10 @@ use viewer_core::{Command, Event, Rendered, Viewer};
 
 use crate::protocol;
 
+mod readings;
 mod turning;
 
+use readings::Readings;
 use turning::{Turning, Until};
 
 /// The viewport the worker starts with, in device pixels.
@@ -79,11 +81,11 @@ const RASTERISING_STACK: usize = 2 << 20;
 const BESIDE_STACK: usize = 2 << 20;
 
 /// What the threads beside the pool claim at most: a drawer on [`RASTERISING_STACK`], and one
-/// preparation, one read of the page on the screen and one read ahead on [`BESIDE_STACK`] each — one
-/// of each, because a page's read joins its drawer and [`Turning`] begins none while one is alive, let
+/// preparation, one read of the page on the screen, one read ahead and one read for a list beside the
+/// page ([`Readings`]) on [`BESIDE_STACK`] each — one of each, because a page's read joins its drawer and [`Turning`] begins none while one is alive, let
 /// go or not, [`Preparing::start`] starts none while one runs, and no read ahead starts while one is
 /// out.
-const BESIDE_STACKS: usize = RASTERISING_STACK + 3 * BESIDE_STACK;
+const BESIDE_STACKS: usize = RASTERISING_STACK + 4 * BESIDE_STACK;
 
 /// How many copies of a message live at once, at the moment the peak is reached.
 ///
@@ -320,6 +322,7 @@ fn answer_every_frame(
     let mut marks = protocol::Marks::default();
     let mut preparing = Preparing::default();
     let mut turning = Turning::telling(progress.clone());
+    let mut readings = Readings::default();
 
     while let Some(incoming) = read_frame(&mut input, limits.message_budget)? {
         // Header and payload in two calls rather than one concatenated buffer: a raster is 4.1 MB
@@ -384,6 +387,10 @@ fn answer_every_frame(
                                 Err(error) => refuse(&error.to_string()),
                             }
                         }
+                        protocol::FRAME_METHOD => match readings.asked(&mut viewer, &payload) {
+                            Ok(answer) => (protocol::FRAME_METHOD, answer),
+                            Err(error) => refuse(&error.to_string()),
+                        },
                         protocol::FRAME_CANCEL_READ_AHEAD => {
                             viewer.cancel_read_ahead();
                             events_frame(&[])

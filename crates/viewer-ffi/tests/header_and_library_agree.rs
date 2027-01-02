@@ -204,7 +204,7 @@ fn every_entry_point_is_declared_once_in_the_header_and_nowhere_else() {
     let exported = exported_names();
     assert_eq!(
         exported.len(),
-        675,
+        697,
         "the count `unsafe_position.rs` also states"
     );
     let missing: Vec<&String> = exported.difference(&declared).collect();
@@ -242,9 +242,11 @@ fn every_constant_in_the_header_is_the_number_the_library_gives_it() {
     the_menus_and_the_tools(&mut expected);
     the_ribbon(&mut expected);
     the_box_of_a_note(&mut expected);
+    what_is_told(&mut expected);
     the_comments(&mut expected);
     the_finds(&mut expected);
     the_smaller(&mut expected);
+    the_errands(&mut expected);
     the_settings(&mut expected);
     the_tabs(&mut expected);
     the_print_job(&mut expected);
@@ -367,6 +369,7 @@ fn the_event_kinds(expected: &mut BTreeMap<String, i64>) {
         ("QUORRA_EVENT_LAYERS_CHANGED", EventKind::LayersChanged),
         ("QUORRA_EVENT_APPENDED", EventKind::Appended),
         ("QUORRA_EVENT_PASSED_NO_EDIT", EventKind::PassedNoEdit),
+        ("QUORRA_EVENT_PAGES_REARRANGED", EventKind::PagesRearranged),
     ] {
         expected.insert(name.to_owned(), i64::from(kind.code()));
     }
@@ -920,6 +923,7 @@ fn the_keyboard(expected: &mut BTreeMap<String, i64>) {
         ("TAKE_OUT", ActKind::TakeOut),
         ("COPY_FOR_PEOPLE", ActKind::CopyForPeople),
         ("MAKE_SMALLER", ActKind::MakeSmaller),
+        ("NEXT_ERRAND", ActKind::NextErrand),
     ] {
         expected.insert(format!("QUORRA_ACT_{name}"), i64::from(kind.code()));
     }
@@ -1074,6 +1078,66 @@ fn the_settings(expected: &mut BTreeMap<String, i64>) {
     }
 }
 
+/// What an element told to an assistive technology is, what holds of it, and what can be read and asked of
+/// it (ADR 11634).
+fn what_is_told(expected: &mut BTreeMap<String, i64>) {
+    use viewer_accessibility::told::Kind;
+    use viewer_ffi::{Accessible, AccessibleActKind, AccessibleTextKind, AccessibleUnitKind};
+    for (name, value) in [
+        ("KIND_GROUP", Kind::Group as i64),
+        ("KIND_PAGE", Kind::Page as i64),
+        ("KIND_STATUS", Kind::Status as i64),
+        ("KIND_REGION", Kind::Region as i64),
+        ("KIND_HEADING", Kind::Heading as i64),
+        ("KIND_PARAGRAPH", Kind::Paragraph as i64),
+        ("KIND_WORDS", Kind::Words as i64),
+        ("KIND_LINK", Kind::Link as i64),
+        ("KIND_PICTURE", Kind::Picture as i64),
+        ("KIND_FORMULA", Kind::Formula as i64),
+        ("KIND_LIST", Kind::List as i64),
+        ("KIND_LIST_ITEM", Kind::ListItem as i64),
+        ("KIND_TABLE", Kind::Table as i64),
+        ("KIND_ROW", Kind::Row as i64),
+        ("KIND_CELL", Kind::Cell as i64),
+        ("KIND_ROW_HEADER", Kind::RowHeader as i64),
+        ("KIND_COLUMN_HEADER", Kind::ColumnHeader as i64),
+        ("KIND_BUTTON", Kind::Button as i64),
+        ("KIND_CHECK_BOX", Kind::CheckBox as i64),
+        ("KIND_RADIO_BUTTON", Kind::RadioButton as i64),
+        ("KIND_TEXT_FIELD", Kind::TextField as i64),
+        ("KIND_PASSWORD", Kind::Password as i64),
+        ("KIND_LIST_BOX", Kind::ListBox as i64),
+        ("KIND_COMBO_BOX", Kind::ComboBox as i64),
+        ("KIND_CHOICE", Kind::Choice as i64),
+        ("KIND_COUNT", i64::from(Kind::COUNT)),
+        ("IS_PLACED", i64::from(Accessible::PLACED)),
+        ("IS_PRESSES", i64::from(Accessible::PRESSES)),
+        ("IS_TICKS", i64::from(Accessible::TICKS)),
+        ("IS_TICKED", i64::from(Accessible::TICKED)),
+        ("IS_NEITHER", i64::from(Accessible::NEITHER)),
+        ("IS_READ_ONLY", i64::from(Accessible::READ_ONLY)),
+        ("IS_REQUIRED", i64::from(Accessible::REQUIRED)),
+        ("IS_MANY", i64::from(Accessible::MANY)),
+        ("IS_CHOICE", i64::from(Accessible::CHOICE)),
+        ("IS_CHOSEN", i64::from(Accessible::CHOSEN)),
+        ("IS_REPEATED", i64::from(Accessible::REPEATED)),
+        ("IS_ANNOTATION", i64::from(Accessible::ANNOTATION)),
+        ("NAME", AccessibleTextKind::Name as i64),
+        ("VALUE", AccessibleTextKind::Value as i64),
+        ("DESCRIPTION", AccessibleTextKind::Description as i64),
+        ("LANGUAGE", AccessibleTextKind::Language as i64),
+        ("ADDRESS", AccessibleTextKind::Address as i64),
+        ("TEXT", AccessibleTextKind::Text as i64),
+        ("BY_WORD", AccessibleUnitKind::Word as i64),
+        ("BY_LINE", AccessibleUnitKind::Line as i64),
+        ("BY_PARAGRAPH", AccessibleUnitKind::Paragraph as i64),
+        ("ACT_PRESS", AccessibleActKind::Press as i64),
+        ("ACT_SHOW", AccessibleActKind::Show as i64),
+    ] {
+        expected.insert(format!("QUORRA_ACCESSIBLE_{name}"), value);
+    }
+}
+
 /// The texts, fields and buttons of a note's box, what becomes of the bar at the marked words
 /// (ADR 11421), and the texts and lines of the strip of signatures (ADR 11471). The fields are what `NoteBox::field` answers.
 fn the_box_of_a_note(expected: &mut BTreeMap<String, i64>) {
@@ -1133,6 +1197,15 @@ fn the_box_of_a_note(expected: &mut BTreeMap<String, i64>) {
     }
 }
 
+/// A page that is not drawn yet.
+fn a_page_to_come() -> viewer_host::smaller::Picture {
+    viewer_host::smaller::Picture {
+        number: 0,
+        drawn: None,
+        original: false,
+    }
+}
+
 /// What is read of the dialogue of *Make Smaller…*, and what its rows are (ADR 11588).
 fn the_smaller(expected: &mut BTreeMap<String, i64>) {
     use viewer_ffi::SmallerTextKind;
@@ -1163,11 +1236,43 @@ fn the_smaller(expected: &mut BTreeMap<String, i64>) {
         ("TICK", Kind::Tick(false)),
         ("MORE", Kind::More(false)),
         ("WORDS", Kind::Words),
+        ("BARRED", Kind::Barred),
+        ("OPENS", Kind::Opens { back: false }),
+        ("PICTURE", Kind::Picture(a_page_to_come())),
     ] {
         expected.insert(
             format!("QUORRA_SMALLER_KIND_{name}"),
             i64::from(kind.number()),
         );
+    }
+}
+
+/// What is read of an errand, and what the caller's program can do with a written file (ADR 11659).
+fn the_errands(expected: &mut BTreeMap<String, i64>) {
+    use viewer_ffi::{ErrandTextKind, HAND_GOES_ON, HAND_SENDS, HAND_SHOWS, OwedKind, WorkKind};
+    for (name, value) in [
+        ("ERRAND_SENTENCE", ErrandTextKind::Sentence as i64),
+        ("ERRAND_ASKS_FOR", ErrandTextKind::AsksFor as i64),
+        ("ERRAND_WORD", ErrandTextKind::Word as i64),
+        ("ERRAND_HEADING", ErrandTextKind::Heading as i64),
+        ("ERRAND_WORKS", ErrandTextKind::Works as i64),
+        ("ERRAND_STOP", ErrandTextKind::Stop as i64),
+        ("ERRAND_ONE_AT_A_TIME", ErrandTextKind::OneAtATime as i64),
+        ("WORK_NOTHING", WorkKind::Nothing as i64),
+        ("WORK_ARCHIVE", WorkKind::Archive as i64),
+        ("WORK_COPY", WorkKind::Copy as i64),
+        ("HAND_SHOWS", i64::from(HAND_SHOWS)),
+        ("HAND_SENDS", i64::from(HAND_SENDS)),
+        ("HAND_GOES_ON", i64::from(HAND_GOES_ON)),
+    ] {
+        expected.insert(format!("QUORRA_{name}"), value);
+    }
+    for (name, kind) in [
+        ("SHOW_FILE", OwedKind::ShowFile),
+        ("SEND_FILE", OwedKind::SendFile),
+        ("BEGIN_ERRAND", OwedKind::BeginErrand),
+    ] {
+        expected.insert(format!("QUORRA_OWED_{name}"), i64::from(kind.code()));
     }
 }
 

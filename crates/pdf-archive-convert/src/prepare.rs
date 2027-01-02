@@ -790,16 +790,12 @@ impl FailedRows {
         // An unreadable profile's alternate route writes device colour the input did not use, and
         // section 6.2.4.3 of either part licenses it through an output intent: so the intent is
         // prepared as the input's own device rows would have asked for it (`doc/adr/1990`).
-        let readings = super::icc::Reading::failed_of(plan.target, &failed);
-        if !readings.is_empty() {
-            let alternates = super::icc::Alternates::of(document, &readings);
-            for family in alternates.families {
-                failed.insert(match family {
-                    DeviceFamily::Gray => DEVICE_GRAY_ROW,
-                    DeviceFamily::Rgb => DEVICE_RGB_ROWS[0],
-                    DeviceFamily::Cmyk => DEVICE_CMYK_ROWS[0],
-                });
-            }
+        for family in super::icc::Alternates::of(document, plan.target, &failed).families {
+            failed.insert(match family {
+                DeviceFamily::Gray => DEVICE_GRAY_ROW,
+                DeviceFamily::Rgb => DEVICE_RGB_ROWS[0],
+                DeviceFamily::Cmyk => DEVICE_CMYK_ROWS[0],
+            });
         }
         // The same for a derived file's appended pages: their device colour was licensed by the
         // derived file's own output intent, which does not come across, so the archive's intent
@@ -1793,6 +1789,7 @@ impl AnnotationReads {
                     .ok()
                     .map(|removals| &removals.at),
                 as_pages,
+                &remedies.attached.files,
             )
         });
         // ADR 6149: the removal's marks are relocated though nobody asked, where all they gave a
@@ -4010,6 +4007,14 @@ impl Prepared {
         }
     }
 
+    /// Whether the profile alternate route writes a space that names no stream (ADR 11649).
+    pub(super) fn spaces_without_a_stream(&self) -> bool {
+        self.owed
+            .profile_alternates
+            .as_ref()
+            .is_ok_and(|alternates| alternates.without_a_stream)
+    }
+
     /// Why `requirement`'s own reading of ISO 19005 section 6.2.4.2 cannot take the profile
     /// alternate route, where it is one the route was asked for and cannot answer.
     ///
@@ -4826,12 +4831,11 @@ impl Owed {
                 let survey = survey.ok_or(Because::NotBuiltYet(NOT_ASKED_FOR))?;
                 super::overprint::zeroing(document, survey)
             }),
-            profile_alternates: asked(wanted(Rewrite::ProfileAlternateWritten), || {
-                Ok(super::icc::Alternates::of(
-                    document,
-                    &super::icc::Reading::failed_of(plan.target, failed),
-                ))
-            }),
+            profile_alternates: asked(
+                wanted(Rewrite::ProfileAlternateWritten)
+                    || failed.contains(pdf_archive::repairs::BASE_STANDARD),
+                || Ok(super::icc::Alternates::of(document, plan.target, failed)),
+            ),
             duplicate_profiles: asked(wanted(Rewrite::DuplicateProfileWrittenDeviceCmyk), || {
                 let survey = survey.ok_or(Because::NotBuiltYet(NOT_ASKED_FOR))?;
                 super::duplicate_profiles::collapse(document, survey)

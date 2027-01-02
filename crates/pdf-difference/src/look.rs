@@ -463,7 +463,7 @@ fn hides_something(before: &Version, after: &Version) -> bool {
 /// A list of those that do, so that a report nobody has judged yet makes a page one that cannot be
 /// said to be the same. A colour space or a mask that was not read is not among them: another one
 /// in its place would look the same here and nowhere else.
-fn leaves_every_mark(report: &Unsupported) -> bool {
+pub(crate) fn leaves_every_mark(report: &Unsupported) -> bool {
     match report {
         Unsupported::TextKnockout { .. }
         | Unsupported::CompositedInParts { .. }

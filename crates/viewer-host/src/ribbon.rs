@@ -23,7 +23,7 @@ mod tests;
 ///
 /// The table goes by the menus' headings, and *Read* takes its commands from three of them, so the
 /// order here cannot be read off it. `tests::every_group_has_its_place` holds the two together.
-const ORDER: [&str; 21] = [
+const ORDER: [&str; 22] = [
     // Read
     "Page",
     "Size",
@@ -39,6 +39,8 @@ const ORDER: [&str; 21] = [
     "Things",
     "Take out",
     "Changes",
+    // Pages
+    "These pages",
     // Form
     "Fill",
     "Answers",

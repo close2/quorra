@@ -13,18 +13,34 @@ use pdf_model::progress::Speculation;
 use pdf_model::view::{Drawn, Listed};
 use pdf_syntax::ObjectId;
 
+use crate::elsewhere::{ReadsElsewhere, unless_stopped};
 use crate::past::Thing;
 
 /// Reads the comments of a document's pages: [`crate::Viewer::comments`]'s answer.
 #[derive(Debug)]
 pub struct CommentsReader {
+    from: From,
+    count: usize,
+    stop: Speculation,
+}
+
+/// Where a [`CommentsReader`] reads.
+#[derive(Debug, Clone)]
+enum From {
+    /// In this process.
+    Here(Arc<Here>),
+    /// Where the document is, to which so much was done ([`crate::Viewer::past_count`]).
+    Elsewhere(Arc<dyn ReadsElsewhere>, u64),
+}
+
+/// What a reading in this process holds.
+#[derive(Debug, Clone)]
+struct Here {
     document: Arc<pdf_syntax::Document>,
     /// The view as it stood, less what a window draws pale: that is said by the list itself.
     view: pdf_model::view::ViewState,
     fonts: Arc<pdf_model::FontCache>,
-    count: usize,
     drawn: Drawn,
-    stop: Speculation,
 }
 
 /// The comments of one page.
@@ -66,16 +82,54 @@ pub struct CommentOnPage {
     pub replies: Vec<Comment>,
 }
 
+impl CommentsOfPage {
+    /// The comments of `page` as another process read them.
+    #[must_use]
+    pub fn from_elsewhere(page: usize, comments: Vec<CommentOnPage>, more: usize) -> Self {
+        Self {
+            page,
+            comments,
+            more,
+            listed: Listed::default(),
+        }
+    }
+
+    /// This page without its comments: what [`CommentsReader::has_moved`] asks of it, for whoever gave
+    /// the comments away.
+    #[must_use]
+    pub fn emptied(&self) -> Self {
+        Self {
+            page: self.page,
+            comments: Vec::new(),
+            more: self.more,
+            listed: self.listed.clone(),
+        }
+    }
+}
+
 impl CommentsReader {
     pub(crate) fn of(open: &crate::open::Open) -> Self {
         let mut view = open.view.clone();
         view.draw_pale(std::collections::BTreeSet::new());
         Self {
-            document: Arc::clone(&open.document),
-            drawn: view.drawn(),
-            view,
-            fonts: Arc::clone(&open.fonts),
+            from: From::Here(Arc::new(Here {
+                document: Arc::clone(&open.document),
+                drawn: view.drawn(),
+                view,
+                fonts: Arc::clone(&open.fonts),
+            })),
             count: open.page_count,
+            stop: Speculation::new(),
+        }
+    }
+
+    /// The reader of a document of `count` pages that another process has open: it asks `there`, which
+    /// has the document as `past_count` names it.
+    #[must_use]
+    pub fn elsewhere(there: Arc<dyn ReadsElsewhere>, count: usize, past_count: u64) -> Self {
+        Self {
+            from: From::Elsewhere(there, past_count),
+            count,
             stop: Speculation::new(),
         }
     }
@@ -96,11 +150,8 @@ impl CommentsReader {
     #[must_use]
     pub fn again(&self) -> Self {
         Self {
-            document: Arc::clone(&self.document),
-            view: self.view.clone(),
-            fonts: Arc::clone(&self.fonts),
+            from: self.from.clone(),
             count: self.count,
-            drawn: self.drawn.clone(),
             stop: Speculation::new(),
         }
     }
@@ -110,7 +161,36 @@ impl CommentsReader {
     /// A page that marks no words costs its annotations; one that does is read as a search reads it.
     #[must_use]
     pub fn read(&self, page: usize) -> Option<CommentsOfPage> {
-        if self.stop.is_cancelled() {
+        match &self.from {
+            From::Here(here) => here.read(page, &self.stop),
+            From::Elsewhere(there, _) => {
+                unless_stopped(&self.stop, |stop| there.comments(page, stop))
+            }
+        }
+    }
+
+    /// Whether `page`, read with an `earlier` reader of the same document, may say something else now:
+    /// what an edit changed is read again, and no other page.
+    #[must_use]
+    pub fn has_moved(&self, earlier: &Self, page: &CommentsOfPage) -> bool {
+        if self.count != earlier.count {
+            return true;
+        }
+        match (&self.from, &earlier.from) {
+            (From::Here(now), From::Here(earlier)) => earlier
+                .drawn
+                .moved_to(&now.drawn)
+                .reaches_annotations(&page.listed),
+            (From::Elsewhere(_, now), From::Elsewhere(_, earlier)) => now != earlier,
+            _ => true,
+        }
+    }
+}
+
+impl Here {
+    /// [`CommentsReader::read`], until `stop`.
+    fn read(&self, page: usize, stop: &Speculation) -> Option<CommentsOfPage> {
+        if stop.is_cancelled() {
             return None;
         }
         let object = self.view.pages_of(&self.document).get(page)?;
@@ -119,7 +199,7 @@ impl CommentsReader {
             .iter()
             .any(|comment| comment.marks_words(&self.document, &self.view));
         let content = marks.then(|| {
-            self.stop.during(|| {
+            stop.during(|| {
                 pdf_model::content::interpret_with_fonts(
                     &self.document,
                     &object,
@@ -129,7 +209,7 @@ impl CommentsReader {
             })
         });
         // What a stopped reading left is a part of the page, and its words are not the marked ones.
-        if self.stop.is_cancelled() {
+        if stop.is_cancelled() {
             return None;
         }
         let mine: std::collections::BTreeSet<ObjectId> =
@@ -157,16 +237,5 @@ impl CommentsReader {
             more,
             listed: Listed::on(&self.document, &object),
         })
-    }
-
-    /// Whether `page`, read with an `earlier` reader of the same document, may say something else now:
-    /// what an edit changed is read again, and no other page.
-    #[must_use]
-    pub fn has_moved(&self, earlier: &Self, page: &CommentsOfPage) -> bool {
-        self.count != earlier.count
-            || earlier
-                .drawn
-                .moved_to(&self.drawn)
-                .reaches_annotations(&page.listed)
     }
 }

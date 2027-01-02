@@ -156,6 +156,13 @@ pub trait World {
     ///
     /// The reading's own.
     fn read_beside(&mut self, path: &Path) -> std::io::Result<Vec<u8>>;
+
+    /// What `archive --show-changes` has to know beside the two files: the password that opened the
+    /// document, and each loss as a line of `--report=facts` (ADR 11694). It is told where a file was
+    /// written, and by whoever asked for nothing it is not heard.
+    fn to_compare(&mut self, password: &str, lost: &[String]) {
+        let _ = (password, lost);
+    }
 }
 
 /// Which password a person is asked for.
@@ -218,6 +225,8 @@ mod ask {
     pub(super) const PASSWORD_LIST: u8 = 0x1A;
     /// A password a person types, by which one it is.
     pub(super) const TYPED: u8 = 0x1B;
+    /// What a comparison with the output needs; no answer.
+    pub(super) const TO_COMPARE: u8 = 0x1C;
     /// A pass's outputs begin; no answer.
     pub(super) const PASS: u8 = 0x20;
     /// A pass's outputs end; no answer.
@@ -420,6 +429,11 @@ mod request {
     /// `MODIFIED`: the document whose time is asked.
     pub(super) fn modified(payload: &[u8]) -> Option<PathBuf> {
         whole(payload, Decoder::path)
+    }
+
+    /// `TO_COMPARE`: the password that opened the document, and the losses.
+    pub(super) fn to_compare(payload: &[u8]) -> Option<(String, Vec<String>)> {
+        whole(payload, |decoder| Some((decoder.text()?, decoder.texts()?)))
     }
 
     /// `SINK_OPEN` and `SINK_DISCARD`: the output's name.
@@ -824,6 +838,12 @@ impl World for Forwarded {
         // party that has gone, and the next request the program makes fails by name. The worker
         // still exits, because the broker's end of the socket closing ends every later exchange.
         let _ = Self::tell(ask::OUT, text.as_bytes());
+    }
+
+    fn to_compare(&mut self, password: &str, lost: &[String]) {
+        // As [`Forwarded::print`]: whoever would compare is gone.
+        let payload = Encoder::default().text(password).texts(lost).0;
+        let _ = Self::tell(ask::TO_COMPARE, &payload);
     }
 
     fn say(&mut self, text: &str) {
@@ -1442,6 +1462,22 @@ impl Broker<'_> {
         }
     }
 
+    /// What the worker says and waits for no answer to. Its bytes are counted over the run (ADR 10414).
+    fn hear(&mut self, kind: u8, payload: &[u8]) -> Result<(), Stopped> {
+        self.said.admit(payload)?;
+        // The worker's words reach the person's terminal, so they arrive escaped: a document the
+        // worker read must not write an escape sequence there (review 2385's W02, ADR 4040).
+        let words = || confined_transport::untrusted::lines(payload);
+        if kind == ask::OUT {
+            self.world.print(&words());
+        } else if kind == ask::ERR {
+            self.world.say(&words());
+        } else if let Some((password, lost)) = request::to_compare(payload) {
+            self.world.to_compare(&password, &lost);
+        }
+        Ok(())
+    }
+
     /// Every request that is not about one pass's outputs.
     fn common(&mut self, kind: u8, payload: &[u8]) -> Result<(), Stopped> {
         let refused = |path: &Path, what: &str| {
@@ -1454,21 +1490,7 @@ impl Broker<'_> {
             )
         };
         let reply = match kind {
-            // The worker's words reach the person's terminal, so they arrive escaped: a document
-            // the worker read must not write an escape sequence there (review 2385's W02, ADR
-            // 4040), and their bytes are counted over the run (ADR 10414).
-            ask::OUT => {
-                self.said.admit(payload)?;
-                self.world
-                    .print(&confined_transport::untrusted::lines(payload));
-                return Ok(());
-            }
-            ask::ERR => {
-                self.said.admit(payload)?;
-                self.world
-                    .say(&confined_transport::untrusted::lines(payload));
-                return Ok(());
-            }
+            ask::OUT | ask::ERR | ask::TO_COMPARE => return self.hear(kind, payload),
             ask::READ => match request::read(payload) {
                 Some((how, path)) if self.fences.names(&path) => self.world.read(&path, how),
                 Some((_, path)) => Err(refused(&path, "a file the command line names")),
@@ -1659,6 +1681,13 @@ mod tests {
         assert_eq!(request::beside(&beside), Some(path.to_path_buf()));
         assert_eq!(request::beside(&tail(beside)), None);
 
+        let (password, lost) = ("secret", vec!["lost\tpress-assumed\t1\t".to_owned()]);
+        let to_compare = Encoder::default().text(password).texts(&lost).0;
+        assert_eq!(
+            request::to_compare(&to_compare),
+            Some((password.to_owned(), lost))
+        );
+        assert_eq!(request::to_compare(&tail(to_compare)), None);
         let modified = Encoder::default().path(path).0;
         assert_eq!(request::modified(&modified), Some(path.to_path_buf()));
         assert_eq!(request::modified(&tail(modified)), None);

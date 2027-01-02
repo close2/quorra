@@ -120,6 +120,8 @@
 //! text each subtype and field type states — the two questions are separate and the clauses
 //! that answer them are in different subclauses.
 
+mod reach;
+
 use pdf_render::{Transform, geom::Point};
 use pdf_syntax::{Dictionary, Document, Name, Object};
 use std::collections::HashMap;
@@ -194,7 +196,7 @@ pub(crate) struct Constructed {
 ///
 /// and §12.5.5 says what the thing is — a form `XObject`, "a self-contained content stream that
 /// shall be rendered inside the annotation rectangle" — which is why the `/BBox` written here is
-/// the annotation's own `/Rect`: §12.5.5's
+/// the annotation's own `/Rect`, or the larger [`Written::rect`]: §12.5.5's
 /// algorithm then maps the box onto the rectangle as the identity, and the marks land exactly
 /// where this module drew them.
 ///
@@ -289,6 +291,13 @@ pub fn for_annotation_in(
         )
     });
     let owed = built.report.or(unwritten).or(unshowable);
+    let reached = (built.content.as_deref())
+        .filter(|_| !built.bounded)
+        .and_then(reach::of)
+        .filter(|[left, low, right, high]| {
+            *left < rect[0] || *low < rect[1] || *right > rect[2] || *high > rect[3]
+        })
+        .map(|marks| reach::union(rect, marks));
     Some(Written {
         // An annotation that draws nothing gets an empty stream rather than none: drawing
         // nothing is what its own entries state, and an empty form `XObject` says exactly that.
@@ -297,11 +306,12 @@ pub fn for_annotation_in(
         stream: {
             let (resources, content) =
                 with_the_annotations_opacity(document, annotation, resources, built.content);
-            form_xobject(rect, resources, content)
+            form_xobject(reached.unwrap_or(rect), resources, content)
         },
         drawn,
         owed,
         stood_in,
+        rect: reached,
     })
 }
 
@@ -357,6 +367,7 @@ pub fn for_widget_in(
             owed: regenerates(document, widget, b"Widget", FieldValue::Stored)
                 .then(|| "the stored appearance's value could not be laid out again".to_owned()),
             stood_in: None,
+            rect: None,
         });
     };
     let mut form = form_xobject(rebuilt.bbox, rebuilt.resources, rebuilt.content);
@@ -376,6 +387,7 @@ pub fn for_widget_in(
         drawn: true,
         owed: rebuilt.report,
         stood_in: None,
+        rect: None,
     })
 }
 
@@ -557,6 +569,10 @@ pub struct Written {
     /// draws it and name the stand-in as the one thing it departs by (ADR 2858). `None` wherever
     /// anything else is owed, beside the stand-in or instead of it.
     pub stood_in: Option<Name>,
+    /// The `/Rect` the annotation has to be written with, where its own does not hold the marks its
+    /// clause puts elsewhere: the stream's `/BBox`, which §8.10.2 clips to and §12.5.5 maps onto it (ADR
+    /// 11696).
+    pub rect: Option<[f32; 4]>,
 }
 
 /// One constructed appearance as the form `XObject` §12.5.5 makes it.

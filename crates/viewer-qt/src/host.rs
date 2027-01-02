@@ -38,7 +38,6 @@
 //! every window, and this one holds the dialogue (ADR 2105).
 
 mod annotating;
-mod archiving;
 mod context_menu;
 mod drawing;
 pub use drawing::device_lane;
@@ -88,6 +87,8 @@ pub(crate) use input::{command_not_found, command_prompt, no_page_field};
 pub(crate) use notes::{leader_cycles, reached_stop, rule_pieces, rule_thickness};
 pub(crate) use panels::{outline_ink, qt_page};
 pub(crate) use ribbon::in_two_lines;
+pub(crate) use smaller::{stated_drawing, stated_smaller};
+pub(crate) use tools::picture_steps;
 
 use forms::Placement;
 use panels::Flat;
@@ -185,9 +186,6 @@ pub struct Host {
     /// `None` where none is running. Read once rather than queried per dialogue field, because
     /// every one of §12.2's Table 147 entries is a statement about the moment the dialogue opens.
     print: Option<PrintJob>,
-    /// ISO 19005's conversion being chosen, for the dialogue `QtUpdate::archive_dialogue`
-    /// announced; `None` where none is (ADR 1966).
-    archive_choice: Option<viewer_host::archiving::Choosing>,
     /// The page the print job last asked for, rasterised and waiting for the C++ side.
     ///
     /// One at a time, for `viewer_ffi::Session`'s reason: an A4 page at 300 dots per inch is 35
@@ -330,14 +328,11 @@ pub struct Host {
     files_of: Option<viewer_host::OpenedOver<Vec<String>>>,
     /// The file the dialogue of *Save a Copy…* asks about.
     copy_of: Option<viewer_host::OpenedOver<Option<viewer_host::clean::Copying>>>,
-    /// The list that is up with the file it was put up over, what it shows, and what stands in it.
+    /// The list that is up with the file it was put up over, and what it shows.
     list: Option<(
         viewer_host::OpenedOver<viewer_host::list_dialogue::ListOf>,
         viewer_host::list_dialogue::ListAsked,
-        viewer_host::list_dialogue::ListAnswer,
     )>,
-    /// The files chosen by that list's second button, until its answer.
-    list_files: Vec<PathBuf>,
     /// §12.5.6.6's annotation being typed into, and what it said when that began, with the file it is an
     /// object of: the letters go to no other file's annotation of the same number (ADRs 9603, 11313).
     free_text: Option<(viewer_host::OpenedOver<pdf_syntax::ObjectId>, String)>,
@@ -395,7 +390,6 @@ fn nothing_changed() -> QtUpdate {
         find_command: false,
         type_a_page: false,
         print_dialogue: false,
-        archive_dialogue: false,
         documents: false,
         choose_document: false,
         files: 0,
@@ -532,7 +526,6 @@ impl Host {
             panel_asked: None,
             panel_tab: 0,
             print: None,
-            archive_choice: None,
             press_print: None,
             printed: None,
             sheet: None,
@@ -578,7 +571,6 @@ impl Host {
             files_of: None,
             copy_of: None,
             list: None,
-            list_files: Vec::new(),
             free_text: None,
             marks_words: false,
         })
@@ -592,6 +584,10 @@ impl Host {
 /// Each forwards to this host's own method of the same name, which a path through the type
 /// reaches before the trait's: inherent methods are looked up first.
 impl NativeWindow for Host {
+    fn offer_the_next(&mut self, of: viewer_host::list_dialogue::ListOf) {
+        self.ask_a_list(of);
+    }
+
     fn state(&self) -> &WindowState {
         &self.state
     }
@@ -650,6 +646,11 @@ impl NativeWindow for Host {
             }
             Press::Click(at) => self.click_at(at),
             Press::Measure(at) => self.measure_now(at),
+            Press::Chosen(index) => self.choose_command(index),
+            Press::Type(at) => {
+                let pointed = viewer_host::annotating::type_at(self, at);
+                self.after_the_gesture(pointed);
+            }
             Press::Act(act) => self.window_act(act),
             // This window keeps none under a number.
             Press::Own(_) => {}
@@ -668,10 +669,6 @@ impl NativeWindow for Host {
         self.update.frame = true;
         // What lies over the page and beside it is drawn from the same state.
         self.mind_the_popups();
-    }
-
-    fn offer_to_archive(&mut self, choosing: viewer_host::archiving::Choosing) {
-        self.offer_the_archive_choice(choosing);
     }
 
     fn offer_preferences(&mut self) {

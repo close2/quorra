@@ -1,0 +1,194 @@
+//! Two documents held against each other through the worker: which pages look different, the two drawings a
+//! person is shown, and what is said where the worker does not come back.
+#![expect(
+    clippy::arithmetic_side_effects,
+    reason = "a handful of objects and of dots, counted in a test"
+)]
+
+use std::fmt::Write as _;
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, channel};
+use std::time::Duration;
+
+use pdf_difference::Beside;
+use pdf_difference_worker::{AskedOfTwo, Bounds, LookedAt, One, Two};
+use pdf_render::{Point, Rect};
+use pdf_syntax::FileBytes;
+
+/// The worker program Cargo built beside this test.
+const WORKER: &str = env!("CARGO_BIN_EXE_pdf-difference-worker");
+
+/// Past anything these documents take on a busy machine.
+const LONG: Duration = Duration::from_mins(3);
+
+/// A document whose pages are 200 by 100 points, each with the drawing given for it.
+fn document(pages: &[&str]) -> Vec<u8> {
+    let kids: Vec<String> = (0..pages.len())
+        .map(|at| format!("{} 0 R", 3 + 2 * at))
+        .collect();
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        format!(
+            "<< /Type /Pages /Count {} /MediaBox [0 0 200 100] /Kids [{}] >>",
+            pages.len(),
+            kids.join(" ")
+        ),
+    ];
+    for (at, drawing) in pages.iter().enumerate() {
+        objects.push(format!(
+            "<< /Type /Page /Parent 2 0 R /Contents {} 0 R >>",
+            4 + 2 * at
+        ));
+        objects.push(format!(
+            "<< /Length {} >>\nstream\n{drawing}\nendstream",
+            drawing.len()
+        ));
+    }
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let mut table = format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1);
+    for (number, object) in (1..).zip(&objects) {
+        let _ = writeln!(table, "{:010} 00000 n ", out.len());
+        out.extend(format!("{number} 0 obj\n{object}\nendobj\n").bytes());
+    }
+    let at = out.len();
+    out.extend(
+        format!(
+            "{table}trailer << /Size {} /Root 1 0 R >>\nstartxref\n{at}\n%%EOF\n",
+            objects.len() + 1
+        )
+        .bytes(),
+    );
+    out
+}
+
+fn asked(was: Vec<u8>, is: Vec<u8>) -> AskedOfTwo {
+    let one = |bytes| One {
+        bytes: FileBytes::from(bytes),
+        password: None,
+    };
+    AskedOfTwo {
+        was: one(was),
+        is: one(is),
+        bounds: Bounds::default(),
+        program: Some(PathBuf::from(WORKER)),
+    }
+}
+
+fn started(asked: AskedOfTwo) -> (Two, Receiver<()>) {
+    let (sender, woken) = channel();
+    let two = Two::start(asked, move || {
+        let _ = sender.send(());
+    });
+    (two, woken)
+}
+
+fn until((two, woken): &mut (Two, Receiver<()>), enough: impl Fn(&Two) -> bool) {
+    while !enough(two) {
+        assert!(woken.recv_timeout(LONG).is_ok(), "{:?}", two.why_ended());
+        two.collect();
+    }
+}
+
+const SQUARE: &str = "0 g 20 30 40 10 re f";
+
+/// The same page written in other words is the same; one with its mark elsewhere is different where the
+/// mark was and where it is, and only there; and a faint change is none by the rule of ADR 11397, for the
+/// mean of no square moves by an eighth of the way from black to white.
+#[test]
+fn the_pages_that_look_different_are_named_with_their_places() {
+    let was = document(&[SQUARE, SQUARE, "0.5 g 20 30 40 10 re f", SQUARE]);
+    let is = document(&[
+        "q 1 0 0 1 20 30 cm 0 0 0 rg 0 0 40 10 re f Q",
+        "0 g 120 30 40 10 re f",
+        "0.55 g 20 30 40 10 re f",
+    ]);
+    let mut two = started(asked(was, is));
+    until(&mut two, Two::is_over);
+    let two = two.0;
+    assert_eq!(two.why_ended(), None);
+    assert_eq!(two.pages(), Some((4, 3)));
+    let different: Vec<usize> = two
+        .found()
+        .iter()
+        .filter(|(_, looked_at)| looked_at.is_different())
+        .map(|(page, _)| *page)
+        .collect();
+    assert_eq!(different, [1]);
+    let place = |x: f32| Rect::from_corners(Point::new(x, 30.0), Point::new(x + 40.0, 40.0));
+    assert_eq!(
+        two.found().get(&1),
+        Some(&LookedAt::Drawn(Beside {
+            places: vec![place(20.0), place(120.0)],
+            reshaped: false,
+            unread: false,
+        }))
+    );
+}
+
+/// A page a person asks for is drawn twice at two dots a point, while the rest is compared and after it.
+#[test]
+fn a_page_is_drawn_twice_for_a_person() {
+    let mut two = started(asked(
+        document(&["", SQUARE]),
+        document(&["", "0 g 120 30 40 10 re f"]),
+    ));
+    two.0.draw(1);
+    until(&mut two, |two| two.drawn().is_some() && two.is_over());
+    let (page, drawn) = two.0.drawn().unwrap();
+    let drawn = drawn.unwrap().clone();
+    assert_eq!((page, drawn.width, drawn.height), (1, 400, 200));
+    // The middle of the square, counted from the top: 65 points down, 40 and 140 across.
+    let dot = |picture: &[u8], across: usize| {
+        let at = (130 * 400 + across) * 4;
+        picture.get(at..at + 4).unwrap().to_vec()
+    };
+    let (black, white) = (vec![0, 0, 0, 255], vec![255; 4]);
+    assert_eq!(
+        (dot(&drawn.was, 80), dot(&drawn.was, 280)),
+        (black.clone(), white.clone())
+    );
+    assert_eq!((dot(&drawn.is, 80), dot(&drawn.is, 280)), (white, black));
+    two.0.draw(0);
+    until(&mut two, |two| {
+        two.drawn().is_some_and(|(page, _)| page == 0)
+    });
+    // A page neither has is no drawing, and no silence.
+    two.0.draw(9);
+    until(&mut two, |two| {
+        two.drawn().is_some_and(|(page, _)| page == 9)
+    });
+    assert!(two.0.drawn().unwrap().1.is_none());
+}
+
+/// Neither a file that is none nor a program that is not there says that nothing looks different: no page
+/// was looked at, and why is said.
+#[test]
+fn what_was_not_compared_is_not_the_same() {
+    let none = started(asked(document(&[SQUARE]), b"no document".to_vec()));
+    let missing = started(AskedOfTwo {
+        program: Some(PathBuf::from("/nowhere/pdf-difference-worker")),
+        ..asked(document(&[SQUARE]), document(&[SQUARE]))
+    });
+    for mut two in [none, missing] {
+        until(&mut two, Two::is_over);
+        assert!(two.0.why_ended().is_some());
+        assert!(two.0.found().is_empty());
+        two.0.draw(0);
+        until(&mut two, |two| two.drawn().is_some());
+        assert!(two.0.drawn().unwrap().1.is_none());
+    }
+}
+
+/// Whoever has enough is not told that the rest is the same, and can still look at a page.
+#[test]
+fn what_is_stopped_can_still_be_looked_at() {
+    let many = || document(&[SQUARE; 400]);
+    let mut two = started(asked(many(), many()));
+    two.0.enough();
+    until(&mut two, Two::is_over);
+    assert!(two.0.why_ended().is_some());
+    assert!(two.0.found().len() < 400);
+    two.0.draw(399);
+    until(&mut two, |two| two.drawn().is_some());
+    assert!(two.0.drawn().unwrap().1.is_some());
+}

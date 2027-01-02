@@ -185,7 +185,7 @@ impl App {
         self.arrival_due = true;
     }
 
-    /// A key while the panel is up, which is modal for the archive card's reason: the arrows that
+    /// A key while the panel is up, which is modal: the arrows that
     /// move between queues are the arrows that move between pages.
     pub(crate) fn print_key(&mut self, key: &Key<&str>) {
         let a_page = match key {

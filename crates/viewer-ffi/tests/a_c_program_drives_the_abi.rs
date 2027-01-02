@@ -381,7 +381,7 @@ fn a_page_s_structure_crosses(said: &str) {
 /// for "black point" lands, and the page after it draws.
 fn what_it_printed(said: &str) {
     for expected in [
-        "abi 3 (header 3), 39 event kind(s) (header 39)",
+        "abi 3 (header 3), 40 event kind(s) (header 40)",
         // ISO 19005's conversion asked for at the reader's default level, granted once, and its
         // report's first line naming the profile the library listed second (ADR 1954), and that
         // profile's own sentence as the windows offer it (ADR 1966).
@@ -482,7 +482,7 @@ fn what_it_printed(said: &str) {
         // header's, the acts the windows' keys come to, the markup key's sentence with nothing
         // selected, and Space on the push-button the Tab key reached — whose §12.7.6.2 submission
         // owes Table 240 bit 11, set without bit 8, as a sentence beside the request.
-        "keys 52 (header 52), acts 51 (header 51), unknown is unknown",
+        "keys 52 (header 52), acts 52 (header 52), unknown is unknown",
         "keyboard: Down scrolls 60.0, Control + F is Find, F presenting is Nothing, Control + T is \
          Nothing, Escape warned is AbortDrawing",
         "keyboard: H with nothing selected says \"Select some text on the page first",
@@ -891,7 +891,8 @@ fn what_the_window_owed(said: &str) {
     for expected in [
         // The counted kinds against the header's, and a path that names no file refused by its
         // own status rather than opened into a window that says nothing.
-        "owed kinds 34 (header 34), unknown is unknown",
+        "owed kinds 37 (header 37), unknown is unknown",
+        "errands 3, over them \"One Thing with a File\"; the first is smaller, begun after --errand",
         // The host's opener refused an OPEN_URI record's URL; the window says it, and a null
         // argument is refused by status (ADRs 3217, 3219).
         "window open failed: \"https://example.org/clip.mp4\" was handed to the program hosting this \
@@ -912,6 +913,10 @@ fn what_the_window_owed(said: &str) {
         // one, drawn on the drawing thread at the 800 x 1000 viewport, the size the vocabulary's
         // program gets for page two at the same viewport.
         "window frame: 1 picture(s), page 1, 708x1000 shown 708x1000, 2832000 byte(s); ",
+        // What a screen reader is told (ADR 11634): §12.4.2's label with the page counted, and the first
+        // element with words, which is a figure called by its `/Alt` (§14.9.3); past the last is refused.
+        "window told: \"page Cover (1 of 5)\" is a page, its first words are of kind 8, \"PDF Association \
+         logo\", placed 1, past the last is 2, with text, and stands",
         // §12.2's `/DisplayDocTitle` title, then the caption: §12.4.2's label, the page counted,
         // and §12.3.3's item the page is in.
         "window title: PDF 2.0 Application Note 001: Usage of Black Point Compensation — Cover — \

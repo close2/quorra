@@ -133,11 +133,13 @@ picture-incomplete = "append-statement"
 [site."embedded-files/embedded-file-is-itself-pdfa"]
 remedy = "preserve"
 placement = "append"
+attached-pdf = "convert"    # a PDF stays an attached file, converted (doc/adr/11651)
 on-failure = "append-statement"
 
 [site."embedded-files/embedded-file-is-itself-pdfa-in-the-plain-profile"]
 remedy = "preserve"
 placement = "append"
+attached-pdf = "convert"    # a PDF stays an attached file, converted (doc/adr/11651)
 on-failure = "append-statement"
 
 [site."embedded-files/associated-file-media-type"]

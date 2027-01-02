@@ -1010,6 +1010,17 @@ const PROFILE_ALTERNATE_REINTERPRETS: &str = "an ICCBased colour space in this f
      read the profile: its colours there were managed, and now they are the alternate's. The \
      report counts every array rewritten";
 
+/// What writing a device space for an `ICCBased` array that names no stream restates.
+pub(super) const SPACE_WITHOUT_A_STREAM: &str = "an ICCBased colour space in this file names no \
+     stream, so the file states neither its profile nor how many components it has, and this \
+     reader drew each colour set in it as the device space of as many numbers as the operator \
+     gives. Every operator gives the same number, so that device space is written where the array \
+     was, and the page is stated as it was shown; a default colour space entry naming such a \
+     space stood in for nothing and is left out. Which colours the lost profile made of the \
+     numbers is not in the file. Any other space whose profile this reader cannot draw through is \
+     written as the Alternate ISO 32000-2 8.6.5.5's Table 65 has it drawn in. The report counts \
+     every array rewritten";
+
 /// Why a reference `XObject`'s `/Ref` is not dropped in favour of its proxy.
 const REFERENCE_XOBJECT_NOT_PROXIED: &str = "doc/pdf-a-conversion-limits.md section 2.3's one \
      case with a real workaround: §8.10.4 makes a reference XObject's containing form serve as a \

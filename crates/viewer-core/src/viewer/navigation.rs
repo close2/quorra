@@ -206,21 +206,88 @@ impl Viewer {
             // when the page goes, so the pages are asked and not the objects (ADR 10330).
             open.focus = None;
         }
-        let turned = open.page_index != left;
+        let rearranged = open.rearranged.take();
+        let turned = rearranged.is_none() && open.page_index != left;
         let recounted = open.page_count != count;
         let attachments = before || files_among(open);
         super::editing::say_the_mark(id, open, events);
         if attachments {
             super::editing::say_the_files_moved(id, open, events);
         }
-        if turned {
+        if let Some(rearranged) = rearranged {
+            self.say_the_pages_changed(id, rearranged, events);
+        } else if turned {
             // The page the reader was on went, so the reader is on another: a turn, which raises
             // what a turn raises (ADR 10228). The page left has no `/C` to perform, having gone
             // with every object it named.
-            self.turned_from(left, false, Turn::Requested, events);
+            self.turned_from(Some(left), false, Turn::Requested, events);
         } else if recounted {
             self.announce_page(events);
         }
+    }
+
+    /// Does [`crate::Edit::Pages`]: one step, and one sentence of what led to a page it took out.
+    pub(super) fn commit_pages(
+        &mut self,
+        id: DocumentId,
+        done: crate::open::Done,
+        events: &mut Vec<Event>,
+    ) {
+        let Some(open) = self.documents.get_mut(&id) else {
+            return;
+        };
+        // Asked while the pages are still there.
+        let led = open.what_led_there(&done);
+        super::editing::commit(id, open, done, events);
+        if open
+            .focus
+            .is_some_and(|annotation| !super::editing::on_an_open_page(open, annotation))
+        {
+            open.focus = None;
+        }
+        if let Some(rearranged) = open.rearranged.take() {
+            self.say_the_pages_changed(id, rearranged, events);
+        }
+        if let Some(led) = led {
+            events.push(Event::Reported {
+                document: id,
+                page: None,
+                notes: vec![led],
+            });
+        }
+    }
+
+    /// Says that the pages of `id` are others than they were. The one in front is announced again:
+    /// its number, its label or how many there are changed. Where it went, the one that took its
+    /// place is turned to, and the page left performs no `/C`, having gone.
+    fn say_the_pages_changed(
+        &mut self,
+        id: DocumentId,
+        rearranged: crate::open::page_order::Rearranged,
+        events: &mut Vec<Event>,
+    ) {
+        if let Some(open) = self.documents.get_mut(&id)
+            && open.searching.take().is_some()
+        {
+            // It counted pages that are not where they were.
+            events.push(Event::Searched {
+                document: id,
+                found: None,
+                remaining: 0,
+                wrapped: false,
+            });
+        }
+        events.push(Event::PagesRearranged { document: id });
+        if self.focused != Some(id) {
+            return;
+        }
+        match rearranged {
+            crate::open::page_order::Rearranged::SameInFront => self.announce_page(events),
+            crate::open::page_order::Rearranged::AnotherInFront => {
+                self.turned_from(None, false, Turn::Requested, events);
+            }
+        }
+        events.push(super::layout::damage(self.viewport));
     }
 
     /// [`Command::Report`]: what the focused document says about itself, in words.
@@ -524,13 +591,19 @@ impl Viewer {
         // a request that names a page *behind* this one is backward.
         let forward = !matches!(target, PageTarget::Previous)
             && !matches!(target, PageTarget::Relative(delta) if delta < 0);
-        self.turned_from(left, forward, turn, events);
+        self.turned_from(Some(left), forward, turn, events);
     }
 
     /// What a turn to the page now current owes, once and whatever turned it: the view at the
     /// page's top, the word of it to the host, Table 198's and Table 197's events for page `left`
-    /// and for this one, and §12.4.4's arrival.
-    fn turned_from(&mut self, left: usize, forward: bool, turn: Turn, events: &mut Vec<Event>) {
+    /// and for this one, and §12.4.4's arrival. `left` is nothing where that page is gone.
+    fn turned_from(
+        &mut self,
+        left: Option<usize>,
+        forward: bool,
+        turn: Turn,
+        events: &mut Vec<Event>,
+    ) {
         let (Some(id), Some(open)) = (self.focused, self.focused_mut()) else {
             return;
         };
@@ -542,7 +615,7 @@ impl Viewer {
         // time has expired" doing the right thing without a second rule.
         open.shown_for = 0.0;
         self.announce_page(events);
-        self.page_events(id, Some(left), events);
+        self.page_events(id, left, events);
         self.arrive(id, forward, turn, events);
     }
 

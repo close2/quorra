@@ -78,6 +78,15 @@ impl History {
         Some(next)
     }
 
+    /// Leads every view to where its page stands now, which `to` says, and forgets one whose page is
+    /// gone.
+    pub(crate) fn follow(&mut self, to: impl Fn(Viewing) -> Option<Viewing>) {
+        for stack in [&mut self.behind, &mut self.ahead] {
+            *stack = std::mem::take(stack).into_iter().filter_map(&to).collect();
+            stack.dedup();
+        }
+    }
+
     /// How many views lie behind the reader and how many ahead.
     #[cfg(test)]
     pub(crate) fn depths(&self) -> (usize, usize) {

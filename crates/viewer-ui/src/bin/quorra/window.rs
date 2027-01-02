@@ -623,6 +623,7 @@ impl ApplicationHandler for App {
             // Whether a screen reader is told this is the window a person is in (ADR 1565).
             WindowEvent::Focused(active) => {
                 if !active {
+                    self.smaller_lets_go();
                     self.look(viewer_host::Hold::LetGo);
                 }
                 self.window_focused(active);
@@ -915,13 +916,6 @@ impl App {
             }
             return;
         }
-        if self.archive_card.shown() {
-            // Pressed at the page, before the list was on the screen.
-            if !self.cards.on_the_screen(self.card_up()) {
-                return;
-            }
-            return self.pressed_the_archive_card(at, element);
-        }
         // A press on a clip's controller bar is the bar's, and so is its release (ADR 3610).
         if element == ElementState::Pressed
             && (self.pressed_the_strip(at) || self.press_the_bar(at))
@@ -974,6 +968,7 @@ impl App {
             let at = self.cards.pressed(self.card_up(), event.repeat);
             self.pressed_at(&event.logical_key.as_ref(), at);
         } else {
+            self.smaller_lets_go();
             // Any key: it is asked whether one was held, and no other is held over a page.
             self.look(viewer_host::Hold::LetGo);
         }
@@ -1009,7 +1004,7 @@ impl App {
         // keyboard, because RFC 0008 section 6.3's *ask* is put at the first script, which a commit
         // runs as the focus moves on to the next field. The typing resumes once the card is
         // answered (ADR 1616).
-        // And so does the print panel, for the archive card's reason (ADR 8998).
+        // And so does the print panel (ADR 8998).
         match card {
             Some(Card::Question) => {
                 self.question_key(key);
@@ -1167,11 +1162,6 @@ impl App {
             self.smaller_key(key);
             return;
         }
-        // And the archive card, for the menu's reason (ADR 1966).
-        if card == Some(Card::Archive) {
-            self.archive_key(key);
-            return;
-        }
         // **The find bar takes every key while it is open**, for the same reason and in the same
         // place: a `/` typed into a search string is a slash. Whether a bar is on the screen is
         // chrome, and `viewer-core` has no opinion about chrome by construction (rule 5).
@@ -1250,7 +1240,6 @@ impl App {
                 .shown()
                 .then_some(Card::List)
                 .or_else(|| self.smaller_card.shown().then_some(Card::Smaller))
-                .or_else(|| self.archive_card.shown().then_some(Card::Archive))
         }
     }
 
@@ -1339,17 +1328,6 @@ impl App {
             viewer_host::PrintKey::End(said) => {
                 self.finish_the_print();
                 tell!("note: {said}");
-            }
-        }
-    }
-
-    /// ISO 19005's conversion: the target and profile are this window's, chosen by `--archive` or
-    /// on the card this puts up where none was (ADRs 1954, 1966).
-    fn archive_or_choose(&mut self) {
-        match viewer_host::archiving::pressed(self.archive.as_ref()) {
-            viewer_host::archiving::Pressed::Convert(command) => self.dispatch(command),
-            viewer_host::archiving::Pressed::Choose(choosing) => {
-                self.show_the_archive_card(choosing);
             }
         }
     }
@@ -1461,7 +1439,7 @@ impl App {
             viewer_host::WindowAct::AbortDrawing => self.stop_the_long_draw(),
             viewer_host::WindowAct::StopArchive => self.stop_archiving(),
             viewer_host::WindowAct::Archive => self.archive_or_choose(),
-            viewer_host::WindowAct::ChooseArchive => self.choose_the_archive_again(),
+            viewer_host::WindowAct::ChooseArchive => self.archive_in_steps(),
             viewer_host::WindowAct::Preferences => {
                 self.put_up_the_settings(viewer_host::settings_dialogue::Which::Settings, 0);
             }
@@ -1512,26 +1490,6 @@ impl App {
         }
         // Whichever way a tool was taken up or put down, it was one of these.
         self.mind_the_tools();
-    }
-
-    /// ISO 19005's card over the page, with the choice as it begins (ADR 1966).
-    fn show_the_archive_card(&mut self, choosing: viewer_host::archiving::Choosing) {
-        self.cards.put_up();
-        self.archive_card.show(choosing);
-        tell!(
-            "note: {}: {}",
-            viewer_host::archiving::CHOOSING_TITLE,
-            viewer_host::archiving::CHOOSING
-        );
-        self.redraw();
-    }
-
-    /// The card again in a window that has chosen, on the choice the window holds (ADR 2001):
-    /// Enter makes what is chosen on it the window's, and Escape leaves the choice the window held
-    /// (ADR 1985).
-    fn choose_the_archive_again(&mut self) {
-        let choosing = viewer_host::archiving::Choosing::starting_on(self.archive.as_ref());
-        self.show_the_archive_card(choosing);
     }
 
     /// This window's display scale, or one where there is no window yet.

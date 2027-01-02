@@ -186,10 +186,12 @@ A letter alone keeps the meaning it has today (ADR 10756); the column *key* name
 | entry | opens | key | ours today | key today | described in |
 |---|---|---|---|---|---|
 | Insert ▸ | from a File…; Empty Page; from the Clipboard | Ctrl+Shift+I | missing in every window; beneath it is there (from a file: beneath) |  | ADR 10823 |
-| Duplicate |  |  | missing in every window; beneath it is there |  | ADR 10822 |
+| Duplicate Page |  |  | there |  | ADR 10822, 11675 |
 | Move… |  |  | missing in every window; beneath it is there |  | ADR 10822 |
-| Delete Pages |  | Ctrl+Shift+D | missing in every window; beneath it is there |  | ADR 10822 |
-| Rotate Pages ▸ | Left; Right; Half Way Round |  | missing in every window; beneath it is there |  | ADR 10822 |
+| Delete Pages |  | Ctrl+Shift+D | there | Ctrl+Shift+D | ADR 10822, 11675 |
+| Rotate Pages ▸ | Quarter Left; Quarter Right; Half Way Round |  | there |  | ADR 10822, 11675 |
+| Move Page Up |  |  | there |  | ADR 10822, 11675 |
+| Move Page Down |  |  | there |  | ADR 10822, 11675 |
 | Save These Pages as… |  |  | missing in every window; beneath it is there |  | ADR 10823, 11059 |
 | Replace This Page… |  |  | missing beneath |  | ADR 10826 |
 | Lay a Page Over… |  |  | missing beneath |  | ADR 10826 |
@@ -333,4 +335,4 @@ A preferences window with pages; each change holds at once, no *Apply*.
 
 ## The confined window
 
-`quorra-gtk --confined` has the same menu bar with fewer entries that work (`crates/viewer-gtk/src/confined.rs:1302`). It gets the same menus. **There today**: settings, copy, find, panel, print, archive and its stop, text box, hold, delete, attached files, stop drawing, Rotate View. **Missing in this window only**: Open, Next Document, Close Tab, What This Document May Do, Notices, Present, Page Layout, Fit Fields, Measure, the print preview aids, Show the Signed Version, Ask the Issuers. What stays closed is dimmed, and its tip says *not in the confined window* (ADR 10761).
+`quorra-gtk --confined` is the window above, and every entry works in it (ADR 11640). A link that asks for a window of its own opens in place of the document there, and the window says so (ADR 11593). The former window, `quorra-gtk --former-confined-window`, has the same menu bar with fewer entries that work (`crates/viewer-gtk/src/confined.rs:1302`), and is taken away next. **There today**: settings, copy, find, panel, print, archive and its stop, text box, hold, delete, attached files, stop drawing, Rotate View. **Missing in this window only**: Open, Next Document, Close Tab, What This Document May Do, Notices, Present, Page Layout, Fit Fields, Measure, the print preview aids, Show the Signed Version, Ask the Issuers. What stays closed is dimmed, and its tip says *not in the confined window* (ADR 10761).

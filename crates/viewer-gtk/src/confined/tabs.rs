@@ -60,7 +60,7 @@ pub(crate) struct Strip {
     pub(super) typing: RefCell<viewer_host::typing::Typing>,
     /// ISO 19005's target and profile, as `--archive` stated them or the chooser gave them: the
     /// window's for its life, whichever of its documents is converted (ADRs 1966, 5413).
-    pub(super) archive: RefCell<Option<viewer_core::Archiving>>,
+    pub(super) archive: Option<viewer_core::Archiving>,
     /// The questions the window's documents raised, one on the screen at a time.
     pub(super) questions: super::asking::Questions,
     /// Where the size the person gives the window is kept: on this side, which has the filesystem
@@ -110,7 +110,7 @@ impl Strip {
             spare: RefCell::new(None),
             behind: RefCell::new(Vec::new()),
             typing: RefCell::new(confining.reader.typing_language.clone()),
-            archive: RefCell::new(confining.reader.archive.clone()),
+            archive: confining.reader.archive.clone(),
             questions: super::asking::Questions::default(),
             keeper: RefCell::default(),
             save: Cell::new(confining.reader.look.save),

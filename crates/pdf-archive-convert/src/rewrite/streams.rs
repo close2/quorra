@@ -69,6 +69,13 @@ impl Rewriter<'_> {
             count(applied, Rewrite::DerivedEmbeddedFile);
             return Rewritten::Changed(derived.clone());
         }
+        // The same for an attached PDF this converter converted (`super::super::attached_pdfs`).
+        if self.wants(Rewrite::AttachedPdfConverted)
+            && let Some(converted) = self.remedies.attached.files.get(&id)
+        {
+            count(applied, Rewrite::AttachedPdfConverted);
+            return Rewritten::Changed(converted.clone());
+        }
         // A name-keyed CFF written CID-keyed: new bytes, a new `/Filter` and a new `/Subtype`
         // together, so a whole stream (ADR 3446). Asked before every other writer of a program,
         // because it is made from the one of them that writes at the object and the `CIDFont`

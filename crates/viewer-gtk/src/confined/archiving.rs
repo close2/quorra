@@ -4,9 +4,8 @@
 //! **Both are the in-process window's, run from this side.** The worker's viewer is asked, so the
 //! reader's level over Table 22's bit 11 and §7.5.6's refused update are decided where the document
 //! is; what comes back is a grant or the bytes, and from there each is the in-process window's
-//! steps: the archive key is [`viewer_host::archiving::pressed`], the choice is the in-process
-//! dialogue ([`crate::host::archive_choice`]) and kept for the window's life, the grant is
-//! [`viewer_host::archiving::Converter::start`] — `quorra-transform-worker`, confined, never this
+//! steps: the archive key converts to what `--archive` chose
+//! ([`viewer_host::archiving::pressed_without_a_chooser`]), the grant is [`viewer_host::archiving::Converter::start`] — `quorra-transform-worker`, confined, never this
 //! process — and the file is written by [`viewer_host::archiving::write_beside`]. The refused
 //! update's offer is [`viewer_host::saving::fresh_copy_question`] in the in-process chooser
 //! ([`crate::host::fresh_copy_chooser`]), the answer is `Command::SaveFreshCopy` to the worker, and
@@ -23,55 +22,20 @@ use gtk4::prelude::*;
 use viewer_core::{
     Archiving, Command, CopyProtection, DocumentId, HandlerCipher, SaveNumber, Secret,
 };
-use viewer_host::archiving::{
-    Arrived, CHOOSING, CHOOSING_TITLE, Choosing, NOT_CHOSEN, NotStarted, Pressed,
-};
+use viewer_host::archiving::{Arrived, NotStarted};
 
 use super::filling::later;
 use super::{ConfinedWindow, DOCUMENT};
 
 impl ConfinedWindow {
-    /// The archive key: Shift+A converts as the window has chosen, or puts the choice where nothing
-    /// is chosen yet; with `again` (Control+Shift+A) the choice is put up whatever is held, starting
-    /// on it (`viewer_host::WindowAct::Archive` and `ChooseArchive`, ADRs 1966, 1985).
+    /// The archive key: Shift+A converts as `--archive` chose. This window draws no chooser, so with nothing
+    /// chosen, and with `again` (Control+Shift+A), it says how to choose (ADR 11701).
     pub(super) fn archive_key(&mut self, again: bool) {
-        let held = self.strip.archive.borrow().clone();
-        let pressed = if again {
-            Pressed::Choose(Choosing::starting_on(held.as_ref()))
-        } else {
-            viewer_host::archiving::pressed(held.as_ref())
-        };
-        match pressed {
-            Pressed::Convert(command) => self.dispatch(command),
-            Pressed::Choose(choosing) => self.offer_to_archive(choosing),
+        let held = self.strip.archive.as_ref();
+        match viewer_host::archiving::pressed_without_a_chooser(held, again) {
+            Ok(asked) => self.dispatch(Command::Archive(asked)),
+            Err(said) => self.say(said),
         }
-    }
-
-    /// The six targets and the shipped profiles, in the in-process window's dialogue, for the file that
-    /// stands here now.
-    fn offer_to_archive(&mut self, choosing: Choosing) {
-        let (me, me_too) = (self.me.clone(), self.me.clone());
-        let over = self.kept.standing();
-        crate::host::archive_choice(
-            self.window.upcast_ref(),
-            choosing,
-            move |asked| later(&me, move |window| window.archive_chosen(asked, over)),
-            move || later(&me_too, |window| window.say(NOT_CHOSEN)),
-        );
-        self.say(&format!("{CHOOSING_TITLE}: {CHOOSING}"));
-    }
-
-    /// The person chose: the window keeps the choice for its life, says so, and asks the worker's
-    /// viewer for the conversion of the file the chooser was put up over, and of none where another
-    /// stands here by now (`NativeWindow::archive_chosen`'s steps, ADR 10348).
-    fn archive_chosen(&mut self, asked: Archiving, over: u64) {
-        self.say(&viewer_host::archiving::remembered(&asked));
-        *self.strip.archive.borrow_mut() = Some(asked.clone());
-        if self.kept.standing() != over {
-            self.say(viewer_host::archiving::CHOSEN_FOR_ANOTHER);
-            return;
-        }
-        self.dispatch(Command::Archive(asked));
     }
 
     /// `Event::Archiving`, the worker's grant: the conversion starts in `quorra-transform-worker`

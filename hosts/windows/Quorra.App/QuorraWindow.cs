@@ -23,9 +23,10 @@ namespace Quorra.App;
 /// <param name="Print">The print preview's page count and quality restriction.</param>
 /// <param name="Question">The number a QUESTION record is answered by; zero for others.</param>
 /// <param name="Labels">A QUESTION record's title and the words of its two buttons; null for others.</param>
+/// <param name="Errand">The errand a BEGIN_ERRAND record begins, by its place; -1 for others.</param>
 internal readonly record struct Owed(uint Kind, string Text, ulong Document, uint Changed, IReadOnlyList<bool> Fresh,
     ScriptQuestion? Script, ArchiveChoice? Archive, PrintGrant? Print, int? Panel = null,
-    ulong Question = 0, QuestionLabels? Labels = null);
+    ulong Question = 0, QuestionLabels? Labels = null, int Errand = -1);
 
 /// <summary>What a question's dialogue is called and what its buttons say, in the words the question's
 /// own text explains them by (ADR 9793).</summary>
@@ -612,10 +613,18 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
                 panel = requested;
             }
         }
+        int errand = -1;
+        if (kind == Native.QUORRA_OWED_BEGIN_ERRAND)
+        {
+            nuint place = 0;
+            Library.Check("quorra_owed_errand", Native.quorra_owed_errand(owed, index, &place));
+            errand = checked((int)place);
+        }
         return new Owed(kind, text, document, changed, fresh,
             kind == Native.QUORRA_OWED_SCRIPT ? ReadScript(owed, at) : null,
             kind == Native.QUORRA_OWED_ARCHIVE ? ReadArchive(owed, at) : null,
-            kind == Native.QUORRA_OWED_PRINT ? ReadPrint(owed, at) : null, panel, question, labels);
+            kind == Native.QUORRA_OWED_PRINT ? ReadPrint(owed, at) : null, panel, question, labels,
+            errand);
     }
 
     /// <summary>The pictures the page area shows: the viewer's frames and the stand-ins.</summary>

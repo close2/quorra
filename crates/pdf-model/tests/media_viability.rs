@@ -1742,3 +1742,83 @@ fn a_monitor_specifier_is_read_for_a_window_and_judged_against_what_the_host_fin
         "a transparent floating window"
     );
 }
+
+/// A rendition whose clip is the file `bytes` of type `kind`, judged for a host that plays sound and video:
+/// whether this program's own player takes it, and what it is said to do without.
+fn taken(kind: &str, bytes: &[u8]) -> (bool, String) {
+    let mut hex = String::new();
+    for byte in bytes {
+        let _ = write!(hex, "{byte:02x}");
+    }
+    let file = format!(
+        "<< /Length {} /Type /EmbeddedFile /Filter /ASCIIHexDecode >>\nstream\n{hex}>\nendstream",
+        hex.len().saturating_add(1)
+    );
+    let doc = document(&[
+        "<< /Type /Catalog >>",
+        &format!("<< /S /MR /C << /S /MCD /CT ({kind}) /D {EMBEDDED} >> >>"),
+        "null",
+        &file,
+    ]);
+    let rendition = Object::Reference(ObjectId {
+        number: 2,
+        generation: 0,
+    });
+    let players = Processor {
+        players: Players::AlsoVideoHere,
+        ..Processor::default()
+    };
+    let report = judge(&doc, &rendition, players);
+    let (_, clip) = report.chosen().expect("viable here or for the hand-off");
+    (clip.played_here, clip.unhonoured.join("; "))
+}
+
+/// A RIFF WAVE file of one channel whose `fmt ` chunk states `tag` and `bits`, with `tail` after them.
+fn wave(tag: u16, bits: u16, tail: &[u8]) -> Vec<u8> {
+    let length = |bytes: &[u8]| {
+        u32::try_from(bytes.len())
+            .expect("a short file")
+            .to_le_bytes()
+    };
+    let mut format = Vec::new();
+    format.extend_from_slice(&tag.to_le_bytes());
+    format.extend_from_slice(&1_u16.to_le_bytes());
+    format.extend_from_slice(&8000_u32.to_le_bytes());
+    format.extend_from_slice(&8000_u32.to_le_bytes());
+    format.extend_from_slice(&1_u16.to_le_bytes());
+    format.extend_from_slice(&bits.to_le_bytes());
+    format.extend_from_slice(tail);
+    let mut body = b"WAVEfmt ".to_vec();
+    body.extend_from_slice(&length(&format));
+    body.extend_from_slice(&format);
+    body.extend_from_slice(b"data\x04\0\0\0\0\0\0\0");
+    let mut file = b"RIFF".to_vec();
+    file.extend_from_slice(&length(&body));
+    file.extend_from_slice(&body);
+    file
+}
+
+/// RFC 2361's tags: PCM (1), A-law (6) and 32-bit floats (3) are this program's to play, and Microsoft's ADPCM
+/// (2) and MP3 (0x55), which its player does not decode, go to this machine's (§13.2.3.3: "the first viable
+/// media rendition").
+#[test]
+fn a_wave_file_is_played_here_by_what_is_in_it_and_not_by_its_type() {
+    for (tag, bits) in [(1, 8), (6, 8), (3, 32)] {
+        assert_eq!(
+            taken("audio/wav", &wave(tag, bits, &[])),
+            (true, String::new())
+        );
+    }
+    for (tag, bits) in [(2, 4), (0x55, 0), (3, 64)] {
+        let (here, without) = taken("audio/wav", &wave(tag, bits, &[]));
+        assert!(!here, "tag {tag:#x} of {bits} bits");
+        assert!(
+            without.contains("own player, which does not decode"),
+            "{without}"
+        );
+    }
+    // Microsoft's longer chunk: 22 more bytes, the bits that count, a mask, and the real tag.
+    let behind = |tag: u8| [&[22, 0, 16, 0, 0, 0, 0, 0, tag][..], &[0; 15]].concat();
+    assert!(taken("audio/wav", &wave(0xFFFE, 16, &behind(1))).0);
+    assert!(!taken("audio/wav", &wave(0xFFFE, 16, &behind(2))).0);
+}

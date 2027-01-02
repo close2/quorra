@@ -99,7 +99,7 @@ fn what_is_marked_goes_into_a_new_file_without_it() {
         sentence,
         "1 place on 1 page taken out, and its words are nowhere else in the new file."
     );
-    assert_eq!(replies, [Reply::OpenTheNewFile]);
+    assert_eq!(replies.first(), Some(&Reply::OpenTheNewFile));
     assert!(
         line(&app, Subject::Marks).is_none(),
         "it said that nothing is removed yet"

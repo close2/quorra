@@ -70,6 +70,8 @@
 //! the file did ever turned on it, and removing it changes what no reader can see — a mechanical
 //! rewrite, [`foreign_handlers`], rather than a loss. The report names the key.
 
+mod stated;
+
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::sync::Arc;
@@ -165,6 +167,8 @@ impl Reached {
     }
 }
 
+pub use stated::{StatedByTheValue, StatedCertificate, StatedTime};
+
 /// One signature the source carries, worded for the report.
 ///
 /// `doc/pdf-a-conversion-limits.md` section 3.6's line: who signed, when, and what verifying the
@@ -188,6 +192,8 @@ pub struct SourceSignature {
     pub reason: Option<String>,
     /// `/Type /DocTimeStamp` (§12.8.5) rather than a signature.
     pub timestamp: bool,
+    /// Who signed, who issued the certificate and which time a timestamp states, as the value says.
+    pub stated: StatedByTheValue,
     /// The changes a certification signature's `DocMDP` transform permitted, in words, where
     /// the permissions dictionary enforced one — the restriction the output no longer states.
     pub permitted: Option<String>,
@@ -648,6 +654,7 @@ fn describe(
         signed_at,
         reason: value.reason.clone(),
         timestamp: is_a_time_stamp,
+        stated: StatedByTheValue::of(value),
         permitted,
         coverage: coverage_sentence(value, length),
         integrity: integrity_sentence(integrity),
@@ -669,6 +676,7 @@ fn unsigned_entry(reached: Reached, at: SignatureAt) -> SourceSignature {
         signed_at: None,
         reason: None,
         timestamp: false,
+        stated: StatedByTheValue::default(),
         permitted: None,
         coverage: "the entry names a dictionary stating neither ByteRange nor Contents, which \
                    is not a signature"

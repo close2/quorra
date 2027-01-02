@@ -1,6 +1,6 @@
 //! The print panel, as the card this window draws for itself (ADR 8998).
 //!
-//! **The archive card's shape**: a keyboard-driven card over the dimmed page, because this window
+//! A keyboard-driven card over the dimmed page, because this window
 //! has no window manager behind its chrome and no toolkit print dialogue. What it shows is
 //! [`viewer_host::print_route::panel::Panel::lines`] unchanged — the queues this machine's CUPS
 //! listed, the job, and what the panel last said — so every sentence is the host's and this card
@@ -17,7 +17,7 @@ use super::{
     dimmed, rectangle, wrap,
 };
 
-/// How wide the card is, in logical pixels: the archive card's width, room for a queue's name and
+/// How wide the card is, in logical pixels: room for a queue's name and
 /// its description on one line.
 const PRINT_WIDTH: f32 = 640.0;
 

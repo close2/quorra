@@ -1,6 +1,7 @@
 // The window of a program started without a document (ADR 11405): Open…, a place to drop a file, and
 // the last documents. What it shows and what each press means is Rust's.
 
+#include "errands.h"
 #include "host.h"
 #include "parts.h"
 #include "recent.h"
@@ -53,7 +54,8 @@ enum Word : std::size_t {
     kDoNotRemember,
     kLookForIt,
     kSearch,
-    kNoneFound
+    kNoneFound,
+    kErrands
 };
 
 /// How wide the column is where the window is wider.
@@ -77,6 +79,21 @@ QLabel* faint(const QString& words, QWidget* parent)
     QLabel* label = wrapped(words, parent);
     label->setForegroundRole(QPalette::PlaceholderText);
     return label;
+}
+
+/// A button whose words break where they are longer than the page is wide, which Qt's own do not.
+QPushButton* button(const QString& words, QWidget* parent)
+{
+    auto* made = new QPushButton(parent);
+    made->setAccessibleName(words);
+    made->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
+    auto* within = new QHBoxLayout(made);
+    within->setContentsMargins(10, 6, 10, 6);
+    QLabel* label = wrapped(words, made);
+    label->setAlignment(Qt::AlignCenter);
+    label->setAttribute(Qt::WA_TransparentForMouseEvents);
+    within->addWidget(label);
+    return made;
 }
 
 /// A `QDialog` for what a dialogue does with keys: Enter presses the button that has them, Escape
@@ -115,9 +132,15 @@ public:
         QFont large = open->font();
         large.setPointSizeF(large.pointSizeF() * 1.3);
         open->setFont(large);
-        open->setMinimumSize(240, 56);
+        open->setMinimumHeight(56);
         open->setDefault(true);
-        down->addWidget(open, 0, Qt::AlignHCenter);
+        // As wide as it is made for, or as the window is where that is less.
+        open->setMaximumWidth(std::max(240, open->sizeHint().width()));
+        auto* middle = new QHBoxLayout;
+        middle->addStretch(1);
+        middle->addWidget(open, 1000);
+        middle->addStretch(1);
+        down->addLayout(middle);
         connect(open, &QPushButton::clicked, this, [this] { chooseAFile(); });
         auto* drop = faint(word(kDrop), column);
         drop->setAlignment(Qt::AlignHCenter);
@@ -130,6 +153,15 @@ public:
         says_ = wrapped(QString(), column);
         says_->hide();
         down->addWidget(says_);
+        errands_ = new Errands(*this, start_, {[this] { close(); }, [this](const QString& what) { say(what); }});
+        down->addWidget(errands_->line());
+        auto* overTiles = plainLabel(word(kErrands), column);
+        QFont bold = overTiles->font();
+        bold.setBold(true);
+        overTiles->setFont(bold);
+        down->addSpacing(12);
+        down->addWidget(overTiles);
+        down->addWidget(errands_->tiles(column));
         remembered_ = new QVBoxLayout;
         remembered_->setSpacing(4);
         down->addLayout(remembered_);
@@ -139,6 +171,8 @@ public:
         new QShortcut(QKeySequence::Open, this, [this] { chooseAFile(); });
         new QShortcut(QKeySequence::Close, this, [this] { close(); });
         open->setFocus();
+        // One that the command line began is read already.
+        QTimer::singleShot(0, this, [this] { errands_->show(); });
     }
 
 protected:
@@ -232,7 +266,7 @@ private:
         }
         down->addSpacing(8);
         if (start_.has_a_last_time()) {
-            auto* again = new QPushButton(word(kLastTime), listed_);
+            auto* again = button(word(kLastTime), listed_);
             connect(again, &QPushButton::clicked, this, [this] {
                 start_.open_last_time();
                 close();
@@ -240,7 +274,7 @@ private:
             down->addWidget(again);
         }
         if (start_.has_a_list()) {
-            auto* all = new QPushButton(word(kForgetAll), listed_);
+            auto* all = button(word(kForgetAll), listed_);
             all->setFlat(true);
             connect(all, &QPushButton::clicked, this, [this] {
                 say(text(start_.forget_all()));
@@ -249,7 +283,7 @@ private:
             down->addWidget(all);
         }
         if (start_.may_stop_remembering()) {
-            auto* stop = new QPushButton(word(kDoNotRemember), listed_);
+            auto* stop = button(word(kDoNotRemember), listed_);
             stop->setFlat(true);
             connect(stop, &QPushButton::clicked, this, [this] {
                 say(text(start_.do_not_remember()));
@@ -432,6 +466,7 @@ private:
     Starting& start_;
     rust::Vec<rust::String> words_;
     QLabel* says_ = nullptr;
+    Errands* errands_ = nullptr;
     QVBoxLayout* remembered_ = nullptr;
     QWidget* listed_ = nullptr;
     /// The room of each document's small picture, and how many were looked for.

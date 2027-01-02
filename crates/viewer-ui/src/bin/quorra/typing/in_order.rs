@@ -257,8 +257,9 @@ impl App {
             Press::Pointer(at, action) => self.arrange_now(at, action),
             Press::Measure(at) => self.measure_now(at),
             Press::Act(_) => self.delete_the_held(),
-            // The key and the click of a window whose toolkit holds the text; here both are `Own`.
-            Press::Key(..) | Press::Click(_) => {}
+            // The key and the click of a window whose toolkit holds the text; here both are `Own`. The
+            // viewer of this window answers as it is asked, so a text box drawn is typed into and a chosen command decided at once.
+            Press::Key(..) | Press::Click(_) | Press::Type(_) | Press::Chosen(_) => {}
         }
         self.redraw();
     }
@@ -296,7 +297,12 @@ impl App {
                 self.arranging.pass_over(*action);
                 self.dragging = false;
             }
-            Press::Key(..) | Press::Click(_) | Press::Measure(_) | Press::Act(_) => {}
+            Press::Key(..)
+            | Press::Click(_)
+            | Press::Measure(_)
+            | Press::Type(_)
+            | Press::Chosen(_)
+            | Press::Act(_) => {}
         }
         self.redraw();
     }

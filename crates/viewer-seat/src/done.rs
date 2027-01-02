@@ -7,7 +7,8 @@ use pdf_syntax::ObjectId;
 use viewer_core::Viewer;
 use viewer_core::{
     Allowed, Answer, CommentsReader, DocumentId, Holding, MarkedPage, Marks, Matching, Moment,
-    PastEntry, Query, RestrictionOverride, Step, StepPlace, StepPlaceReader, WordsReader,
+    PastEntry, PictureOf, Query, RestrictionOverride, Step, StepPlace, StepPlaceReader,
+    WordsReader,
 };
 
 use crate::{NotYet, Seat};
@@ -19,7 +20,7 @@ impl Seat {
     pub fn refuses(&self, operation: Operation, annotation: Option<ObjectId>) -> bool {
         match self {
             Self::Here(viewer) => viewer.refuses(operation, annotation),
-            Self::Confined(_) => false,
+            Self::Confined(across) => across.refuses(operation, annotation),
         }
     }
 
@@ -78,7 +79,7 @@ impl Seat {
     pub fn link(&self, holding: Holding) -> Option<ObjectId> {
         match self {
             Self::Here(viewer) => viewer.link(holding),
-            Self::Confined(_) => None,
+            Self::Confined(across) => across.under(holding)?.link,
         }
     }
 
@@ -87,7 +88,7 @@ impl Seat {
     pub fn address_of(&self, link: ObjectId) -> Option<String> {
         match self {
             Self::Here(viewer) => viewer.address_of(link),
-            Self::Confined(_) => None,
+            Self::Confined(across) => across.under(Holding::Object(link))?.address.clone(),
         }
     }
 
@@ -105,7 +106,7 @@ impl Seat {
     pub fn note_says(&self, note: ObjectId) -> Option<String> {
         match self {
             Self::Here(viewer) => viewer.note_says(note),
-            Self::Confined(_) => None,
+            Self::Confined(across) => across.note_says(note),
         }
     }
 
@@ -114,7 +115,9 @@ impl Seat {
     pub fn past(&self, document: DocumentId) -> Vec<PastEntry> {
         match self {
             Self::Here(viewer) => viewer.past(document),
-            Self::Confined(_) => Vec::new(),
+            Self::Confined(across) => across
+                .past(document)
+                .map_or_else(Vec::new, |past| past.entries.clone()),
         }
     }
 
@@ -124,7 +127,7 @@ impl Seat {
     pub fn past_count(&self, document: DocumentId) -> u64 {
         match self {
             Self::Here(viewer) => viewer.past_count(document),
-            Self::Confined(_) => 0,
+            Self::Confined(across) => across.past(document).map_or(0, |past| past.count),
         }
     }
 
@@ -144,7 +147,9 @@ impl Seat {
     pub fn step_place(&mut self, document: DocumentId, at: Moment) -> StepPlace {
         match self {
             Self::Here(viewer) => viewer.step_place(document, at),
-            Self::Confined(_) => StepPlace::Nowhere,
+            Self::Confined(across) => across
+                .picture(document, PictureOf::Step(document, at))
+                .map_or(StepPlace::Nowhere, |reader| StepPlace::At(Box::new(reader))),
         }
     }
 
@@ -154,16 +159,18 @@ impl Seat {
     pub fn first_page_of(&self, document: DocumentId) -> Option<StepPlaceReader> {
         match self {
             Self::Here(viewer) => viewer.first_page_of(document),
-            Self::Confined(_) => None,
+            Self::Confined(across) => across.picture(document, PictureOf::FirstPage(document)),
         }
     }
 
-    /// How many pages were put into `document` since it opened ([`Viewer::pages_put_in`]).
+    /// A number that changes as the pages of `document` do ([`Viewer::pages_put_in`]).
     #[must_use]
     pub fn pages_put_in(&self, document: DocumentId) -> usize {
         match self {
             Self::Here(viewer) => viewer.pages_put_in(document),
-            Self::Confined(_) => 0,
+            Self::Confined(across) => across
+                .standing(document)
+                .map_or(0, |standing| standing.pages_put_in),
         }
     }
 
@@ -171,7 +178,9 @@ impl Seat {
     pub fn marks(&mut self, document: DocumentId) -> Marks {
         match self {
             Self::Here(viewer) => viewer.marks(document),
-            Self::Confined(_) => Marks::default(),
+            Self::Confined(across) => across
+                .standing(document)
+                .map_or_else(Marks::default, |standing| standing.marks),
         }
     }
 
@@ -199,7 +208,7 @@ impl Seat {
     pub fn comments(&self) -> Option<CommentsReader> {
         match self {
             Self::Here(viewer) => viewer.comments(),
-            Self::Confined(_) => None,
+            Self::Confined(across) => across.comments(),
         }
     }
 
@@ -208,7 +217,7 @@ impl Seat {
     pub fn words(&self) -> Option<WordsReader> {
         match self {
             Self::Here(viewer) => viewer.words(),
-            Self::Confined(_) => None,
+            Self::Confined(across) => across.words(),
         }
     }
 
@@ -218,7 +227,9 @@ impl Seat {
     pub fn words_count(&self, document: DocumentId) -> u64 {
         match self {
             Self::Here(viewer) => viewer.words_count(document),
-            Self::Confined(_) => 0,
+            Self::Confined(across) => across
+                .standing(document)
+                .map_or(0, |standing| standing.words_count),
         }
     }
 
@@ -245,7 +256,7 @@ impl Seat {
     pub fn selected_words(&self, document: DocumentId) -> Option<(usize, (usize, usize))> {
         match self {
             Self::Here(viewer) => viewer.selected_words(document),
-            Self::Confined(_) => None,
+            Self::Confined(across) => across.standing(document)?.selected_words,
         }
     }
 }

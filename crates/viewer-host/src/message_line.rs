@@ -102,6 +102,8 @@ pub enum Subject {
     OnPaper,
     /// Changes of an earlier sitting that no file holds.
     LeftUnsaved,
+    /// A document that is no longer read, the process that read it being gone.
+    NoLongerRead,
     /// A file that did not open.
     NotOpened,
     /// Whether a save is made although the text under the marks is in what it writes (ADR 11411).
@@ -240,8 +242,14 @@ pub enum Reply {
     KeepAnyway,
     /// Whether the save that waited is made with the marked text in it (ADR 11411).
     SaveMarked(bool),
-    /// The file without what was marked is opened, beside the document it was made of (ADR 11452).
+    /// The file that was written is opened, beside the document it was made of (ADRs 11452, 11658).
     OpenTheNewFile,
+    /// It is shown where it lies.
+    ShowInFolder,
+    /// It goes to the program for mail, or to whatever the system shares a file by.
+    SendTheFile,
+    /// The short list of what makes sense with it next ([`crate::errand::ending::Made::next`]).
+    NextErrand,
     /// The command line that makes this copy again, onto the clipboard (ADR 11522).
     CopyTheCommand,
     /// Whether every place that was found is marked, or none (ADR 11412).
@@ -298,8 +306,9 @@ pub struct Saying {
     pub longer: String,
     /// What is known beside them, one sentence each, folded beneath them there.
     pub details: Vec<String>,
-    /// What it offers to do, the first of them the likelier.
-    pub acts: [Option<Act>; 3],
+    /// What it offers to do, the first of them the likelier. A file that was written has the most: four of its
+    /// own, and one of what made it.
+    pub acts: [Option<Act>; 5],
 }
 
 /// A line that stands or waits to.
@@ -325,9 +334,9 @@ impl Saying {
             .any(|act| act.does == ActDoes::Reply(reply))
     }
 
-    /// Whether the line goes once it was there long enough to be read. What says that marked words are
-    /// gone stays until it is put away: it is what the person waited for, and has the new file's button.
-    fn goes_by_itself(&self) -> bool {
+    /// Whether the line goes once it was there long enough to be read. What says that a file is written stays
+    /// until it is put away: it is what the person waited for, and has the file's buttons.
+    pub(crate) fn goes_by_itself(&self) -> bool {
         self.subject == Subject::NotYet
             || (self.kind == Kind::Done && !self.offers(Reply::OpenTheNewFile))
     }

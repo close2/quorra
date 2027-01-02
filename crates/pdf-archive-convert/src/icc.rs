@@ -29,13 +29,25 @@
 //! - **Drawn through, short of a tag its transform needs.** Refused by name: supplying a white
 //!   point or a curve would be inventing the producer's colour.
 //!
+//! # A space that names no stream
+//!
+//! Such an array states no profile, no `N` and no `Alternate`, so Table 65 has nothing to say of it.
+//! This reader draws each colour set in the space as the device space of as many numbers as the
+//! operator gives, and where every operator gives the same number that space is written in the
+//! array's place ([`family_of`], ADR 11649). As the value of a default colour space entry it stands
+//! in for nothing, and the entry goes. Where the operators disagree, or something else than an
+//! operator uses the space, no one space is what the page showed, and the requirement is refused.
+//!
+//! A stream that is there and whose data its filter refuses is an unreadable profile like any other
+//! ([`undecodable`]); only the row that finds it is another one.
+//!
 //! A file holding profiles of the first and second kinds together is refused as well, because the
 //! two answers are two decisions — the operator's and the converter's — and this version carries
 //! out one per requirement.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use pdf_archive::survey::DeviceFamily;
+use pdf_archive::survey::{DeviceFamily, MissingProfile, Survey, UsedWithoutAProfile};
 use pdf_archive::{IccTagShortfall, Part, Target};
 use pdf_model::icc::{Profile, computed_id, stated_id};
 use pdf_syntax::Document;
@@ -143,9 +155,19 @@ const TEXT_NOT_SUPPLIED: &str = "an ICCBased colour space's profile lacks only a
      to state: answer the site with remedy = \"supply\" and a `copyright` or `description` key \
      (doc/adr/1990)";
 
+/// Why a space that names no stream is not written as the device space of its operands.
+const NO_ONE_FAMILY: &str = "an ICCBased colour space in this file names no stream, so the file \
+     states neither its profile nor how many components it has (ISO 32000-2 8.6.5.5). This reader \
+     draws each colour set in such a space as the device space of as many numbers as the operator \
+     gives, and here that is no one space: the operators give different numbers of them, or a \
+     number no device space has, or an image, a shading, a transparency group or another colour \
+     space uses the space and states no number. So no space is what every page showed, and the \
+     requirement is refused; a profile may keep the pages as pictures with the step picture:page \
+     (doc/adr/11649)";
+
 /// Why the two answers are not taken together.
-const TWO_KINDS: &str = "this file holds an ICCBased profile this reader does not draw through \
-     and another it draws through that lacks only a text tag. The first is answered by its \
+const TWO_KINDS: &str = "this file holds an ICCBased space this reader draws through no profile, \
+     and another it draws through one that lacks only a text tag. The first is answered by its \
      Alternate space and the second by text the operator supplies, and this version carries out \
      one answer per requirement, so neither is taken (doc/adr/1990)";
 
@@ -170,7 +192,7 @@ const NO_INTENT_FOR_THE_ALTERNATE: &str = "an ICCBased profile this reader does 
      section 6.2.4.3 states the same licence";
 
 /// Why a failure this walk did not find is not answered.
-const NOT_REACHED: &str = "the requirement failed at an ICCBased profile this conversion's walk \
+const NOT_REACHED: &str = "the requirement failed at an ICCBased space this conversion's walk \
      of the file's objects did not reach - one past its depth bound, or in an object of a \
      generation other than 0 - so a rewrite of the ones it found would leave the failure in \
      place (doc/adr/1990)";
@@ -190,6 +212,12 @@ pub(super) struct ShortProfiles {
     in_a_default_space: bool,
     /// Whether an unreadable profile states neither an `Alternate` nor an `N` of 1, 3 or 4.
     no_alternate: bool,
+    /// Every space that names no stream, with what its array names.
+    missing: BTreeSet<MissingProfile>,
+    /// The families a default colour space entry names such a space for.
+    missing_defaults: BTreeSet<DeviceFamily>,
+    /// Whether such a space is a transparency group's own.
+    missing_in_a_group: bool,
 }
 
 impl ShortProfiles {
@@ -209,6 +237,7 @@ impl ShortProfiles {
             && self.unreadable.is_empty()
             && self.drawn_refusal.is_none()
             && !self.no_alternate
+            && self.missing.is_empty()
     }
 
     /// Why the operator's text cannot answer the requirement, where it cannot.
@@ -219,7 +248,7 @@ impl ShortProfiles {
         if let Some(sentence) = self.drawn_refusal {
             return Some(Because::NotBuiltYet(sentence));
         }
-        if !self.unreadable.is_empty() || self.no_alternate {
+        if !self.unreadable.is_empty() || self.no_alternate || !self.missing.is_empty() {
             return Some(Because::NotBuiltYet(TWO_KINDS));
         }
         None
@@ -234,11 +263,13 @@ impl ShortProfiles {
             return Some(Because::NotBuiltYet(sentence));
         }
         if !self.text_only.is_empty() {
-            return Some(Because::NotBuiltYet(if self.unreadable.is_empty() {
-                TEXT_NOT_SUPPLIED
-            } else {
-                TWO_KINDS
-            }));
+            return Some(Because::NotBuiltYet(
+                if self.unreadable.is_empty() && self.missing.is_empty() {
+                    TEXT_NOT_SUPPLIED
+                } else {
+                    TWO_KINDS
+                },
+            ));
         }
         if self.in_a_default_space {
             return Some(Because::NotBuiltYet(IN_A_DEFAULT_SPACE));
@@ -264,7 +295,11 @@ impl ShortProfiles {
         let deeper = depth.saturating_add(1);
         match object {
             Object::Array(items) => {
-                if let Some(at) = icc_profile_of(document, items) {
+                if reading != Reading::ClaimedEdition
+                    && let Some(missing) = MissingProfile::of(document, items)
+                {
+                    self.missing.insert(missing);
+                } else if let Some(at) = icc_profile_of(document, items) {
                     let in_default = key.is_some_and(is_default_space_key);
                     self.judge(document, reading, at, in_default);
                 }
@@ -272,18 +307,59 @@ impl ShortProfiles {
                     self.visit(document, reading, item, None, deeper);
                 }
             }
-            Object::Dictionary(dict) => {
-                for (name, value) in dict.iter() {
-                    self.visit(document, reading, value, Some(name.as_bytes()), deeper);
-                }
-            }
-            Object::Stream(stream) => {
-                for (name, value) in stream.dict.iter() {
-                    self.visit(document, reading, value, Some(name.as_bytes()), deeper);
-                }
-            }
+            Object::Dictionary(dict) => self.visit_entries(document, reading, dict, deeper),
+            Object::Stream(stream) => self.visit_entries(document, reading, &stream.dict, deeper),
             _ => {}
         }
+    }
+
+    /// Each entry of one dictionary, its default colour spaces and a group's own read first: the two
+    /// places where a space that names no stream is no colour's space.
+    fn visit_entries(
+        &mut self,
+        document: &Document,
+        reading: Reading,
+        dict: &Dictionary,
+        depth: usize,
+    ) {
+        for (name, value) in dict.iter() {
+            let key = name.as_bytes();
+            if let Some(family) = default_family(key)
+                && names_no_stream(document, value).is_some()
+            {
+                self.missing_defaults.insert(family);
+            }
+            self.missing_in_a_group |= key == b"CS"
+                && document.get_key(dict, "S").as_name() == Some(&Name::new(&b"Transparency"[..]))
+                && names_no_stream(document, value).is_some();
+            self.visit(document, reading, value, Some(key), depth);
+        }
+    }
+
+    /// The device space each space that names no stream is written as, or `None` where one of them
+    /// is not one device space wherever the content uses it ([`family_of`]).
+    fn families_without_a_stream(
+        &self,
+        document: &Document,
+    ) -> Option<BTreeMap<MissingProfile, DeviceFamily>> {
+        if self.missing.is_empty() {
+            return Some(BTreeMap::new());
+        }
+        // A walk of its own, which no file pays for that has a stream behind every space.
+        let survey = Survey::of(document);
+        if survey.stopped_short() || self.missing_in_a_group {
+            return None;
+        }
+        let uses = survey.spaces_without_a_profile();
+        self.missing
+            .iter()
+            .map(|missing| {
+                let family = uses
+                    .get(missing)
+                    .map_or(Some(DeviceFamily::Gray), family_of)?;
+                Some((*missing, family))
+            })
+            .collect()
     }
 
     /// One profile, judged by the requirement's own reading and by whether this reader draws it.
@@ -328,6 +404,82 @@ impl ShortProfiles {
     }
 }
 
+/// The device space this reader drew every colour of a space without a stream in, where it is one.
+///
+/// A colour set there is drawn in the device space of as many numbers as its operator gives
+/// (`pdf_model::content`, ADR 3541). A space selected and never given a colour paints §8.6.8's
+/// black, which is `DeviceGray`'s.
+fn family_of(used: &UsedWithoutAProfile) -> Option<DeviceFamily> {
+    if used.elsewhere {
+        return None;
+    }
+    let mut counts = used.operands.iter();
+    let family = match counts.next() {
+        None | Some(1) => DeviceFamily::Gray,
+        Some(3) => DeviceFamily::Rgb,
+        Some(4) => DeviceFamily::Cmyk,
+        Some(_) => return None,
+    };
+    counts.next().is_none().then_some(family)
+}
+
+/// What an `ICCBased` array that leads to no stream names, where `value` is one or refers to one.
+fn names_no_stream(document: &Document, value: &Object) -> Option<MissingProfile> {
+    MissingProfile::of(document, document.resolve(value).as_array()?)
+}
+
+/// The unreadable profiles whose data their own filter refuses, with the space each is drawn in.
+///
+/// No row of ISO 19005 section 6.2.4.2 finds one, because there are no bytes to judge; the base
+/// standard's row does, and nothing else of this converter takes the stream out of the file. One
+/// that states no space, or that a default colour space entry names, is left to that row.
+fn undecodable(document: &Document) -> BTreeMap<ObjectId, Object> {
+    let mut found = BTreeMap::new();
+    let mut defaults = BTreeSet::new();
+    let mut waiting: Vec<(Object, bool, usize)> = document
+        .xref()
+        .object_numbers()
+        .map(|number| (document.get(document.defined_id(number)), false, 0))
+        .collect();
+    while let Some((object, in_default, depth)) = waiting.pop() {
+        if depth >= MAX_ENTRY_DEPTH {
+            continue;
+        }
+        let deeper = depth.saturating_add(1);
+        let dict = match &object {
+            Object::Array(items) => {
+                if let Some(at) = icc_profile_of(document, items)
+                    && let Object::Stream(stream) = document.get(at)
+                    && super::base_standard::refused_as_corrupt(document, &stream)
+                    && let Some(alternate) = alternate_of(document, &stream)
+                {
+                    if in_default {
+                        defaults.insert(at);
+                    }
+                    found.insert(at, alternate);
+                }
+                waiting.extend(items.iter().map(|item| (item.clone(), false, deeper)));
+                continue;
+            }
+            Object::Dictionary(dict) => dict,
+            Object::Stream(stream) => &stream.dict,
+            _ => continue,
+        };
+        for (name, value) in dict.iter() {
+            let in_default = is_default_space_key(name.as_bytes());
+            // A default is read through its reference, which the walk above meets without its key.
+            let value = if in_default {
+                document.resolve(value)
+            } else {
+                value.clone()
+            };
+            waiting.push((value, in_default, deeper));
+        }
+    }
+    found.retain(|at, _| !defaults.contains(at));
+    found
+}
+
 /// The profile stream an `[/ICCBased stream]` array names, where the array is one.
 fn icc_profile_of(document: &Document, items: &[Object]) -> Option<ObjectId> {
     let family = document.resolve(items.first()?);
@@ -339,7 +491,17 @@ fn icc_profile_of(document: &Document, items: &[Object]) -> Option<ObjectId> {
 
 /// Whether a dictionary key is one of §8.6.5.6's three default colour space entries.
 fn is_default_space_key(key: &[u8]) -> bool {
-    matches!(key, b"DefaultGray" | b"DefaultRGB" | b"DefaultCMYK")
+    default_family(key).is_some()
+}
+
+/// The device family whose default colour space a dictionary key states (§8.6.5.6).
+fn default_family(key: &[u8]) -> Option<DeviceFamily> {
+    match key {
+        b"DefaultGray" => Some(DeviceFamily::Gray),
+        b"DefaultRGB" => Some(DeviceFamily::Rgb),
+        b"DefaultCMYK" => Some(DeviceFamily::Cmyk),
+        _ => None,
+    }
 }
 
 /// ISO 32000-2 §8.6.5.5's Table 65: the `Alternate` entry as written, or the device space of `N`.
@@ -359,14 +521,22 @@ fn alternate_of(document: &Document, stream: &Stream) -> Option<Object> {
     Some(Object::Name(Name::new(device)))
 }
 
+/// What an `ICCBased` array names, and the space it is written as: `None` is an array that names no
+/// object.
+pub(super) type Spaces = BTreeMap<Option<ObjectId>, Object>;
+
 /// What the alternate route writes: the space each unreadable profile's arrays become, and the
 /// device families among them.
 #[derive(Debug)]
 pub(super) struct Alternates {
-    /// The space each unreadable profile's `ICCBased` arrays are written as, by profile.
-    pub(super) at: BTreeMap<ObjectId, Object>,
-    /// The device families those spaces name.
+    /// The space each unreadable profile's `ICCBased` arrays are written as, by what they name.
+    pub(super) at: Spaces,
+    /// The device families those spaces name, and those whose default colour space entry goes.
     pub(super) families: BTreeSet<DeviceFamily>,
+    /// Each profile whose data its filter refuses, by object, with the space it is written as.
+    pub(super) undecodable: Vec<String>,
+    /// Whether one of the arrays names no stream.
+    pub(super) without_a_stream: bool,
     /// Each reading the route cannot answer, and why: its own requirement is refused with that
     /// reason, and its profiles are in neither `at` nor `families`.
     pub(super) refused: Vec<(Reading, Because)>,
@@ -380,21 +550,50 @@ impl Alternates {
     /// `ICCBased` array written once, and the device families the output intent has to license
     /// are those of every array written. One reading's obstacle is its own: it does not answer
     /// for the other's requirement, whose profiles the route still writes (2391-Y18).
-    pub(super) fn of(document: &Document, readings: &[Reading]) -> Self {
-        let mut at = BTreeMap::new();
+    ///
+    /// Where the base standard's row failed, the profiles whose data does not decode are written the
+    /// same way ([`undecodable`]).
+    pub(super) fn of(document: &Document, target: Target, failed: &BTreeSet<&str>) -> Self {
+        let mut at = Spaces::new();
         let mut refused = Vec::new();
-        for reading in readings {
-            let short = ShortProfiles::of(document, *reading);
+        let mut defaults = BTreeSet::new();
+        let mut without_a_stream = false;
+        for reading in Reading::failed_of(target, failed) {
+            let short = ShortProfiles::of(document, reading);
             if let Some(because) = short.alternate_obstacle() {
-                refused.push((*reading, because));
+                refused.push((reading, because));
                 continue;
             }
-            at.extend(short.unreadable);
+            let Some(missing) = short.families_without_a_stream(document) else {
+                refused.push((reading, Because::NotBuiltYet(NO_ONE_FAMILY)));
+                continue;
+            };
+            without_a_stream |= !missing.is_empty();
+            defaults.extend(short.missing_defaults);
+            at.extend(missing.into_iter().map(|(MissingProfile(named), family)| {
+                (named, Object::Name(Name::new(family.name().as_bytes())))
+            }));
+            at.extend(named(short.unreadable));
         }
-        let families = device_families(document, &at);
+        let mut described = Vec::new();
+        if failed.contains(pdf_archive::repairs::BASE_STANDARD) {
+            let undecodable = undecodable(document);
+            described.extend(undecodable.iter().map(|(at, space)| {
+                let device = match document.resolve(space) {
+                    Object::Name(name) => format!("/{}", String::from_utf8_lossy(name.as_bytes())),
+                    _ => "the space its /Alternate states".to_owned(),
+                };
+                format!("{} {}: {device}", at.number, at.generation)
+            }));
+            at.extend(named(undecodable));
+        }
+        let mut families = device_families(document, &at);
+        families.extend(defaults);
         Self {
             at,
             families,
+            undecodable: described,
+            without_a_stream,
             refused,
         }
     }
@@ -429,15 +628,17 @@ impl Alternates {
     }
 }
 
+/// The same spaces, each by the object its arrays name.
+fn named(spaces: BTreeMap<ObjectId, Object>) -> impl Iterator<Item = (Option<ObjectId>, Object)> {
+    spaces.into_iter().map(|(at, space)| (Some(at), space))
+}
+
 /// The device spaces the alternates name, which the output then uses where the input did not.
 ///
 /// ISO 19005-2 section 6.2.4.3 licenses a device space through a PDF/A output intent, so a
 /// conversion writing one needs an intent of that family (any family, for grey) — which is why
 /// the preparation asks for the intent as the input's own device rows would have.
-pub(super) fn device_families(
-    document: &Document,
-    alternates: &BTreeMap<ObjectId, Object>,
-) -> BTreeSet<DeviceFamily> {
+pub(super) fn device_families(document: &Document, alternates: &Spaces) -> BTreeSet<DeviceFamily> {
     let mut out = BTreeSet::new();
     // A device name, or one inside an array such as an `Indexed` space's base. Each object is read
     // once: an array naming one array many times names no more families than that array does, and
@@ -475,7 +676,7 @@ pub(super) fn device_families(
 pub(super) fn write_alternates(
     document: &Document,
     value: &mut Object,
-    alternates: &BTreeMap<ObjectId, Object>,
+    alternates: &Spaces,
     depth: usize,
 ) -> usize {
     if depth >= MAX_ENTRY_DEPTH {
@@ -484,9 +685,11 @@ pub(super) fn write_alternates(
     let deeper = depth.saturating_add(1);
     match value {
         Object::Array(items) => {
-            if let Some(alternate) =
-                icc_profile_of(document, items).and_then(|at| alternates.get(&at))
-            {
+            let named = MissingProfile::of(document, items).map_or_else(
+                || icc_profile_of(document, items).map(Some),
+                |missing| Some(missing.0),
+            );
+            if let Some(alternate) = named.and_then(|named| alternates.get(&named)) {
                 *value = alternate.clone();
                 return 1;
             }
@@ -504,7 +707,7 @@ pub(super) fn write_alternates(
 pub(super) fn write_alternates_in(
     document: &Document,
     dict: &mut Dictionary,
-    alternates: &BTreeMap<ObjectId, Object>,
+    alternates: &Spaces,
     depth: usize,
 ) -> usize {
     let mut written: usize = 0;
@@ -513,6 +716,16 @@ pub(super) fn write_alternates_in(
         .map(|(name, value)| (name.clone(), value.clone()))
         .collect();
     for (name, mut value) in entries {
+        // A default that names no stream stands in for nothing, and a device space there would stand
+        // in for itself (§8.6.5.6).
+        if let Some(family) = default_family(name.as_bytes())
+            && names_no_stream(document, &value)
+                .is_some_and(|missing| alternates.contains_key(&missing.0))
+        {
+            dict.remove(family.default_key());
+            written = written.saturating_add(1);
+            continue;
+        }
         let here = write_alternates(document, &mut value, alternates, depth);
         if here > 0 {
             dict.insert(name, value);
@@ -758,7 +971,7 @@ mod tests {
         );
         let document = Document::open(file.into_bytes()).expect("the fixture opens");
         let first = ObjectId::new(1, 0);
-        let alternates = BTreeMap::from([(first, Object::Reference(first))]);
+        let alternates = BTreeMap::from([(Some(first), Object::Reference(first))]);
         assert_eq!(
             device_families(&document, &alternates),
             BTreeSet::from([DeviceFamily::Rgb])

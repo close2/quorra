@@ -18,7 +18,9 @@
 use std::borrow::Cow;
 
 use pdf_model::view::{CommentState, Markup};
-use viewer_core::{Deed, DocumentId, HeldBy, ManyDone, Moment, PageName, PastEntry, Step, Thing};
+use viewer_core::{
+    Deed, DocumentId, HeldBy, ManyDone, Moment, PageName, PagesDone, PastEntry, Step, Thing,
+};
 use viewer_seat::Seat;
 
 use crate::menu::Entry;
@@ -197,7 +199,11 @@ pub fn leaves_earlier_text(past: &[PastEntry]) -> bool {
                 done: ManyDone::Deleted,
                 ..
             }
-            | Deed::Detached { .. } => true,
+            | Deed::Detached { .. }
+            | Deed::Pages {
+                done: PagesDone::Deleted,
+                ..
+            } => true,
             Deed::Secret { .. }
             | Deed::Ticked { .. }
             | Deed::Picked { .. }
@@ -207,6 +213,7 @@ pub fn leaves_earlier_text(past: &[PastEntry]) -> bool {
             // A mark takes nothing out: that the words are in the file is what the line says of it.
             | Deed::MarkedOut { .. }
             | Deed::MarksDiscarded { .. }
+            | Deed::Pages { .. }
             | Deed::TextBox { .. }
             | Deed::Note { .. }
             | Deed::Reply { .. }
@@ -272,6 +279,7 @@ fn within(step: &Step, most: usize) -> String {
                 many => format!("{what} marked to be blacked out in {many} places{on}"),
             }
         }
+        Deed::Pages { count, done } => pages_done(*count, *done, &step.pages),
         Deed::MarksDiscarded { count: 1 } => format!("Black-out mark{on} discarded"),
         Deed::MarksDiscarded { count } => format!("{count} black-out marks{on} discarded"),
         Deed::TextBox { text } => format!("Text box{}{on}", with(text, most)),
@@ -317,6 +325,25 @@ fn within(step: &Step, most: usize) -> String {
             format!("Taken out: {}", behind_a_colon(&within(&what, most)))
         }
         Deed::Saved => "Saved".to_owned(),
+    }
+}
+
+/// *"Page 4 deleted"*, or *"3 pages deleted, from page 2 to page 9"*: the pages as they were called then.
+fn pages_done(count: usize, done: PagesDone, pages: &[PageName]) -> String {
+    let what = match done {
+        PagesDone::Deleted => "deleted",
+        PagesDone::Turned => "turned",
+        PagesDone::Duplicated => "duplicated",
+        PagesDone::Moved => "moved",
+    };
+    match pages {
+        [page] => format!("Page {} {what}", called(page)),
+        [first, .., last] => format!(
+            "{count} pages {what}, from page {} to page {}",
+            called(first),
+            called(last)
+        ),
+        [] => format!("{count} pages {what}"),
     }
 }
 

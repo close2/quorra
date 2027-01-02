@@ -85,13 +85,6 @@ impl App {
         self.menu.draw(chrome, (width, height, scale))
     }
 
-    /// ISO 19005's conversion being chosen, where the archive key put the card up (ADR 1966).
-    pub(crate) fn archive_list(&self, width: u32, height: u32) -> Option<pdf_render::DisplayList> {
-        let chrome = self.chrome.as_ref()?;
-        let scale = self.window().map_or(1.0, |(_, _, scale)| scale);
-        self.archive_card.draw(chrome, (width, height, scale))
-    }
-
     /// Why there is no document at all, where there is none.
     ///
     /// Beside the password card for the same reason it is: both are chrome this host draws over a
@@ -253,6 +246,18 @@ impl App {
         self.steps_moved |= self
             .steps
             .attend(&mut self.viewer, document, in_sight, scale, busy);
+    }
+
+    /// Has every file of the document looked for while the list of files is in sight, as
+    /// `NativeWindow::look_for_every_file` has it for the other windows (ADR 11687).
+    pub(crate) fn look_for_every_file(&mut self) {
+        if !self.panel.shows_files() {
+            return;
+        }
+        if let viewer_seat::Seat::Here(viewer) = &mut self.viewer {
+            viewer.look_at_every_file();
+            self.prepare_what_waits();
+        }
     }
 
     /// Whether a picture is waited for, and when it is looked for again.
@@ -431,6 +436,7 @@ impl App {
             (true, Some((width, _, _))) => Some(logical(width)),
             _ => None,
         });
+        self.look_for_every_file();
         if !self.panel.shows_files() {
             return;
         }
@@ -743,6 +749,10 @@ impl App {
         }
         if self.menu.shown {
             self.wheel_the_menu(by > 0.0);
+            return;
+        }
+        if self.smaller_card.shown() {
+            self.wheel_the_smaller(by > 0.0);
             return;
         }
         if self.commands.search.shown {

@@ -70,6 +70,9 @@ impl Host {
     /// ([`NO_POSITION_TO_SET`](super::window::NO_POSITION_TO_SET)). The size is `set_default_size`, which is GTK 4's one way to ask
     /// for a window's size, and a request the platform may refuse.
     pub(super) fn fit_the_window(&mut self) {
+        if self.state.fit_waits() {
+            return;
+        }
         let page = match self.state.viewer.query(Query::View) {
             Answer::View(viewing) => viewing.page,
             _ => 0,
@@ -200,7 +203,10 @@ impl Host {
                 self.ui.loading.set_fraction(partial.fraction());
                 self.ui.loading.set_visible(true);
             }
-            None if self.state.awaiting.is_none() && self.ui.loading.is_visible() => {
+            None if self.state.awaiting.is_none()
+                && !self.looks_at_the_reading
+                && self.ui.loading.is_visible() =>
+            {
                 self.ui.loading.set_visible(false);
             }
             None => {}

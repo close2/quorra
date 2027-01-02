@@ -8,7 +8,7 @@
 //! page under it has gone or was not read in time (ADR 10734).
 
 use pdf_syntax::ObjectId;
-use viewer_core::PointerAction;
+use viewer_core::{PointerAction, Query};
 
 use super::{FRAME_BY_KEY, Keyed, NO_FREE_TEXT, NOTHING_HELD, Placed, free_text_at};
 use crate::WindowAct;
@@ -74,7 +74,11 @@ pub fn box_by_key<W: NativeWindow + ?Sized>(window: &mut W) -> Option<Pointed> {
     if !state.showing.annotating.draws_a_box() || state.waits_for_its_document() {
         return None;
     }
-    let (from, to) = super::box_in_the_middle(&state.viewer, state.viewport)?;
+    let Ok(place) = super::box_in_the_middle(&state.viewer, state.viewport) else {
+        window.keep_the_undecided(Key::Enter, Modifiers::NONE);
+        return Some(Pointed::Taken);
+    };
+    let (from, to) = place?;
     let pressed = pointed(window, from, PointerAction::Pressed);
     debug_assert!(
         matches!(pressed, Pointed::Taken),
@@ -102,6 +106,7 @@ pub fn tool_key<W: NativeWindow + ?Sized>(
         match keyed {
             Keyed::Framed { came: true } => window.say(FRAME_BY_KEY),
             Keyed::Framed { came: false } => {}
+            Keyed::NotYet => window.keep_the_undecided(key, held),
             Keyed::Marks(command) => window.dispatch(command),
         }
         return Some(Pointed::Arranged);
@@ -148,17 +153,28 @@ pub fn carry_out<W: NativeWindow + ?Sized>(
         }
         Placed::FreeTextDrawn { command, middle } => {
             window.dispatch(command);
-            let made = free_text_at(&window.state().viewer, middle);
-            if let Some((annotation, text)) = made {
-                return Pointed::Type(OpenedOver::now(window, |_| annotation), text);
-            }
-            window.say(NO_FREE_TEXT);
-            Pointed::Taken
+            type_at(window, middle)
         }
         Placed::Retype { annotation, text } => {
             Pointed::Type(OpenedOver::now(window, |_| annotation), text)
         }
     }
+}
+
+/// The editor for the text box that was just drawn around `middle`: kept where the viewer has not said yet
+/// what came of the drawing, and decided again when it has ([`Press::Type`]).
+pub fn type_at<W: NativeWindow + ?Sized>(window: &mut W, middle: (f32, f32)) -> Pointed {
+    let viewer = &window.state().viewer;
+    if !viewer.knows(Query::FreeTextAt { at: middle }) {
+        let given = Given::to_a_click(viewer, middle);
+        window.keep_a_press(Press::Type(middle), given);
+        return Pointed::Taken;
+    }
+    if let Some((annotation, text)) = free_text_at(viewer, middle) {
+        return Pointed::Type(OpenedOver::now(window, |_| annotation), text);
+    }
+    window.say(NO_FREE_TEXT);
+    Pointed::Taken
 }
 
 /// Delete: the annotation held in the document shown, or the sentence that says why nothing went.

@@ -97,13 +97,17 @@ pub(super) fn look(window: &mut (impl NativeWindow + ?Sized)) {
     let Some(finished) = window.state_mut().cleaner.collect() else {
         return;
     };
-    let (document, saying) = (finished.document, crate::clean::landed(&finished));
+    let (document, (mut saying, written)) = (finished.document, crate::clean::landed(&finished));
     crate::clean::withdraw_the_answered(
         &mut window.state_mut().messages,
         document,
         &finished.copying,
         &saying,
+        written.is_some(),
     );
+    if let Some(written) = written {
+        saying = window.state_mut().endings.ended(document, written, saying);
+    }
     window.say(&format!("{} {}", saying.sentence, saying.longer));
     window.raise(Some(document), saying);
 }

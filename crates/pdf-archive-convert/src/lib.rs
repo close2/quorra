@@ -144,6 +144,7 @@ mod as_drawn;
 mod as_pictures;
 mod ascii_data;
 mod attach;
+mod attached_pdfs;
 mod base;
 mod base_font_names;
 mod base_standard;
@@ -174,6 +175,7 @@ mod envelope;
 mod every_page;
 mod extension_container;
 mod external;
+pub mod facts;
 mod fallback;
 mod fenced;
 mod font_files;
@@ -310,7 +312,9 @@ pub use report::{
     UnmappedType, Unstated,
 };
 pub use rewrite::Rewrite;
-pub use signatures::{Reached, SignatureAt, SourceSignature};
+pub use signatures::{
+    Reached, SignatureAt, SourceSignature, StatedByTheValue, StatedCertificate, StatedTime,
+};
 pub use site_answers::SiteAnswers;
 use to_unicode::unknown::UnknownByRow;
 pub use to_unicode::unknown::UnknownCharacters;
@@ -1525,6 +1529,19 @@ fn conversion_before_deciding(
     }
 }
 
+/// In how many places a requirement fails, and those of them the check names.
+fn where_it_fails(judgement: &pdf_archive::Judgement) -> (usize, Vec<pdf_archive::Where>) {
+    match &judgement.outcome {
+        Outcome::Failed { total, places } => (
+            *total,
+            places.iter().map(|found| found.place.clone()).collect(),
+        ),
+        // `Report::failures` yields only `Outcome::Failed`, so this arm is unreachable; it
+        // reports no places rather than panicking.
+        _ => (0, Vec::new()),
+    }
+}
+
 /// Stage 2: what to do about every requirement the input failed, and the header's version.
 ///
 /// A pure function of the validator's report, the document's own version and the caller's
@@ -1566,12 +1583,7 @@ fn decide_every_failure(
         if departed_ids.contains(judgement.id) {
             continue;
         }
-        let places = match &judgement.outcome {
-            Outcome::Failed { total, .. } => *total,
-            // `Report::failures` yields only `Outcome::Failed`, so this arm is unreachable; it
-            // reports no places rather than panicking.
-            _ => 0,
-        };
+        let (places, at) = where_it_fails(judgement);
         // **The operator's own answer comes first**, because it is an answer to a requirement the
         // table refuses: a configured remedy that reached this document is what the conversion
         // does about the requirement, and `decide` would only restate the refusal it replaces.
@@ -1627,6 +1639,7 @@ fn decide_every_failure(
             changed: 0,
             objects: Vec::new(),
             again: None,
+            at,
             noted: judgement.noted.clone(),
             in_this_file: printing_costs_nothing(&decision, &prepared),
             tolerated: Tolerated::of(judgement),
@@ -3451,6 +3464,15 @@ fn apply_the_decisions(
             })
             .is_empty(),
     );
+    // An attached PDF kept as a file is answered under the row that lays the others out, whose own
+    // rewrite takes files away; this one writes the file that stays.
+    if prepared
+        .attachments
+        .iter()
+        .any(|file| matches!(file.answer, AttachmentAnswer::KeptConverted(_)))
+    {
+        wanted.insert(Rewrite::AttachedPdfConverted);
+    }
     // Section 5.1's row is named by what it loses, and an integer written as the real of its value
     // loses nothing, so the write is asked for beside whatever names the row (ADR 11612).
     if prepared
@@ -3527,6 +3549,16 @@ fn apply_the_decisions(
         for removal in lowering::of(document).removals() {
             wanted.insert(removal.removed.rewrite());
         }
+    }
+    // A profile whose data does not decode is written as its alternate too, which the base
+    // standard's row asks for and no row of section 6.2.4.2 does (ADR 11649).
+    if let Ok(alternates) = &prepared.owed.profile_alternates
+        && !alternates.at.is_empty()
+    {
+        wanted.insert(Rewrite::ProfileAlternateWritten);
+        conversion
+            .undecodable_profiles
+            .clone_from(&alternates.undecodable);
     }
     // The device colour an unreadable profile's alternate brings into the output is licensed by
     // the output intent its preparation asked for (`doc/adr/1990`).

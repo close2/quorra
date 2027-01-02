@@ -1,5 +1,5 @@
 use pdf_model::view::{CommentState, Markup};
-use viewer_core::{Deed, HeldBy, Moment, PageName, PastEntry, Step, Thing};
+use viewer_core::{Deed, HeldBy, Moment, PageName, PagesDone, PastEntry, Step, Thing};
 
 use super::{Stands, Steps, WORDS, copied, held, quoted, rows, sentence, worded};
 use crate::command_search::{Recent, found};
@@ -149,6 +149,23 @@ fn every_kind() -> Vec<(Step, &'static str)> {
         (
             step(Deed::Detached { file: file() }),
             "File \"sum.csv\" taken out of the document",
+        ),
+        (
+            step(Deed::Pages {
+                count: 1,
+                done: PagesDone::Turned,
+            }),
+            "Page 4 turned",
+        ),
+        (
+            Step {
+                deed: Deed::Pages {
+                    count: 3,
+                    done: PagesDone::Deleted,
+                },
+                pages: vec![on(1, None), on(4, None), on(8, Some("v"))],
+            },
+            "3 pages deleted, from page 2 to page v",
         ),
         (step(Deed::Imported), "Form data taken in from a file"),
         (

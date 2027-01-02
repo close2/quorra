@@ -11,6 +11,7 @@ use super::{Act, Kind, Reply, Saying, Subject};
 use crate::blackout::every_place::Found;
 use crate::blackout::{DISCARD, TAKE_OUT};
 use crate::clean::Copying;
+use crate::errand::ending::Written;
 use crate::saving::{Landed, SaveTo, Whither};
 use crate::untrusted::said;
 
@@ -106,7 +107,7 @@ pub(super) fn saying(
         sentence: sentence.into(),
         longer: longer.into(),
         details: Vec::new(),
-        acts: [first, second, None],
+        acts: [first, second, None, None, None],
     }
 }
 
@@ -245,6 +246,21 @@ pub fn not_opened(name: &str, reason: &str) -> Saying {
         Subject::NotOpened,
         Kind::MayBeWrong,
         format!("{} could not be opened.", said(name, NAME_BYTES)),
+        said(reason, crate::untrusted::SENTENCE_BYTES),
+        [Some(Act::notices("Why?")), None],
+    )
+}
+
+/// The process that reads `name` ended, for `reason`, and none takes its place.
+#[must_use]
+pub fn no_longer_read(name: &str, reason: &str) -> Saying {
+    saying(
+        Subject::NoLongerRead,
+        Kind::MayBeWrong,
+        format!(
+            "{} is no longer read: open it again to go on.",
+            said(name, NAME_BYTES)
+        ),
         said(reason, crate::untrusted::SENTENCE_BYTES),
         [Some(Act::notices("Why?")), None],
     )
@@ -669,6 +685,9 @@ pub fn stopped_at(page: usize) -> Saying {
 /// How many of the people a copy is for the line itself names.
 const MOST_NAMED: usize = 4;
 
+/// What the archive is called among the copies.
+const ARCHIVE_COPY: &str = "archive copy";
+
 /// What a copy is called in the lines about it.
 const fn called(copying: &Copying) -> &'static str {
     match copying {
@@ -679,6 +698,7 @@ const fn called(copying: &Copying) -> &'static str {
         Copying::Unsigned => "copy without signatures",
         Copying::BlackedOut => "file without what is marked",
         Copying::Smaller => "smaller copy",
+        Copying::Archive(_) => ARCHIVE_COPY,
     }
 }
 
@@ -698,10 +718,14 @@ pub fn copy_begun(copying: &Copying) -> Saying {
 /// The copy was stopped (ADR 11330).
 #[must_use]
 pub fn copy_stopped(copying: &Copying) -> Saying {
+    stopped(called(copying))
+}
+
+fn stopped(called: &str) -> Saying {
     saying(
         Subject::CleanCopy,
         Kind::Done,
-        format!("No {} was made: you stopped it.", called(copying)),
+        format!("No {called} was made: you stopped it."),
         "Nothing was written, and this document is as it was.",
         [None, None],
     )
@@ -733,10 +757,11 @@ pub fn command_copied(line: &str) -> Saying {
 #[must_use]
 pub fn copy_made(
     copying: &Copying,
-    name: &str,
+    written: &Written,
     made: &crate::clean::Made,
     account: &pdf_transform::redact::Account,
 ) -> Saying {
+    let name = &written.name();
     let done = |sentence: &str, longer: &str| {
         let longer = format!(
             "It is called {}. {longer}{}",
@@ -774,18 +799,11 @@ pub fn copy_made(
                 crate::for_people::NOBODY_CHECKED,
             ),
         ),
-        Copying::Smaller => smaller(name, made.before, made.bytes.len(), ""),
-        Copying::Unsigned => {
-            let mut saying = done(
-                "The copy without signatures is written. You can change it as you like.",
-                "It has no earlier states either. This document and its signatures are as they were.",
-            );
-            let open = Act::reply("Open the Copy", Reply::OpenTheNewFile);
-            if let Some(first) = saying.acts.first_mut() {
-                *first = Some(open);
-            }
-            saying
-        }
+        Copying::Smaller | Copying::Archive(_) => a_new_file(written, ""),
+        Copying::Unsigned => done(
+            "The copy without signatures is written. You can change it as you like.",
+            "It has no earlier states either. This document and its signatures are as they were.",
+        ),
         Copying::BlackedOut => {
             let mut saying = super::taken_out::done(name, account);
             saying.longer.push_str(&unsigned(made.signatures));
@@ -865,25 +883,33 @@ fn clean_copy(name: &str, made: &crate::clean::Made) -> Saying {
     )
 }
 
-/// The smaller copy is on the disk as `name`: how large the document is and how large it, and what it has
-/// `lost` (ADR 11586).
+/// A smaller copy or an archive copy is on the disk: its name and how large it is, how large the document was,
+/// and `what` is to be said of it (ADRs 11586, 11658).
 #[must_use]
-pub fn smaller(name: &str, before: usize, after: usize, lost: &str) -> Saying {
-    let size = pdf_transform::smaller::size;
+pub fn a_new_file(written: &Written, what: &str) -> Saying {
+    let as_it_was = "The document it was made of is as it was.";
+    let longer = [what, as_it_was]
+        .into_iter()
+        .filter(|words| !words.is_empty());
     saying(
         Subject::CleanCopy,
         Kind::Done,
-        format!(
-            "The smaller copy is written: {} became {}.",
-            size(before),
-            size(after)
-        ),
-        format!(
-            "It is called {}. {lost} This document is as it was.",
-            said(name, NAME_BYTES)
-        ),
+        written.sentence(),
+        longer.collect::<Vec<_>>().join(" "),
         [None, None],
     )
+}
+
+/// No archive copy was made or written, and `why` (ADR 11658).
+#[must_use]
+pub fn no_archive_copy(why: &str) -> Saying {
+    none_was_made(ARCHIVE_COPY, why)
+}
+
+/// The person stopped it.
+#[must_use]
+pub fn archive_copy_stopped() -> Saying {
+    stopped(ARCHIVE_COPY)
 }
 
 /// No smaller copy was made or written, and `why` (ADR 11586).
@@ -895,13 +921,14 @@ pub fn not_smaller(why: &str) -> Saying {
 /// No copy was made, and `why` (ADR 11330).
 #[must_use]
 pub fn no_copy(copying: &Copying, why: &str) -> Saying {
+    none_was_made(called(copying), why)
+}
+
+fn none_was_made(called: &str, why: &str) -> Saying {
     saying(
         Subject::CleanCopy,
         Kind::MayBeWrong,
-        format!(
-            "No {} was made. This document is as it was.",
-            called(copying)
-        ),
+        format!("No {called} was made. This document is as it was."),
         why,
         [Some(Act::notices("Why?")), None],
     )
@@ -977,9 +1004,15 @@ pub fn left_unsaved(sentence: String, longer: String, put_back: Option<&'static 
         longer,
         details: Vec::new(),
         acts: if let Some(label) = put_back {
-            [Some(Act::reply(label, Reply::PutBack)), look, throw_away]
+            [
+                Some(Act::reply(label, Reply::PutBack)),
+                look,
+                throw_away,
+                None,
+                None,
+            ]
         } else {
-            [look, throw_away, None]
+            [look, throw_away, None, None, None]
         },
     }
 }

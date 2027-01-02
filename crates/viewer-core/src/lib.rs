@@ -89,6 +89,7 @@ mod accessibility;
 mod awaited;
 mod command;
 mod comments;
+mod elsewhere;
 mod event;
 mod facts;
 mod history;
@@ -100,6 +101,7 @@ mod notes;
 mod open;
 mod page_index;
 mod page_pixels;
+mod page_work;
 mod past;
 mod place_in_the_file;
 mod presentation;
@@ -136,6 +138,7 @@ pub use command::{
     Sheet, TrustPolicy, ViewTurn, Viewing, Zoom,
 };
 pub use comments::{CommentOnPage, CommentsOfPage, CommentsReader};
+pub use elsewhere::ReadsElsewhere;
 pub use event::{
     Associated, Event, Extraction, Found, Media, MediaOperation, Recording, RenderRequest, Screen,
     SoundData,
@@ -146,7 +149,10 @@ pub use located::Located;
 pub use notes::is_a_repair;
 pub use open::{Preparation, PreparationStop, Prepared, ZOOM_STEP};
 pub use page_pixels::{PagePixels, PixelSerial};
-pub use past::{Deed, HeldBy, MOST_CHARACTERS, ManyDone, Moment, PageName, PastEntry, Step, Thing};
+pub use page_work::{PageWork, WhichPages};
+pub use past::{
+    Deed, HeldBy, MOST_CHARACTERS, ManyDone, Moment, PageName, PagesDone, PastEntry, Step, Thing,
+};
 /// What [`Edit::SetField`] puts into a field: §12.7.5.3's characters, §12.7.5.4's chosen options,
 /// or nothing.
 ///
@@ -177,7 +183,7 @@ pub use signature_marks::{LooksSigned, Marked, SignatureMark};
 pub use signed::{
     About as FindingAbout, Allows, Day, Finding, Outcome, SignedBy, SignedName, Since,
 };
-pub use step_place::{ReadPlace, StepPlace, StepPlaceReader};
+pub use step_place::{PictureOf, ReadPlace, StepPlace, StepPlaceReader};
 pub use told::{Told, Topic, Word};
 // §7.6.4.1's password is `pdf-syntax`'s type, named here for the hosts that hand it on
 // (`doc/adr/5680`).
@@ -190,4 +196,4 @@ pub use viewer::{
     FileElsewhere, Foreseen, InFront, Listed, MAX_PIXELS, NOTHING_TO_SAVE, ReadAhead, ReadOut,
     Reader, RenderToken, SIGNATURES_BEING_CHECKED, Viewer,
 };
-pub use words::{Around, PageWords, Unsearched, WordsReader};
+pub use words::{Around, PageWords, PageWordsParts, Unsearched, WordsReader};

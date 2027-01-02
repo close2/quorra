@@ -8,7 +8,7 @@ internal static partial class Native
 {
     internal const uint QUORRA_ABI_VERSION = 3;
 
-    internal const uint QUORRA_EVENT_KIND_COUNT = 39;
+    internal const uint QUORRA_EVENT_KIND_COUNT = 40;
 
     internal const int QUORRA_OK = 0;
     internal const int QUORRA_NULL_ARGUMENT = 1;
@@ -73,6 +73,7 @@ internal static partial class Native
     internal const uint QUORRA_EVENT_LAYERS_CHANGED = 36;
     internal const uint QUORRA_EVENT_APPENDED = 37;
     internal const uint QUORRA_EVENT_PASSED_NO_EDIT = 38;
+    internal const uint QUORRA_EVENT_PAGES_REARRANGED = 39;
 
     internal const uint QUORRA_POINTER_MOVED = 0;
     internal const uint QUORRA_POINTER_PRESSED = 1;
@@ -299,7 +300,8 @@ internal static partial class Native
     internal const uint QUORRA_ACT_TAKE_OUT = 48;
     internal const uint QUORRA_ACT_COPY_FOR_PEOPLE = 49;
     internal const uint QUORRA_ACT_MAKE_SMALLER = 50;
-    internal const uint QUORRA_ACT_COUNT = 51;
+    internal const uint QUORRA_ACT_NEXT_ERRAND = 51;
+    internal const uint QUORRA_ACT_COUNT = 52;
 
     internal const uint QUORRA_MENU_HEADING = 0;
     internal const uint QUORRA_MENU_LABEL = 1;
@@ -660,7 +662,24 @@ internal static partial class Native
     internal const uint QUORRA_OWED_SIGNATURE_STRIP = 31;
     internal const uint QUORRA_OWED_FINDS = 32;
     internal const uint QUORRA_OWED_SMALLER = 33;
-    internal const uint QUORRA_OWED_KIND_COUNT = 34;
+    internal const uint QUORRA_OWED_SHOW_FILE = 34;
+    internal const uint QUORRA_OWED_SEND_FILE = 35;
+    internal const uint QUORRA_OWED_BEGIN_ERRAND = 36;
+    internal const uint QUORRA_OWED_KIND_COUNT = 37;
+
+    internal const uint QUORRA_ERRAND_SENTENCE = 0;
+    internal const uint QUORRA_ERRAND_ASKS_FOR = 1;
+    internal const uint QUORRA_ERRAND_WORD = 2;
+    internal const uint QUORRA_ERRAND_HEADING = 3;
+    internal const uint QUORRA_ERRAND_WORKS = 4;
+    internal const uint QUORRA_ERRAND_STOP = 5;
+    internal const uint QUORRA_ERRAND_ONE_AT_A_TIME = 6;
+    internal const uint QUORRA_WORK_NOTHING = 0;
+    internal const uint QUORRA_WORK_ARCHIVE = 1;
+    internal const uint QUORRA_WORK_COPY = 2;
+    internal const uint QUORRA_HAND_SHOWS = 1;
+    internal const uint QUORRA_HAND_SENDS = 2;
+    internal const uint QUORRA_HAND_GOES_ON = 4;
 
     internal const uint QUORRA_SMALLER_TITLE = 0;
     internal const uint QUORRA_SMALLER_ABOUT = 1;
@@ -682,6 +701,9 @@ internal static partial class Native
     internal const uint QUORRA_SMALLER_KIND_TICK = 6;
     internal const uint QUORRA_SMALLER_KIND_MORE = 7;
     internal const uint QUORRA_SMALLER_KIND_WORDS = 8;
+    internal const uint QUORRA_SMALLER_KIND_BARRED = 9;
+    internal const uint QUORRA_SMALLER_KIND_OPENS = 10;
+    internal const uint QUORRA_SMALLER_KIND_PICTURE = 11;
 
     internal const uint QUORRA_BOX_NAME = 0;
     internal const uint QUORRA_BOX_WHO = 1;
@@ -714,6 +736,55 @@ internal static partial class Native
     internal const uint QUORRA_SIGNATURE_STRIP_LINES_EDGE = 0;
     internal const uint QUORRA_SIGNATURE_STRIP_LINES_SYMBOL = 1;
     internal const uint QUORRA_SIGNATURE_STRIP_LINES_OVER = 2;
+    internal const uint QUORRA_ACCESSIBLE_KIND_GROUP = 0;
+    internal const uint QUORRA_ACCESSIBLE_KIND_PAGE = 1;
+    internal const uint QUORRA_ACCESSIBLE_KIND_STATUS = 2;
+    internal const uint QUORRA_ACCESSIBLE_KIND_REGION = 3;
+    internal const uint QUORRA_ACCESSIBLE_KIND_HEADING = 4;
+    internal const uint QUORRA_ACCESSIBLE_KIND_PARAGRAPH = 5;
+    internal const uint QUORRA_ACCESSIBLE_KIND_WORDS = 6;
+    internal const uint QUORRA_ACCESSIBLE_KIND_LINK = 7;
+    internal const uint QUORRA_ACCESSIBLE_KIND_PICTURE = 8;
+    internal const uint QUORRA_ACCESSIBLE_KIND_FORMULA = 9;
+    internal const uint QUORRA_ACCESSIBLE_KIND_LIST = 10;
+    internal const uint QUORRA_ACCESSIBLE_KIND_LIST_ITEM = 11;
+    internal const uint QUORRA_ACCESSIBLE_KIND_TABLE = 12;
+    internal const uint QUORRA_ACCESSIBLE_KIND_ROW = 13;
+    internal const uint QUORRA_ACCESSIBLE_KIND_CELL = 14;
+    internal const uint QUORRA_ACCESSIBLE_KIND_ROW_HEADER = 15;
+    internal const uint QUORRA_ACCESSIBLE_KIND_COLUMN_HEADER = 16;
+    internal const uint QUORRA_ACCESSIBLE_KIND_BUTTON = 17;
+    internal const uint QUORRA_ACCESSIBLE_KIND_CHECK_BOX = 18;
+    internal const uint QUORRA_ACCESSIBLE_KIND_RADIO_BUTTON = 19;
+    internal const uint QUORRA_ACCESSIBLE_KIND_TEXT_FIELD = 20;
+    internal const uint QUORRA_ACCESSIBLE_KIND_PASSWORD = 21;
+    internal const uint QUORRA_ACCESSIBLE_KIND_LIST_BOX = 22;
+    internal const uint QUORRA_ACCESSIBLE_KIND_COMBO_BOX = 23;
+    internal const uint QUORRA_ACCESSIBLE_KIND_CHOICE = 24;
+    internal const uint QUORRA_ACCESSIBLE_KIND_COUNT = 25;
+    internal const uint QUORRA_ACCESSIBLE_IS_PLACED = 1;
+    internal const uint QUORRA_ACCESSIBLE_IS_PRESSES = 2;
+    internal const uint QUORRA_ACCESSIBLE_IS_TICKS = 4;
+    internal const uint QUORRA_ACCESSIBLE_IS_TICKED = 8;
+    internal const uint QUORRA_ACCESSIBLE_IS_NEITHER = 16;
+    internal const uint QUORRA_ACCESSIBLE_IS_READ_ONLY = 32;
+    internal const uint QUORRA_ACCESSIBLE_IS_REQUIRED = 64;
+    internal const uint QUORRA_ACCESSIBLE_IS_MANY = 128;
+    internal const uint QUORRA_ACCESSIBLE_IS_CHOICE = 256;
+    internal const uint QUORRA_ACCESSIBLE_IS_CHOSEN = 512;
+    internal const uint QUORRA_ACCESSIBLE_IS_REPEATED = 1024;
+    internal const uint QUORRA_ACCESSIBLE_IS_ANNOTATION = 2048;
+    internal const uint QUORRA_ACCESSIBLE_NAME = 0;
+    internal const uint QUORRA_ACCESSIBLE_VALUE = 1;
+    internal const uint QUORRA_ACCESSIBLE_DESCRIPTION = 2;
+    internal const uint QUORRA_ACCESSIBLE_LANGUAGE = 3;
+    internal const uint QUORRA_ACCESSIBLE_ADDRESS = 4;
+    internal const uint QUORRA_ACCESSIBLE_TEXT = 5;
+    internal const uint QUORRA_ACCESSIBLE_BY_WORD = 0;
+    internal const uint QUORRA_ACCESSIBLE_BY_LINE = 1;
+    internal const uint QUORRA_ACCESSIBLE_BY_PARAGRAPH = 2;
+    internal const uint QUORRA_ACCESSIBLE_ACT_PRESS = 0;
+    internal const uint QUORRA_ACCESSIBLE_ACT_SHOW = 1;
     internal const uint QUORRA_MARKED_BAR_GOES = 0;
     internal const uint QUORRA_MARKED_BAR_COMES = 1;
     internal const uint QUORRA_MARKED_BAR_ENTERED = 2;

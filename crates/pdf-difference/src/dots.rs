@@ -61,6 +61,10 @@ const RULE_LONG: usize = 144;
 /// Most groups of dots kept apart; a page of more is one.
 const MOST_GROUPS: usize = 4096;
 
+/// How many dots along each side of the squares in which [`Compared::areas`] looks for what is near: six
+/// points, about a letter. Two places with less than such a square of sameness between them are one.
+const NEAR: usize = 12;
+
 /// The grid both versions of a page are drawn on: one that holds either, its dots counted from the
 /// upper left corner and the page's own lower left corner in the grid's.
 #[derive(Debug, Clone, Copy)]
@@ -301,6 +305,48 @@ impl Compared {
         }
         let groups = self.groups(&left);
         Some(groups.into_iter().map(|dots| self.area(dots)).collect())
+    }
+
+    /// The places whose dots differ, near ones taken together: a word set in another font is one place and
+    /// not one for each stroke. The page is ruled into squares of [`NEAR`] dots, and squares that hold a
+    /// differing dot and touch, corners included, are one place, as large as the dots in it.
+    pub(crate) fn areas(&self) -> Vec<Rect> {
+        let (across, down) = (self.width.div_ceil(NEAR), self.height.div_ceil(NEAR));
+        let mut squares: Vec<Option<Dots>> = vec![None; across.saturating_mul(down)];
+        for (at, _) in self.differs.iter().enumerate().filter(|(_, dot)| **dot) {
+            let Some((column, row)) = self.place_of(at) else {
+                continue;
+            };
+            let square = (row / NEAR)
+                .saturating_mul(across)
+                .saturating_add(column / NEAR);
+            if let Some(held) = squares.get_mut(square) {
+                let one = Dots::at(column, row);
+                *held = Some(held.map_or(one, |all| all.with(one)));
+            }
+        }
+        let mut places = Vec::new();
+        let mut next = Vec::new();
+        for start in 0..squares.len() {
+            next.push(start);
+            let mut place: Option<Dots> = None;
+            while let Some(at) = next.pop() {
+                let Some(held) = squares.get_mut(at).and_then(Option::take) else {
+                    continue;
+                };
+                place = Some(place.map_or(held, |all| all.with(held)));
+                let Some((column, row)) = at.checked_rem(across).zip(at.checked_div(across)) else {
+                    continue;
+                };
+                for beside in row.saturating_sub(1)..row.saturating_add(2).min(down) {
+                    let first = beside.saturating_mul(across);
+                    let columns = column.saturating_sub(1)..column.saturating_add(2).min(across);
+                    next.extend(columns.map(|column| first.saturating_add(column)));
+                }
+            }
+            places.extend(place);
+        }
+        places.into_iter().map(|dots| self.area(dots)).collect()
     }
 
     /// As [`Self::places_beside`] with nothing known, each place grown to the whole letter or sign
@@ -855,6 +901,19 @@ mod tests {
         let places = compared(&page(&[]), &page(&[mark]), &budget)
             .and_then(|compared| compared.places_beside(&[], |_| {}, &budget));
         assert_eq!(places, Some(vec![mark]));
+    }
+
+    /// Two marks a letter apart are one place, and one further off is another. Each is as large as its dots.
+    #[test]
+    fn what_is_near_is_one_place() {
+        let mark = |x: f32| Rect::from_corners(Point::new(x, 100.0), Point::new(x + 4.0, 108.0));
+        let budget = Budget::default();
+        let marks = [mark(100.0), mark(108.0), mark(200.0)];
+        let places = compared(&page(&[]), &page(&marks), &budget).map(|compared| compared.areas());
+        let first = Rect::from_corners(Point::new(100.0, 100.0), Point::new(112.0, 108.0));
+        assert_eq!(places, Some(vec![first, mark(200.0)]));
+        let same = compared(&page(&marks), &page(&marks), &budget).map(|compared| compared.areas());
+        assert_eq!(same, Some(Vec::new()));
     }
 
     /// A spent budget and a raised interrupt give no answer rather than no difference.

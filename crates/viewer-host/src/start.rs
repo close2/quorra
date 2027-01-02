@@ -10,6 +10,10 @@
 //! **It comes back when the last document chosen from it is closed** ([`CHOSEN`], [`goes_back`], ADR
 //! 11488): whoever began here had no document to begin with, and is there again without one.
 //!
+//! **Some errands need no document** and stand as tiles between *Open…* and the last documents
+//! ([`Errand::ALL`]): a tile asks for its file, and its dialogue comes over this window, which draws no page
+//! ([`Start::takes_up`], ADR 11657). Nothing of it is there before the first tile is pressed.
+//!
 //! What is here is what every toolkit's window of the kind shares: what it shows, and what each press
 //! means. How it looks is the toolkit's.
 
@@ -17,7 +21,11 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::errand::desk::Desk;
+use crate::errand::{Errand, WORD, hands};
 use crate::kept_settings::{Keeper, Name, Value};
+use crate::list_dialogue::{ListAnswer, ListAsked};
+use crate::message_line::{ActDoes, Reply};
 use crate::remembered::{self, Files, Listed, Place, Remember};
 use crate::step_pictures::Small;
 
@@ -94,6 +102,17 @@ fn before_the_choice(all: impl Iterator<Item = OsString>) -> Option<Vec<OsString
     all.get(..end).map(<[OsString]>::to_vec)
 }
 
+/// What came of a button of the line at the end.
+#[derive(Debug)]
+pub enum Came {
+    /// The window is done: a document opens.
+    Done,
+    /// The list of what is next, answered by [`Start::next_chosen`].
+    Asks(ListAsked),
+    /// Nothing to show but what [`Desk::says`] now.
+    Nothing,
+}
+
 /// Where a document that is gone is looked for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sought {
@@ -121,6 +140,14 @@ pub struct Start {
     last_time: Vec<Place>,
     /// What was chosen, once something was.
     chosen: Vec<Place>,
+    /// The errand that is chosen for it, where one is done on its pages.
+    errand: Option<Errand>,
+    /// The levels of this reader, for a document an errand opens.
+    settings: crate::Settings,
+    /// Whether documents are read by workers, and not by the process an errand is done in.
+    over_workers: bool,
+    /// The errand done here; `None` until the first is begun.
+    desk: Option<Box<Desk>>,
 }
 
 impl Start {
@@ -158,9 +185,120 @@ impl Start {
             listed: Vec::new(),
             last_time: Vec::new(),
             chosen: Vec::new(),
+            errand: None,
+            settings: crate::Settings::default(),
+            over_workers: false,
+            desk: None,
         };
         start.read();
         start
+    }
+
+    /// The same window, whose errands open a document under `settings`.
+    #[must_use]
+    pub fn under(mut self, settings: crate::Settings) -> Self {
+        self.settings = settings;
+        self
+    }
+
+    /// The same window of a program whose documents are read by workers where `are`: its errands are refused in
+    /// words, since each would read its document in this process.
+    #[must_use]
+    pub fn over_workers(mut self, are: bool) -> Self {
+        self.over_workers = are;
+        self
+    }
+
+    /// `errand` begins with the file at `path`, chosen for its tile. Whether the window is done: the
+    /// errand is one on the document's pages, which opens with the tool in the hand. Any other is
+    /// [`Self::desk`]'s from now on.
+    pub fn takes_up(&mut self, errand: Errand, path: PathBuf) -> bool {
+        if errand.needs_the_pages() && !self.over_workers {
+            self.open(path);
+            self.errand = Some(errand);
+            return true;
+        }
+        let desk = self
+            .desk
+            .get_or_insert_with(|| Box::new(Desk::under(self.settings)));
+        if self.over_workers {
+            desk.refuses(errand);
+            return false;
+        }
+        desk.begin(errand, &path);
+        false
+    }
+
+    /// [`Self::takes_up`] of the first file that was dropped on the tile, each named as
+    /// [`crate::dropped`] takes it.
+    ///
+    /// # Errors
+    ///
+    /// The sentence that refuses it, where it is no file on this machine.
+    pub fn dropped_on(&mut self, errand: Errand, named: &[String]) -> Result<bool, String> {
+        let first = named.first().map_or("", String::as_str);
+        crate::dropped(first).map(|path| self.takes_up(errand, path))
+    }
+
+    /// The errand that is done here; `None` before the first.
+    #[must_use]
+    pub fn desk(&self) -> Option<&Desk> {
+        self.desk.as_deref()
+    }
+
+    /// [`Self::desk`], for an answer to it and for a look.
+    pub fn desk_mut(&mut self) -> Option<&mut Desk> {
+        self.desk.as_deref_mut()
+    }
+
+    /// A button of the line at the end was pressed ([`Desk::offers`]).
+    pub fn offered(&mut self, does: &ActDoes) -> Came {
+        let ActDoes::Reply(reply) = does else {
+            return Came::Nothing;
+        };
+        let Some(desk) = self.desk.as_deref_mut() else {
+            return Came::Nothing;
+        };
+        let Some(written) = desk.written() else {
+            return Came::Nothing;
+        };
+        let came = match reply {
+            Reply::OpenTheNewFile => {
+                return if self.opens_the_written() {
+                    Came::Done
+                } else {
+                    Came::Nothing
+                };
+            }
+            Reply::NextErrand => return Came::Asks(written.next_asked()),
+            Reply::ShowInFolder => hands::show_in_folder(&written.path),
+            Reply::SendTheFile => hands::send(&written.path),
+            _ => return Came::Nothing,
+        };
+        if let Err(why) = came {
+            desk.say(why);
+        }
+        Came::Nothing
+    }
+
+    /// The list of [`Came::Asks`] was answered. Whether the window is done, as [`Self::takes_up`] has it.
+    pub fn next_chosen(&mut self, answer: &ListAnswer) -> bool {
+        let written = self.desk().and_then(Desk::written);
+        let next = written.and_then(|written| {
+            let errand = written.next_chosen(answer)?;
+            Some((errand, written.path.clone()))
+        });
+        next.is_some_and(|(errand, path)| self.takes_up(errand, path))
+    }
+
+    /// *Open* at the end of an errand. Whether the window is done: a file was written.
+    fn opens_the_written(&mut self) -> bool {
+        let written = self.desk().and_then(Desk::written);
+        let Some(path) = written.map(|written| written.path.clone()) else {
+            return false;
+        };
+        self.open(path);
+        true
     }
 
     fn read(&mut self) {
@@ -297,6 +435,7 @@ impl Start {
 
     /// The person chose the file at `path`, in the system's dialogue or by its name.
     pub fn open(&mut self, path: PathBuf) {
+        self.errand = None;
         self.chosen = vec![Place { path, page: 0 }];
     }
 
@@ -362,7 +501,14 @@ impl Start {
         if self.chosen.is_empty() {
             return None;
         }
-        let words = typed.iter().cloned().chain([OsString::from(CHOSEN)]);
+        let errand = self
+            .errand
+            .map(|errand| [WORD, errand.word()].map(OsString::from));
+        let words = typed
+            .iter()
+            .cloned()
+            .chain([OsString::from(CHOSEN)])
+            .chain(errand.into_iter().flatten());
         Some(words.chain(self.chosen.iter().map(word)).collect())
     }
 
@@ -457,6 +603,31 @@ mod tests {
             dropped.words(&[]),
             Some([OsString::from(CHOSEN), OsString::from(here)].into())
         );
+    }
+
+    /// The pages' own errand is handed to the document's window in words; the others are done here, and a
+    /// file dropped on a tile is held to the rule of every drop.
+    #[test]
+    fn an_errand_on_the_pages_goes_with_the_document_and_any_other_stays() {
+        let here = std::env::temp_dir().join("none.pdf");
+        let mut pages = start(Vec::new());
+        assert_eq!(pages.dropped_on(Errand::BlackOut, &[]).ok(), None);
+        assert!(pages.takes_up(Errand::BlackOut, here.clone()));
+        assert_eq!(
+            pages.words(&[]),
+            Some(vec![
+                OsString::from(CHOSEN),
+                OsString::from(WORD),
+                OsString::from("black-out"),
+                here.clone().into_os_string(),
+            ])
+        );
+        let mut stays = start(Vec::new());
+        assert!(stays.desk().is_none());
+        let named = [here.display().to_string()];
+        assert_eq!(stays.dropped_on(Errand::Smaller, &named), Ok(false));
+        assert!(stays.desk().is_some());
+        assert_eq!(stays.words(&[]), None);
     }
 
     /// Closing what was chosen here leads back here with the words of the beginning, and closing a

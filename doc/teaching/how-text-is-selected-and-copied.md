@@ -424,8 +424,8 @@ button is down, `PointerAction::Dragged` from
 with `quorra_pointer`, and a host of a whole window, as the Windows host of
 `doc/rfc/0010-a-windows-native-host-in-dotnet-on-the-c-abi.md` is, with `quorra_window_pointer`; a button let go there elsewhere than the pointer was last heard of is a
 drag to that place first, so a quick one marks its words too (`crates/viewer-ffi/src/window/noting.rs`).
-GTK's confined window (`crates/viewer-gtk/src/confined.rs`) sends the drag as
-its other window does; `quorra-confined`'s
+GTK's former confined window (`crates/viewer-gtk/src/confined.rs`, ADR 11640) sends the drag as
+its ordinary window does; `quorra-confined`'s
 (`crates/viewer-ui/src/bin/quorra-confined/input.rs::click`) sends a press and a release and no
 drag, and for a check box or a radio button the edit that turns it (ADR 10319). In GTK, Qt and the
 Windows window a finger's or a pen's press is sent once it moves or lifts, since one that rests asks for a menu, and the press that asks,
@@ -439,7 +439,7 @@ every window, the confined one over its worker's answers (ADRs 8397, 8429) and a
 its caller (ADRs 8398, 8430) included. With the *Note* tool in the hand a press begins a note and selects
 nothing (`crates/viewer-host/src/noting.rs`, ADR 11354), and one inside a note's box or on the bar is theirs. A press let go
 on the box of a signature, or on what only looks like one, puts up its card, and the viewer is told that the button was let go beside
-the page, so that a link there is not followed (`crates/viewer-host/src/signature_strip/in_a_window.rs::clicked`, ADR 11428). One on words changed after a signature puts
+the page, so that a link there is not followed, nor one a worker has not ruled out yet (`crates/viewer-host/src/signature_strip/in_a_window.rs::clicked`, ADR 11428). One on words changed after a signature puts
 up theirs, and a link in them is followed as ever (ADR 11463). When
 the button is let go over marked words, the window puts that bar beside them, clear of every shape of item 4
 (`crates/viewer-host/src/marked_bar.rs`, ADR 11355). With *Black Out…* in the hand a press and its drag
@@ -466,7 +466,9 @@ draws a frame instead (`crates/viewer-host/src/annotating/blacking.rs`, ADR 1141
    after it. The press in the left half of `D` is offset 4, just after `Der `; the drag to the right
    half of `ker`'s `r` is offset 11. Each end is a `Spot` — a page and an offset — so a drag down a
    column of pages selects the first page's tail, the pages between whole and the last page's head
-   (ADR 0225 is a click as an offset and a drag as two).
+   (ADR 0225 is a click as an offset and a drag as two). Where the pages are put in another order, each end
+   goes with its page, and a selection whose page is taken out, or whose pages no longer follow each other, is gone
+   (`crates/viewer-core/src/open/page_order.rs::follow_the_pages`, ADR 11675).
 3. **Two spots become one range per page.** `crates/viewer-core/src/open/interpretation.rs::spans` orders the ends
    and answers each page's part, which is the one place the text, the highlight, the logical order
    and §12.5.6.10's markup read a selection from, so the four cannot disagree. Here it is one range,
@@ -537,7 +539,9 @@ no nodes, and what a screen reader reads there is the text as the page drew it
 covers, and otherwise §14.8.2.5.1's page content order, with only the artifacts the producer
 declared left out. The threads are read once for the document (`Open::articles`, ADR 9402), not at
 every tree build. A host over the C ABI reads the same text with `quorra_structure_drawn` and
-`quorra_structure_drawn_line` (ADR 9401).
+`quorra_structure_drawn_line` (ADR 9401), and a host of a
+whole window has it among everything a screen reader is told, character by character, from
+`quorra_window_accessible_read` (ADR 11634).
 
 ```mermaid
 flowchart TD
@@ -570,7 +574,7 @@ flowchart TD
 `crates/viewer-core/src/accessibility.rs`, `crates/viewer-core/src/viewer/accessibility.rs`,
 ADR 0118, ADR 0225, ADR 1370, ADR 2086, ADR 7125,
 ADR 7149, ADR 7189, ADR 7213, ADR 7286, ADR 8165, ADR 8389, ADR 8397, ADR 8398, ADR 4148, ADR 8429,
-ADR 8430, ADR 8950, ADR 8974, ADR 9401, ADR 9402, ADR 10373, ADR 11212, ADR 11232, ADR 11248, ADR 11266, ADR 11354, ADR 11355, ADR 11410, ADR 11418, ADR 11428, ADR 11449 and ADR 11463, `crates/viewer-core/src/redaction/places.rs`, `crates/viewer-host/src/noting.rs`, `crates/viewer-host/src/signature_strip/in_a_window.rs`, `crates/viewer-host/src/marked_bar.rs`, `crates/viewer-host/src/annotating/blacking.rs`. Redraw it when a host starts computing positions itself, when a selection stops being two
+ADR 8430, ADR 8950, ADR 8974, ADR 9401, ADR 9402, ADR 10373, ADR 11212, ADR 11232, ADR 11248, ADR 11266, ADR 11354, ADR 11355, ADR 11410, ADR 11418, ADR 11428, ADR 11449, ADR 11463 and ADR 11640, `crates/viewer-core/src/redaction/places.rs`, `crates/viewer-host/src/noting.rs`, `crates/viewer-host/src/signature_strip/in_a_window.rs`, `crates/viewer-host/src/marked_bar.rs`, `crates/viewer-host/src/annotating/blacking.rs`. Redraw it when a host starts computing positions itself, when a selection stops being two
 spots, when the merge or the line rule changes, or when a new host joins.
 
 ## Stage 4 — the structure's order over the range (`pdf-model`, `viewer-core`)
@@ -694,7 +698,8 @@ become an ask and the page's text on the boundary is a reading, not a copy
    (`crates/viewer-host/src/menu/table.rs`, ADRs 11212, 11355);
    each window's `copy_selection` sends `Command::Copy` where something is selected
    (`crates/viewer-ui/src/bin/quorra/typing/clipboard.rs::copy_selection`, and
-   `crates/viewer-host/src/native_window.rs`'s for the toolkits).
+   `crates/viewer-host/src/native_window.rs`'s for the toolkits), and where a worker has still to say what is
+   selected, the copy waits for that (`crates/viewer-host/src/native_window/hearing.rs`, ADR 11641).
 2. **The text is taken before the policy is asked.**
    `crates/viewer-core/src/viewer/editing.rs::copy` takes the selection in both orders at once — page
    order through `crates/viewer-core/src/select.rs::rejoined`, over stage 3's text with what optional
@@ -738,7 +743,7 @@ become an ask and the page's text on the boundary is a reading, not a copy
    whole text (`crates/viewer-ffi/src/abi/shared.rs::copy_out`, ADR 9030): the session keeps what
    the last granted `Command::Copy` released and answers nothing before one, after a refusal or
    while a question is unanswered
-   (ADR 2087). GTK's confined window copies as its other window does, with the same
+   (ADR 2087). GTK's former confined window copies as its ordinary window does, with the same
    `crates/viewer-host/src/copying.rs::copy_command` and the same `copied`
    (`crates/viewer-gtk/src/confined.rs`, ADR 5069); `quorra-confined`'s reads `C` from the same
    table and has no clipboard to answer it with, so it says so rather than sending
@@ -780,7 +785,7 @@ flowchart TD
 `crates/viewer-ui/src/bin/quorra-confined/input.rs`,
 `crates/viewer-ffi/include/quorra.h`, `crates/viewer-ffi/src/abi/shared.rs`,
 `hosts/windows/Quorra.Interop/Native.Commands.cs`, `CLAUDE.md`, ADR 0519, ADR 1144, ADR 1971,
-ADR 2087, ADR 2844, ADR 5069, ADR 8416, ADR 9030, ADR 9326, ADR 11212 and ADR 11355.
+ADR 2087, ADR 2844, ADR 5069, ADR 8416, ADR 9030, ADR 9326, ADR 11212, ADR 11355 and ADR 11641, `crates/viewer-host/src/native_window/hearing.rs`.
 Redraw it when the copy stops being a command, when `Query::Text` starts asking a level, when the order is chosen anywhere but
 `copying.rs`, when a host gains or loses a clipboard — `quorra-confined`'s window, or the .NET host
 of RFC 0010 — or when the soft hyphen's division stops being undone at the copy.

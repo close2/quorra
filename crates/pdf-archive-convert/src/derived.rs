@@ -181,14 +181,15 @@ fn convert_now(
         resolutions: Vec::new(),
         tool_outputs: ToolOutputs::new(),
         external_data: BTreeMap::new(),
-        // One level: a PDF embedded in this one is the inner run's to answer, and drawing it
-        // would be a conversion inside a conversion with no bound but the budget's.
+        // One level: a PDF embedded in this one is the inner run's to answer, and drawing or
+        // converting it would be a conversion inside a conversion with no bound but the budget's.
         preservations: plan
             .preservations
             .iter()
             .cloned()
             .map(|preservation| super::Preservation {
                 draws_documents: false,
+                converts_attached_pdfs: false,
                 ..preservation
             })
             .collect(),

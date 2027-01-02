@@ -116,6 +116,8 @@
 //!   a thread of its own through `pdf_archive_convert`'s converter and `pdf_transform`'s one
 //!   shared executor, and the file written beside the document, for the three windows and the C
 //!   library alike (ADR 1954).
+//! - [`before_and_after`] — what a task that writes a document anew does to its pages: which look different,
+//!   and any page as it is and as it will be, for the dialogue of that task (ADRs 11693, 11695).
 //! - [`clean`] — *Save a Clean Copy…*: the ticks and sentences of its dialogue, and the run in
 //!   `quorra-transform-worker` that writes the copy and reads it again (ADR 11330).
 //! - [`start`] — the window of a program that was started without a document.
@@ -175,6 +177,7 @@ pub mod archiving;
 pub mod arrangement;
 pub mod asker;
 pub mod attaching;
+pub mod before_and_after;
 pub mod before_the_document;
 pub mod blackout;
 pub mod c_text;
@@ -190,6 +193,7 @@ pub mod documents;
 pub mod drawing;
 pub mod dropping;
 pub mod earlier_states;
+pub mod errand;
 pub mod find_list;
 pub mod finding;
 pub mod fit;
@@ -254,6 +258,7 @@ mod scratch_dir;
 pub mod script_asks;
 pub mod script_timers;
 pub mod settings_dialogue;
+pub mod side;
 pub mod signature_strip;
 pub mod signed_changes;
 pub mod smaller;
@@ -354,6 +359,7 @@ pub use restriction::{
     asked, chosen, declined, told, went_ahead,
 };
 pub use said::{Said, Warning};
+pub use side::Side;
 pub use status::{
     cannot_open, drew_after_all, no_pages, on_screen, still_drawing, stopped_drawing,
 };

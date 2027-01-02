@@ -23,6 +23,7 @@ use std::sync::{Arc, OnceLock};
 use pdf_syntax::{Damage, Dictionary, Document, Object, ObjectId, Site};
 
 use crate::narrowing::finite;
+use crate::page_order::{PageOfFile, PageOrder, PageSource, Placed};
 use crate::repair;
 
 use passed::{Passed, Passing, Place, Step, Way};
@@ -950,6 +951,9 @@ pub struct Pages<'a> {
     read: Arc<PageTreeRead>,
     /// The pages after the tree's, none of a file read alone.
     added: Vec<AddedPage>,
+    /// The order a person gave all of them, where they gave one: every answer about a place is then
+    /// through it (ADR 11675).
+    order: Option<Arc<PageOrder>>,
 }
 
 impl<'a> Pages<'a> {
@@ -978,13 +982,19 @@ impl<'a> Pages<'a> {
             searches: AtomicUsize::new(0),
             read: Arc::clone(&shared),
             added: Vec::new(),
+            order: None,
         }
     }
 
-    /// The same with `added` after the pages of the tree.
-    pub(crate) fn with_added(document: &'a Document, added: Vec<AddedPage>) -> Self {
+    /// The same with `added` after the pages of the tree, all of them in `order` where there is one.
+    pub(crate) fn with_added(
+        document: &'a Document,
+        added: Vec<AddedPage>,
+        order: Option<Arc<PageOrder>>,
+    ) -> Self {
         Self {
             added,
+            order,
             ..Self::new(document)
         }
     }
@@ -1200,7 +1210,79 @@ impl Pages<'_> {
     /// Returns the number of pages.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.count.saturating_add(self.added.len())
+        match &self.order {
+            Some(order) => order.len(),
+            None => self.count.saturating_add(self.added.len()),
+        }
+    }
+
+    /// How many pages the file's own tree holds, whatever is open.
+    pub(crate) const fn of_the_file(&self) -> usize {
+        self.count
+    }
+
+    /// Which page stands at `index`: what stays with it when the order changes (ADR 11675).
+    #[must_use]
+    pub fn source(&self, index: usize) -> Option<PageSource> {
+        if let Some(order) = &self.order {
+            return order.places().get(index).map(|place| place.source);
+        }
+        match index.checked_sub(self.count) {
+            None => Some(PageSource::File(PageOfFile::new(index))),
+            Some(offset) => (offset < self.added.len()).then_some(PageSource::Added(offset)),
+        }
+    }
+
+    /// The quarter turns a person gave the page at `index`, clockwise, beside what it states.
+    #[must_use]
+    pub fn turned(&self, index: usize) -> u8 {
+        self.order
+            .as_ref()
+            .and_then(|order| order.places().get(index))
+            .map_or(0, |place| place.turned)
+    }
+
+    /// Where `source` stands, or `None` where it is no page of what is open.
+    #[must_use]
+    pub fn place_of(&self, source: PageSource) -> Option<usize> {
+        if let Some(order) = &self.order {
+            return order.place_of(source);
+        }
+        let index = match source {
+            PageSource::File(page) => page.index(),
+            PageSource::Added(offset) => self.count.saturating_add(offset),
+        };
+        (index < self.len()).then_some(index)
+    }
+
+    /// The place in what is open of each page of the file, `None` for one taken out, and of each
+    /// page added behind them.
+    fn places(&self, order: &PageOrder) -> Vec<Option<usize>> {
+        let mut places = vec![None; self.count.saturating_add(self.added.len())];
+        for (index, place) in order.places().iter().enumerate() {
+            let at = match place.source {
+                PageSource::File(page) => page.index(),
+                PageSource::Added(offset) => self.count.saturating_add(offset),
+            };
+            if let Some(slot) = places.get_mut(at) {
+                *slot = Some(index);
+            }
+        }
+        places
+    }
+
+    /// `page` as it stands at `place`: turned as the person turned it, in its dictionary too, which is
+    /// what a reader of Table 31's `/Rotate` asks.
+    fn as_placed(mut page: Page, place: &Placed) -> Page {
+        if place.turned != 0 {
+            let turned = u16::from(place.turned % 4).saturating_mul(90);
+            page.rotate = page.rotate.saturating_add(turned) % 360;
+            page.dict.insert(
+                pdf_syntax::Name::new(&b"Rotate"[..]),
+                Object::Integer(i64::from(page.rotate)),
+            );
+        }
+        page
     }
 
     /// Returns `true` if the document has no pages.
@@ -1229,6 +1311,14 @@ impl Pages<'_> {
     /// Returns the page at a zero-based index.
     #[must_use]
     pub fn get(&self, index: usize) -> Option<Page> {
+        if let Some(order) = &self.order {
+            let place = order.places().get(index)?;
+            let page = match place.source {
+                PageSource::File(page) => self.page_of_the_tree(page.index()),
+                PageSource::Added(offset) => self.added_page(offset),
+            };
+            return page.map(|page| Self::as_placed(page, place));
+        }
         match index.checked_sub(self.count) {
             Some(offset) if offset < self.added.len() => self.added_page(offset),
             _ => self.page_of_the_tree(index),
@@ -1395,6 +1485,22 @@ impl Pages<'_> {
     #[must_use]
     pub fn every(&self) -> Vec<Option<Page>> {
         let mut every = self.every_of_the_tree();
+        if let Some(order) = &self.order {
+            // The object of a page stands at one place, so each is taken and none copied.
+            return order
+                .places()
+                .iter()
+                .map(|place| {
+                    let page = match place.source {
+                        PageSource::File(page) => {
+                            every.get_mut(page.index()).and_then(Option::take)
+                        }
+                        PageSource::Added(offset) => self.added_page(offset),
+                    };
+                    page.map(|page| Self::as_placed(page, place))
+                })
+                .collect();
+        }
         if !self.added.is_empty() {
             // Added pages stand after as many as the document counts, whatever the walk found.
             every.resize_with(self.count, || None);
@@ -1476,6 +1582,18 @@ impl Pages<'_> {
     /// it costs the walk as far as their page, which is page one for most of them.
     #[must_use]
     pub fn index_of(&self, id: ObjectId) -> Option<usize> {
+        let stated = self.index_unordered(id)?;
+        let Some(order) = &self.order else {
+            return Some(stated);
+        };
+        order.place_of(match stated.checked_sub(self.count) {
+            None => PageSource::File(PageOfFile::new(stated)),
+            Some(offset) => PageSource::Added(offset),
+        })
+    }
+
+    /// [`Self::index_of`] with the added pages behind the file's and no order over them.
+    fn index_unordered(&self, id: ObjectId) -> Option<usize> {
         // Asked first, being a list in hand: no node of the tree has the number of an added page.
         let added = self.added_objects().find(|(added, _)| *added == id);
         if let Some((_, index)) = added {
@@ -1524,6 +1642,15 @@ impl Pages<'_> {
     pub fn indices(&self) -> BTreeMap<ObjectId, usize> {
         let mut indices = self.indices_of_the_tree();
         indices.extend(self.added_objects());
+        if let Some(order) = &self.order {
+            let places = self.places(order);
+            indices.retain(|_, index| {
+                let place = places.get(*index).copied().flatten();
+                // not a repair: an entry of a page taken out goes, whatever it says.
+                *index = place.unwrap_or(*index);
+                place.is_some()
+            });
+        }
         indices
     }
 

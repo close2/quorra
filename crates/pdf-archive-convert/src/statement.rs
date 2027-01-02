@@ -600,6 +600,9 @@ pub(super) fn signature_entries(
         if let Some(stated) = &signature.stated_name {
             let _ = writeln!(out, "   Named otherwise by the file: {}", escaped(stated));
         }
+        for (what, said) in signature.stated.each() {
+            let _ = writeln!(out, "   {what}, not verified here: {}", escaped(&said));
+        }
         if let Some(permitted) = &signature.permitted {
             let _ = writeln!(
                 out,

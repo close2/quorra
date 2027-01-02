@@ -177,13 +177,19 @@ pub(super) const HELD_BY_A_PAGE: &[&str] = &[
     "implementation-limits/string-lengths",
 ];
 
-/// The rows whose place may be a page object for its `/Group`, which the picture takes with the
-/// page's content; any other row naming a page object names something of the page that stays.
-const OF_A_PAGE_GROUP: [&str; 4] = [
+/// The rows whose place may be a page object for its `/Group` or its `/Resources`, which the
+/// picture takes with the page's content: a group's own rows, and those of an `ICCBased` array
+/// written inside the page (ADR 11649). Any other row naming a page object names something of the
+/// page that stays.
+const OF_WHAT_A_PICTURE_TAKES: [&str; 8] = [
     "graphics/a-transparent-page-has-a-blending-space",
     "graphics/a-transparent-page-has-a-blending-space-or-an-output-intent",
     "graphics/transparency-group-colour-spaces-obey-the-colour-rules",
     "graphics/transparency-group-colour-spaces-obey-the-colour-rules-of-part-four",
+    "graphics/icc-profiles-carry-the-tags-a-permitted-edition-requires",
+    "graphics/icc-profiles-carry-the-tags-their-version-requires",
+    "graphics/icc-profiles-claim-a-permitted-edition",
+    "graphics/icc-profiles-conform-to-the-base-standard",
 ];
 
 /// Whether the step `picture:page` is built at `site`.
@@ -1054,7 +1060,7 @@ fn held_pages(judgement: &pdf_archive::Judgement, holding: &Holding<'_>) -> Opti
     let mut below: BTreeSet<ObjectId> = BTreeSet::new();
     for &object in named.objects() {
         match holding.index_of.get(&object) {
-            Some(&index) if OF_A_PAGE_GROUP.contains(&judgement.id) => {
+            Some(&index) if OF_WHAT_A_PICTURE_TAKES.contains(&judgement.id) => {
                 pages.insert(index);
             }
             Some(_) => return None,

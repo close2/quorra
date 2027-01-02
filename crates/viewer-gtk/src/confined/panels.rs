@@ -259,6 +259,17 @@ impl ConfinedWindow {
         }
     }
 
+    /// The pages are in another order, or are others: every list names pages by where they stood.
+    pub(super) fn the_pages_moved(&mut self) {
+        if self.side.notebook.is_visible() {
+            for tab in SHOWN {
+                self.side.wanted.owe(*tab);
+            }
+            self.reask = true;
+            self.send_held();
+        }
+    }
+
     /// Asks for one panel's answers with the next exchange, where the answer it shows has moved
     /// and the others' have not.
     pub(super) fn want_the_panel(&mut self, tab: Tab) {
