@@ -3455,11 +3455,15 @@ function Show-BlackOut([string]$look) {
       Come-Forward $id
       Press (Get-Button $id "Take Them Out$dots")
       $says = Get-Text $id '1 place is marked: 1 on page 1.*'
-      $go = Wait-For $id { $_.Kind -eq 'Button' -and $_.Element.Current.AutomationId -eq 'PrimaryButton' }
-      $focus = Get-Focus
-      Verdict ($says.Name -like '*What stands there is removed and not only covered*' -and $go.Element.Current.IsEnabled) `
+      $go = Wait-For $id { $_.Kind -eq 'Button' -and $_.Element.Current.AutomationId -eq 'PrimaryButton' -and $_.Element.Current.IsEnabled } 30
+      # The new file is made and its pages compared while the dialogue stands, and its first line tells how far that is.
+      $deadline = (Get-Date).AddSeconds(30)
+      do { $focus = Get-Focus; Start-Sleep -Milliseconds 200 }
+      while ($focus -notlike "Text '*look* different*'" -and (Get-Date) -lt $deadline)
+      Verdict ($says.Name -like '*What stands there is removed and not only covered*' -and $null -ne $go) `
         'the button says how many places on which pages, what goes and what stays' "'$($says.Name)' and '$($go.Name)'"
-      Verdict ($focus -eq "Button '$($go.Name)'") 'the keyboard is on the button that goes on' "the keyboard at $($focus.Substring(0, [Math]::Min(60, $focus.Length)))"
+      # What was found is there to be looked at before anything is kept, so the keyboard begins at it (ADR 11811).
+      Verdict ($focus -like "Text '*look* different*'") 'the keyboard is on what there is to look at' "the keyboard at $($focus.Substring(0, [Math]::Min(60, $focus.Length)))"
       Shoot "$look-black-out-asks"
       Type-Keys '{ENTER}'
       $asked = Give-Place $away "$look-black-out-place"
