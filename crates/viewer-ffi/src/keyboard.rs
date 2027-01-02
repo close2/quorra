@@ -454,24 +454,22 @@ pub enum ActKind {
     UnlockedCopy = 46,
     /// *Open Recent…*: the list of the last files put up, by the same call (ADR 11442).
     OpenRecent = 47,
-    /// *Take Out What Is Marked…*: what goes and what stays, put up by the same call (ADR 11495).
-    TakeOut = 48,
     /// *Save a Copy for Certain People…*: who they are, and what each may do, one step after another put up
     /// by the same call (ADR 11549).
     CopyForPeople = 49,
     /// *Make Smaller…*: its dialogue put up, `quorra_window_smaller_open` (ADR 11588).
     MakeSmaller = 50,
     /// What is next with the file that was written: a list put up by `quorra_window_list_read` (ADR 11659).
-    NextErrand = 51,
+    NextErrand = 48,
     /// *Page Range…*: the line the pages are typed in, put up by the same call (ADR 11705). The list of
     /// pages is shown beside the document, as for [`Self::ShowPanel`].
-    PageRange = 52,
+    PageRange = 51,
 }
 
 impl ActKind {
     /// How many acts this build answers with: `QUORRA_ACT_COUNT`. Not part of `quorra_abi_check`,
     /// for [`KeyKind::COUNT`]'s reason; `quorra_act_name` names one a caller has no arm for.
-    pub const COUNT: u32 = 53;
+    pub const COUNT: u32 = 52;
 
     /// The act a window act is, and the number it carries: [`WindowAct::ScrollBy`]'s distance, the
     /// place of [`WindowAct::ShowPanel`]'s tab or [`WindowAct::Layout`]'s arrangement, and zero for
@@ -537,7 +535,6 @@ impl ActKind {
                 );
             }
             WindowAct::Remembered(viewer_host::remembered::Wants::List) => Self::OpenRecent,
-            WindowAct::BlackOut(viewer_host::blackout::Act::TakeOut) => Self::TakeOut,
             WindowAct::StopArchive => Self::StopArchive,
             WindowAct::Arrange => Self::Arrange,
             WindowAct::DeleteHeld => Self::DeleteHeld,
@@ -613,11 +610,10 @@ impl ActKind {
             45 => Self::LockedCopy,
             46 => Self::UnlockedCopy,
             47 => Self::OpenRecent,
-            48 => Self::TakeOut,
             49 => Self::CopyForPeople,
             50 => Self::MakeSmaller,
-            51 => Self::NextErrand,
-            52 => Self::PageRange,
+            48 => Self::NextErrand,
+            51 => Self::PageRange,
             _ => return None,
         })
     }
@@ -674,7 +670,6 @@ impl ActKind {
             Self::LockedCopy => "LockedCopy\0",
             Self::UnlockedCopy => "UnlockedCopy\0",
             Self::OpenRecent => "OpenRecent\0",
-            Self::TakeOut => "TakeOut\0",
             Self::CopyForPeople => "CopyForPeople\0",
             Self::MakeSmaller => "MakeSmaller\0",
             Self::NextErrand => "NextErrand\0",

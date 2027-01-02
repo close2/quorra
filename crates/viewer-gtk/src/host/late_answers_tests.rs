@@ -258,3 +258,26 @@ fn the_dialogue_of_a_smaller_copy_comes_with_the_bytes() {
         host.state.smaller.is_some()
     });
 }
+
+/// *Take Out What Is Marked…* likewise: what is marked is asked before the bytes are, and nothing is said of
+/// it while they are made.
+#[gtk4::test]
+fn the_dialogue_of_what_is_taken_out_comes_with_the_bytes() {
+    let _later = Later::from_now_on();
+    let marked = written(&[
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Annots [4 0 R] >>",
+        "<< /Type /Annot /Subtype /Redact /P 3 0 R /Rect [20 20 120 60] /IC [0 0 0] >>",
+    ]);
+    let document = ScratchFile::holding("viewer-gtk-late", "marked.pdf", marked);
+    let host = a_window_on(&document);
+    turn_until(&host, "came to rest", rests);
+    host.borrow_mut()
+        .window_act(viewer_host::WindowAct::BlackOut(
+            viewer_host::blackout::Act::TakeOut,
+        ));
+    turn_until(&host, "opened the dialogue", |host| {
+        host.state.smaller.is_some()
+    });
+}

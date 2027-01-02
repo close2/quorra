@@ -87,7 +87,7 @@ how-a-document-becomes-pdfa.md	Stage 4	crates/pdf-archive-convert/src/redrawn.rs
 how-a-document-becomes-pdfa.md	Stage 4	crates/pdf-archive-convert/src/report.rs	5749ada36a6fab6a
 how-a-document-becomes-pdfa.md	Stage 4	crates/pdf-archive-convert/src/settle.rs	0368208e987a9d02
 how-a-document-becomes-pdfa.md	Stage 4	crates/pdf-archive/src/lib.rs	09093847f2fc4b84
-how-a-document-becomes-pdfa.md	Stage 5	crates/pdf-archive-convert/src/facts.rs	1855cb8a4daeff40
+how-a-document-becomes-pdfa.md	Stage 5	crates/pdf-archive-convert/src/facts.rs	eb0a95c014b07ac0
 how-a-document-becomes-pdfa.md	Stage 5	crates/pdf-archive-convert/src/lib.rs	d5bd89c2bb6874b5
 how-a-document-becomes-pdfa.md	Stage 5	crates/pdf-archive-convert/src/prepare.rs	3474d7ab7afaac8e
 how-a-document-becomes-pdfa.md	Stage 5	crates/pdf-archive-convert/src/prepare/metadata.rs	e285ac08544f33de
@@ -101,7 +101,7 @@ how-a-document-becomes-pdfa.md	Stage 5	crates/pdf-transform/src/lib.rs	455a91590
 how-a-document-becomes-pdfa.md	Stage 5	crates/pdf-transform/src/mend.rs	ac8797865800c9cc
 how-a-document-becomes-pdfa.md	Stage 5	crates/quorra-transform/src/bin/quorra-transform-worker.rs	03b2eb8c94927987
 how-a-document-becomes-pdfa.md	Stage 5	crates/quorra-transform/src/bin/quorra-transform.rs	a16d3de6d3b986ed
-how-a-document-becomes-pdfa.md	Stage 5	crates/quorra-transform/src/bin/quorra-transform/changes.rs	b9e2ca98d01354b1
+how-a-document-becomes-pdfa.md	Stage 5	crates/quorra-transform/src/bin/quorra-transform/changes.rs	efbd6756e9182d08
 how-a-document-becomes-pdfa.md	The whole walk	crates/pdf-archive-convert/src/config.rs	51f67daad7c91683
 how-a-document-becomes-pdfa.md	The whole walk	crates/pdf-archive-convert/src/decision.rs	f507bd5ec02266d2
 how-a-document-becomes-pdfa.md	The whole walk	crates/pdf-archive-convert/src/lib.rs	d5bd89c2bb6874b5
@@ -157,7 +157,7 @@ how-a-form-field-is-filled.md	Stage 2	crates/viewer-ui/src/bin/quorra/window.rs	
 how-a-form-field-is-filled.md	Stage 2	crates/viewer-ui/src/winit_input.rs	99bdf805e0c350b2
 how-a-form-field-is-filled.md	Stage 2	doc/rfc/0010-a-windows-native-host-in-dotnet-on-the-c-abi.md	103df9ac3d1b994b
 how-a-form-field-is-filled.md	Stage 3	crates/pdf-model/src/restriction.rs	704c6657b723341c
-how-a-form-field-is-filled.md	Stage 3	crates/pdf-model/src/view.rs	b498f1af30374de0
+how-a-form-field-is-filled.md	Stage 3	crates/pdf-model/src/view.rs	a73b7f66d81c6191
 how-a-form-field-is-filled.md	Stage 3	crates/pdf-model/src/view/annotations.rs	2b8a2599a61f5ad0
 how-a-form-field-is-filled.md	Stage 3	crates/pdf-model/src/view/fields.rs	15204877eecbe31c
 how-a-form-field-is-filled.md	Stage 3	crates/pdf-model/src/view/looks.rs	2112765d380719f4
@@ -195,13 +195,13 @@ how-a-form-field-is-filled.md	Stage 5	crates/pdf-model/src/content.rs	31220d9be2
 how-a-form-field-is-filled.md	Stage 5	crates/pdf-model/src/content/annotations.rs	8d3f10f3e7a7d2be
 how-a-form-field-is-filled.md	Stage 5	crates/pdf-model/src/content/font.rs	e8482d4899951f43
 how-a-form-field-is-filled.md	Stage 5	crates/pdf-model/src/variable_text.rs	22792f65ea3d2cf7
-how-a-form-field-is-filled.md	Stage 5	crates/pdf-model/src/view.rs	b498f1af30374de0
+how-a-form-field-is-filled.md	Stage 5	crates/pdf-model/src/view.rs	a73b7f66d81c6191
 how-a-form-field-is-filled.md	Stage 5	crates/pdf-model/src/view/annotations.rs	2b8a2599a61f5ad0
 how-a-form-field-is-filled.md	Stage 5	crates/pdf-model/src/view/drawn.rs	6c24a74d480db50f
 how-a-form-field-is-filled.md	Stage 5	crates/viewer-core/src/open/interpretation.rs	ac1273e2df0c6f9c
 how-a-form-field-is-filled.md	Stage 6	crates/pdf-model/src/appearance.rs	5ceb8f77d4c927e6
 how-a-form-field-is-filled.md	Stage 6	crates/pdf-model/src/restriction.rs	704c6657b723341c
-how-a-form-field-is-filled.md	Stage 6	crates/pdf-model/src/view.rs	b498f1af30374de0
+how-a-form-field-is-filled.md	Stage 6	crates/pdf-model/src/view.rs	a73b7f66d81c6191
 how-a-form-field-is-filled.md	Stage 6	crates/pdf-model/src/view/information.rs	66689822ca455545
 how-a-form-field-is-filled.md	Stage 6	crates/pdf-model/src/view/script_model.rs	cf76b48040be953b
 how-a-form-field-is-filled.md	Stage 6	crates/pdf-model/src/view/writing.rs	31e454b3114089e0
@@ -365,13 +365,13 @@ how-a-page-lands-on-the-screen.md	Stage 5	crates/render-cpu/src/strips.rs	1c612c
 how-a-page-lands-on-the-screen.md	Stage 5	crates/render-cpu/src/surface.rs	45039e2432d82dd6
 how-a-page-lands-on-the-screen.md	Stage 5	crates/render-raster/src/lib.rs	7be000d40f923b21
 how-a-page-lands-on-the-screen.md	Stage 5	crates/render-raster/src/present.rs	9a4adeb366187cd3
-how-a-page-lands-on-the-screen.md	Stage 5	crates/render-raster/src/scene.rs	01e36b782dd1e269
+how-a-page-lands-on-the-screen.md	Stage 5	crates/render-raster/src/scene.rs	a3b0b840bc0c3442
 how-a-page-lands-on-the-screen.md	Stage 5	crates/render-raster/src/scene/fills.rs	a1af9cf8f333f89c
 how-a-page-lands-on-the-screen.md	Stage 5	crates/viewer-device/src/renderer/lanes.rs	384f977be4162246
 how-a-page-lands-on-the-screen.md	Stage 5	crates/viewer-device/src/renderer/sharp.rs	381df9708493a7a3
 how-a-page-lands-on-the-screen.md	Stage 5	doc/oracle-and-corpus.md	0a351048f2671eb2
 how-a-page-lands-on-the-screen.md	Stage 5	raster/crates/raster-gpu/src/compute/price.rs	e6b9fb8f3a825b5d
-how-a-page-lands-on-the-screen.md	Stage 5	raster/crates/raster-gpu/src/device/render.rs	5e05f55fa1cf7d35
+how-a-page-lands-on-the-screen.md	Stage 5	raster/crates/raster-gpu/src/device/render.rs	11c97d0de0634455
 how-a-page-lands-on-the-screen.md	Stage 5	raster/crates/raster-gpu/src/raster.rs	a375fe3677ebb860
 how-a-page-lands-on-the-screen.md	Stage 5	raster/crates/raster-gpu/src/shaders/rect.wgsl	efe2a38a26447462
 how-a-page-lands-on-the-screen.md	Stage 5	raster/crates/raster-gpu/src/startup.rs	70e97364e721af9d
@@ -381,11 +381,11 @@ how-a-page-lands-on-the-screen.md	Stage 6	crates/pdf-render/src/display_list.rs	
 how-a-page-lands-on-the-screen.md	Stage 6	crates/pdf-render/src/mask_nesting.rs	9419410fe8901ddb
 how-a-page-lands-on-the-screen.md	Stage 6	crates/render-cpu/src/blend.rs	f906314aa07cbdba
 how-a-page-lands-on-the-screen.md	Stage 6	crates/render-cpu/src/compose.rs	eac58c897c71f924
-how-a-page-lands-on-the-screen.md	Stage 6	crates/render-cpu/src/groups.rs	73ae4e2136bf88ec
+how-a-page-lands-on-the-screen.md	Stage 6	crates/render-cpu/src/groups.rs	9c6954ee232dc79e
 how-a-page-lands-on-the-screen.md	Stage 6	crates/render-cpu/src/live_surfaces.rs	447873664b3afe4b
 how-a-page-lands-on-the-screen.md	Stage 6	crates/render-cpu/src/soft_mask.rs	11d0afe37a4927cc
 how-a-page-lands-on-the-screen.md	Stage 6	raster/crates/raster-gpu/src/compose.rs	92df15b9addd4929
-how-a-page-lands-on-the-screen.md	Stage 6	raster/crates/raster-gpu/src/shaders/composite.wgsl	21de09965cb43183
+how-a-page-lands-on-the-screen.md	Stage 6	raster/crates/raster-gpu/src/shaders/composite.wgsl	c9a197ed0d161915
 how-a-page-lands-on-the-screen.md	Stage 6	raster/crates/raster-gpu/src/shaders/reduce.wgsl	6b2f8026b8a5a389
 how-a-page-lands-on-the-screen.md	Stage 7	crates/render-raster/src/present.rs	9a4adeb366187cd3
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-confined/src/lib.rs	0785e08901b97289
@@ -533,8 +533,8 @@ how-text-is-selected-and-copied.md	Stage 1	crates/pdf-model/src/content/run.rs	a
 how-text-is-selected-and-copied.md	Stage 1	crates/pdf-model/src/content/text	6dbdda0474aa7c74
 how-text-is-selected-and-copied.md	Stage 1	crates/pdf-model/src/type3.rs	0efc679751289c49
 how-text-is-selected-and-copied.md	Stage 1	crates/pdf-model/tests/text_layer.rs	ed52a0a842d047cf
-how-text-is-selected-and-copied.md	Stage 1	crates/pdf-transform/src/redact.rs	c2cda05d686c29fd
-how-text-is-selected-and-copied.md	Stage 1	crates/pdf-transform/tests/redact.rs	332fbeee38891e14
+how-text-is-selected-and-copied.md	Stage 1	crates/pdf-transform/src/redact.rs	c8ccc0ddc318fd3f
+how-text-is-selected-and-copied.md	Stage 1	crates/pdf-transform/tests/redact.rs	0723e1cf29a01fe9
 how-text-is-selected-and-copied.md	Stage 2	crates/pdf-model/src/accessibility.rs	9c3515502b28bf6a
 how-text-is-selected-and-copied.md	Stage 2	crates/pdf-model/src/content/marked.rs	eb90dc9821d08b7a
 how-text-is-selected-and-copied.md	Stage 2	crates/pdf-model/src/content/report.rs	c24ce2ff05e19f2f

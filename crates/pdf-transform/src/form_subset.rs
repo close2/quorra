@@ -31,6 +31,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
+use std::sync::Arc;
 
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
 use pdf_syntax::{Document, Site};
@@ -40,17 +41,49 @@ use pdf_syntax::serialize::MAX_FIELD_DEPTH;
 use crate::merge::printable;
 use crate::page_resources::names_stated;
 
+/// A document's field tree, read once for every output that takes some of its pages (ADR 11745).
+///
+/// **The count that justifies it**: a tagged form of 400 pages with ten fields and fifty structure
+/// elements on each, split into its pages on one thread, took 13.35 G instructions with the tree
+/// read for every piece and takes 7.54 G with this, for the same bytes. Most of what is left is the
+/// report's line of every field a piece leaves behind. It costs a list beside the document and a
+/// subset that is read through it ([`FormSubset::prunes`]).
+#[derive(Debug, Default)]
+pub(crate) struct FormFields {
+    /// Table 224's dictionary; `None` where the catalog states none, and nothing is pruned then.
+    form: Option<Dictionary>,
+    /// Its fields and widgets, each after everything under it, which is the order their verdicts
+    /// depend on one another in.
+    nodes: Vec<FieldNode>,
+    /// The place in `nodes` of each object that holds one, and of each object that only names one
+    /// (§7.3.10). `None` for what always crosses: what the walk could not read as a field, or
+    /// stopped before.
+    places: BTreeMap<ObjectId, Option<usize>>,
+}
+
+/// One field or widget of the tree.
+#[derive(Debug)]
+struct FieldNode {
+    /// The object that holds it.
+    id: ObjectId,
+    /// The field's fully qualified name (§12.7.4.2), decoded as
+    /// [`pdf_syntax::serialize::FormField::name`] is, and `None` for a widget that is no field.
+    name: Option<String>,
+    /// Its `/Kids` as stated, each with its place in the tree's nodes where a page decides whether it
+    /// crosses. Empty for what crosses where a page shows it itself.
+    kids: Vec<(Object, Option<usize>)>,
+}
+
 /// What crosses of one source's interactive form.
 #[derive(Debug, Default)]
 pub(crate) struct FormSubset {
-    /// The field and widget objects that do not cross; a reference to one is written as
-    /// §7.3.10's null.
-    pruned: BTreeSet<ObjectId>,
+    /// The source's fields.
+    fields: Arc<FormFields>,
+    /// For each of the tree's nodes, whether it crosses; a reference to one that does not is written as
+    /// §7.3.10's null. Empty where everything crosses.
+    crosses: Vec<bool>,
     /// The fields that cross with fewer `/Kids` than the source states, and the kids that stay.
     kids: BTreeMap<ObjectId, Vec<Object>>,
-    /// The fully qualified name of every field that does not cross, in walk order, decoded as
-    /// [`pdf_syntax::serialize::FormField::name`] is.
-    names: Vec<String>,
     /// How many references outside the field tree named a field or widget that did not cross.
     nulls: u64,
     /// What the output asks of Table 224's `/DR`; `None` where every page crosses, and the whole
@@ -66,54 +99,64 @@ impl FormSubset {
         all_pages: &BTreeSet<ObjectId>,
         carried: &BTreeSet<ObjectId>,
     ) -> Self {
-        let mut subset = Self::default();
         if all_pages.is_subset(carried) {
-            return subset;
+            return Self::default();
         }
-        let Ok(catalog) = document.catalog() else {
-            return subset;
-        };
-        let form = document.get_key(&catalog, "AcroForm");
-        let Some(form) = form.as_dict() else {
-            return subset;
+        Self::holding(document, &Arc::new(FormFields::read(document)), carried)
+    }
+
+    /// The subset an output holding the pages `carried`, and not all of them, keeps of `fields`,
+    /// which are `document`'s.
+    pub(crate) fn holding(
+        document: &Document,
+        fields: &Arc<FormFields>,
+        carried: &BTreeSet<ObjectId>,
+    ) -> Self {
+        let Some(form) = &fields.form else {
+            return Self::default();
         };
         let shown = shown_annotations(document, carried);
-        subset.asked = Some(Asked::of(document, form, carried));
-        let roots = document.get_key(form, "Fields");
-        let Some(roots) = roots.as_array() else {
-            return subset;
-        };
-        let mut walk = Walk {
-            document,
-            shown,
-            verdict: BTreeMap::new(),
-            links: Vec::new(),
-            subset: &mut subset,
-        };
-        for root in roots {
-            walk.field(root, "", 0);
+        let mut crosses: Vec<bool> = Vec::with_capacity(fields.nodes.len());
+        let mut kids = BTreeMap::new();
+        for node in &fields.nodes {
+            let stays = |place: &Option<usize>| {
+                place.is_none_or(|place| crosses.get(place).copied().unwrap_or(true))
+            };
+            let staying = node.kids.iter().filter(|(_, place)| stays(place)).count();
+            let node_crosses = if node.kids.is_empty() {
+                // A widget, a terminal field merged with its one widget (§12.7.2), or a field with
+                // no widget.
+                shown.contains(&node.id)
+            } else {
+                staying > 0
+            };
+            if staying > 0 && staying < node.kids.len() {
+                let left = (node.kids.iter().filter(|(_, place)| stays(place)))
+                    .map(|(entry, _)| entry.clone())
+                    .collect();
+                kids.insert(node.id, left);
+            }
+            crosses.push(node_crosses);
         }
-        let (verdict, links) = (walk.verdict, walk.links);
-        subset.pruned = verdict
-            .into_iter()
-            .filter_map(|(id, kept)| (!kept).then_some(id))
-            .collect();
-        let through: Vec<ObjectId> = links
-            .into_iter()
-            .filter_map(|(named, place)| subset.pruned.contains(&place).then_some(named))
-            .collect();
-        subset.pruned.extend(through);
-        subset
+        Self {
+            fields: Arc::clone(fields),
+            crosses,
+            kids,
+            nulls: 0,
+            asked: Some(Asked::of(document, form, carried)),
+        }
     }
 
     /// The fully qualified name of every field that does not cross, in walk order.
-    pub(crate) fn names(&self) -> &[String] {
-        &self.names
+    pub(crate) fn names(&self) -> impl Iterator<Item = &String> {
+        (self.fields.nodes.iter().zip(&self.crosses))
+            .filter_map(|(node, crosses)| node.name.as_ref().filter(|_| !crosses))
     }
 
     /// Whether this object is a field or widget that does not cross.
     pub(crate) fn prunes(&self, id: ObjectId) -> bool {
-        self.pruned.contains(&id)
+        let place = self.fields.places.get(&id).copied().flatten();
+        place.is_some_and(|place| self.crosses.get(place) == Some(&false))
     }
 
     /// Counts one reference written as null because it named an object that did not cross.
@@ -186,19 +229,18 @@ impl FormSubset {
 
     /// The report's line naming every field that did not cross, where any did not.
     pub(crate) fn warning(&self, output: &str) -> Option<String> {
-        if self.names.is_empty() {
+        let left: Vec<String> = self
+            .names()
+            .map(|name| format!("\"{}\"", printable(name.as_bytes())))
+            .collect();
+        if left.is_empty() {
             return None;
         }
-        let named = self
-            .names
-            .iter()
-            .map(|name| format!("\"{}\"", printable(name.as_bytes())))
-            .collect::<Vec<_>>()
-            .join(", ");
+        let named = left.join(", ");
         let mut line = format!(
             "§12.7.4.1: {} form field(s) have no widget on a page {output} holds and were not \
              carried (doc/questions/A1227): {named}",
-            self.names.len()
+            left.len()
         );
         if self.nulls > 0 {
             let _ = write!(
@@ -397,82 +439,107 @@ fn shown_annotations(document: &Document, carried: &BTreeSet<ObjectId>) -> BTree
     shown
 }
 
-/// One walk of a form's field tree, deciding each object once.
-struct Walk<'a> {
-    /// The source.
-    document: &'a Document,
-    /// The annotations the carried pages list.
-    shown: BTreeSet<ObjectId>,
-    /// Each field and widget walked, by the object that holds it ([`Document::place_of`]), and
-    /// whether it crosses.
-    verdict: BTreeMap<ObjectId, bool>,
-    /// The references that led to one of them through an object that is only a reference
-    /// (§7.3.10), each with the object it led to.
-    links: Vec<(ObjectId, ObjectId)>,
-    /// What the walk is building.
-    subset: &'a mut FormSubset,
+#[cfg(test)]
+thread_local! {
+    /// How often this thread read a document's fields: the instrument of
+    /// `split::tests::the_fields_of_a_form_are_read_once_per_split`.
+    pub(crate) static READINGS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-impl Walk<'_> {
-    /// Whether one entry of a `/Fields` or `/Kids` array crosses, deciding its descendants too.
-    fn field(&mut self, entry: &Object, prefix: &str, depth: usize) -> bool {
+impl FormFields {
+    /// `document`'s form, each of its objects read once.
+    pub(crate) fn read(document: &Document) -> Self {
+        #[cfg(test)]
+        READINGS.with(|count| count.set(count.get().saturating_add(1)));
+        let mut fields = Self::default();
+        let Ok(catalog) = document.catalog() else {
+            return fields;
+        };
+        let form = document.get_key(&catalog, "AcroForm");
+        let Some(form) = form.as_dict() else {
+            return fields;
+        };
+        let roots = document.get_key(form, "Fields");
+        for root in roots.as_array().unwrap_or_default() {
+            fields.place(document, root, "", 0);
+        }
+        fields.form = Some(form.clone());
+        fields
+    }
+
+    /// The place of one entry of a `/Fields` or `/Kids` array, read with its descendants; `None`
+    /// where it always crosses.
+    fn place(
+        &mut self,
+        document: &Document,
+        entry: &Object,
+        prefix: &str,
+        depth: usize,
+    ) -> Option<usize> {
         // A direct entry is carried as stated (`FormSubset::filter`), and so is anything this
         // walk cannot read as a field or a widget.
-        let Some(named) = entry.as_reference() else {
-            return true;
+        let named = entry.as_reference()?;
+        let (id, object) = document.place_of(named);
+        let place = if let Some(met) = self.places.get(&id) {
+            *met
+        } else {
+            // Always crossing while its descendants are read, so that a `/Kids` cycle back to it
+            // never prunes it: a cycle is a malformation this walk stops, not a reason to drop data.
+            self.places.insert(id, None);
+            let node = self.node(document, (id, &object), prefix, depth);
+            let place = node.map(|node| {
+                self.nodes.push(node);
+                self.nodes.len().saturating_sub(1)
+            });
+            self.places.insert(id, place);
+            place
         };
-        let (id, object) = self.document.place_of(named);
         if id != named {
-            self.links.push((named, id));
+            self.places.insert(named, place);
         }
-        if let Some(kept) = self.verdict.get(&id) {
-            return *kept;
-        }
-        // Marked kept while its descendants are walked, so that a `/Kids` cycle back to it
-        // never prunes it: a cycle is a malformation this walk stops, not a reason to drop data.
-        self.verdict.insert(id, true);
-        let Some(dict) = object.as_dict() else {
-            return true;
-        };
-        let stated_name = self.document.get_key(dict, "T");
+        place
+    }
+
+    /// The field or widget `object` is, or `None` where it always crosses.
+    fn node(
+        &mut self,
+        document: &Document,
+        (id, object): (ObjectId, &Object),
+        prefix: &str,
+        depth: usize,
+    ) -> Option<FieldNode> {
+        let dict = object.as_dict()?;
+        let stated_name = document.get_key(dict, "T");
         let Some(partial) = stated_name.as_string() else {
             // §12.7.4.2: "[a] field dictionary that does not have a partial field name ( T
             // entry) of its own shall not be considered a field but simply a Widget annotation."
-            let shown = self.shown.contains(&id);
-            self.verdict.insert(id, shown);
-            return shown;
+            return Some(FieldNode {
+                id,
+                name: None,
+                kids: Vec::new(),
+            });
         };
         // Past the bound `merge` reports as cut, a field crosses as it did before this rule.
         if depth >= MAX_FIELD_DEPTH {
-            return true;
+            return None;
         }
         // Decoded by §7.9.2.2, as the merge's collision test decodes it (ADR 9496).
         let mut name = prefix.to_owned();
         if !name.is_empty() {
             name.push('.');
         }
-        name.push_str(&self.document.text_string(partial, Site::Object(id)));
-
-        let kids = self.document.get_key(dict, "Kids");
-        let kids = kids.as_array().unwrap_or_default();
-        let kept = if kids.is_empty() {
-            // A terminal field merged with its one widget (§12.7.2), or a field with no widget.
-            self.shown.contains(&id)
-        } else {
-            let staying: Vec<Object> = kids
-                .iter()
-                .filter(|kid| self.field(kid, &name, depth.saturating_add(1)))
-                .cloned()
-                .collect();
-            if !staying.is_empty() && staying.len() < kids.len() {
-                self.subset.kids.insert(id, staying.clone());
-            }
-            !staying.is_empty()
-        };
-        self.verdict.insert(id, kept);
-        if !kept {
-            self.subset.names.push(name);
-        }
-        kept
+        name.push_str(&document.text_string(partial, Site::Object(id)));
+        let kids = document.get_key(dict, "Kids");
+        let kids = (kids.as_array().unwrap_or_default().iter())
+            .map(|kid| {
+                let place = self.place(document, kid, &name, depth.saturating_add(1));
+                (kid.clone(), place)
+            })
+            .collect();
+        Some(FieldNode {
+            id,
+            name: Some(name),
+            kids,
+        })
     }
 }

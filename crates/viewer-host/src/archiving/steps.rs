@@ -22,11 +22,11 @@ use std::path::Path;
 use std::time::Duration;
 
 use pdf_archive::{Level, Target};
-use pdf_archive_convert::facts::{Answer, Fact, is_untagged_for};
+use pdf_archive_convert::facts::{Answer, Fact, announced_pages, is_untagged_for};
 use pdf_archive_convert::{Loss, Losses};
 use viewer_core::{Archiving, DocumentId, Secret};
 
-use pdf_difference_worker::One;
+use pdf_difference_worker::{Announced, Expected, One};
 
 use super::own::{self, Keeping, Line, Own};
 use super::{Offered, Wake, offered};
@@ -520,7 +520,7 @@ impl Steps {
 
     /// Begins to compare the archive with the document, where there is one that is not compared yet.
     fn compare(&mut self, wake: impl FnOnce() -> Wake) {
-        let (Some(Came::File(file, _)), None, false) = (&self.came, &self.beside, self.stale)
+        let (Some(Came::File(file, lost)), None, false) = (&self.came, &self.beside, self.stale)
         else {
             return;
         };
@@ -533,7 +533,29 @@ impl Steps {
             bytes: file.clone(),
             password: None,
         };
-        self.beside = Some(BeforeAndAfter::of(was, is, wake()));
+        let lost = lost.iter().map(|(loss, _, pages)| (*loss, &pages[..]));
+        let (pages, behind) = announced_pages(lost);
+        let may = |announced| {
+            if announced {
+                Expected::Anything
+            } else {
+                Expected::Nothing
+            }
+        };
+        // Those that no loss announces are told too, where every page behind the last one named is.
+        let final_page = pages.last().copied().unwrap_or_default();
+        let announced = Announced {
+            everywhere: may(behind),
+            on: (1..=final_page)
+                .map(|page| {
+                    (
+                        page.saturating_sub(1),
+                        may(pages.binary_search(&page).is_ok()),
+                    )
+                })
+                .collect(),
+        };
+        self.beside = Some(BeforeAndAfter::of(was, is, announced, wake()));
     }
 
     /// What was written and copied is of other answers than those that stand now.

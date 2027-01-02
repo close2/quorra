@@ -181,6 +181,7 @@ fn knockout() -> GroupSpec {
         clip: None,
         knockout: true,
         mask: None,
+        alpha_is_shape: false,
         isolated: true,
         compose: Compose::SrcOver,
     }
@@ -407,6 +408,7 @@ fn the_shape_reading_is_expressible_with_the_group_stages() {
         clip: None,
         knockout: false,
         mask: Some(mask),
+        alpha_is_shape: false,
         isolated: true,
         compose,
     };

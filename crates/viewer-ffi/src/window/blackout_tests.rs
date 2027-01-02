@@ -9,7 +9,7 @@ use viewer_host::menu::Task;
 use viewer_host::native_window::NativeWindow as _;
 use viewer_seat::unheard::Asked;
 
-use super::{ActKind, ListTextKind, Window};
+use super::{ActKind, SmallerTextKind, Window};
 use crate::{OwedKind, Status, menu};
 
 /// A window with a line above its page on [`super::context_menu_tests::document`], in `directory`.
@@ -94,10 +94,6 @@ fn a_word_is_taken_out_into_a_new_file_that_is_opened_from_the_line() {
         menu::reason(Some(&window), entry),
         Some(viewer_host::blackout::NOTHING_MARKED)
     );
-    assert_eq!(
-        window.list_of(ActKind::TakeOut).err(),
-        Some(Status::NoAnswer)
-    );
     assert_eq!(words(&mut window), "harbour lights");
 
     window.find("harbour", false);
@@ -115,10 +111,6 @@ fn a_word_is_taken_out_into_a_new_file_that_is_opened_from_the_line() {
     assert_eq!(press(&mut window, "harbour", "Mark It"), ActKind::Nothing);
 
     assert_eq!(menu::reason(Some(&window), entry), None);
-    assert_eq!(
-        press(&mut window, "Nothing is removed yet", "Take Them Out…"),
-        ActKind::TakeOut
-    );
     // Whether the document may be changed, or what is marked in it, is not known yet: that is said, and not
     // that nothing is marked (ADR 11566).
     for unknown in [
@@ -127,8 +119,8 @@ fn a_word_is_taken_out_into_a_new_file_that_is_opened_from_the_line() {
     ] {
         let _silence = viewer_seat::unheard::for_the_next(1, unknown);
         assert_eq!(
-            window.list_of(ActKind::TakeOut).err(),
-            Some(Status::NoAnswer)
+            press(&mut window, "Nothing is removed yet", "Take Them Out…"),
+            ActKind::Nothing
         );
         assert!(
             window
@@ -136,25 +128,33 @@ fn a_word_is_taken_out_into_a_new_file_that_is_opened_from_the_line() {
                 .iter()
                 .any(|line| line.saying.sentence == viewer_host::answering::NOT_ANSWERED_YET)
         );
+        assert_eq!(window.smaller().err(), Some(Status::NoAnswer));
     }
-    let list = window.list_of(ActKind::TakeOut).expect("the words");
-    assert!(list.is_empty(), "there is nothing to choose");
-    let about = list.text(ListTextKind::About, 0).expect("words");
+    assert_eq!(
+        press(&mut window, "Nothing is removed yet", "Take Them Out…"),
+        ActKind::Nothing
+    );
+    until(&mut window, "the dialogue", |window| {
+        window.smaller().is_ok()
+    });
+    let about = window
+        .smaller()
+        .and_then(|read| read.text(SmallerTextKind::About, 0))
+        .expect("words");
     assert!(
         about.starts_with("1 place is marked: 1 on page 1."),
         "{about}"
     );
-    assert!(list.judged(Vec::new()).expect("judged").good);
-    assert_eq!(
-        window.list_answered(&list, Vec::new(), 0),
-        Ok(ActKind::SaveCopy)
-    );
+    until(&mut window, "the new file, compared", |window| {
+        window
+            .smaller()
+            .is_ok_and(|read| read.stands() == (true, false))
+    });
+    window.smaller_goes().expect("a file");
     assert_eq!(window.copy_name(), "letter.blacked-out.pdf");
     let place = directory.join("away.pdf");
     window.save_copy(window.document_shown(), &place);
-    until(&mut window, "the new file", |window| {
-        !window.state.cleaner.is_running()
-    });
+    assert_eq!(window.smaller().err(), Some(Status::NoAnswer));
 
     let done = "1 place on 1 page taken out, and its words are nowhere else in the new file.";
     assert!(button(&window, done, "What Was Taken Out").is_some());

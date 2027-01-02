@@ -61,6 +61,7 @@ fn layered() -> Scene {
         clip: None,
         knockout: false,
         mask,
+        alpha_is_shape: false,
         isolated: true,
         compose: Compose::SrcOver,
     };

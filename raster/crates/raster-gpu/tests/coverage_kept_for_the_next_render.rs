@@ -86,6 +86,7 @@ fn scene(device: &mut Device, ink: Color, rule: FillRule, shift: f64) -> Scene {
         knockout: false,
         mask: None,
         compose: Compose::SrcOver,
+        alpha_is_shape: false,
         isolated: true,
     };
     builder

@@ -3,11 +3,9 @@
 
 use viewer_core::{Command, DocumentId, Edit};
 
-use super::{Act, BlackOut, Here, NO_WORD, NOTHING_MARKED, TakingOut, the_word};
+use super::{Act, BlackOut, Here, NO_WORD, the_word};
 use crate::annotating::the_selected;
-use crate::answering::NOT_ANSWERED_YET;
 use crate::clean::CopyTo;
-use crate::list_dialogue::ListOf;
 use crate::menu::Needs;
 use crate::message_line::about;
 use crate::native_window::saves::showing;
@@ -103,25 +101,8 @@ pub(crate) fn found_answered<W: NativeWindow + ?Sized>(window: &mut W, yes: bool
     }
 }
 
-/// The dialogue before what is marked in the document in front is taken out; `None` where nothing is, or
-/// where the document is not to be changed and this reader's level is to obey that. Either is said.
-fn taking_out<W: NativeWindow + ?Sized>(window: &mut W) -> Option<ListOf> {
-    let told = crate::native_window::clean_copies::told_or_said(window)?;
-    let state = window.state();
-    let Ok(marked) = state.viewer.marked_pages(state.documents.focused()) else {
-        window.say_why_not(NOT_ANSWERED_YET);
-        return None;
-    };
-    let taking = TakingOut::of(marked, told, &state.showing.path);
-    if taking.is_none() {
-        window.say_why_not(NOTHING_MARKED);
-    }
-    taking.map(ListOf::TakeOut)
-}
-
-/// One of the commands of the *Edit* menu. The dialogue it asks for, which the window puts up.
-#[must_use]
-pub fn act<W: NativeWindow + ?Sized>(window: &mut W, act: Act) -> Option<ListOf> {
+/// One of the commands of the *Edit* menu.
+pub fn act<W: NativeWindow + ?Sized>(window: &mut W, act: Act) {
     let state = window.state_mut();
     match act {
         Act::Mark => {
@@ -138,7 +119,7 @@ pub fn act<W: NativeWindow + ?Sized>(window: &mut W, act: Act) -> Option<ListOf>
         Act::EveryPlace => {
             let Some(word) = the_word(&state.viewer, &state.needle) else {
                 window.say(NO_WORD);
-                return None;
+                return;
             };
             let front = state.documents.focused();
             let _ = with(state, front, |black_out, here, _| {
@@ -146,11 +127,10 @@ pub fn act<W: NativeWindow + ?Sized>(window: &mut W, act: Act) -> Option<ListOf>
             });
             window.look_for_answers();
         }
-        Act::TakeOut => return taking_out(window),
+        Act::TakeOut => crate::native_window::ask_what_to_take_out(window),
         Act::Discard => {
             window.dispatch_to_the_shown(Command::Edit(Edit::DiscardRedactions));
         }
         Act::Fill(fill) => state.showing.annotating.fill_with(fill),
     }
-    None
 }

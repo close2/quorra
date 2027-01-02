@@ -9,7 +9,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Instant;
 
 use confined_transport::{Canceller, Host};
-use pdf_difference::{Beside, Drawn};
+use pdf_difference::{Beside, Drawn, Expected};
 use pdf_syntax::{FileBytes, Secret};
 
 use crate::Bounds;
@@ -35,6 +35,21 @@ impl One {
     }
 }
 
+/// What may look different, and on which pages.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Announced {
+    /// On every page that is not named by itself.
+    pub everywhere: Expected,
+    /// On these, counted from nought.
+    pub on: BTreeMap<usize, Expected>,
+}
+
+impl Announced {
+    fn of(&self, page: usize) -> Expected {
+        self.on.get(&page).copied().unwrap_or(self.everywhere)
+    }
+}
+
 /// What to compare.
 #[derive(Debug)]
 pub struct AskedOfTwo {
@@ -42,6 +57,9 @@ pub struct AskedOfTwo {
     pub was: One,
     /// The one that was made of it.
     pub is: One,
+    /// What was told of how they look, so that a page on which more is different is marked
+    /// ([`Beside::unexpected`]).
+    pub announced: Announced,
     /// What it may take. The time for all is that of the pages that are compared; a page somebody asks to
     /// see is drawn after it too.
     pub bounds: Bounds,
@@ -62,7 +80,8 @@ impl LookedAt {
     /// Whether the page is known to look different.
     #[must_use]
     pub fn is_different(&self) -> bool {
-        matches!(self, Self::Drawn(beside) if !beside.places.is_empty() || beside.reshaped)
+        matches!(self, Self::Drawn(beside)
+            if !beside.places.is_empty() || !beside.unexpected.is_empty() || beside.reshaped)
     }
 }
 
@@ -259,7 +278,8 @@ impl<W: Fn()> Run<W> {
             if until.is_some_and(|until| Instant::now() >= until) {
                 return Err("the time for the whole document is over".to_owned());
             }
-            let found = self.ask(worker, wire::FRAME_BESIDE, page, |kind, bytes| {
+            let question = wire::encode_beside(page, self.asked.announced.of(page));
+            let found = self.ask(worker, wire::FRAME_BESIDE, &question, |kind, bytes| {
                 if kind != wire::FRAME_FOUND {
                     return Err(refused(kind, bytes, Lost::Worker));
                 }
@@ -278,7 +298,8 @@ impl<W: Fn()> Run<W> {
 
     /// Draws `page` of both for a person.
     fn show(&mut self, worker: &mut Option<Holding>, page: usize) {
-        let drawn = self.ask(worker, wire::FRAME_DRAW, page, |kind, bytes| {
+        let question = wire::encode_look(page);
+        let drawn = self.ask(worker, wire::FRAME_DRAW, &question, |kind, bytes| {
             if kind != wire::FRAME_DRAWN {
                 return Err(refused(kind, bytes, Lost::Worker));
             }
@@ -297,18 +318,18 @@ impl<W: Fn()> Run<W> {
         self.say(Heard::Drawn(page, drawn));
     }
 
-    /// One question about `page`. A worker whose answer is none is gone after it.
+    /// One question, whose frame is of the kind `kind`. A worker whose answer is none is gone after it.
     fn ask<T>(
         &mut self,
         worker: &mut Option<Holding>,
         kind: u8,
-        page: usize,
+        question: &[u8],
         read: impl FnOnce(u8, &[u8]) -> Result<T, Lost>,
     ) -> Result<T, Lost> {
         let host = &mut self.opened(worker).map_err(Lost::ForGood)?.host;
         let answer = self
             .worker()
-            .exchange(host, kind, &wire::encode_look(page), None)
+            .exchange(host, kind, question, None)
             .and_then(|(kind, bytes)| read(kind, &bytes));
         if answer.is_err() {
             *worker = None;

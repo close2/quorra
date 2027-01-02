@@ -1,4 +1,4 @@
-//! *Make Smaller…* in the windows on [`NativeWindow`] (ADR 11586): the bytes a save handed over become
+//! *Make Smaller…*, and the other dialogues of rows, in the windows on [`NativeWindow`] (ADR 11586): the bytes a save handed over become
 //! the dialogue, its answers are looked for on the window's timer, and the file that is chosen goes to
 //! the place the person says.
 
@@ -8,11 +8,13 @@ use pdf_syntax::FileBytes;
 use viewer_core::{Command, DocumentId, Event};
 
 use super::{NativeWindow, clean_copies};
+use crate::answering::NOT_ANSWERED_YET;
 use crate::archiving::steps::{Of, Steps};
+use crate::blackout::{Making, NOTHING_MARKED, TakingOut};
 use crate::clean::{CopyTo, Copying};
 use crate::message_line::about;
 use crate::opened_for::OpenedOver;
-use crate::smaller::{Did, InRows, Making};
+use crate::smaller::{self, Did, InRows};
 
 /// Opens the dialogue for the document in front: its bytes are asked for as a save would write them, and
 /// it is there with them ([`begin`]). Nothing is asked where the document is not to be changed, which has
@@ -65,8 +67,73 @@ pub(super) fn begin(
     let first = !window.state().looking();
     let state = window.state_mut();
     let password = state.kept.lend(document);
-    let making = Making::of(document, told, state.showing.dirty, bytes, password);
+    let making = smaller::Making::of(document, told, state.showing.dirty, bytes, password);
     state.smaller = Some(InRows::Smaller(Box::new(making)));
+    look(window);
+    if first && window.state().looking() {
+        window.look_for_answers();
+    }
+}
+
+/// What is marked in the document in front, or nothing where that is not known yet, where nothing is, or where
+/// the document is not to be changed and this reader's level is to obey that. Each is said.
+fn to_take_out(window: &mut (impl NativeWindow + ?Sized)) -> Option<TakingOut> {
+    let told = clean_copies::told_or_said(window)?;
+    let state = window.state();
+    let Ok(marked) = state.viewer.marked_pages(state.documents.focused()) else {
+        window.say_why_not(NOT_ANSWERED_YET);
+        return None;
+    };
+    let taking = TakingOut::of(marked, told, &state.showing.path);
+    if taking.is_none() {
+        window.say_why_not(NOTHING_MARKED);
+    }
+    taking
+}
+
+/// Opens *Take Out What Is Marked…* for the document in front, whose bytes are asked for with the marks in
+/// them as a save would write them ([`begin_to_take_out`]).
+pub(crate) fn ask_what_to_take_out(window: &mut (impl NativeWindow + ?Sized)) {
+    let Some(taking) = to_take_out(window) else {
+        return;
+    };
+    let state = window.state_mut();
+    state.taking_out = Some(taking);
+    state.copy_to = Some(CopyTo {
+        document: state.documents.focused(),
+        place: std::path::PathBuf::new(),
+        copying: Some(Copying::BlackedOut),
+    });
+    window.dispatch(Command::Save);
+}
+
+/// The dialogue over `bytes` of `document`, which a save would have written.
+pub(super) fn begin_to_take_out(
+    window: &mut (impl NativeWindow + ?Sized),
+    document: DocumentId,
+    bytes: Result<FileBytes, String>,
+) {
+    if window.state().documents.focused() != document {
+        window.say(crate::asker::ASKER_GONE);
+        return;
+    }
+    let bytes = match bytes {
+        Ok(bytes) => bytes,
+        Err(why) => {
+            window.say(&why);
+            window.raise(Some(document), about::no_copy(&Copying::BlackedOut, &why));
+            return;
+        }
+    };
+    let asked = window.state_mut().taking_out.take();
+    let Some(taking) = asked.or_else(|| to_take_out(window)) else {
+        return;
+    };
+    let first = !window.state().looking();
+    let state = window.state_mut();
+    let password = state.kept.lend(document);
+    let making = Making::of(document, taking, bytes, password);
+    state.smaller = Some(InRows::BlackOut(Box::new(making)));
     look(window);
     if first && window.state().looking() {
         window.look_for_answers();
@@ -218,7 +285,15 @@ pub(super) fn save(window: &mut (impl NativeWindow + ?Sized), place: &Path) {
     let Some(making) = &state.smaller else {
         return;
     };
-    let (document, (mut saying, written)) = (making.document(), making.saved(place));
+    let (document, copying) = (making.document(), making.copying());
+    let (mut saying, written) = making.saved(place);
+    crate::clean::withdraw_the_answered(
+        &mut state.messages,
+        document,
+        &copying,
+        &saying,
+        written.is_some(),
+    );
     if let Some(written) = written {
         state.smaller = None;
         saying = state.endings.ended(document, written, saying);

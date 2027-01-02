@@ -120,6 +120,7 @@ fn one_element_group(compose: Compose) -> GroupSpec {
         clip: None,
         knockout: false,
         mask: None,
+        alpha_is_shape: false,
         isolated: true,
         compose,
     }

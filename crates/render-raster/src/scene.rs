@@ -213,6 +213,9 @@ struct GroupParts<'a> {
     isolated: bool,
     /// Whether the group is a knockout group (§11.4.6).
     knockout: bool,
+    /// Whether the alpha the elements accumulate is the group's shape, which §8.5.4's clip at
+    /// its composite then intersects (`Command::Group`'s `alpha_is_shape`).
+    alpha_is_shape: bool,
     /// The blending colour space the group composites in, where it states one of its own
     /// (§11.6.6, §11.7.2).
     blending: Option<&'a pdf_render::GroupBlending>,
@@ -360,13 +363,7 @@ impl<'a> Encoder<'a> {
                     blend,
                     isolated,
                     knockout,
-                    // §8.5.4's intersection of a group's shape with the clip at its blit is
-                    // arithmetic this backend does not perform: the composite is
-                    // `raster_scene::GroupSpec`'s, and the library multiplies the clip's
-                    // coverage into the group's weight (`composite.wgsl`). So the flag is
-                    // read by nothing here and the ask is `doc/QUORRA_FEEDBACK.md`
-                    // section 36.
-                    alpha_is_shape: _,
+                    alpha_is_shape,
                     blending,
                 } => {
                     refuse_untranslatable_group(*isolated, *knockout, blending.as_deref())?;
@@ -380,6 +377,7 @@ impl<'a> Encoder<'a> {
                             mask: *mask,
                             isolated: *isolated,
                             knockout: *knockout,
+                            alpha_is_shape: *alpha_is_shape,
                             blending: blending.as_deref(),
                         },
                         raster_scene::Compose::SrcOver,

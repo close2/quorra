@@ -250,9 +250,7 @@ impl Presenter {
         let acquire_wall = acquire_started.elapsed();
 
         let record_started = Instant::now();
-        let view = target
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
+        let view = crate::surface::view_to_draw(&target.texture, self.surface.format());
         pass::record(&self.gpu, &self.queue, &pipeline, &view, &binds);
         let record_wall = record_started.elapsed();
 

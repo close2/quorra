@@ -4264,7 +4264,7 @@ anybody. A host that presents its first frame straight from the render loop — 
 way to use `Presenter` and what we did for four hundred sessions — has no such ordering and gets
 the core dump.
 
-## 36. A **group's** raster meets its clip by a product where §8.5.4 asks for an intersection — the same seam as §24, one level up — **answered at `3b105847` without our boolean; see §38.2**
+## 36. A **group's** raster meets its clip by a product where §8.5.4 asks for an intersection — the same seam as §24, one level up — **answered at `3b105847` without our boolean; see §38.2. `GroupSpec` has the boolean since ADR 11744**
 
 This is §24's ask again, moved from the mark to the group. §24 is about a *mark*'s coverage meeting
 the clip in force over it; this one is about the group's own composited raster meeting the clip in

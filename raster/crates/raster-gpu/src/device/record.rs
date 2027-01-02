@@ -184,10 +184,8 @@ impl Device {
             region: Region::whole(width, height),
             prices: Prices::of(encoded, width, height),
         };
-        let target_view = bound
-            .texture()
-            .create_view(&wgpu::TextureViewDescriptor::default());
-        let target_format = bound.texture().format();
+        let target_format = bound.format();
+        let target_view = crate::surface::view_to_draw(bound.texture(), target_format);
         record_content(
             &mut executor,
             &mut recorder,

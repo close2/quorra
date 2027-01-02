@@ -138,6 +138,7 @@ fn a_run_of_shadings_drawn_as_instances_is_the_run_drawn_one_by_one() {
         clip: None,
         knockout: false,
         mask: None,
+        alpha_is_shape: false,
         isolated: true,
         compose: Compose::SrcOver,
     };

@@ -77,8 +77,12 @@ fn stands(host: &Host) -> Option<(usize, usize)> {
 /// The items of the list that `tab` shows.
 fn listed(host: &Host, tab: Tab) -> Vec<gtk4::glib::Object> {
     let slot = &host.ui.slots[tab.index()];
-    let list = descendant::<gtk4::ListView>(slot.upcast_ref(), &|_| true);
-    let Some(model) = list.and_then(|list| list.model()) else {
+    let model = if tab == Tab::Pages {
+        descendant::<gtk4::GridView>(slot.upcast_ref(), &|_| true).and_then(|grid| grid.model())
+    } else {
+        descendant::<gtk4::ListView>(slot.upcast_ref(), &|_| true).and_then(|list| list.model())
+    };
+    let Some(model) = model else {
         return Vec::new();
     };
     (0..model.n_items())
@@ -280,7 +284,11 @@ fn pages_are_chosen_by_their_names_and_follow_the_document() {
     // The pages called 1 and 2 are the second and the third.
     line.set_text("1-2");
     click(&asks, "Choose");
-    turn_until(&host, "chose them", |host| chosen(host) == [1, 2]);
+    // Chosen pages are what a command is for once the list of them is in sight, and a worker's page count
+    // brings the list up later than the names bring the dialogue.
+    turn_until(&host, "chose them in sight", |host| {
+        chosen(host) == [1, 2] && host.state.showing.choice.for_how_many() == 2
+    });
     named(&host, "Delete Pages");
     turn_until(&host, "took them out", |host| stands(host) == Some((0, 1)));
     turn_until(&host, "chose the page that is left", |host| {

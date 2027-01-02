@@ -318,27 +318,49 @@ impl Walk<'_> {
         Ok(())
     }
 
-    /// `"` (§9.4.3): `aw ac string "`. A `"` with anything removed is refused, because
-    /// restating its spacing exactly beside a `TJ` gap is not something this walk does.
-    pub(super) fn show_quote(&mut self, operands: &[(Operand, usize)]) -> Result<(), String> {
-        let Some(bytes) = operands.iter().find_map(|(operand, _)| match operand {
-            Operand::Str(bytes) => Some(bytes.clone()),
-            _ => None,
-        }) else {
+    /// `"` (§9.4.3): `aw ac string "`, which Table 107 makes the same as `aw Tw`, `ac Tc` and
+    /// `string '`. With a code removed it is written out as those, `'` itself as `T*` and a `TJ`.
+    pub(super) fn show_quote(
+        &mut self,
+        operands: &[(Operand, usize)],
+        keyword_start: usize,
+    ) -> Result<(), String> {
+        let Some((bytes, string_start)) =
+            operands.iter().find_map(|(operand, start)| match operand {
+                Operand::Str(bytes) => Some((bytes.clone(), *start)),
+                _ => None,
+            })
+        else {
             return Ok(());
         };
         // The two spacings are `Tw`'s and `Tc`'s and outlast the string (Table 107).
-        if let [word, character, ..] = plain_numbers(operands).as_slice() {
-            self.word_spacing = narrow(*word);
-            self.char_spacing = narrow(*character);
+        let numbers = plain_numbers(operands);
+        let spacings = match numbers.as_slice() {
+            [word, character, ..] => Some((*word, *character)),
+            _ => None,
+        };
+        if let Some((word, character)) = spacings {
+            self.word_spacing = narrow(word);
+            self.char_spacing = narrow(character);
         }
-        if self.string_meets_region(&bytes)? {
-            return Err(
-                "§9.4.3: the \" operator sets word and character spacing as it shows; a \
-                        redaction inside it is refused rather than cut with the spacing wrong"
-                    .to_owned(),
-            );
+        let elements = [ArrayElement::Str(bytes)];
+        let Some(inner) = self.rewrite_show(&elements)? else {
+            return Ok(());
+        };
+        let mut replacement = String::new();
+        let mut start = string_start;
+        if let Some((word, character)) = spacings {
+            start = operands.first().map_or(start, |(_, first)| *first);
+            write_number(&mut replacement, word);
+            replacement.push_str(" Tw");
+            write_number(&mut replacement, character);
+            replacement.push_str(" Tc ");
         }
+        replacement.push_str("T* ");
+        replacement.push_str(&inner);
+        replacement.push_str(" TJ");
+        let end = keyword_start.saturating_add(1);
+        self.edits.push((start, end, replacement.into_bytes()));
         Ok(())
     }
 
@@ -385,12 +407,6 @@ impl Walk<'_> {
             Some(
                 "§9.4.4: text drawn at a zero size or horizontal scale meets the region; the \
                  page is refused rather than adjust an advance that cannot be expressed"
-                    .to_owned(),
-            )
-        } else if self.char_spacing != 0.0 || self.word_spacing != 0.0 {
-            Some(
-                "§9.4.4: character or word spacing is in force where a glyph is removed; the \
-                 page is refused rather than restate the spacing beside a TJ gap"
                     .to_owned(),
             )
         } else if !(scale.is_finite() && scale > 0.0) {
@@ -453,6 +469,8 @@ impl Walk<'_> {
         let mut removed_last: [f32; 8] = [0.0; 8];
         // The removed run's §9.7.4.3 vertical displacement, in thousandths, in writing mode 1.
         let mut removed_w1y = 0.0f32;
+        // What `Tc` and `Tw` moved the pen by after the removed run's codes, and after the last.
+        let (mut removed_spacing, mut last_spacing) = (0.0f32, 0.0f32);
         let vertical = match codes {
             Codes::Composite(composite) => composite.vertical.as_ref().map(|_| composite),
             Codes::Simple | Codes::Type3(_) => None,
@@ -490,6 +508,8 @@ impl Walk<'_> {
                     removed_first = Some(quad);
                 }
                 removed_last = quad;
+                last_spacing = self.spacing_after(codes, code);
+                removed_spacing += last_spacing;
                 if let Some(composite) = vertical
                     && let Some(displacements) = composite.vertical.as_ref()
                 {
@@ -499,14 +519,24 @@ impl Walk<'_> {
                 any = true;
             } else {
                 if let Some(first) = removed_first.take() {
-                    self.write_run_gap(out, (first, removed_last), vertical.map(|_| removed_w1y));
-                    removed_w1y = 0.0;
+                    self.write_run_gap(
+                        out,
+                        (first, removed_last),
+                        vertical.map_or(last_spacing, |_| removed_spacing),
+                        vertical.map(|_| removed_w1y),
+                    );
+                    (removed_w1y, removed_spacing) = (0.0, 0.0);
                 }
                 kept.extend_from_slice(&bytes[start..start.saturating_add(len)]);
             }
         }
         if let Some(first) = removed_first.take() {
-            self.write_run_gap(out, (first, removed_last), vertical.map(|_| removed_w1y));
+            self.write_run_gap(
+                out,
+                (first, removed_last),
+                vertical.map_or(last_spacing, |_| removed_spacing),
+                vertical.map(|_| removed_w1y),
+            );
         }
         if let Some(marks) = removed_marks {
             self.removed_glyphs_painted(marks)?;
@@ -517,45 +547,58 @@ impl Walk<'_> {
         Ok(any)
     }
 
+    /// What §9.4.4 adds to the displacement of a code for the spacing in force: `Tc` after every
+    /// code, and `Tw` after a code 32 of one byte (§9.3.3).
+    fn spacing_after(&self, codes: &Codes, code: &[u8]) -> f32 {
+        let is_a_space = match codes {
+            Codes::Simple | Codes::Type3(_) => code == b" ",
+            Codes::Composite(composite) => composite.cmap.next_code(code).takes_word_spacing(),
+        };
+        self.char_spacing + if is_a_space { self.word_spacing } else { 0.0 }
+    }
+
     /// The `TJ` adjustment restoring a removed run's advance, in the writing mode the font writes
     /// in: `vertical_w1y` is the run's summed §9.7.4.3 vertical displacement in writing mode 1,
-    /// `None` in writing mode 0.
+    /// `None` in writing mode 0, and `spacing` is what `Tc` and `Tw` add that the two do not hold.
     ///
     /// §9.4.4 computes `ty = (w1 − Tj/1000) × Tfs + Tc + Tw` in vertical writing, and the `TJ`
     /// number is "subtracted from the current horizontal or vertical coordinate, depending on the
-    /// writing mode" (§9.4.3). With `Tc` and `Tw` zero — spacing in force refuses the page before
-    /// this — the number that moves the pen by the removed glyphs' own `w1` is minus their sum,
-    /// already in thousandths, and `Th` takes no part: it scales `tx` alone (ADR 1363).
+    /// writing mode" (§9.4.3). No spacing follows the number itself, so the spacing that followed
+    /// the removed codes goes into it, divided by `Tfs`; `Th` takes no part, for it scales `tx`
+    /// alone (ADR 1363, ADR 11740).
     fn write_run_gap(
         &self,
         out: &mut String,
         run: ([f32; 8], [f32; 8]),
+        spacing: f32,
         vertical_w1y: Option<f32>,
     ) {
+        let spacing = f64::from(-1000.0 * spacing / self.font_size);
         match vertical_w1y {
-            Some(w1y) => write_number(out, f64::from(-w1y)),
-            None => self.write_gap(out, run.0, run.1),
+            Some(w1y) => write_number(out, f64::from(-w1y) + spacing),
+            None => {
+                if let Some(gap) = self.gap(run.0, run.1) {
+                    write_number(out, gap + spacing);
+                }
+            }
         }
     }
 
-    /// The `TJ` adjustment restoring a removed run's advance: §9.4.4's `w0` read back from the
-    /// placed quadrilaterals rather than the font. The run's advance vector in the display
-    /// list's space is the last removed glyph's far corner minus the first's near corner; that,
-    /// projected onto the text-rendering x-axis and turned into thousandths of text space, is
-    /// the number `TJ` subtracts to move the pen the same distance.
-    fn write_gap(&self, out: &mut String, first: [f32; 8], last: [f32; 8]) {
+    /// The `TJ` number of a removed run's advance without the spacing after its last code: §9.4.4's
+    /// `w0` read back from the placed quadrilaterals rather than the font. The run's advance vector
+    /// in the display list's space is the last removed glyph's far corner minus the first's near
+    /// corner; that, projected onto the text-rendering x-axis and turned into thousandths of text
+    /// space, is the number `TJ` subtracts to move the pen the same distance.
+    fn gap(&self, first: [f32; 8], last: [f32; 8]) -> Option<f64> {
         let axis = self.text_linear.then(self.ctm);
         let length_squared = axis.a * axis.a + axis.b * axis.b;
         if !(length_squared.is_finite() && length_squared > 0.0) {
-            return;
+            return None;
         }
         let advance = (last[2] - first[0], last[3] - first[1]);
         let text_advance = (advance.0 * axis.a + advance.1 * axis.b) / length_squared;
         let denominator = self.font_size * self.horizontal;
-        if denominator == 0.0 {
-            return;
-        }
-        write_number(out, f64::from(-1000.0 * text_advance / denominator));
+        (denominator != 0.0).then(|| f64::from(-1000.0 * text_advance / denominator))
     }
 
     /// Counts a show operator's codes and whether any meets the region, without editing.
@@ -567,12 +610,6 @@ impl Walk<'_> {
             }
         }
         Ok(met)
-    }
-
-    /// Tests every code of a string against the region without editing (the refused operators).
-    fn string_meets_region(&mut self, bytes: &[u8]) -> Result<bool, String> {
-        let codes = self.require_codes()?;
-        self.codes_meet_region(bytes, &codes)
     }
 
     /// Consumes each code of a string, advancing the index, and answers whether any meets the

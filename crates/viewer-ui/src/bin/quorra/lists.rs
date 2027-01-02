@@ -191,6 +191,10 @@ impl App {
             self.begin_the_smaller(copy.document, bytes);
             return;
         }
+        if copying == clean::Copying::BlackedOut {
+            self.begin_to_take_out(copy.document, bytes);
+            return;
+        }
         let password = self.kept.lend(copy.document);
         let wake = self.conversion_waker();
         let started = bytes.and_then(|bytes| self.cleaner.start(copy, bytes, password, wake));

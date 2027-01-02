@@ -208,8 +208,7 @@ fn a_size_is_typed_and_the_least_loss_reaches_it() {
     assert_eq!(making.wanted(), [], "that is the first way");
     making.typed.1 = Instant::now().checked_sub(SETTLES);
     assert!(making.look(|| None), "a size is shown once it is one");
-    assert!(!making.look(|| None));
-    assert_eq!(making.interval(), None);
+    assert_eq!(making.wanted(), []);
     assert!(making.is_ready());
     let tried = |setting: &str, bytes| Tried {
         paths: true,
@@ -464,6 +463,99 @@ fn a_document_is_made_smaller_in_the_worker() {
         "{}",
         none.shown().says
     );
+}
+
+/// What was said of a way is what its pages may look like: fewer dots in the pictures of every page, a page
+/// drawn as a picture, and nothing at all of the way that loses nothing.
+#[test]
+fn a_way_announces_what_it_does_to_a_page() {
+    let heavy = |page, stays: Option<&str>| HeavyPage {
+        page,
+        instructions: 1,
+        before: 2,
+        after: Some(1),
+        stays: stays.map(str::to_owned),
+    };
+    let came = |taken| Came::To {
+        size: 1,
+        file: None,
+        heavy: vec![heavy(3, None), heavy(4, Some("overprint"))],
+        keeps: Vec::new(),
+        taken,
+    };
+    let way = |loss, grey| Way {
+        loss,
+        grey,
+        draw: Some(200),
+    };
+    let fewer = |everything, grey| Expected::FewerDots { everything, grey };
+    let nothing = announced(way(Loss::Nothing, false), &came(None));
+    assert_eq!(nothing.everywhere, Expected::Nothing);
+    assert_eq!(nothing.on, [(2, fewer(true, false))].into());
+    let good = announced(way(Loss::Good, true), &came(None));
+    assert_eq!(good.everywhere, fewer(false, true));
+    assert_eq!(good.on, [(2, fewer(true, true))].into());
+    let tried = |setting: Option<&str>| Tried {
+        paths: true,
+        setting: setting.map(str::to_owned),
+        bytes: 1,
+    };
+    let fits = |setting| announced(way(Loss::AtMost(1), false), &came(Some(tried(setting))));
+    assert_eq!(fits(None).everywhere, Expected::Nothing);
+    assert_eq!(
+        fits(Some("downsample=150,above=225,quality=80")).everywhere,
+        fewer(false, false)
+    );
+}
+
+/// The file that is chosen is held against the document while the others are still worked out, a page of it is
+/// looked at in the place of the rows, and another way is another comparison (ADR 11739).
+#[test]
+fn the_pages_of_the_way_that_is_chosen_are_looked_at_before_it_is_saved() {
+    use crate::before_and_after::tests::document;
+    crate::worker_programs::require(&crate::worker_programs::DIFFERENCE);
+    let square = "5 75 20 20 re f";
+    let padded = format!("{square} % {}", "-".repeat(400));
+    let was = document(&[&padded, &padded]);
+    let made = |pages: &[&str]| Answer {
+        facts: Vec::new(),
+        file: Some(document(pages)),
+    };
+    let mut making = Making::of(DocumentId(1), TOLD, false, was.into(), None);
+    making.landed(Asked::Shares, Ok(shares(false)));
+    making.landed(plain(Loss::Nothing), Ok(made(&[square, ""])));
+    making.landed(plain(Loss::Good), Ok(made(&[square, square])));
+    making.landed(plain(Loss::Least), Ok(made(&[square, square])));
+    let until_done = |making: &mut Making| {
+        let begun = Instant::now();
+        while making.interval().is_some() {
+            making.look(|| None);
+            assert!(begun.elapsed() < Duration::from_mins(1), "it never ended");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let titled = |making: &Making, title: &str| {
+        let rows = making.shown().rows;
+        rows.into_iter().find(|row| row.title == title)
+    };
+    assert!(making.look(|| None));
+    assert!(making.shown().works && making.is_ready());
+    until_done(&mut making);
+    assert!(titled(&making, "1 of 2 pages looks different").is_some());
+    let page = titled(&making, "Page 2").expect("it lost its square");
+    assert_eq!(page.sentence, "Nothing above says so.");
+    making.did(Did::Pressed(page.id));
+    until_done(&mut making);
+    let shown = making.shown();
+    assert!(shown.good && matches!(shown.rows[1].kind, Kind::Picture(_)));
+    assert!(making.goes_back());
+    assert!(!making.goes_back());
+    assert_eq!(making.shown().first, page.id);
+
+    making.did(Did::Pressed(Id::Choice(Choice::Good)));
+    until_done(&mut making);
+    assert!(titled(&making, "No page looks different").is_some());
+    assert_eq!(making.shown().first, Id::Choice(Choice::Good));
 }
 
 /// A dialogue that is put away while the worker is at work ends it.

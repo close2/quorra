@@ -271,6 +271,7 @@ fn a_frame_with_a_child_layer_re_encodes_instead_of_replaying() {
     builder
         .group(
             GroupSpec {
+                alpha_is_shape: false,
                 isolated: true,
                 knockout: false,
                 alpha: 0.5,
