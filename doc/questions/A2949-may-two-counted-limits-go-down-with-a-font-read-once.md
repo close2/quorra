@@ -1,5 +1,5 @@
 Status: complete
-Given: 2026-12-31, and on raising 2027-01-02, in conversation — transcribed by the round
+Given: 2026-12-31, in conversation — transcribed by the round
 Owes: lower the two launch bands to Q2949's proposed ones, and any page-turn row the same change takes below its band; write the standing rule (a limit may be lowered without asking) where rounds read about bands; write beside the bands when one may be raised without asking (below); trace the cause of the anonymous-memory rows of the confined path raised on 2027-01-01, or ask about them
 
 > please answer Q2949 as well: limits are allows allowed to go lower.
