@@ -59,6 +59,11 @@
 # bands at 914f4d8b6, the tree round 3544 started from, and inside them at 89f37504d; between the two stand the
 # rounds of the window's seat. Which of them it is, and why, is not traced.
 #
+# **These rows went down on 2027-01-02**, from three runs on one build and by the same widths: `back_worker` and
+# `ahead_worker` on BPC, WTPDF and EC3, and `frame_worker` on opt_demo. The wire's tables hash an address by one
+# multiplication, where they had the standard library's hasher, whose cost moved by an eighth of a turn with whether
+# the compiler inlined it (ADR 11735).
+#
 # **A round that moves a figure on purpose moves its band here and says why.** A round trip taken away is
 # a win to write down: a figure below its band fails too, so that the next change cannot give it back.
 # A figure with no line fails as well; `none` is a line that says it is not judged.
@@ -87,18 +92,18 @@ turn_sent_kib = 0.086 .. 0.088
 turn_received_kib = 148.4 .. 151.5
 turn_host_kinstructions = 1398 .. 1427
 turn_worker_kinstructions = 21987 .. 22441
-# back: sent 0.087, received 0.390, host 22.635, worker 406.390 to 406.814.
+# back: sent 0.087, received 0.390, host 22.635, worker 374.148.
 back_round_trips = 1
 back_sent_kib = 0.086 .. 0.088
 back_received_kib = 0.386 .. 0.394
 back_host_kinstructions = 21.6 .. 23.7
-back_worker_kinstructions = 402.3 .. 410.9
-# ahead: sent 0.087, received 148.886, host 1803.889 to 1804.335, worker 2450.632 to 2451.951.
+back_worker_kinstructions = 370.4 .. 377.9
+# ahead: sent 0.087, received 148.886, host 1803.889 to 1804.335, worker 1972.293 to 1973.224.
 ahead_round_trips = 1
 ahead_sent_kib = 0.086 .. 0.088
 ahead_received_kib = 147.3 .. 150.4
 ahead_host_kinstructions = 1785 .. 1823
-ahead_worker_kinstructions = 2426 .. 2477
+ahead_worker_kinstructions = 1952 .. 1993
 # beside: worker 11624.812 to 11632.914.
 beside_worker_kinstructions = 11508 .. 11750
 # pointer: bytes 0.434.
@@ -132,18 +137,18 @@ turn_sent_kib = 0.086 .. 0.088
 turn_received_kib = 64.4 .. 65.8
 turn_host_kinstructions = 592.2 .. 604.4
 turn_worker_kinstructions = 7366 .. 7517
-# back: sent 0.087, received 0.308, host 18.639, worker 531.002 to 531.526.
+# back: sent 0.087, received 0.308, host 18.639, worker 485.647.
 back_round_trips = 1
 back_sent_kib = 0.086 .. 0.088
 back_received_kib = 0.304 .. 0.312
 back_host_kinstructions = 17.6 .. 19.7
-back_worker_kinstructions = 525.6 .. 536.9
-# ahead: sent 0.087, received 115.141, host 1233.439 to 1233.713, worker 1244.661 to 1245.479.
+back_worker_kinstructions = 480.7 .. 490.6
+# ahead: sent 0.087, received 115.141, host 1233.439 to 1233.713, worker 1096.718 to 1097.310.
 ahead_round_trips = 1
 ahead_sent_kib = 0.086 .. 0.088
 ahead_received_kib = 113.9 .. 116.3
 ahead_host_kinstructions = 1221 .. 1247
-ahead_worker_kinstructions = 1232 .. 1258
+ahead_worker_kinstructions = 1085 .. 1109
 # beside: worker 22556.354 to 22576.806.
 beside_worker_kinstructions = 22330 .. 22803
 # pointer: bytes 0.385.
@@ -177,18 +182,18 @@ turn_sent_kib = 0.086 .. 0.088
 turn_received_kib = 93.5 .. 95.5
 turn_host_kinstructions = 851.7 .. 869.5
 turn_worker_kinstructions = 39326 .. 40123
-# back: sent 0.087, received 0.350, host 20.427 to 20.491, worker 711.351 to 711.632.
+# back: sent 0.087, received 0.350, host 20.427 to 20.491, worker 628.866.
 back_round_trips = 1
 back_sent_kib = 0.086 .. 0.088
 back_received_kib = 0.346 .. 0.354
 back_host_kinstructions = 19.4 .. 21.8
-back_worker_kinstructions = 704.2 .. 718.8
-# ahead: sent 0.087, received 129.257, host 1171.755 to 1171.859, worker 828.415 to 829.384.
+back_worker_kinstructions = 622.5 .. 635.2
+# ahead: sent 0.087, received 129.257, host 1171.755 to 1171.859, worker 733.758 to 734.113.
 ahead_round_trips = 1
 ahead_sent_kib = 0.086 .. 0.088
 ahead_received_kib = 127.9 .. 130.6
 ahead_host_kinstructions = 1160 .. 1184
-ahead_worker_kinstructions = 820.1 .. 837.7
+ahead_worker_kinstructions = 726.4 .. 741.5
 # beside: worker 67898.226 to 67898.374.
 beside_worker_kinstructions = 67219 .. 68578
 # pointer: bytes 0.438.
@@ -269,12 +274,12 @@ open_sent_kib = 0.072 .. 0.075
 open_received_kib = 0.131 .. 0.135
 open_host_kinstructions = 5.5 .. 7.6
 open_worker_kinstructions = 254.8 .. 260.0
-# frame: sent 0.180, received 53.137, host 529.142 to 529.217, worker 3262.888 to 3263.159, anon 2.949 to 2.953.
+# frame: sent 0.180, received 53.137, host 529.142 to 529.217, worker 3226.038 to 3226.043, anon 2.949 to 2.953.
 frame_round_trips = 3
 frame_sent_kib = 0.178 .. 0.182
 frame_received_kib = 52.6 .. 53.7
 frame_host_kinstructions = 523.8 .. 540.3
-frame_worker_kinstructions = 3230 .. 3296
+frame_worker_kinstructions = 3193 .. 3259
 frame_anon_mib = 2.8 .. 3.6
 # beside: worker 10.473.
 beside_worker_kinstructions = 9.4 .. 11.5

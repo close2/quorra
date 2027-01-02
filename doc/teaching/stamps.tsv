@@ -389,8 +389,8 @@ how-a-page-lands-on-the-screen.md	Stage 6	raster/crates/raster-gpu/src/shaders/c
 how-a-page-lands-on-the-screen.md	Stage 6	raster/crates/raster-gpu/src/shaders/reduce.wgsl	6b2f8026b8a5a389
 how-a-page-lands-on-the-screen.md	Stage 7	crates/render-raster/src/present.rs	9a4adeb366187cd3
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-confined/src/lib.rs	bcb1082ce9daef97
-how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-confined/src/protocol	496600958756577a
-how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-confined/src/protocol.rs	6d9b5addd8d17819
+how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-confined/src/protocol	7ca16484ecf331c3
+how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-confined/src/protocol.rs	a95bab2de0a4c904
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-core/src/command.rs	f914105037efaaef
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-core/src/elsewhere.rs	14311a62295a41ed
 how-a-page-lands-on-the-screen.md	Stage 7	crates/viewer-core/src/event.rs	a2349bf3abdf937b

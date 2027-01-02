@@ -40,9 +40,11 @@
 //! | `by_method` | whether an operation is allowed, and which pages have marks for removal |
 //! | `steps` | what *Undo* and *Redo* would do |
 //! | `measurement` | §12.9's measurement and a located point |
+//! | `address` | a table keyed by the addresses of this process's own objects |
 //! | `panels`, `display_list`, `windowed`, `script_dialogues`, `published_policy` | the larger payloads |
 //! | `script_calls` | a call on the window's script runner, and its answer |
 
+mod address;
 mod answer;
 mod by_method;
 pub(crate) mod changes;

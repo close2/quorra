@@ -78,6 +78,7 @@ use pdf_render::{
     Stroke, SurfacePatch, Transfer, Transform, Triangle, mask_depth,
 };
 
+use super::address::ByAddress;
 use super::wire::{Counts, Element};
 use super::{ProtocolError, Reader, Writer};
 
@@ -964,16 +965,18 @@ struct Tables {
 }
 
 /// One table of shared objects, and where each of them went.
+///
+/// `order` holds every object `at` names, so an address stays its object's while the table stands.
 struct Interned<T: ?Sized> {
     order: Vec<Arc<T>>,
-    at: HashMap<usize, u32>,
+    at: ByAddress<u32>,
 }
 
 impl<T: ?Sized> Default for Interned<T> {
     fn default() -> Self {
         Self {
             order: Vec::new(),
-            at: HashMap::new(),
+            at: ByAddress::default(),
         }
     }
 }
