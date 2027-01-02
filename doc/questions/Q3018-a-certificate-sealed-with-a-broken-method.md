@@ -1,6 +1,6 @@
 # Q3018 — May a signature be called valid when a certificate behind it was sealed with a broken method?
 
-Source: round 3568, finding 3568-21, ADR 11766; `A1172` and `A3016` on the methods themselves.
+Source: round 3568, finding 3568-21, ADR 11765; `A1172` and `A3016` on the methods themselves.
 Status: **open** — answered when `A3018-a-certificate-sealed-with-a-broken-method.md` exists beside this file.
 The work goes on without it: the sentence of option 1 is built, and the word *valid* stays until the answer.
 
