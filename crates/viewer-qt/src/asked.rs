@@ -1,10 +1,9 @@
-//! The two dialogues that both the window of a document and the one without put up, as `cpp/dialogues.cpp`
-//! reads them: a list ([`AList`], ADR 11330) and the choice of an archive file ([`AnArchive`], ADR 1966).
-//! Each is handed to the C++ side for as long as its dialogue is up, and comes back with the answer in it.
+//! The dialogue that is a list, as `cpp/dialogues.cpp` reads it ([`AList`], ADR 11330): both the window of a
+//! document and the one without put it up. It is handed to the C++ side for as long as the dialogue is up, and
+//! comes back with the answer in it.
 
 use std::path::PathBuf;
 
-use viewer_host::archiving::{CHOOSING, CHOOSING_TITLE, Choosing};
 use viewer_host::for_people::ENDINGS;
 use viewer_host::list_dialogue::{Judged, ListAnswer, ListAsked, ListRow, Role, Typed};
 
@@ -146,81 +145,5 @@ impl AList {
     pub(crate) fn answered(&mut self, row: i32, other: bool) {
         self.on(row);
         self.answer.other = other;
-    }
-}
-
-/// The choice of an archive file.
-#[derive(Debug)]
-pub(crate) struct AnArchive {
-    choosing: Choosing,
-}
-
-impl AnArchive {
-    /// The dialogue that begins on what `choosing` holds.
-    pub(crate) const fn of(choosing: Choosing) -> Self {
-        Self { choosing }
-    }
-
-    /// What it stands on.
-    pub(crate) fn asked(&self) -> viewer_core::Archiving {
-        self.choosing.chosen()
-    }
-
-    /// The person chose the target and the profile at these indices.
-    pub(crate) fn chosen(&mut self, target: i32, profile: i32) {
-        if let (Ok(target), Ok(profile)) = (usize::try_from(target), usize::try_from(profile)) {
-            self.choosing.set_target(target);
-            self.choosing.set_profile(profile);
-        }
-    }
-
-    /// The dialogue's title.
-    #[expect(clippy::unused_self, reason = "the bridge asks what it is given")]
-    pub(crate) fn title(&self) -> String {
-        CHOOSING_TITLE.to_owned()
-    }
-
-    /// What the dialogue says under its title.
-    #[expect(clippy::unused_self, reason = "the bridge asks what it is given")]
-    pub(crate) fn about(&self) -> String {
-        CHOOSING.to_owned()
-    }
-
-    /// The targets, in the order offered.
-    pub(crate) fn targets(&self) -> Vec<String> {
-        self.choosing
-            .targets()
-            .iter()
-            .map(ToString::to_string)
-            .collect()
-    }
-
-    /// The profiles' names, in the order offered.
-    pub(crate) fn profiles(&self) -> Vec<String> {
-        self.choosing
-            .profiles()
-            .iter()
-            .map(|offered| offered.name.clone())
-            .collect()
-    }
-
-    /// Each profile's sentence, beside [`Self::profiles`]'s names.
-    pub(crate) fn sentences(&self) -> Vec<String> {
-        self.choosing
-            .profiles()
-            .iter()
-            .map(|offered| offered.sentence.clone())
-            .collect()
-    }
-
-    /// The target the dialogue starts on, as an index into [`Self::targets`]: the held
-    /// choice's where the window holds one (ADR 2001).
-    pub(crate) fn target_start(&self) -> i32 {
-        i32::try_from(self.choosing.target_index()).unwrap_or(0)
-    }
-
-    /// The profile the dialogue starts on, as an index into [`Self::profiles`].
-    pub(crate) fn profile_start(&self) -> i32 {
-        i32::try_from(self.choosing.profile_index()).unwrap_or(0)
     }
 }

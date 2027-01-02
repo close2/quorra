@@ -8,11 +8,11 @@ use viewer_host::errand::{Errand, HEADING};
 use viewer_host::list_dialogue::ListAsked;
 use viewer_host::message_line::ActDoes;
 use viewer_host::remembered::pictures;
-use viewer_host::smaller::{Did, Id};
+use viewer_host::smaller::{Did, Id, Shown};
 use viewer_host::start::{self, Came, Start};
 
-use crate::asked::{AList, AnArchive};
-use crate::bridge::ffi::QtSmaller;
+use crate::asked::AList;
+use crate::bridge::ffi::{QtDrawing, QtSmaller};
 
 /// [`Start`], with what the desktop's own list is to be told of it (ADR 11406).
 #[derive(Debug)]
@@ -163,11 +163,7 @@ impl Starting {
 
 /// The errands that need no document on the screen (ADR 11657). What each call is for stands at its
 /// declaration in `crate::bridge`.
-#[expect(
-    clippy::unused_self,
-    clippy::unnecessary_box_returns,
-    reason = "the bridge calls them so"
-)]
+#[expect(clippy::unused_self, reason = "the bridge calls them so")]
 impl Starting {
     pub(crate) fn tiles(&self) -> Vec<String> {
         let words = |one: Errand| [one.command(), one.sentence(), one.asks_for()];
@@ -209,8 +205,7 @@ impl Starting {
         match self.start.desk().map(Desk::stage) {
             None | Some(Stage::Nothing) => 0,
             Some(Stage::Asks(_)) => 1,
-            Some(Stage::Smaller(_)) => 2,
-            Some(Stage::Archive(_)) => 3,
+            Some(Stage::InRows(_)) => 2,
         }
     }
 
@@ -298,14 +293,19 @@ impl Starting {
     }
 
     pub(crate) fn smaller(&self) -> QtSmaller {
-        crate::host::stated_smaller(match self.start.desk().map(Desk::stage) {
-            Some(Stage::Smaller(shown)) => Some(*shown),
+        crate::host::stated_smaller(self.in_rows())
+    }
+
+    /// The dialogue that is rows, where it is up.
+    fn in_rows(&self) -> Option<Shown> {
+        match self.start.desk().map(Desk::stage) {
+            Some(Stage::InRows(shown)) => Some(*shown),
             _ => None,
-        })
+        }
     }
 
     fn smaller_did(&mut self, did: Did) {
-        self.desk(|desk| desk.smaller_did(did, || None));
+        self.desk(|desk| desk.did(did, || None));
     }
 
     pub(crate) fn smaller_pressed(&mut self, id: u32) {
@@ -318,6 +318,30 @@ impl Starting {
         if let Some(id) = Id::numbered(id) {
             self.smaller_did(Did::Typed(id, typed.to_owned()));
         }
+    }
+
+    pub(crate) fn smaller_held(&mut self, id: u32, down: bool) {
+        if let Some(id) = Id::numbered(id) {
+            self.smaller_did(Did::Held(id, down));
+        }
+    }
+
+    pub(crate) fn smaller_drawing(&self, original: bool) -> QtDrawing {
+        crate::host::stated_drawing(self.in_rows().as_ref(), original)
+    }
+
+    pub(crate) fn smaller_goes_back(&mut self) -> bool {
+        self.start.desk_mut().is_some_and(Desk::goes_back)
+    }
+
+    pub(crate) fn smaller_goes_on(&mut self) -> bool {
+        let desk = self.start.desk_mut();
+        desk.is_some_and(|desk| desk.goes_on(|| None))
+    }
+
+    pub(crate) fn smaller_copied(&mut self) -> String {
+        let desk = self.start.desk_mut();
+        desk.and_then(Desk::for_the_clipboard).unwrap_or_default()
     }
 
     pub(crate) fn smaller_stopped(&mut self) {
@@ -338,23 +362,5 @@ impl Starting {
 
     pub(crate) fn save(&mut self, path: &str) {
         self.desk(|desk| desk.save(std::path::Path::new(path)));
-    }
-
-    pub(crate) fn errand_archive(&self) -> Box<AnArchive> {
-        let choosing = match self.start.desk().map(Desk::stage) {
-            Some(Stage::Archive(choosing)) => choosing.clone(),
-            _ => viewer_host::archiving::Choosing::new(),
-        };
-        Box::new(AnArchive::of(choosing))
-    }
-
-    pub(crate) fn errand_archive_answer(&mut self, choosing: &AnArchive, chosen: bool) {
-        self.desk(|desk| {
-            if chosen {
-                desk.archive_chosen(choosing.asked());
-            } else {
-                desk.put_away();
-            }
-        });
     }
 }

@@ -10,11 +10,13 @@ use super::reset_of_no_form::a_link_performing;
 use super::states_drawn_as_normal::{RING, a_circle_drawn};
 use super::triggers_that_never_fire::a_document;
 use super::*;
+use crate::shown::{annotation_subtypes, shown};
 use pdf_archive_convert::Configuration;
 use pdf_archive_convert::profiles::named;
 
-/// Converts under `plan`, and holds the output to no statement and the source's own page count.
-fn assert_nothing_stated(source: &[u8], plan: &ArchivePlan, row: &str, label: &str) {
+/// Converts under `plan`, and holds the output to no statement, the source's own page count, the
+/// annotations the source has and the page it shows. Returns the output.
+fn assert_nothing_stated(source: &[u8], plan: &ArchivePlan, row: &str, label: &str) -> Vec<u8> {
     let (report, output) = convert_with_plan(source, plan);
     let output =
         output.unwrap_or_else(|| panic!("{label}: it converts\n{}", conversion(&report).render()));
@@ -33,8 +35,18 @@ fn assert_nothing_stated(source: &[u8], plan: &ArchivePlan, row: &str, label: &s
     );
     assert_eq!(conversion(&report).statement, None, "{label}");
     assert!(conversion(&report).preserved.is_empty(), "{label}");
-    let document = Document::open_with_limits(output, Limits::DEFAULT).expect("it opens");
+    let document = Document::open(output.clone()).expect("it opens");
     assert_eq!(pdf_model::Pages::new(&document).len(), 1, "{label}");
+    assert_eq!(
+        annotation_subtypes(&output),
+        annotation_subtypes(source),
+        "{label}: the annotations stay"
+    );
+    assert!(
+        shown(&output) == shown(source),
+        "{label}: the page shows what it showed"
+    );
+    output
 }
 
 #[test]
@@ -116,11 +128,16 @@ fn a_packet_nothing_is_cut_from_is_not_laid_out() {
             stopped: config.stopped(target),
             ..plan_from(text, target)
         };
-        assert_nothing_stated(
+        let output = assert_nothing_stated(
             &source,
             &plan,
             "metadata/properties-use-known-schemas",
             profile,
+        );
+        let packet = document_packet(&output);
+        assert!(
+            String::from_utf8_lossy(&packet).contains("Ada Writer"),
+            "{profile}: the creator is still named"
         );
     }
 }

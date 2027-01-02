@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <utility>
 
+#include <QClipboard>
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QEvent>
@@ -18,6 +19,7 @@
 #include <QFont>
 #include <QFontMetrics>
 #include <QFrame>
+#include <QGuiApplication>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLayout>
@@ -369,13 +371,31 @@ void Errands::putUp()
             };
         };
         SmallerAsks asks;
-        asks.pressed = does([](Starting& start, std::uint32_t id) { start.smaller_pressed(id); });
+        asks.pressed = does([](Starting& start, std::uint32_t id) {
+            start.smaller_pressed(id);
+            if (const QString copied = text(start.smaller_copied()); !copied.isEmpty()) {
+                QGuiApplication::clipboard()->setText(copied);
+            }
+        });
         asks.typed = does([](Starting& start, std::uint32_t id, const QString& typed) {
             start.smaller_typed(id, str(typed.toUtf8()));
         });
+        asks.held = does([](Starting& start, std::uint32_t id, bool down) { start.smaller_held(id, down); });
+        asks.back = [this] {
+            const bool went = start_.smaller_goes_back();
+            show();
+            return went;
+        };
+        asks.drawing = [this](bool original) { return start_.smaller_drawing(original); };
         asks.stopped = does([](Starting& start) { start.smaller_stopped(); });
         asks.closed = does([](Starting& start) { start.smaller_closed(); });
-        asks.on = [this] { askWhere(); };
+        asks.on = [this] {
+            const bool ready = start_.smaller_goes_on();
+            show();
+            if (ready) {
+                askWhere();
+            }
+        };
         auto* dialog = new SmallerDialog(&window_, std::move(asks), start_.smaller());
         dialog->setAttribute(Qt::WA_DeleteOnClose);
         dialog->setWindowModality(Qt::WindowModal);
@@ -383,19 +403,12 @@ void Errands::putUp()
         dialog->open();
         return;
     }
-    case 3: {
-        rust::Box<AnArchive> choosing = start_.errand_archive();
-        const bool chosen = putUpAnArchive(window_, *choosing);
-        start_.errand_archive_answer(*choosing, chosen);
-        show();
-        return;
-    }
     default:
         return;
     }
 }
 
-/// Where the smaller copy goes.
+/// Where the new file goes.
 void Errands::askWhere()
 {
     const auto asked = start_.asks_where();

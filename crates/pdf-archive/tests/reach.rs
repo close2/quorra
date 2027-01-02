@@ -103,6 +103,9 @@ fn an_object_no_reference_names_is_unreferenced() {
     );
 }
 
+/// The row that asks an `ICCBased` space for its profile.
+const PROFILE_ROW: &str = "graphics/icc-profiles-carry-the-tags-a-permitted-edition-requires";
+
 /// The exemption's premise: a category entry whose name the content stream never states.
 const UNINVOKED_STATE: &str = "5 0 obj\n<< /Type /ExtGState /TR /Identity >>\nendobj\n";
 
@@ -138,6 +141,39 @@ fn a_named_resource_the_stream_invokes_exempts_nothing() {
         exam.exempt().is_empty(),
         "the associated content stream states /GS0, so the resource is used for rendering"
     );
+}
+
+/// ISO 32000-2 §8.6.5.6: where the resources hold a default for the device space `rg`, `g` or `k`
+/// selects, that default is the space of the operation, and the stream never says its name. So what
+/// it leads to is used for rendering, is judged, and is nothing a converter may remove.
+#[test]
+fn a_default_colour_space_is_used_though_no_stream_names_it() {
+    for (default, paint) in [
+        ("DefaultGray", "0.5 g"),
+        ("DefaultRGB", "1 0 0 rg"),
+        ("DefaultCMYK", "0 0 0 1 k"),
+    ] {
+        let document = page_with(
+            &format!("<< /ColorSpace << /{default} 5 0 R /C0 6 0 R >> >>"),
+            &format!("{paint} 0 0 200 200 re f"),
+            "5 0 obj\n[/ICCBased 99 0 R]\nendobj\n6 0 obj\n[/ICCBased 98 0 R]\nendobj\n",
+        );
+        let exam = Examination::new(&document, Target::Two(Level::B));
+        let exempt = exam.exempt();
+        assert!(!exempt.holds(ObjectId::new(5, 0)), "{default}");
+        assert!(exempt.holds(ObjectId::new(6, 0)), "a space nothing selects");
+        assert!(
+            exempt
+                .removable_entries(&exam)
+                .iter()
+                .all(|entry| !entry.name.as_bytes().starts_with(b"Default")),
+            "{default} would take the colour with it"
+        );
+        assert!(
+            failed(&document, Target::Two(Level::B)).contains(&PROFILE_ROW),
+            "{default} names no stream and the page paints through it"
+        );
+    }
 }
 
 /// ISO 32000-2 §8.9.7: an inline image's samples, between `ID` and `EI`, are data rather than

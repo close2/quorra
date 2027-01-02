@@ -3487,6 +3487,8 @@ ISO 19005-2 6.8, ISO 19005-4 6.9 · today **`derive` built, `discard` built** (A
   naming part 1 or 3 is passed over, a claim this validator cannot judge, and one naming no part
   fails, because it has established nothing the section's condition rests on (ADR 2278).
 
+- **An attached PDF** is converted by this converter itself and stays an attached file where the row
+  says `attached-pdf = "convert"`; one it cannot convert takes the row's own steps (ADR 11651).
 - **Mitigation** — this is `doc/rfc/0007` section 4.6's flagship and the catalogue confirms its four
   answers, in order of preference: **attach unchanged** (4f and 4e, nothing lost and nothing
   derived); **convert the attachment to PDF/A and attach the result**, which is running this whole

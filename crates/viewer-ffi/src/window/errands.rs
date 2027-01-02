@@ -188,7 +188,7 @@ impl Window {
         self.state.messages.page_seen(front);
         match errand {
             Errand::Smaller => self.smaller_open(),
-            Errand::Archive => self.ask_to_archive(),
+            Errand::Archive => self.archive_or_offer(),
             Errand::BlackOut => {}
         }
     }

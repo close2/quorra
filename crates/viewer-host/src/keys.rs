@@ -571,11 +571,11 @@ pub enum WindowAct {
     ///
     /// **A window act rather than a [`Command`], for [`Self::Print`]'s reason turned round**:
     /// [`viewer_core::Command::Archive`] asks the policy, but the target and the profile are a
-    /// window's to hold — chosen by `--archive`, or on the card or dialogue this key puts up where
-    /// none was chosen yet — rather than a command sent with nothing to fill it (ADRs 1954, 1966).
+    /// window's to hold — chosen by `--archive`, or in the three steps this key opens where none was — rather
+    /// than a command sent with nothing to fill it (ADRs 1954, 11667).
     Archive,
-    /// Put the archive chooser up again in a window that has chosen, so that the next conversion
-    /// is to another target or under another profile ([`crate::archiving::Choosing`], ADR 1985).
+    /// Open the three steps of an archive copy in a window that holds a choice too, so that the next
+    /// conversion is to another target or under another profile ([`crate::archiving::steps`], ADR 11667).
     ChooseArchive,
     /// Stop the conversion running in this window: its worker is ended and nothing is written
     /// ([`crate::archiving::Converter::stop`], ADR 4442). With none running it is Escape's own
@@ -1033,7 +1033,7 @@ fn alt_meaning(key: Key, held: Modifiers, mode: Mode) -> Option<Meaning> {
 ///
 /// **Shift changes a row only where it is written here**: redoing beside undoing, the search
 /// backwards beside the search, and three rows that are commands of their own. Ctrl + Shift + A
-/// puts the archive chooser up again, on Shift + A's key with Control added (ADR 1985); Ctrl +
+/// opens the archive's three steps, on Shift + A's key with Control added (ADRs 1985, 11667); Ctrl +
 /// Shift + R saves what Shift + R fetched (ADR 4216); Ctrl + Shift + P is the preferences, beside
 /// the comma every other program has them on. Ctrl + Shift + D means nothing. Everywhere else a
 /// person holding a third key down has not asked for another meaning, and on many keyboards `+` is
@@ -1083,7 +1083,7 @@ pub fn ctrl_meaning(system: System, key: Key, held: Modifiers, mode: Mode) -> Op
         // §7.6.4.2's bit 3 is asked by the message this act sends once the window knows what
         // sheet the person chose; the key names the job (ADR 1180).
         // The preferences dialogue on the letter it is named after, with Control and Shift as the
-        // archive chooser's row has them, and gone while a presentation runs for that row's reason
+        // archive dialogue's row has them, and gone while a presentation runs for that row's reason
         // (ADR 4191). Before Print's row, which takes every other Control + P.
         Key::P if held.shift => {
             if matches!(mode, Mode::Presenting) {
@@ -1101,7 +1101,7 @@ pub fn ctrl_meaning(system: System, key: Key, held: Modifiers, mode: Mode) -> Op
         // find bar and the strip of open documents are both chrome the clause takes away — and a
         // key whose only effect is on something nobody can see is a key with no effect
         // (ADRs 1192, 1264).
-        // The panel, the preferences and the file command go with them, for the archive chooser's
+        // The panel, the preferences and the file command go with them, for the archive dialogue's
         // reason below.
         Key::F
         | Key::G
@@ -1140,14 +1140,14 @@ pub fn ctrl_meaning(system: System, key: Key, held: Modifiers, mode: Mode) -> Op
         // what Table 29's `FullScreen` shows none of — so this row goes with the three above while
         // a presentation is running (ADR 1275).
         Key::O => Meaning::Window(WindowAct::OpenDocument),
-        // The archive chooser again, for the row above's reason taken away while a presentation
+        // The archive dialogue again, for the row above's reason taken away while a presentation
         // is running: a dialogue is a window of its own, and `quorra`'s card covers the page.
         Key::A if held.shift && !matches!(mode, Mode::Presenting) => {
             Meaning::Window(WindowAct::ChooseArchive)
         }
         Key::A if !held.shift => Meaning::Send(Command::Select(Selection::All)),
         // What Shift + R fetched written into the document, on that key with Control added as the
-        // archive chooser's row adds it to Shift + A; Control alone with `r` has no row
+        // archive dialogue's row adds it to Shift + A; Control alone with `r` has no row
         // (ADR 4216).
         Key::R if held.shift => Meaning::Window(WindowAct::SaveRevocation),
         // With Shift the page in front goes, as in other editors (ADR 10756).
@@ -1969,7 +1969,7 @@ mod tests {
             meaning(Key::F, Modifiers::CTRL, Mode::Reading, Waiting::Nothing),
             Some(Meaning::Window(WindowAct::Find))
         ));
-        // Shift with Control and P is the preferences dialogue, on the archive chooser's rule of
+        // Shift with Control and P is the preferences dialogue, on the archive dialogue's rule of
         // Control and Shift on the letter a dialogue is named after (ADRs 1985, 4191).
         assert!(matches!(
             meaning(
@@ -2065,7 +2065,7 @@ mod tests {
         assert!(meaning(Key::R, Modifiers::CTRL, Mode::Reading, Waiting::Nothing).is_none());
     }
 
-    /// Ctrl + Shift + A puts the archive chooser up again, Shift + A still converts, and Ctrl + A
+    /// Ctrl + Shift + A puts the archive dialogue up again, Shift + A still converts, and Ctrl + A
     /// alone selects everything (ADRs 1985, 10756).
     #[test]
     fn control_and_shift_a_chooses_the_conversion_again() {

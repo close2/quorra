@@ -12,9 +12,9 @@ use viewer_host::errand::Errand;
 use viewer_host::errand::desk::{Desk, STOP, Stage};
 use viewer_host::list_dialogue::{ListAnswer, ListAsked, ListRow, Role};
 use viewer_host::start::{Came, Start};
-use viewer_ui::chrome::{ArchiveCard, ArchivePress, Chrome, SmallerCard, SmallerPress};
+use viewer_ui::chrome::{Chrome, SmallerCard, SmallerPress};
 use winit::event_loop::ControlFlow;
-use winit::keyboard::{Key, NamedKey};
+use winit::keyboard::Key;
 
 use super::{FILE, Row, Starting, TYPE_OR_DROP};
 
@@ -38,8 +38,8 @@ pub(super) enum Up {
     Question,
     /// What is next.
     Next,
-    Smaller,
-    Archive,
+    /// The errand's own dialogue, which is rows.
+    InRows,
 }
 
 impl Up {
@@ -53,8 +53,7 @@ impl Up {
 #[derive(Debug, Default)]
 pub(super) struct Cards {
     pub(super) up: Up,
-    smaller: SmallerCard,
-    archive: ArchiveCard,
+    in_rows: SmallerCard,
     /// The number of the stage that is shown.
     number: u64,
 }
@@ -62,13 +61,12 @@ pub(super) struct Cards {
 impl Cards {
     /// The card that is no list, in words.
     pub(super) fn aloud(&self) -> Option<Asked> {
-        self.smaller.aloud().or_else(|| self.archive.aloud())
+        self.in_rows.aloud()
     }
 
     /// The card that is no list.
     pub(super) fn draw(&self, chrome: &Chrome, window: (u32, u32, f32)) -> Option<DisplayList> {
-        let smaller = self.smaller.draw(chrome, window);
-        smaller.or_else(|| self.archive.draw(chrome, window))
+        self.in_rows.draw(chrome, window)
     }
 }
 
@@ -121,7 +119,7 @@ impl Starting {
                 true
             }
             // A file is not what this card asks for.
-            Up::Place | Up::Question | Up::Next | Up::Smaller | Up::Archive => false,
+            Up::Place | Up::Question | Up::Next | Up::InRows => false,
         }
     }
 
@@ -163,16 +161,11 @@ impl Starting {
             return;
         }
         self.cards.number = desk.number();
-        self.cards.smaller.close();
-        let _closed = self.cards.archive.take();
+        self.cards.in_rows.close();
         self.cards.up = match desk.stage() {
             Stage::Nothing => Up::Front,
             Stage::Asks(_) => Up::Question,
-            Stage::Smaller(_) => Up::Smaller,
-            Stage::Archive(choosing) => {
-                self.cards.archive.show(choosing.clone());
-                Up::Archive
-            }
+            Stage::InRows(_) => Up::InRows,
         };
     }
 
@@ -181,7 +174,7 @@ impl Starting {
         self.card.close();
         let desk = self.start.desk();
         match self.cards.up {
-            Up::Front | Up::Archive => {}
+            Up::Front => {}
             Up::File(errand) => self.show_what_it_asks_for(errand),
             Up::Place => {
                 let title = desk.and_then(Desk::asks_where);
@@ -199,9 +192,9 @@ impl Starting {
                     self.card.show(written.next_asked());
                 }
             }
-            Up::Smaller => {
-                if let Some(Stage::Smaller(shown)) = desk.map(Desk::stage) {
-                    self.cards.smaller.show(*shown);
+            Up::InRows => {
+                if let Some(Stage::InRows(shown)) = desk.map(Desk::stage) {
+                    self.cards.in_rows.show(*shown);
                 }
             }
         }
@@ -240,8 +233,8 @@ impl Starting {
         match self.cards.up {
             Up::Front => {}
             Up::File(_) | Up::Next => self.cards.up = Up::Front,
-            Up::Place => self.cards.up = Up::Smaller,
-            Up::Question | Up::Smaller | Up::Archive => self.desk(Desk::put_away),
+            Up::Place => self.cards.up = Up::InRows,
+            Up::Question | Up::InRows => self.desk(Desk::put_away),
         }
         self.show();
     }
@@ -265,9 +258,9 @@ impl Starting {
         let place = super::place(self.path.trim(), std::env::var_os("HOME").as_deref());
         self.path.clear();
         // One that was not written leaves the dialogue, and its line says why.
-        self.cards.up = Up::Smaller;
+        self.cards.up = Up::InRows;
         self.desk(|desk| desk.save(&place));
-        if self.cards.up == Up::Smaller {
+        if self.cards.up == Up::InRows {
             self.says = self.what_the_errand_says().join(" ");
             self.begin_the_place();
         }
@@ -281,7 +274,7 @@ impl Starting {
         };
         let begins = folder.unwrap_or_default().join(name);
         self.path = begins.to_string_lossy().into_owned();
-        self.cards.smaller.close();
+        self.cards.in_rows.close();
         self.cards.up = Up::Place;
     }
 
@@ -304,69 +297,40 @@ impl Starting {
 
     /// A key on a card without a name to type. Whether the window is done.
     pub(super) fn errand_key(&mut self, key: &Key<&str>) -> bool {
-        match self.cards.up {
-            Up::Smaller => {
-                let press = self.cards.smaller.key(key);
-                self.smaller_pressed(press);
-            }
-            Up::Archive => {
-                let archive = &mut self.cards.archive;
-                let moved = match key {
-                    Key::Named(NamedKey::ArrowLeft) => archive.move_target(-1),
-                    Key::Named(NamedKey::ArrowRight) => archive.move_target(1),
-                    Key::Named(NamedKey::ArrowUp) => archive.move_profile(-1),
-                    Key::Named(NamedKey::ArrowDown) => archive.move_profile(1),
-                    Key::Named(NamedKey::Escape) => {
-                        self.put_the_errand_away();
-                        false
-                    }
-                    Key::Named(NamedKey::Enter) => {
-                        if let Some(choosing) = archive.take() {
-                            self.desk(|desk| desk.archive_chosen(choosing.chosen()));
-                            self.show();
-                        }
-                        false
-                    }
-                    _ => false,
-                };
-                if moved {
-                    self.draw();
-                    self.speak();
-                }
-            }
-            _ => {
-                let press = self.card.key(key);
-                return self.pressed(&press);
-            }
+        if self.cards.up == Up::InRows {
+            let press = self.cards.in_rows.key(key);
+            self.in_rows_pressed(press);
+            return false;
         }
-        false
+        let press = self.card.key(key);
+        self.pressed(&press)
     }
 
     /// The pointer pressed at `at`. Whether the window is done.
     pub(super) fn pressed_at(&mut self, at: (f32, f32)) -> bool {
         let size = self.size();
-        match self.cards.up {
-            Up::Smaller => {
-                let press = self.cards.smaller.press(&self.chrome, at, size);
-                self.smaller_pressed(press);
-                false
-            }
-            Up::Archive => {
-                let press = self.cards.archive.press(&self.chrome, at, size);
-                if press == ArchivePress::Chose {
-                    self.draw();
-                    self.speak();
-                }
-                false
-            }
-            _ => {
-                let press = self.card.press(&self.chrome, at, size);
-                self.pressed(&press)
-            }
+        if self.cards.up == Up::InRows {
+            let press = self.cards.in_rows.press(&self.chrome, at, size);
+            self.in_rows_pressed(press);
+            return false;
         }
+        let press = self.card.press(&self.chrome, at, size);
+        self.pressed(&press)
     }
 
-    fn smaller_pressed(&mut self, press: SmallerPress) {
+    /// A key or the pointer was let go of: a page that is looked at is shown as it will be again.
+    pub(super) fn lets_go(&mut self) {
+        let let_go = self.cards.in_rows.let_go();
+        self.in_rows_pressed(let_go);
+    }
+
+    /// The wheel was turned, `down` or up: along a page that is looked at.
+    pub(super) fn wheel(&mut self, down: bool) {
+        let went = self.cards.in_rows.wheel(down);
+        self.in_rows_pressed(went);
+    }
+
+    pub(super) fn in_rows_pressed(&mut self, press: SmallerPress) {
         match press {
             SmallerPress::Nothing => {}
             SmallerPress::Moved => {
@@ -374,12 +338,32 @@ impl Starting {
                 self.speak();
             }
             SmallerPress::Did(did) => {
-                self.desk(|desk| desk.smaller_did(did, || None));
+                let mut copied = None;
+                self.desk(|desk| {
+                    desk.did(did, || None);
+                    copied = desk.for_the_clipboard();
+                });
+                if let Some(Err(error)) = copied.map(|text| self.clipboard.put(&text)) {
+                    viewer_host::tell!("note: {error}, so nothing was copied");
+                }
                 self.show();
             }
             SmallerPress::Closed => self.put_the_errand_away(),
+            SmallerPress::Back => {
+                let mut went = false;
+                self.desk(|desk| went = desk.goes_back());
+                if went {
+                    self.show();
+                } else {
+                    self.put_the_errand_away();
+                }
+            }
             SmallerPress::Goes => {
-                self.begin_the_place();
+                let mut ready = false;
+                self.desk(|desk| ready = desk.goes_on(|| None));
+                if ready {
+                    self.begin_the_place();
+                }
                 self.show();
             }
         }

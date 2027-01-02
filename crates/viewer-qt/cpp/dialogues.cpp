@@ -1,4 +1,4 @@
-// The dialogue that is a list and the one that chooses an archive file, in Qt's own controls.
+// The dialogue that is a list, in Qt's own controls.
 
 #include "dialogues.h"
 
@@ -11,11 +11,9 @@
 #include <vector>
 
 #include <QCheckBox>
-#include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFileDialog>
-#include <QFormLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -269,72 +267,6 @@ bool putUpAList(QWidget& over, AList& list, const QString& folder)
     }
     list.answered(row, other);
     return answered;
-}
-
-bool putUpAnArchive(QWidget& over, AnArchive& choosing)
-{
-    QDialog dialog(&over);
-    dialog.setWindowTitle(text(choosing.title()));
-    dialog.setModal(true);
-    auto* column = new QVBoxLayout(&dialog);
-    auto* about = plainLabel(text(choosing.about()), &dialog);
-    about->setWordWrap(true);
-    column->addWidget(about);
-    auto* form = new QFormLayout;
-    auto* target = new QComboBox(&dialog);
-    for (const rust::String& named : choosing.targets()) {
-        target->addItem(text(named));
-    }
-    // On the window's held choice where it holds one, so Enter keeps it (ADR 2001).
-    target->setCurrentIndex(choosing.target_start());
-    form->addRow(QStringLiteral("Target"), target);
-    column->addLayout(form);
-    auto* profiles = new QListWidget(&dialog);
-    const rust::Vec<rust::String> names = choosing.profiles();
-    const rust::Vec<rust::String> sentences = choosing.sentences();
-    for (std::size_t index = 0; index < names.size(); ++index) {
-        const QString sentence = index < sentences.size() ? text(sentences[index]) : QString();
-        profiles->addItem(text(names[index]) + QStringLiteral("\n") + sentence);
-    }
-    profiles->setCurrentRow(choosing.profile_start());
-    // Every profile in view at once, its sentence wrapped rather than scrolled sideways: the
-    // sentences are what a person chooses by, and a list that hid five of six would offer one.
-    profiles->setWordWrap(true);
-    profiles->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    column->addWidget(profiles);
-    auto* buttons = new QDialogButtonBox(&dialog);
-    QPushButton* convert = buttons->addButton(QStringLiteral("Convert"), QDialogButtonBox::AcceptRole);
-    buttons->addButton(QDialogButtonBox::Cancel);
-    convert->setDefault(true);
-    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    // Enter on a profile is the convert button, whichever widget had the keyboard.
-    QObject::connect(profiles, &QListWidget::itemActivated, &dialog, &QDialog::accept);
-    column->addWidget(buttons);
-    // The list is as tall as its rows laid out at the width the dialogue is shown at (ADR 1985). A
-    // wrapped sentence is as tall as the width it wraps in, and a row's own size hint, asked before
-    // the list has a width, is the sentence on one line: the last profile's sentence then sat at the
-    // list's lower edge. So the dialogue takes its width first and the rows are laid out in it,
-    // with no vertical bar to narrow them while they are measured.
-    constexpr int kWide = 560;
-    dialog.resize(kWide, dialog.sizeHint().height());
-    profiles->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    column->activate();
-    profiles->doItemsLayout();
-    const int rows = profiles->count();
-    if (rows > 0) {
-        const QRect last = profiles->visualItemRect(profiles->item(rows - 1));
-        profiles->setMinimumHeight(last.bottom() + 1 + profiles->spacing() + 2 * profiles->frameWidth());
-    }
-    profiles->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-    dialog.resize(kWide, dialog.sizeHint().height());
-    profiles->setFocus();
-    const PressedAt only(dialog);
-    const bool chosen = dialog.exec() == QDialog::Accepted;
-    if (chosen) {
-        choosing.chosen(target->currentIndex(), profiles->currentRow());
-    }
-    return chosen;
 }
 
 } // namespace quorra_qt

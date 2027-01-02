@@ -1046,6 +1046,10 @@ pub struct Preservation {
     /// without drawing it, which is what makes the drawing one level deep by the plan's shape
     /// rather than by a counter.
     pub draws_documents: bool,
+    /// Whether a PDF this embedded-file row's target does not admit is converted to a part it does
+    /// and kept as the file it is (`attached-pdf = "convert"`, `super::attached_pdfs`), before the
+    /// row's steps are taken for what is left.
+    pub converts_attached_pdfs: bool,
     /// `evidence` at a transfer-function row: whether the pages the removed functions reach are
     /// drawn with them and without them, and which of those pages are named (`doc/adr/9817`).
     /// `None` at every other row, and where the row does not ask.
@@ -1926,6 +1930,8 @@ struct Row {
     /// `keep-media` — whether a removed Screen or Movie annotation's clip stays as an embedded
     /// file.
     keep_media: Option<Placement>,
+    /// `attached-pdf = "convert"` — whether an attached PDF is kept as a file, converted.
+    converts_attached_pdfs: bool,
     /// `as = "xfdf"` — whether a removed widget or field action leaves the form's values behind
     /// as an XFDF file ([`PRESERVABLE_AS_XFDF`]).
     as_xfdf: bool,
@@ -2750,6 +2756,7 @@ impl Configuration {
                 },
                 draws_documents: true,
                 transfer_evidence: row.transfer_evidence,
+                converts_attached_pdfs: row.converts_attached_pdfs,
                 keeps_media: row.keep_media == Some(Placement::Attach),
                 statement: steps::statement(row),
                 keeps_the_claim: keeps_the_claim(row) && row.claim_on_page,
@@ -2905,6 +2912,7 @@ fn check_rows(
             });
         }
         check_media_row(row, target)?;
+        check_attached_pdf_row(row)?;
         // **`doc/rfc/0007` section 4.6's error naming both, at the two sites whose attachment is
         // the producer's own bytes rather than a derived PDF.** A target that requires every
         // embedded file to conform has nowhere to put an XMP packet or an XFA resource, so the
@@ -3232,6 +3240,7 @@ fn row(tbl: &toml::Table, site: String, remedy: Kind) -> Result<Row, ConfigError
     let disagreeing = kind_or_stop(tbl, "disagreeing");
     let keep_xfa = keeps_the_xfa(tbl, &site)?;
     let keep_media = keeps_the_media(tbl, &site)?;
+    let converts_attached_pdfs = converts_the_attached_pdfs(tbl, &site)?;
     let as_xfdf = as_xfdf_key(tbl, &site)?;
     let (keep_transfer, transfer_evidence) = transfer_keys(tbl, &site, remedy)?;
     let keep_halftones = halftone_keep(tbl, &site)?;
@@ -3290,6 +3299,7 @@ fn row(tbl: &toml::Table, site: String, remedy: Kind) -> Result<Row, ConfigError
         disagreeing,
         keep_xfa,
         keep_media,
+        converts_attached_pdfs,
         as_xfdf,
         keep_transfer,
         transfer_evidence,
@@ -3883,6 +3893,47 @@ fn keeps_the_media(tbl: &toml::Table, site: &str) -> Result<Option<Placement>, C
         }),
     }
 }
+
+/// `attached-pdf`, whose one word is `convert`.
+fn converts_the_attached_pdfs(tbl: &toml::Table, site: &str) -> Result<bool, ConfigError> {
+    match tbl.get("attached-pdf") {
+        None => Ok(false),
+        Some(word) if word.as_text() == Some("convert") => Ok(true),
+        Some(_) => Err(ConfigError::WrongValue {
+            line: tbl.line,
+            site: site.to_owned(),
+            key: "attached-pdf".to_owned(),
+            wanted: "the string \"convert\"",
+            found: "another value",
+        }),
+    }
+}
+
+/// What an `attached-pdf` row owes: it is a step before the pages a `preserve` row at an
+/// embedded-file site lays its files out on, so it is read there and nowhere else. A key a row
+/// cannot honour is an error naming the row.
+fn check_attached_pdf_row(row: &Row) -> Result<(), ConfigError> {
+    if !row.converts_attached_pdfs
+        || (row.remedy == Kind::Preserve
+            && row.placement == Some(Placement::Append)
+            && super::prepare::ATTACHMENT_REQUIREMENTS.contains(&row.site.as_str()))
+    {
+        return Ok(());
+    }
+    Err(ConfigError::NotBuiltThatWay {
+        line: row.line,
+        site: row.site.clone(),
+        asked: "attached-pdf = \"convert\"".to_owned(),
+        why: PDF_CONVERTED_ONLY_BEFORE_ITS_PAGES,
+    })
+}
+
+/// Why `attached-pdf` is refused away from a row that lays embedded files out as pages.
+const PDF_CONVERTED_ONLY_BEFORE_ITS_PAGES: &str = "attached-pdf keeps an attached PDF as a file, \
+     converted to a part of PDF/A the target admits, before the row lays what is left out as pages, \
+     so it is read on a remedy = \"preserve\", placement = \"append\" row at \
+     embedded-files/embedded-file-is-itself-pdfa or \
+     embedded-files/embedded-file-is-itself-pdfa-in-the-plain-profile and nowhere else";
 
 /// The section 6.3.1 rows whose removal takes a Screen or a Movie annotation.
 ///

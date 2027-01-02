@@ -17,7 +17,6 @@ namespace quorra_qt {
 struct Host;
 struct Starting;
 struct AList;
-struct AnArchive;
 struct QtRow;
 struct QtFrame;
 struct QtControl;

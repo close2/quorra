@@ -92,10 +92,6 @@ mod asked;
         reason = "`window_checks`, `menu_bar_shown` and `form_checks` are called only by the crate's tests, and cxx admits no cfg(test)"
     )
 )]
-#[expect(
-    clippy::unnecessary_box_returns,
-    reason = "cxx hands a type of Rust's own over in a box"
-)]
 mod bridge;
 mod host;
 mod keys;

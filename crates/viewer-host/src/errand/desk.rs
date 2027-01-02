@@ -3,8 +3,8 @@
 //!
 //! [`Desk`] opens the file as a window does, under the same levels and with the same password asked for, and
 //! draws no page of it. What it has to ask is a dialogue a window has already: [`Stage::Asks`] is the list
-//! ([`crate::list_dialogue`]), [`Stage::Smaller`] and [`Stage::Archive`] are the errands' own. A window shows
-//! the stage whenever [`Desk::number`] is another, hands back the answer, and looks again on its timer
+//! ([`crate::list_dialogue`]), and [`Stage::InRows`] is the errand's own ([`crate::smaller::InRows`]). A window
+//! shows the stage whenever [`Desk::number`] is another, hands back the answer, and looks again on its timer
 //! ([`Desk::look`]). At the end there is a sentence ([`Desk::says`]) and what can be done with the file
 //! ([`Desk::offers`]).
 
@@ -20,15 +20,15 @@ use viewer_seat::Seat;
 use super::Errand;
 use super::ending::Written;
 use super::hands::Hands;
-use crate::archiving::{Arrived, Choosing, Converted, Converter, NOT_CHOSEN, NotStarted, Wake};
-use crate::clean::Copying;
+use crate::archiving::steps::{Kept, Of, Steps};
+use crate::archiving::{Arrived, Choosing, Converted, Converter, NotStarted, Wake};
 use crate::list_dialogue::{ListAnswer, ListAsked, ListRow, Role};
 use crate::locked::Told;
 use crate::message_line::{Act, Saying, about};
 use crate::native_window::{DOCUMENT, opening_commands, standing};
 use crate::password::{Ask, Asking, CANCELLED, EXHAUSTED, Supplied};
 use crate::restriction::GO_AHEAD;
-use crate::smaller::{Did, Making, Shown};
+use crate::smaller::{Did, InRows, Making, Shown};
 use crate::{Loading, Settings};
 
 /// What a button says that gives up what is being made.
@@ -57,11 +57,9 @@ pub enum Stage<'a> {
     Nothing,
     /// A question, answered by [`Desk::answered`].
     Asks(&'a ListAsked),
-    /// The dialogue of *Make Smaller…*, answered by [`Desk::smaller_did`] and [`Desk::save`]. It changes
-    /// while it is up.
-    Smaller(Box<Shown>),
-    /// The choice of an archive file, answered by [`Desk::archive_chosen`].
-    Archive(&'a Choosing),
+    /// The dialogue of *Make Smaller…* or the three steps of an archive copy, answered by [`Desk::did`],
+    /// [`Desk::goes_on`] and [`Desk::save`]. It changes while it is up.
+    InRows(Box<Shown>),
 }
 
 /// What a question is about.
@@ -83,8 +81,8 @@ enum Doing {
     Nothing,
     Reading(Loading<Opened>),
     Asks(About, ListAsked),
-    Smaller(Box<Making>),
-    Choosing(Choosing),
+    InRows(Box<InRows>),
+    /// The archive is made without the steps, which its missing worker ended (ADR 4443).
     Converting,
 }
 
@@ -120,6 +118,8 @@ pub struct Desk {
     written: Option<Written>,
     hands: Option<Hands>,
     converter: Converter,
+    /// What was chosen last in the three steps, and answered for this file.
+    kept: Option<(PathBuf, Kept)>,
     /// What the conversion said so far.
     lines: Vec<String>,
 }
@@ -162,6 +162,12 @@ impl Desk {
                 self.ends_with(&about::not_opened(&name, &error.to_string()));
             }
         }
+    }
+
+    /// `errand` is not begun, since documents are read by workers and the desk would read one here.
+    pub fn refuses(&mut self, errand: Errand) {
+        self.written = None;
+        self.ends_with(&about::why_not(&super::not_over_workers(errand)));
     }
 
     /// Opens the file on a thread of its own, with `password` where one was typed.
@@ -232,7 +238,7 @@ impl Desk {
                     ..
                 } => self.ask_whether(operation, &notes, number),
                 Event::Refused { notes, .. } => self.ends_with(&about::not_allowed(&notes)),
-                Event::Archiving { bytes, asked, .. } => self.convert(bytes, asked),
+                Event::Archiving { bytes, .. } => self.begins_the_steps(bytes),
                 // What else a document says is said where its pages are seen.
                 _ => {}
             }
@@ -294,14 +300,19 @@ impl Desk {
                         let making =
                             Making::of(DOCUMENT, told, false, file.bytes.clone(), password);
                         self.says.clear();
-                        self.turns_to(Doing::Smaller(Box::new(making)));
+                        self.turns_to(Doing::InRows(Box::new(InRows::Smaller(Box::new(making)))));
                     }
                     Err(why) => self.ends_with(&about::not_allowed(&why)),
                 }
             }
             Errand::Archive => {
                 self.says.clear();
-                self.turns_to(Doing::Choosing(Choosing::new()));
+                // The steps need the document's bytes, which come with the grant of the reader's level.
+                let asks = Command::Archive(Choosing::new().chosen());
+                if let Some(seat) = &mut file.seat {
+                    let events = seat.handle(asks);
+                    self.take(events);
+                }
             }
             // It is done in the document's own window ([`Errand::needs_the_pages`]).
             Errand::BlackOut => self.turns_to(Doing::Nothing),
@@ -320,8 +331,7 @@ impl Desk {
         match &self.doing {
             Doing::Nothing | Doing::Reading(_) | Doing::Converting => Stage::Nothing,
             Doing::Asks(_, asked) => Stage::Asks(asked),
-            Doing::Smaller(making) => Stage::Smaller(Box::new(making.shown())),
-            Doing::Choosing(choosing) => Stage::Archive(choosing),
+            Doing::InRows(up) => Stage::InRows(Box::new(up.shown())),
         }
     }
 
@@ -374,9 +384,9 @@ impl Desk {
     #[must_use]
     pub fn interval(&self) -> Option<Duration> {
         match &self.doing {
-            Doing::Nothing | Doing::Asks(..) | Doing::Choosing(_) => None,
+            Doing::Nothing | Doing::Asks(..) => None,
             Doing::Reading(_) => Some(crate::loading::TICK),
-            Doing::Smaller(making) => making.interval(),
+            Doing::InRows(up) => up.interval(),
             Doing::Converting => Some(crate::submit::LOOK),
         }
     }
@@ -385,8 +395,12 @@ impl Desk {
     /// woken from another thread, and `None` for one that looks on [`Self::interval`].
     pub fn look(&mut self, wake: impl FnOnce() -> Wake) -> bool {
         match &mut self.doing {
-            Doing::Nothing | Doing::Asks(..) | Doing::Choosing(_) => false,
-            Doing::Smaller(making) => making.look(wake),
+            Doing::Nothing | Doing::Asks(..) => false,
+            Doing::InRows(up) => {
+                let moved = up.look(wake);
+                self.keeps_the_steps();
+                moved
+            }
             Doing::Converting => self.take_the_conversion(),
             Doing::Reading(reading) => {
                 if !reading.ended() {
@@ -456,8 +470,7 @@ impl Desk {
             Doing::Asks(About::Password, _) => self.password_not_given(),
             Doing::Asks(About::Restricted(number), _) => self.goes_ahead(number, false),
             Doing::Asks(About::Unconfined, _) => self.converts_here(false),
-            Doing::Choosing(_) => crate::tell!("note: {NOT_CHOSEN}"),
-            Doing::Nothing | Doing::Reading(_) | Doing::Smaller(_) | Doing::Converting => {}
+            Doing::Nothing | Doing::Reading(_) | Doing::InRows(_) | Doing::Converting => {}
         }
         if matches!(self.doing, Doing::Nothing) {
             if self.says == READING {
@@ -468,29 +481,105 @@ impl Desk {
         }
     }
 
-    /// A person did this in the dialogue of *Make Smaller…*.
-    pub fn smaller_did(&mut self, did: Did, wake: impl FnOnce() -> Wake) {
-        if let Doing::Smaller(making) = &mut self.doing {
-            making.did(did);
-            let _shown_again_whatever_came = making.look(wake);
+    /// The three steps over `bytes`, which the reader's level has granted.
+    fn begins_the_steps(&mut self, bytes: FileBytes) {
+        let Some(file) = &self.file else {
+            return;
+        };
+        let of = Of {
+            document: DOCUMENT,
+            bytes,
+            password: file.password.as_ref().map(crate::password::copy),
+            unsaved: false,
+            path: file.path.clone(),
+            is_read_here: true,
+        };
+        let kept = self.kept.clone().map(|(path, kept)| {
+            if path == file.path {
+                kept
+            } else {
+                kept.without_the_answers()
+            }
+        });
+        let steps = Steps::of(of, None, kept.as_ref());
+        self.turns_to(Doing::InRows(Box::new(InRows::Archive(Box::new(steps)))));
+    }
+
+    /// What the three steps hold of the person's is kept for the next archive, and where the worker is missing
+    /// they end in the question whether this process may do its work (ADR 4443).
+    fn keeps_the_steps(&mut self) {
+        let Doing::InRows(up) = &self.doing else {
+            return;
+        };
+        let (InRows::Archive(steps), Some(file)) = (&**up, &self.file) else {
+            return;
+        };
+        if let Some(kept) = steps.kept() {
+            self.kept = Some((file.path.clone(), kept));
+        }
+        if let Some((bytes, asked)) = steps.is_without_the_worker() {
+            self.turns_to(Doing::Nothing);
+            self.convert(bytes, asked);
+        }
+    }
+
+    /// A person did this in the dialogue that is rows.
+    pub fn did(&mut self, did: Did, wake: impl FnOnce() -> Wake) {
+        if let Doing::InRows(up) = &mut self.doing {
+            up.did(did);
+            let _shown_again_whatever_came = up.look(wake);
+            self.keeps_the_steps();
+        }
+    }
+
+    /// The button that goes on was pressed in it: whether the place for the file is to be asked for, and it is
+    /// not the dialogue itself that went on.
+    pub fn goes_on(&mut self, wake: impl FnOnce() -> Wake) -> bool {
+        let Doing::InRows(up) = &mut self.doing else {
+            return false;
+        };
+        if !up.goes_on() {
+            return up.is_ready();
+        }
+        let _shown_again_whatever_came = up.look(wake);
+        self.keeps_the_steps();
+        false
+    }
+
+    /// The person wants out of what it shows; whether there was a way back in it, and it is not to be closed.
+    pub fn goes_back(&mut self) -> bool {
+        match &mut self.doing {
+            Doing::InRows(up) => up.goes_back(),
+            _ => false,
+        }
+    }
+
+    /// What the window is to put on the clipboard now, where a person asked for it in the dialogue.
+    pub fn for_the_clipboard(&mut self) -> Option<String> {
+        match &mut self.doing {
+            Doing::InRows(up) => up.for_the_clipboard(),
+            _ => None,
         }
     }
 
     /// The title of the dialogue for the place, the folder it begins in and the name it starts with.
     #[must_use]
     pub fn asks_where(&self) -> Option<(&'static str, Option<PathBuf>, String)> {
-        let file = self.file.as_ref()?;
-        let (folder, name) = Copying::Smaller.begins(&file.path);
-        Some((Copying::Smaller.place_title(), folder, name))
+        let (Doing::InRows(up), Some(file)) = (&self.doing, &self.file) else {
+            return None;
+        };
+        let copying = up.copying();
+        let (folder, name) = copying.begins(&file.path);
+        Some((copying.place_title(), folder, name))
     }
 
     /// The file that is chosen in it is written at `place`. One that is not written leaves the dialogue, for
     /// another place.
     pub fn save(&mut self, place: &Path) {
-        let Doing::Smaller(making) = &self.doing else {
+        let Doing::InRows(up) = &self.doing else {
             return;
         };
-        let (saying, written) = making.saved(place);
+        let (saying, written) = up.saved(place);
         tell(&saying);
         if let Some(written) = written {
             self.has_written(written, &saying);
@@ -502,21 +591,12 @@ impl Desk {
 
     fn has_written(&mut self, written: Written, saying: &Saying) {
         self.ends_with(saying);
-        self.longer.clear();
         self.hands.get_or_insert_with(Hands::of_this_system);
         self.written = Some(written);
     }
 
-    /// The person chose this in the dialogue of an archive copy.
-    pub fn archive_chosen(&mut self, asked: Archiving) {
-        self.turns_to(Doing::Nothing);
-        if let Some(seat) = self.file.as_mut().and_then(|file| file.seat.as_mut()) {
-            let events = seat.handle(Command::Archive(asked));
-            self.take(events);
-        }
-    }
-
-    /// The reader's level lets the copy be made: it is, in the worker.
+    /// The archive is made without the steps: the converter asks first whether it may be made in this process,
+    /// where its worker is missing still.
     fn convert(&mut self, bytes: FileBytes, asked: Archiving) {
         let Some(file) = &self.file else {
             return;
@@ -581,7 +661,7 @@ impl Desk {
     fn converted(&mut self, path: &Path, converted: &Converted) {
         match crate::archiving::put_beside(path, converted) {
             Ok(written) => {
-                let saying = about::archived(&written, converted);
+                let saying = about::a_new_file(&written, &crate::archiving::kind_of(converted));
                 tell(&saying);
                 self.has_written(written, &saying);
             }

@@ -38,7 +38,6 @@
 //! every window, and this one holds the dialogue (ADR 2105).
 
 mod annotating;
-mod archiving;
 mod context_menu;
 mod drawing;
 pub use drawing::device_lane;
@@ -88,7 +87,7 @@ pub(crate) use input::{command_not_found, command_prompt, no_page_field};
 pub(crate) use notes::{leader_cycles, reached_stop, rule_pieces, rule_thickness};
 pub(crate) use panels::{outline_ink, qt_page};
 pub(crate) use ribbon::in_two_lines;
-pub(crate) use smaller::stated_smaller;
+pub(crate) use smaller::{stated_drawing, stated_smaller};
 pub(crate) use tools::picture_steps;
 
 use forms::Placement;
@@ -187,9 +186,6 @@ pub struct Host {
     /// `None` where none is running. Read once rather than queried per dialogue field, because
     /// every one of §12.2's Table 147 entries is a statement about the moment the dialogue opens.
     print: Option<PrintJob>,
-    /// ISO 19005's conversion being chosen, for the dialogue `QtUpdate::archive_dialogue`
-    /// announced; `None` where none is (ADR 1966).
-    archive_choice: Option<viewer_host::archiving::Choosing>,
     /// The page the print job last asked for, rasterised and waiting for the C++ side.
     ///
     /// One at a time, for `viewer_ffi::Session`'s reason: an A4 page at 300 dots per inch is 35
@@ -394,7 +390,6 @@ fn nothing_changed() -> QtUpdate {
         find_command: false,
         type_a_page: false,
         print_dialogue: false,
-        archive_dialogue: false,
         documents: false,
         choose_document: false,
         files: 0,
@@ -531,7 +526,6 @@ impl Host {
             panel_asked: None,
             panel_tab: 0,
             print: None,
-            archive_choice: None,
             press_print: None,
             printed: None,
             sheet: None,
@@ -675,10 +669,6 @@ impl NativeWindow for Host {
         self.update.frame = true;
         // What lies over the page and beside it is drawn from the same state.
         self.mind_the_popups();
-    }
-
-    fn offer_to_archive(&mut self, choosing: viewer_host::archiving::Choosing) {
-        self.offer_the_archive_choice(choosing);
     }
 
     fn offer_preferences(&mut self) {

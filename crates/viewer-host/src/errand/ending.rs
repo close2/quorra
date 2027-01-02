@@ -49,6 +49,7 @@ impl Made {
     pub const fn by(copying: &Copying) -> Self {
         match copying {
             Copying::Smaller => Self::Smaller,
+            Copying::Archive(_) => Self::Archive,
             Copying::BlackedOut => Self::BlackedOut,
             Copying::Clean(_) | Copying::Unsigned | Copying::Unlocked => Self::Plain,
             Copying::Locked(_) => Self::Locked,

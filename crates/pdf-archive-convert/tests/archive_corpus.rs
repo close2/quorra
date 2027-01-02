@@ -1557,6 +1557,10 @@ struct Preserved {
 }
 
 /// Preserves every forbidden annotation's marks at `target` and tallies where each ended up.
+#[expect(
+    clippy::too_many_lines,
+    reason = "most of it is the plan, one line to a field, which a reader checks against the report below"
+)]
 fn preserve_sweep(root: &Path, part: &str, target: Target) -> Preserved {
     let mut census = Preserved::default();
     let sites = [
@@ -1603,6 +1607,7 @@ fn preserve_sweep(root: &Path, part: &str, target: Target) -> Preserved {
                         draws_documents: true,
                         transfer_evidence: None,
                         keeps_media: false,
+                        converts_attached_pdfs: false,
                         unmapped: pdf_archive_convert::Unmapped::Stop,
                         statement: None,
                         keeps_the_claim: false,

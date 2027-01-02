@@ -382,6 +382,6 @@ fn a_loss_the_outer_plan_did_not_authorise_is_not_taken_inside() {
             because.contains("does not convert") && because.contains("tagging-of-preserved-marks"),
             "the inner refusal is named: {because}"
         ),
-        AttachmentAnswer::AppendedAsPages(_) => panic!("drawn without the loss: {outcome:?}"),
+        _ => panic!("drawn without the loss: {outcome:?}"),
     }
 }

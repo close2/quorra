@@ -293,7 +293,9 @@ pub(super) fn bearing(rewrite: Rewrite, photographed: bool) -> Option<Unshown> {
         | Rewrite::FreshMetadataPacket
         | Rewrite::ExtensionContainerDiscarded
         | Rewrite::HistoryEntryRemoved => Some(PACKET),
-        Rewrite::EmbeddedFileRemoved | Rewrite::DerivedEmbeddedFile => Some(FILES),
+        Rewrite::EmbeddedFileRemoved
+        | Rewrite::AttachedPdfConverted
+        | Rewrite::DerivedEmbeddedFile => Some(FILES),
         Rewrite::RoleMapSupplied => Some(ROLES),
     };
     reads.map(|reads| Unshown::ArchivalRewrite {

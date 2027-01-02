@@ -30,7 +30,7 @@ use viewer_ui::chrome::{Chrome, ListCard, ListPress, Room};
 use self::errands::{Cards, Up};
 use viewer_ui::software::SoftwareSurface;
 use winit::application::ApplicationHandler;
-use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{Window, WindowId};
@@ -90,6 +90,7 @@ pub(crate) fn without_a_document(
         attended: false,
         said: None,
         cursor: (0.0, 0.0),
+        clipboard: viewer_ui::clipboard::Clipboard::new(),
         held: ModifiersState::empty(),
         refused: None,
     };
@@ -142,6 +143,8 @@ struct Starting {
     attended: bool,
     said: Option<Asked>,
     cursor: (f32, f32),
+    /// Where the command that does the same as a dialogue is put.
+    clipboard: viewer_ui::clipboard::Clipboard,
     held: ModifiersState,
     /// Why there is no window.
     refused: Option<String>,
@@ -549,6 +552,9 @@ impl ApplicationHandler for Starting {
                 false
             }
             WindowEvent::Focused(active) => {
+                if !active {
+                    self.lets_go();
+                }
                 self.spoken.focused(active);
                 false
             }
@@ -562,6 +568,25 @@ impl ApplicationHandler for Starting {
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 self.key(&event.logical_key.as_ref())
+            }
+            WindowEvent::KeyboardInput { .. }
+            | WindowEvent::MouseInput {
+                state: ElementState::Released,
+                button: MouseButton::Left,
+                ..
+            } => {
+                self.lets_go();
+                false
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let up = match delta {
+                    MouseScrollDelta::LineDelta(_, lines) => f64::from(lines),
+                    MouseScrollDelta::PixelDelta(by) => by.y,
+                };
+                if up != 0.0 {
+                    self.wheel(up < 0.0);
+                }
+                false
             }
             WindowEvent::CursorMoved { position, .. } => {
                 #[expect(

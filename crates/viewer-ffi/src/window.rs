@@ -1206,9 +1206,55 @@ impl Window {
         }
         choosing.set_target(target);
         choosing.set_profile(profile);
-        NativeWindow::archive_chosen(self, choosing.chosen());
+        self.archive_chosen(choosing.chosen());
         self.settle();
         Ok(())
+    }
+
+    /// The target and the profile are chosen: the window keeps the choice for its life, says so, and asks
+    /// for the conversion (ADR 1966) — of the file the chooser was put up over, and of none where another is
+    /// shown by now (ADR 10348).
+    fn archive_chosen(&mut self, asked: viewer_core::Archiving) {
+        self.say(&viewer_host::archiving::remembered(&asked));
+        self.state.archive = Some(asked.clone());
+        let over = self.state.archive_over.take();
+        if over.is_some_and(|over| {
+            over.take(self, viewer_host::archiving::CHOSEN_FOR_ANOTHER)
+                .is_none()
+        }) {
+            return;
+        }
+        self.dispatch(Command::Archive(asked));
+    }
+
+    /// The archive key: what was chosen before, or the chooser where nothing was. A caller that has the
+    /// three steps opens them by [`Self::archive_steps_open`].
+    fn archive_or_offer(&mut self) {
+        match viewer_host::archiving::pressed(self.state.archive.as_ref()) {
+            viewer_host::archiving::Pressed::Convert(command) => {
+                // Steps that were asked for and not granted are not what this key asks for.
+                self.state.archive_steps_for = None;
+                self.dispatch(command);
+            }
+            viewer_host::archiving::Pressed::Choose(_) => self.offer_to_archive(),
+        }
+    }
+
+    /// The chooser of `quorra_window_archive`, over the file that is shown now: held, and owed as one record
+    /// on the target and the profile it starts on. The lists are `quorra_archive_target`'s and
+    /// `quorra_archive_profile`'s, which are the chooser's own (ADRs 1966, 2121).
+    fn offer_to_archive(&mut self) {
+        use viewer_host::archiving::{CHOOSING, CHOOSING_TITLE, Choosing};
+        let choosing = Choosing::starting_on(self.state.archive.as_ref());
+        self.state.archive_steps_for = None;
+        self.state.archive_over = Some(viewer_host::OpenedOver::now(self, |_| ()));
+        self.say(&format!("{CHOOSING_TITLE}: {CHOOSING}"));
+        self.owing.owe(Owed::Archive {
+            target: choosing.target_index(),
+            profile: choosing.profile_index(),
+            words: format!("{CHOOSING_TITLE}\n{CHOOSING}"),
+        });
+        self.choosing = Some(choosing);
     }
 
     /// The person answered the script question `document` asked, as `viewer-qt`'s dialogue answers
@@ -1496,8 +1542,8 @@ impl Window {
                     self.open_the_next();
                 }
             },
-            WindowAct::Archive => self.ask_to_archive(),
-            WindowAct::ChooseArchive => self.choose_the_archive_again(),
+            WindowAct::Archive => self.archive_or_offer(),
+            WindowAct::ChooseArchive => self.offer_to_archive(),
             WindowAct::Preferences => self.offer_preferences(),
             WindowAct::AbortDrawing => self.stop_the_long_draw(),
             WindowAct::StopArchive => self.stop_archiving(),
@@ -1995,9 +2041,6 @@ impl NativeWindow for Window {
         self.owing.owe(Owed::Title(title));
     }
 
-    /// Held, and owed as one record on the target and the profile it starts on; the lists are
-    /// `quorra_archive_target`'s and `quorra_archive_profile`'s, which are the chooser's own
-    /// (ADRs 1966, 2121).
     /// The caller's dialogue, as a record: the three entries' text — the author, the memo budget
     /// and the language the reader types in — a line feed between each, answered by
     /// `quorra_window_preferences_typing`, or by `quorra_window_preferences` where the caller's
@@ -2036,17 +2079,6 @@ impl NativeWindow for Window {
             "{QUESTION_TITLE}\n{QUESTION}\n{}\n{}",
             question.offered, question.refused
         )));
-    }
-
-    fn offer_to_archive(&mut self, choosing: viewer_host::archiving::Choosing) {
-        use viewer_host::archiving::{CHOOSING, CHOOSING_TITLE};
-        self.say(&format!("{CHOOSING_TITLE}: {CHOOSING}"));
-        self.owing.owe(Owed::Archive {
-            target: choosing.target_index(),
-            profile: choosing.profile_index(),
-            words: format!("{CHOOSING_TITLE}\n{CHOOSING}"),
-        });
-        self.choosing = Some(choosing);
     }
 
     fn opened(&mut self, document: DocumentId, pages: usize, queue: &mut VecDeque<Command>) {

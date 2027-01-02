@@ -58,8 +58,6 @@ use viewer_host::trace::{Topic, Trace};
 pub(crate) mod annotating;
 #[cfg(test)]
 mod archive_in_the_worker;
-pub(crate) mod archiving;
-pub(crate) use archiving::archive_choice;
 #[cfg(test)]
 mod choice_rows_tests;
 #[cfg(test)]
@@ -917,10 +915,6 @@ impl NativeWindow for Host {
         let surface = self.ui.window.surface()?;
         let monitor = self.ui.window.display().monitor_at_surface(&surface)?;
         u32::try_from(monitor.refresh_rate()).ok()
-    }
-
-    fn offer_to_archive(&mut self, choosing: viewer_host::archiving::Choosing) {
-        self.offer_the_archive_choice(choosing);
     }
 
     fn offer_preferences(&mut self) {

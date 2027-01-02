@@ -1,11 +1,12 @@
 //! Fuzzes what crosses between a window and the locked process that compares a signed file with what
-//! was signed: the two questions, as the worker reads them, and the two answers, as the unconfined
-//! window reads them (ADR 11437).
+//! was signed, or one document with the one that was made of it: the questions, as the worker reads them, and
+//! the answers, as the unconfined window reads them (ADRs 11437, 11693).
 //!
 //! **Every answer is a parser over bytes a subverted worker chose.** The input is
-//! `[reader, payload...]`; the reader, taken modulo five, is the open frame's, the look frame's, the
-//! survey's, the page's, or both answers behind the survey's length, which go into a report as they
-//! would in a window. Beyond never panicking — overflow checks stay on in this profile:
+//! `[reader, payload...]`; the reader, taken modulo nine, is the open frame's, the look frame's, the
+//! survey's, the page's, both answers behind the survey's length, which go into a report as they
+//! would in a window, or of two documents: both as they are opened, how many pages they have, where a page
+//! looks different, or its two drawings. Beyond never panicking — overflow checks stay on in this profile:
 //!
 //! - **What is read is written as the bytes it was read from**, for each value has one spelling.
 //! - **A report made of any answers never says that nothing was changed while it holds a page nobody
@@ -15,13 +16,16 @@
 
 use libfuzzer_sys::fuzz_target;
 use pdf_difference::{CannotSay, Report, wire as found};
-use pdf_difference_worker::wire::{decode_look, decode_open, encode_look, encode_open};
+use pdf_difference_worker::wire::{
+    decode_look, decode_open, decode_pages, decode_two, encode_look, encode_open, encode_pages,
+    encode_two,
+};
 
 fuzz_target!(|data: &[u8]| {
     let Some((reader, payload)) = data.split_first() else {
         return;
     };
-    match reader % 5 {
+    match reader % 9 {
         0 => {
             if let Some(opening) = decode_open(payload) {
                 assert_eq!(encode_open(opening), payload);
@@ -42,7 +46,27 @@ fuzz_target!(|data: &[u8]| {
                 assert_eq!(found::seen(&seen), payload);
             }
         }
-        _ => report(payload),
+        4 => report(payload),
+        5 => {
+            if let Some((was, is)) = decode_two(payload) {
+                assert_eq!(encode_two(was, is), payload);
+            }
+        }
+        6 => {
+            if let Some(pages) = decode_pages(payload) {
+                assert_eq!(encode_pages(pages), payload);
+            }
+        }
+        7 => {
+            if let Ok(beside) = found::read_beside(payload) {
+                assert_eq!(found::beside(&beside), payload);
+            }
+        }
+        _ => {
+            if let Ok(drawn) = found::read_drawn(payload) {
+                assert_eq!(found::drawn(&drawn), payload);
+            }
+        }
     }
 });
 

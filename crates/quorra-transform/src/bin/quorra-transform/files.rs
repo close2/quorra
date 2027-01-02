@@ -23,7 +23,7 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use pdf_transform::Sinks;
 
@@ -310,6 +310,8 @@ pub(super) struct FileSinks {
     staged: Mutex<Vec<Staged>>,
     /// What the outputs may replace.
     guard: Guard,
+    /// Where every name that got its output is told.
+    told: Option<Arc<Mutex<Vec<PathBuf>>>>,
     /// Every step that makes a commit durable, in order, for a test to read: a crash cannot be
     /// staged in a unit test, so the order of the syncs and the renames is what one asserts.
     #[cfg(test)]
@@ -322,9 +324,16 @@ impl FileSinks {
         Self {
             staged: Mutex::default(),
             guard,
+            told: None,
             #[cfg(test)]
             steps: Mutex::default(),
         }
+    }
+
+    /// The same, telling `names` of every output a commit puts in place.
+    pub(super) fn telling(mut self, names: Arc<Mutex<Vec<PathBuf>>>) -> Self {
+        self.told = Some(names);
+        self
     }
 
     /// Records one step of a commit where a test reads them; nothing otherwise.
@@ -531,6 +540,11 @@ impl Sinks for FileSinks {
                     name.display()
                 ),
             ));
+        }
+        if let Some(told) = &self.told {
+            told.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .extend(placed.iter().map(|done| done.name.clone()));
         }
         for done in placed {
             if let Some(kept) = done.kept {

@@ -12,11 +12,24 @@ pub const FRAME_SEEN: u8 = 4;
 /// Worker to host: a sentence that says why there is no answer.
 pub const FRAME_REFUSED: u8 = 5;
 
+/// Host to worker: two documents to hold against each other, as [`encode_two`] writes them.
+pub const FRAME_OPEN_TWO: u8 = 6;
+/// Worker to host: how many pages the two have, as [`encode_pages`] writes it.
+pub const FRAME_PAGES: u8 = 7;
+/// Host to worker: the page to hold against its other, as [`encode_look`] writes it.
+pub const FRAME_BESIDE: u8 = 8;
+/// Worker to host: where the two look different, a [`pdf_difference::Beside`] or that it could not be drawn.
+pub const FRAME_FOUND: u8 = 9;
+/// Host to worker: the page to draw twice for a person, as [`encode_look`] writes it.
+pub const FRAME_DRAW: u8 = 10;
+/// Worker to host: the two drawings, a [`pdf_difference::Drawn`]; empty where it could not be drawn.
+pub const FRAME_DRAWN: u8 = 11;
+
 /// The most bytes of an answer that are read.
 ///
 /// A place quotes at most 64 words in either version and a page has at most 256 places against each
-/// version; a file of a million objects that all changed is said in fewer. An answer past this is not
-/// believed.
+/// version; a file of a million objects that all changed is said in fewer, and two drawings of a page are
+/// at most half of it. An answer past this is not believed.
 pub const MOST_ANSWERED: usize = 64 << 20;
 
 /// The most bytes of a password. ISO 32000-2 §7.6.4.3.3 uses the first 127 of one.
@@ -88,6 +101,41 @@ pub fn decode_open(payload: &[u8]) -> Option<Opening<'_>> {
     Some(Opening { document, password })
 }
 
+/// The payload of a [`FRAME_OPEN_TWO`]: the earlier document behind its length, and then the later one, each
+/// as [`encode_open`] writes it. Only the earlier one may be on disk, for one descriptor goes with a frame.
+#[must_use]
+pub fn encode_two(was: Opening<'_>, is: Opening<'_>) -> Vec<u8> {
+    let (was, is) = (encode_open(was), encode_open(is));
+    let length = u64::try_from(was.len()).unwrap_or(u64::MAX);
+    let mut out = length.to_be_bytes().to_vec();
+    out.extend_from_slice(&was);
+    out.extend_from_slice(&is);
+    out
+}
+
+/// Reads what [`encode_two`] wrote; `None` where it is nothing it writes.
+#[must_use]
+pub fn decode_two(payload: &[u8]) -> Option<(Opening<'_>, Opening<'_>)> {
+    let (length, rest) = payload.split_first_chunk::<8>()?;
+    let length = usize::try_from(u64::from_be_bytes(*length)).ok()?;
+    let (was, is) = rest.split_at_checked(length)?;
+    let is = decode_open(is).filter(|is| matches!(is.document, Held::Bytes(_)))?;
+    Some((decode_open(was)?, is))
+}
+
+/// The payload of a [`FRAME_PAGES`]: how many pages the earlier document has, and the later one.
+#[must_use]
+pub fn encode_pages((was, is): (usize, usize)) -> Vec<u8> {
+    [encode_look(was), encode_look(is)].concat()
+}
+
+/// Reads what [`encode_pages`] wrote; `None` where it is nothing it writes.
+#[must_use]
+pub fn decode_pages(payload: &[u8]) -> Option<(usize, usize)> {
+    let (was, is) = payload.split_at_checked(8)?;
+    Some((decode_look(was)?, decode_look(is)?))
+}
+
 /// The payload of a [`FRAME_LOOK`]: the page, counted from nought.
 #[must_use]
 pub fn encode_look(page: usize) -> [u8; 8] {
@@ -102,7 +150,10 @@ pub fn decode_look(payload: &[u8]) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Held, Opening, decode_look, decode_open, encode_look, encode_open};
+    use super::{
+        Held, Opening, decode_look, decode_open, decode_pages, decode_two, encode_look,
+        encode_open, encode_pages, encode_two,
+    };
 
     #[test]
     fn a_question_is_read_as_it_was_written() {
@@ -116,6 +167,31 @@ mod tests {
             assert!(!format!("{opening:?}").contains("secret"));
         }
         assert_eq!(decode_look(&encode_look(733)), Some(733));
+    }
+
+    #[test]
+    fn two_documents_are_read_as_they_were_written() {
+        let is = Opening {
+            document: Held::Bytes(b"%PDF-1.7 is"),
+            password: "",
+        };
+        for document in [Held::Bytes(b"%PDF-1.4 was"), Held::OnDisk(1 << 40)] {
+            let was = Opening {
+                document,
+                password: "secret",
+            };
+            let written = encode_two(was, is);
+            assert_eq!(decode_two(&written), Some((was, is)));
+            assert_eq!(decode_two(&written[1..]), None);
+            // One descriptor goes with a frame, and it is the earlier document's.
+            assert_eq!(
+                decode_two(&encode_two(is, was)).is_some(),
+                document != Held::OnDisk(1 << 40)
+            );
+        }
+        assert_eq!(decode_two(b""), None);
+        assert_eq!(decode_pages(&encode_pages((72, 73))), Some((72, 73)));
+        assert_eq!(decode_pages(&encode_look(72)), None);
     }
 
     #[test]

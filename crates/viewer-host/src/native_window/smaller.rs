@@ -5,12 +5,14 @@
 use std::path::Path;
 
 use pdf_syntax::FileBytes;
-use viewer_core::{Command, DocumentId};
+use viewer_core::{Command, DocumentId, Event};
 
 use super::{NativeWindow, clean_copies};
+use crate::archiving::steps::{Of, Steps};
 use crate::clean::{CopyTo, Copying};
 use crate::message_line::about;
-use crate::smaller::{Did, Making};
+use crate::opened_for::OpenedOver;
+use crate::smaller::{Did, InRows, Making};
 
 /// Opens the dialogue for the document in front: its bytes are asked for as a save would write them, and
 /// it is there with them ([`begin`]). Nothing is asked where the document is not to be changed, which has
@@ -24,7 +26,7 @@ pub(super) fn ask(window: &mut (impl NativeWindow + ?Sized)) {
     if state
         .smaller
         .as_ref()
-        .is_some_and(|making| making.document() == document)
+        .is_some_and(|up| matches!(up, InRows::Smaller(_)) && up.document() == document)
     {
         window.show_smaller();
         return;
@@ -62,7 +64,7 @@ pub(super) fn begin(
     let state = window.state_mut();
     let password = state.kept.lend(document);
     let making = Making::of(document, told, state.showing.dirty, bytes, password);
-    state.smaller = Some(making);
+    state.smaller = Some(InRows::Smaller(Box::new(making)));
     look(window);
     if first && window.state().looking() {
         window.look_for_answers();
@@ -73,7 +75,118 @@ pub(super) fn begin(
 pub(super) fn look(window: &mut (impl NativeWindow + ?Sized)) {
     let state = window.state_mut();
     if state.smaller.as_mut().is_some_and(|it| it.look(|| None)) {
+        show(window);
+    }
+}
+
+/// Shows the dialogue as it is now. What the three steps hold of the person's is kept with the window, and
+/// where the worker is missing they end in the question whether this process may do its work (ADR 4443).
+fn show(window: &mut (impl NativeWindow + ?Sized)) {
+    let state = window.state_mut();
+    let mut without_the_worker = None;
+    let mut kept = None;
+    if let Some(InRows::Archive(steps)) = &state.smaller {
+        kept = steps.kept();
+        without_the_worker = steps
+            .is_without_the_worker()
+            .map(|(bytes, asked)| (steps.document(), bytes, asked));
+    }
+    if without_the_worker.is_some() {
+        state.smaller = None;
+    }
+    if let Some(kept) = kept {
+        // A window that held a choice from its beginning converts to this one from now on (ADR 1985); in any
+        // other the key opens the steps again.
+        if let Some(held) = &mut state.archive {
+            held.clone_from(kept.asked());
+        }
+        let kept = OpenedOver::now(window, |_| kept);
+        window.state_mut().archive_kept = Some(kept);
+    }
+    window.show_smaller();
+    if let Some((document, bytes, asked)) = without_the_worker {
+        window.start_archiving(Event::Archiving {
+            document,
+            bytes,
+            asked,
+        });
+    }
+}
+
+/// The three steps of an archive copy for the document in front. Its bytes come with the grant of the level
+/// the reader set for it, which is asked first ([`begin_the_steps`]); one that is open stays the one there is.
+pub(super) fn ask_for_an_archive(window: &mut (impl NativeWindow + ?Sized)) {
+    let state = window.state_mut();
+    let document = state.documents.focused();
+    if state
+        .smaller
+        .as_ref()
+        .is_some_and(|up| matches!(up, InRows::Archive(_)) && up.document() == document)
+    {
         window.show_smaller();
+        return;
+    }
+    let asked = state
+        .archive
+        .clone()
+        .unwrap_or_else(|| crate::archiving::Choosing::new().chosen());
+    state.archive_steps_for = Some(document);
+    window.dispatch(Command::Archive(asked));
+}
+
+/// The three steps over `bytes` of `document`, which its reader's level has granted.
+pub(super) fn begin_the_steps(
+    window: &mut (impl NativeWindow + ?Sized),
+    document: DocumentId,
+    bytes: FileBytes,
+) {
+    if window.state().documents.focused() != document {
+        window.say(crate::asker::ASKER_GONE);
+        return;
+    }
+    let first = !window.state().looking();
+    let state = window.state_mut();
+    let of = Of {
+        document,
+        bytes,
+        password: state.kept.lend(document),
+        unsaved: state.showing.dirty,
+        path: state.showing.path.clone(),
+        is_read_here: matches!(state.viewer, viewer_seat::Seat::Here(_)),
+    };
+    let kept = state.archive_kept.as_ref().map(|kept| {
+        let held = kept.what().clone();
+        if kept.is_over(state) {
+            held
+        } else {
+            held.without_the_answers()
+        }
+    });
+    let steps = Steps::of(of, state.archive.as_ref(), kept.as_ref());
+    state.smaller = Some(InRows::Archive(Box::new(steps)));
+    window.show_smaller();
+    if first && window.state().looking() {
+        window.look_for_answers();
+    }
+}
+
+/// The button was pressed that goes on: the next step, or where there is none the place for the file.
+pub(super) fn goes(window: &mut (impl NativeWindow + ?Sized)) {
+    let first = !window.state().looking();
+    let Some(up) = &mut window.state_mut().smaller else {
+        return;
+    };
+    if !up.goes_on() {
+        if up.is_ready() {
+            let copying = up.copying();
+            window.choose_where(copying);
+        }
+        return;
+    }
+    let _ = up.look(|| None);
+    show(window);
+    if first && window.state().looking() {
+        window.look_for_answers();
     }
 }
 
@@ -86,7 +199,11 @@ pub(super) fn did(window: &mut (impl NativeWindow + ?Sized), did: Did) {
     };
     making.did(did);
     let _ = making.look(|| None);
-    window.show_smaller();
+    let copied = making.for_the_clipboard();
+    show(window);
+    if let Some(copied) = copied {
+        window.to_clipboard(copied);
+    }
     if first && window.state().looking() {
         window.look_for_answers();
     }

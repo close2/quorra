@@ -199,7 +199,12 @@ fn without_a_document(
     settings: viewer_host::Settings,
     begun: Option<(Errand, std::path::PathBuf)>,
 ) -> glib::ExitCode {
-    let mut window = viewer_host::start::Start::new(keeper).under(settings);
+    let over_workers = typed
+        .iter()
+        .any(|word| word == CONFINED || word == FORMER_WINDOW);
+    let mut window = viewer_host::start::Start::new(keeper)
+        .under(settings)
+        .over_workers(over_workers);
     if let Some((errand, path)) = begun {
         // It is none on the pages, so the window is not done with it.
         let _not_done = window.takes_up(errand, path);

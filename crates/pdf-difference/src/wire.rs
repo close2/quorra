@@ -14,6 +14,7 @@ use pdf_signature::signature::Modification;
 use pdf_syntax::ObjectId;
 
 use crate::baselines::{Found, Seen, Since};
+use crate::beside::{Beside, Drawn};
 use crate::elsewhere::{Elsewhere, Property, WhatHappened};
 use crate::pages::Gap;
 use crate::place::{FoundBy, On, Place};
@@ -59,6 +60,68 @@ pub fn read_survey(bytes: &[u8]) -> Result<Survey, Malformed> {
 /// [`Malformed`] as [`read_survey`].
 pub fn read_seen(bytes: &[u8]) -> Result<Seen, Malformed> {
     whole(bytes)
+}
+
+/// How a page of two documents looks different, as bytes; `None` is one that could not be drawn.
+#[must_use]
+pub fn beside(beside: &Option<Beside>) -> Vec<u8> {
+    written(beside)
+}
+
+/// How a page of two documents looks different, from `bytes`.
+///
+/// # Errors
+///
+/// [`Malformed`] as [`read_survey`].
+pub fn read_beside(bytes: &[u8]) -> Result<Option<Beside>, Malformed> {
+    whole(bytes)
+}
+
+/// The two drawings of a page as bytes: how wide and how high they are, and then the one and the other.
+#[must_use]
+pub fn drawn(drawn: &Drawn) -> Vec<u8> {
+    let mut out = Vec::with_capacity(
+        drawn
+            .was
+            .len()
+            .saturating_add(drawn.is.len())
+            .saturating_add(12),
+    );
+    drawn.width.write(&mut out);
+    drawn.height.write(&mut out);
+    drawn.dots.to_bits().write(&mut out);
+    out.extend_from_slice(&drawn.was);
+    out.extend_from_slice(&drawn.is);
+    out
+}
+
+/// The two drawings that are `bytes`.
+///
+/// # Errors
+///
+/// [`Malformed`] where there are not just as many dots as the two have by their size, or a point has none.
+pub fn read_drawn(mut bytes: &[u8]) -> Result<Drawn, Malformed> {
+    let (width, height) = (u32::read(&mut bytes)?, u32::read(&mut bytes)?);
+    let dots = f32::from_bits(u32::read(&mut bytes)?);
+    if !dots.is_finite() || dots <= 0.0 {
+        return Err(Malformed);
+    }
+    let one = usize::try_from(u64::from(width).saturating_mul(u64::from(height)))
+        .ok()
+        .and_then(|dots| dots.checked_mul(4))
+        .filter(|&one| one > 0)
+        .ok_or(Malformed)?;
+    if one.checked_mul(2) != Some(bytes.len()) {
+        return Err(Malformed);
+    }
+    let (was, is) = bytes.split_at_checked(one).ok_or(Malformed)?;
+    Ok(Drawn {
+        width,
+        height,
+        dots,
+        was: was.to_vec(),
+        is: is.to_vec(),
+    })
 }
 
 fn written(value: &impl Crosses) -> Vec<u8> {
@@ -210,6 +273,7 @@ fields_cross! {
     FoundBy { marks, words, dots }
     Place { area, was, is, on, by, picture }
     Found { place, differs_from, since }
+    Beside { places, reshaped, unread }
     Seen { places, undrawn, stored_again, written_anew, reshaped }
     Version { signature, allows }
     InTheFile { what, differs_from, since }
@@ -334,6 +398,33 @@ mod tests {
         number: 12,
         generation: 3,
     };
+
+    #[test]
+    fn a_page_of_two_documents_is_read_as_it_was_written() {
+        let found = Some(Beside {
+            places: vec![area()],
+            reshaped: true,
+            unread: false,
+        });
+        assert_eq!(read_beside(&beside(&found)), Ok(found));
+        assert_eq!(read_beside(&beside(&None)), Ok(None));
+        let two = Drawn {
+            width: 2,
+            height: 1,
+            dots: 2.0,
+            was: (0..8).collect(),
+            is: (8..16).collect(),
+        };
+        let bytes = drawn(&two);
+        assert_eq!(read_drawn(&bytes), Ok(two));
+        // A dot less, a dot more, no dot, and a size that no memory holds.
+        assert_eq!(read_drawn(&bytes[..bytes.len() - 4]), Err(Malformed));
+        assert_eq!(read_drawn(&[&bytes[..], &[0; 4]].concat()), Err(Malformed));
+        assert_eq!(read_drawn(&[0; 8]), Err(Malformed));
+        assert_eq!(read_drawn(&[u8::MAX; 16]), Err(Malformed));
+        let no_dot_to_a_point = [&bytes[..8], &[0; 4], &bytes[12..]].concat();
+        assert_eq!(read_drawn(&no_dot_to_a_point), Err(Malformed));
+    }
 
     /// One of everything no page shows.
     fn elsewhere() -> [Elsewhere; 9] {

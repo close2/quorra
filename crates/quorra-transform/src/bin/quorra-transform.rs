@@ -40,6 +40,7 @@
 //! quorra-transform archive     in.pdf --to 4 -o out.pdf
 //! quorra-transform archive     in.pdf --to 2b --authorise image-smoothing -o out.pdf
 //! quorra-transform archive     in.pdf --to 2b --or-else-to 4 -o out.pdf
+//! quorra-transform archive     in.pdf --to 2u --profile as-shown --show-changes -o out.pdf
 //! quorra-transform archive     in.pdf --to 4 --output-intent-profile press.icc -o out.pdf
 //! ```
 
@@ -68,6 +69,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use pdf_archive_convert::facts as archived;
 use pdf_archive_convert::profiles::Contribution;
 use pdf_archive_convert::{
     ArchivePlan, Authorisations, CjkPack, Collection, Configuration, Conversion, Converted,
@@ -137,6 +139,8 @@ macro_rules! errln {
 
 // Both by path, so that `quorra-transform-worker`, which takes this file by path too, finds them
 // where this binary does.
+#[path = "quorra-transform/changes.rs"]
+mod changes;
 #[path = "quorra-transform/files.rs"]
 mod files;
 #[path = "quorra-transform/here.rs"]
@@ -401,6 +405,7 @@ const KNOWN: &[&str] = &[
     "--collate",
     "--info",
     "--no-substitute",
+    "--show-changes",
     "--font",
     "--cjk-pack",
     "--lgc-pack",
@@ -575,6 +580,7 @@ fn options_of(verb: &str) -> Option<&'static [&'static str]> {
             "--lgc-pack",
             "--no-substitute",
             "--password-list",
+            "--show-changes",
         ],
         "attachments" => &[
             "--list",
@@ -892,10 +898,10 @@ fn told_as(arguments: &Arguments, to_stdout: bool) -> Result<Told, Failure> {
     };
     let told = match stated {
         "json" => Told::Json,
-        "facts" if arguments.verb == "optimize" => Told::Facts,
+        "facts" if matches!(arguments.verb.as_str(), "optimize" | "archive") => Told::Facts,
         other => {
             return Err(Failure::Usage(format!(
-                "--report takes json, and for optimize facts, not {other:?}"
+                "--report takes json, and for optimize and archive facts, not {other:?}"
             )));
         }
     };
@@ -905,6 +911,35 @@ fn told_as(arguments: &Arguments, to_stdout: bool) -> Result<Told, Failure> {
         )));
     }
     Ok(told)
+}
+
+/// Refuses what cannot be asked for together with the file itself on standard output.
+fn refuse_what_it_cannot_share(arguments: &Arguments) -> Result<(), Failure> {
+    // A partial redaction is told apart by its NOT-FULLY-REDACTED name (ADR 3961), which standard
+    // output does not carry, so the two are not asked for together (2387-Y17).
+    if arguments.switch("--partial-output") {
+        return Err(Failure::Usage(
+            "--partial-output and -o -: a partial redaction is named NOT-FULLY-REDACTED, and \
+             standard output carries no name"
+                .to_owned(),
+        ));
+    }
+    if arguments.switch("--show-changes") {
+        return Err(Failure::Usage(
+            "--show-changes and -o -: the archive is held against the document once it is written, \
+             and standard output keeps no file to read"
+                .to_owned(),
+        ));
+    }
+    // A listing is written on stdout and has no bytes to send, so the two cannot share it
+    // (2397-C06).
+    if arguments.switch("--list") {
+        return Err(Failure::Usage(
+            "--list and -o -: a listing is printed on standard output, and has no bytes to send"
+                .to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 /// Reads the arguments, builds the plan, applies it, prints the report.
@@ -924,23 +959,9 @@ fn run(io: &mut dyn World, given: Vec<String>) -> Result<Exit, Failure> {
     let output = arguments.value(&["-o", "--output"]);
     let to_stdout = output == Some("-");
     let told = told_as(&arguments, to_stdout)?;
-    // A partial redaction is told apart by its NOT-FULLY-REDACTED name (ADR 3961), which standard
-    // output does not carry, so the two are not asked for together (2387-Y17).
-    if to_stdout && arguments.switch("--partial-output") {
-        return Err(Failure::Usage(
-            "--partial-output and -o -: a partial redaction is named NOT-FULLY-REDACTED, and \
-             standard output carries no name"
-                .to_owned(),
-        ));
-    }
     arguments.refuse_another_verbs_options()?;
-    // A listing is written on stdout and has no bytes to send, so the two cannot share it
-    // (2397-C06).
-    if to_stdout && arguments.switch("--list") {
-        return Err(Failure::Usage(
-            "--list and -o -: a listing is printed on standard output, and has no bytes to send"
-                .to_owned(),
-        ));
+    if to_stdout {
+        refuse_what_it_cannot_share(&arguments)?;
     }
     let mut job = job(io, &arguments, output)?;
     let or_else = or_else_target(io, &arguments, &job)?;
@@ -998,11 +1019,25 @@ fn run(io: &mut dyn World, given: Vec<String>) -> Result<Exit, Failure> {
     if let Some(conversion) = &done.conversion {
         err!(io, "{}", conversion.render());
     }
+    if arguments.switch("--show-changes") {
+        hand_on_to_compare(io, &done, &sources, &budget);
+    }
     match told {
         Told::Json => out!(io, "{}", done.to_json().render()),
         Told::Facts => {
             for fact in Fact::of(report) {
                 outln!(io, "{}", fact.line());
+            }
+            if let Some(conversion) = &done.conversion {
+                // The conversion has read the document; where it is not to be opened again the facts
+                // are told without their pages.
+                let source = sources
+                    .first()
+                    .and_then(|source| source.document(budget.limits).ok());
+                let wrote = !report.outputs.is_empty();
+                for fact in archived::Fact::of(conversion, wrote, source.as_ref()) {
+                    outln!(io, "{}", fact.line());
+                }
             }
         }
         Told::InWords if to_stdout => say_the_repair(io, report),
@@ -1012,6 +1047,22 @@ fn run(io: &mut dyn World, given: Vec<String>) -> Result<Exit, Failure> {
         arguments.switch("--strict"),
         arguments.switch("--quiet-warnings"),
     ))
+}
+
+/// Hands on what the comparison of `archive --show-changes` has to know, where a file was written.
+fn hand_on_to_compare(io: &mut dyn World, done: &Done, sources: &[Source], budget: &Budget) {
+    let (Some(conversion), false) = (&done.conversion, done.report.outputs.is_empty()) else {
+        return;
+    };
+    let source = sources.first();
+    // Where it is not to be opened again the losses are told without their pages.
+    let document = source.and_then(|source| source.document(budget.limits).ok());
+    let lost: Vec<String> = archived::Fact::of(conversion, true, document.as_ref())
+        .iter()
+        .map(archived::Fact::line)
+        .collect();
+    let password = source.and_then(Source::password).map_or("", Secret::reveal);
+    io.to_compare(password, &lost);
 }
 
 /// What became of the marks of `redact --black-out`, a line each, which a window reads back.
@@ -4237,6 +4288,12 @@ archive:
                            file's pdfaid:part say which part was written. Both refusing lists
                            each part's reasons and exits 4. Not with a configuration that
                            declares a tool, whose {target} is the first part's alone
+  --show-changes           once the archive is written, draw each page of it and of the document
+                           and say which look different, in how many places, how large the
+                           largest is, and whether a loss in the report says so. A place is
+                           different where a square of a point and a half is an eighth lighter
+                           or darker on the whole, or one of three points has as much another
+                           colour. The exit status is the archive's and does not change
   --authorise <what>       may repeat. What the conversion may throw away: image-smoothing turns
                            /Interpolate off, so a low-resolution image looks blockier;
                            metadata-property removes an XMP property whose own predefined schema
@@ -4447,7 +4504,7 @@ attachments --attach:
 
 options for every verb:
   --report=json         the report on stdout (not with -o -)
-  --report=facts        optimize only: what the window of this program draws, one thing a line
+  --report=facts        optimize and archive: what the window of this program draws, one thing a line
                         with tabs between its words (not with -o -)
   --strict              exit 2 rather than 3 on a warning
   --quiet-warnings      exit 0 rather than 3 on a warning

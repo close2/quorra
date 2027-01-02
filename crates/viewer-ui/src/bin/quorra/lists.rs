@@ -240,7 +240,7 @@ impl App {
         match archiving::put_beside(path, converted) {
             Ok(written) => {
                 viewer_host::tell!("note: {}", archiving::wrote(&written, converted));
-                let saying = about::archived(&written, converted);
+                let saying = about::a_new_file(&written, &archiving::kind_of(converted));
                 self.raise_the_end(document, written, saying);
             }
             Err(why) => {

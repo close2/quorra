@@ -685,6 +685,9 @@ pub fn stopped_at(page: usize) -> Saying {
 /// How many of the people a copy is for the line itself names.
 const MOST_NAMED: usize = 4;
 
+/// What the archive is called among the copies.
+const ARCHIVE_COPY: &str = "archive copy";
+
 /// What a copy is called in the lines about it.
 const fn called(copying: &Copying) -> &'static str {
     match copying {
@@ -695,6 +698,7 @@ const fn called(copying: &Copying) -> &'static str {
         Copying::Unsigned => "copy without signatures",
         Copying::BlackedOut => "file without what is marked",
         Copying::Smaller => "smaller copy",
+        Copying::Archive(_) => ARCHIVE_COPY,
     }
 }
 
@@ -714,10 +718,14 @@ pub fn copy_begun(copying: &Copying) -> Saying {
 /// The copy was stopped (ADR 11330).
 #[must_use]
 pub fn copy_stopped(copying: &Copying) -> Saying {
+    stopped(called(copying))
+}
+
+fn stopped(called: &str) -> Saying {
     saying(
         Subject::CleanCopy,
         Kind::Done,
-        format!("No {} was made: you stopped it.", called(copying)),
+        format!("No {called} was made: you stopped it."),
         "Nothing was written, and this document is as it was.",
         [None, None],
     )
@@ -791,7 +799,7 @@ pub fn copy_made(
                 crate::for_people::NOBODY_CHECKED,
             ),
         ),
-        Copying::Smaller => smaller(written, ""),
+        Copying::Smaller | Copying::Archive(_) => a_new_file(written, ""),
         Copying::Unsigned => done(
             "The copy without signatures is written. You can change it as you like.",
             "It has no earlier states either. This document and its signatures are as they were.",
@@ -875,31 +883,19 @@ fn clean_copy(name: &str, made: &crate::clean::Made) -> Saying {
     )
 }
 
-/// The smaller copy is on the disk: how large it is and how large the document, and what it has `lost`
-/// (ADRs 11586, 11658).
+/// A smaller copy or an archive copy is on the disk: its name and how large it is, how large the document was,
+/// and `what` is to be said of it (ADRs 11586, 11658).
 #[must_use]
-pub fn smaller(written: &Written, lost: &str) -> Saying {
+pub fn a_new_file(written: &Written, what: &str) -> Saying {
+    let as_it_was = "The document it was made of is as it was.";
+    let longer = [what, as_it_was]
+        .into_iter()
+        .filter(|words| !words.is_empty());
     saying(
         Subject::CleanCopy,
         Kind::Done,
         written.sentence(),
-        format!("{lost} The document it was made of is as it was."),
-        [None, None],
-    )
-}
-
-/// The archive copy is on the disk, beside its document (ADR 11658).
-#[must_use]
-pub fn archived(written: &Written, converted: &crate::archiving::Converted) -> Saying {
-    saying(
-        Subject::CleanCopy,
-        Kind::Done,
-        written.sentence(),
-        format!(
-            "It is an archive file of the kind {}, made by the profile {}. The document it was made of is as \
-             it was.",
-            converted.asked.target, converted.asked.profile
-        ),
+        longer.collect::<Vec<_>>().join(" "),
         [None, None],
     )
 }
@@ -907,25 +903,13 @@ pub fn archived(written: &Written, converted: &crate::archiving::Converted) -> S
 /// No archive copy was made or written, and `why` (ADR 11658).
 #[must_use]
 pub fn no_archive_copy(why: &str) -> Saying {
-    saying(
-        Subject::CleanCopy,
-        Kind::MayBeWrong,
-        "No archive copy was made. This document is as it was.",
-        why,
-        [Some(Act::notices("Why?")), None],
-    )
+    none_was_made(ARCHIVE_COPY, why)
 }
 
 /// The person stopped it.
 #[must_use]
 pub fn archive_copy_stopped() -> Saying {
-    saying(
-        Subject::CleanCopy,
-        Kind::Done,
-        "No archive copy was made: you stopped it.",
-        "Nothing was written, and this document is as it was.",
-        [None, None],
-    )
+    stopped(ARCHIVE_COPY)
 }
 
 /// No smaller copy was made or written, and `why` (ADR 11586).
@@ -937,13 +921,14 @@ pub fn not_smaller(why: &str) -> Saying {
 /// No copy was made, and `why` (ADR 11330).
 #[must_use]
 pub fn no_copy(copying: &Copying, why: &str) -> Saying {
+    none_was_made(called(copying), why)
+}
+
+fn none_was_made(called: &str, why: &str) -> Saying {
     saying(
         Subject::CleanCopy,
         Kind::MayBeWrong,
-        format!(
-            "No {} was made. This document is as it was.",
-            called(copying)
-        ),
+        format!("No {called} was made. This document is as it was."),
         why,
         [Some(Act::notices("Why?")), None],
     )

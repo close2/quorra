@@ -651,14 +651,11 @@ pub(crate) struct Overlays {
     commands: Option<pdf_render::DisplayList>,
     /// The menu of a right click (ADR 11212).
     context_menu: Option<pdf_render::DisplayList>,
-    /// ISO 19005's conversion being chosen, beside the menu and for its reason: a card of the
-    /// reader's own choices, over a document that is still the document (ADR 1966).
-    archive: Option<pdf_render::DisplayList>,
     /// The ticks of a clean copy or a file's earlier states, for the same reason.
     list: Option<pdf_render::DisplayList>,
     /// The card of *Make Smaller…*.
     smaller: Option<pdf_render::DisplayList>,
-    /// The print panel, beside the archive card and for its reason (ADR 8998).
+    /// The print panel, beside the menu and for its reason (ADR 8998).
     print: Option<pdf_render::DisplayList>,
     /// `CLAUDE.md`'s question, over the menu: the core is holding an operation until it is
     /// answered, and a person who opened the menu while one stood would be answering nothing.
@@ -705,7 +702,6 @@ impl Overlays {
             menu: app.menu_list(width, height),
             commands: app.commands_list(width, height),
             context_menu: app.context_menu_list(width, height),
-            archive: app.archive_list(width, height),
             list: app.list_card_list(width, height),
             smaller: app.smaller_list(width, height),
             print: app.print_list(width, height),
@@ -752,7 +748,6 @@ impl Overlays {
             self.menu.as_ref(),
             self.commands.as_ref(),
             self.context_menu.as_ref(),
-            self.archive.as_ref(),
             self.list.as_ref(),
             self.smaller.as_ref(),
             self.print.as_ref(),

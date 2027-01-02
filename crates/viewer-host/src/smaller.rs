@@ -11,6 +11,7 @@
 //! what is saved is that file and no second one. The document's bytes are those a save would write, as for
 //! every other copy ([`crate::clean`]), so what a person changed and has not saved is in it.
 
+mod either;
 mod runner;
 mod shown;
 
@@ -28,7 +29,9 @@ use crate::locked::Told;
 use crate::message_line::{Saying, about};
 use runner::{Answer, Asked, NoAnswer, Running};
 
-pub use shown::{Id, Kind, Row, SHADES, Shown, Slice};
+pub use either::InRows;
+pub use pdf_difference_worker::Drawn;
+pub use shown::{Id, Kind, Picture, Row, SHADES, Shown, Slice};
 
 /// The command as the one table names it.
 pub const COMMAND: &str = "Make Smaller…";
@@ -126,6 +129,8 @@ pub enum Did {
     Pressed(Id),
     /// Wrote this in the line of a row.
     Typed(Id, String),
+    /// Holds down the space bar or the pointer on the picture of this row, or let go of it.
+    Held(Id, bool),
     /// Pressed [`STOP`].
     Stopped,
 }
@@ -306,10 +311,12 @@ impl Making {
                 | Id::Size
                 | Id::Heavy
                 | Id::Losses
+                | Id::Archive(_)
+                | Id::Beside(_)
                 | Id::Dots(_) => return,
             },
             Did::Typed(Id::Size, typed) => self.typed = (typed, Some(Instant::now())),
-            Did::Typed(..) => return,
+            Did::Typed(..) | Did::Held(..) => return,
         }
         self.stopped = false;
     }
@@ -570,7 +577,7 @@ impl Making {
                     made: Made::Smaller,
                 };
                 let lost = shown::lost(self.way(), came);
-                (about::smaller(&written, &lost), Some(written))
+                (about::a_new_file(&written, &lost), Some(written))
             }
             Err(why) => (about::not_smaller(&why), None),
         }

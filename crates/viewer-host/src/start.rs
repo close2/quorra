@@ -144,6 +144,8 @@ pub struct Start {
     errand: Option<Errand>,
     /// The levels of this reader, for a document an errand opens.
     settings: crate::Settings,
+    /// Whether documents are read by workers, and not by the process an errand is done in.
+    over_workers: bool,
     /// The errand done here; `None` until the first is begun.
     desk: Option<Box<Desk>>,
 }
@@ -185,6 +187,7 @@ impl Start {
             chosen: Vec::new(),
             errand: None,
             settings: crate::Settings::default(),
+            over_workers: false,
             desk: None,
         };
         start.read();
@@ -198,11 +201,19 @@ impl Start {
         self
     }
 
+    /// The same window of a program whose documents are read by workers where `are`: its errands are refused in
+    /// words, since each would read its document in this process.
+    #[must_use]
+    pub fn over_workers(mut self, are: bool) -> Self {
+        self.over_workers = are;
+        self
+    }
+
     /// `errand` begins with the file at `path`, chosen for its tile. Whether the window is done: the
     /// errand is one on the document's pages, which opens with the tool in the hand. Any other is
     /// [`Self::desk`]'s from now on.
     pub fn takes_up(&mut self, errand: Errand, path: PathBuf) -> bool {
-        if errand.needs_the_pages() {
+        if errand.needs_the_pages() && !self.over_workers {
             self.open(path);
             self.errand = Some(errand);
             return true;
@@ -210,6 +221,10 @@ impl Start {
         let desk = self
             .desk
             .get_or_insert_with(|| Box::new(Desk::under(self.settings)));
+        if self.over_workers {
+            desk.refuses(errand);
+            return false;
+        }
         desk.begin(errand, &path);
         false
     }

@@ -13,10 +13,10 @@ use viewer_host::errand::{Errand, HEADING};
 use viewer_host::list_dialogue::ListAnswer;
 use viewer_host::message_line::Act;
 use viewer_host::picture::PictureSize;
+use viewer_host::smaller::Did;
 use viewer_host::start::Came;
 
 use super::{ROOM, Window, words};
-use crate::host::archiving::archive_choice;
 use crate::host::lists::list_dialogue;
 use crate::host::smaller::Dialogue;
 
@@ -37,7 +37,8 @@ pub(super) struct Errands {
     offered: RefCell<Vec<&'static str>>,
     /// The number of the stage that is shown.
     number: Cell<u64>,
-    smaller: RefCell<Option<Dialogue>>,
+    /// The dialogue that is rows, while it is up.
+    in_rows: RefCell<Option<Dialogue>>,
     /// Whether a look is ahead already.
     waits: Cell<bool>,
 }
@@ -74,7 +75,7 @@ impl Errands {
             buttons,
             offered: RefCell::default(),
             number: Cell::new(0),
-            smaller: RefCell::default(),
+            in_rows: RefCell::default(),
             waits: Cell::new(false),
         }
     }
@@ -283,8 +284,8 @@ impl Window {
             self.line(desk);
             if desk.number() != self.errands.number.replace(desk.number()) {
                 self.put_up(desk);
-            } else if let (Some(up), Stage::Smaller(shown)) =
-                (&*self.errands.smaller.borrow(), desk.stage())
+            } else if let (Some(up), Stage::InRows(shown)) =
+                (&*self.errands.in_rows.borrow(), desk.stage())
             {
                 up.show(&shown);
             }
@@ -391,7 +392,7 @@ impl Window {
 
     /// Puts up the dialogue of the stage, in the place of the one before.
     fn put_up(self: &Rc<Self>, desk: &Desk) {
-        if let Some(before) = self.errands.smaller.take() {
+        if let Some(before) = self.errands.in_rows.take() {
             before.window.destroy();
         }
         let parent: &gtk4::Window = self.shown.upcast_ref();
@@ -411,48 +412,65 @@ impl Window {
                     glib::Propagation::Proceed
                 });
             }
-            Stage::Smaller(shown) => {
+            Stage::InRows(shown) => {
                 let (asks, closes, number) = (me.clone(), me.clone(), desk.number());
+                let goes_back = me.clone();
                 let up = Dialogue::put_up(
                     parent,
                     &shown,
                     Rc::new(move |did| {
                         if let Some(me) = me.upgrade() {
-                            me.desk(|desk| desk.smaller_did(did, || None));
+                            me.did(did);
                         }
                     }),
                     move || {
                         if let Some(me) = asks.upgrade() {
-                            me.asks_where();
+                            me.goes();
                         }
                     },
+                    move || goes_back.upgrade().is_some_and(|me| me.goes_back()),
                     move || later_put_away(&closes, number),
                 );
-                *self.errands.smaller.borrow_mut() = Some(up);
-            }
-            Stage::Archive(choosing) => {
-                let (closes, number) = (me.clone(), desk.number());
-                archive_choice(
-                    parent,
-                    choosing.clone(),
-                    move |asked| {
-                        if let Some(me) = me.upgrade() {
-                            me.desk(|desk| desk.archive_chosen(asked));
-                        }
-                    },
-                    move || later_put_away(&closes, number),
-                );
+                *self.errands.in_rows.borrow_mut() = Some(up);
             }
         }
     }
 
-    /// Where the smaller copy goes.
+    /// A person did this in the dialogue that is rows.
+    fn did(self: &Rc<Self>, did: Did) {
+        let mut copied = None;
+        self.desk(|desk| {
+            desk.did(did, || None);
+            copied = desk.for_the_clipboard();
+        });
+        if let Some(copied) = copied {
+            self.shown.clipboard().set_text(&copied);
+        }
+    }
+
+    /// The button that goes on was pressed in it: its next step, or the place for the file.
+    fn goes(self: &Rc<Self>) {
+        let mut ready = false;
+        self.desk(|desk| ready = desk.goes_on(|| None));
+        if ready {
+            self.asks_where();
+        }
+    }
+
+    /// Back from a page that is looked at to the rows; whether one was.
+    fn goes_back(self: &Rc<Self>) -> bool {
+        let mut went = false;
+        self.desk(|desk| went = desk.goes_back());
+        went
+    }
+
+    /// Where the new file goes.
     fn asks_where(self: &Rc<Self>) {
         let asked = self.start.borrow().desk().and_then(Desk::asks_where);
         let Some((title, folder, name)) = asked else {
             return;
         };
-        let over = self.errands.smaller.borrow();
+        let over = self.errands.in_rows.borrow();
         let over = over
             .as_ref()
             .map_or_else(|| self.shown.clone().upcast(), |up| up.window.clone());

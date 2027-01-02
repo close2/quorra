@@ -1,5 +1,5 @@
-//! The dialogue of *Make Smaller…* (ADR 11587): `viewer_host::smaller` says which rows there are and what
-//! each holds, and this draws them with GTK's own controls and hands back what a person did.
+//! The dialogue of *Make Smaller…* and of the archive's three steps (ADRs 11587, 11667):
+//! `viewer_host::smaller` says which rows there are and what each holds, and this draws them with GTK's own controls and hands back what a person did.
 //!
 //! The sizes arrive while it is open. A row that stays is changed where it stands, so that neither the
 //! keyboard nor a screen reader loses its place; the rows are made anew only where others came or went.
@@ -8,14 +8,16 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gtk4::prelude::*;
-use viewer_host::clean::Copying;
 use viewer_host::native_window::NativeWindow;
-use viewer_host::smaller::{CLOSE, Did, GO, Id, Kind, Row, STOP, Shown, Slice};
+use viewer_host::smaller::{CLOSE, Did, Id, Kind, Picture, Row, STOP, Shown, Slice};
 
 use super::{Host, with};
 
 /// How high the bar is.
 const BAR: i32 = 18;
+
+/// What marks a row that leads somewhere, for the key that follows it.
+const LEADS: &str = "leads";
 
 /// How wide a colour beside a share's name is.
 const SWATCH: i32 = 12;
@@ -39,7 +41,15 @@ impl Host {
             self.ui.window.upcast_ref(),
             &shown,
             Rc::new(move |what| with(&did, |host| host.smaller_did(what))),
-            move || with(&goes, |host| host.choose_a_made_copy(Copying::Smaller)),
+            move || with(&goes, NativeWindow::smaller_goes),
+            {
+                let back = self.me.clone();
+                move || {
+                    let mut went = false;
+                    with(&back, |host| went = host.smaller_goes_back());
+                    went
+                }
+            },
             move || {
                 with(&gone, |host| {
                     host.ui.smaller = None;
@@ -69,10 +79,15 @@ pub(crate) struct Dialogue {
     about: gtk4::Box,
     rows: gtk4::Box,
     drawn: Rc<RefCell<Vec<Drawn>>>,
+    /// For each several, by its number, a choice of it that is never shown: what the choices there are join.
+    /// GTK draws a choice that stands alone as a tick.
+    several: Rc<RefCell<Vec<(u8, gtk4::CheckButton)>>>,
     says: gtk4::Label,
     go: gtk4::Button,
     stop: gtk4::Button,
     does: Does,
+    /// The size it had before a page was looked at, which takes the room of the window beneath it.
+    before_a_page: Rc<Cell<Option<(i32, i32)>>>,
     /// Set while this changes its own controls, whose signals are then not a person's.
     changing: Rc<Cell<bool>>,
 }
@@ -89,6 +104,44 @@ struct Drawn {
     sentence: gtk4::Label,
     bar: Option<(gtk4::DrawingArea, Rc<RefCell<Vec<Slice>>>)>,
     arrow: Option<gtk4::Image>,
+    page: Option<PageTwice>,
+}
+
+/// A page's two drawings, of which one is in sight.
+struct PageTwice {
+    shows: gtk4::Picture,
+    /// Which drawing it is, and the page as it is now and as it will be.
+    made: Option<(u64, [gtk4::gdk::MemoryTexture; 2])>,
+}
+
+impl PageTwice {
+    fn show(&mut self, picture: &Picture) {
+        let Some(drawn) = &picture.drawn else {
+            self.made = None;
+            self.shows.set_paintable(gtk4::gdk::Paintable::NONE);
+            return;
+        };
+        if self
+            .made
+            .as_ref()
+            .is_none_or(|(number, _)| *number != picture.number)
+        {
+            let of = |dots: &[u8]| {
+                gtk4::gdk::MemoryTexture::new(
+                    drawn.width.cast_signed(),
+                    drawn.height.cast_signed(),
+                    gtk4::gdk::MemoryFormat::R8g8b8a8,
+                    &gtk4::glib::Bytes::from(dots),
+                    usize::try_from(drawn.width).map_or(0, |wide| wide.saturating_mul(4)),
+                )
+            };
+            self.made = Some((picture.number, [of(&drawn.was), of(&drawn.is)]));
+        }
+        if let Some((_, [was, is])) = &self.made {
+            self.shows
+                .set_paintable(Some(if picture.original { was } else { is }));
+        }
+    }
 }
 
 impl Dialogue {
@@ -97,6 +150,7 @@ impl Dialogue {
         shown: &Shown,
         does: Does,
         goes: impl Fn() + 'static,
+        back: impl Fn() -> bool + 'static,
         gone: impl Fn() + 'static,
     ) -> Self {
         let window = gtk4::Window::new();
@@ -121,7 +175,12 @@ impl Dialogue {
         let scrolled = gtk4::ScrolledWindow::new();
         scrolled.set_hscrollbar_policy(gtk4::PolicyType::Never);
         scrolled.set_vexpand(true);
-        scrolled.set_child(Some(&inside));
+        // A page that is looked at is as high as its width makes it, and not as low as it could be.
+        let view = gtk4::Viewport::new(None::<&gtk4::Adjustment>, None::<&gtk4::Adjustment>);
+        view.set_vscroll_policy(gtk4::ScrollablePolicy::Natural);
+        view.set_scroll_to_focus(true);
+        view.set_child(Some(&inside));
+        scrolled.set_child(Some(&view));
         column.append(&scrolled);
         let says = words("");
         says.set_accessible_role(gtk4::AccessibleRole::Status);
@@ -133,7 +192,7 @@ impl Dialogue {
         buttons.set_halign(gtk4::Align::End);
         let close = gtk4::Button::with_label(CLOSE);
         let stop = gtk4::Button::with_label(STOP);
-        let go = gtk4::Button::with_label(GO);
+        let go = gtk4::Button::with_label(shown.go);
         go.add_css_class("suggested-action");
         for button in [&close, &stop, &go] {
             buttons.append(button);
@@ -146,15 +205,18 @@ impl Dialogue {
         window.set_child(Some(&column));
         window.set_default_widget(Some(&go));
 
+        let rows_of_it = rows.clone();
         let up = Self {
             window: window.clone(),
             about,
             rows,
             drawn: Rc::default(),
+            several: Rc::default(),
             says,
             go: go.clone(),
             stop: stop.clone(),
             does: Rc::clone(&does),
+            before_a_page: Rc::default(),
             changing: Rc::default(),
         };
         let closes = window.clone();
@@ -165,17 +227,18 @@ impl Dialogue {
             gone();
             gtk4::glib::Propagation::Proceed
         });
-        keys(&window, &go);
+        keys(&window, &rows_of_it, &go, back);
         super::pressed_at::guard(&window, parent);
         up.show(shown);
         window.present();
-        up.keyboard_to(Some(Id::Choice(viewer_host::smaller::Choice::Nothing)));
+        up.keyboard_to(Some(shown.first));
         up
     }
 
     /// What it shows from now on.
     pub(crate) fn show(&self, shown: &Shown) {
         self.changing.set(true);
+        self.make_room(shown);
         while let Some(old) = self.about.first_child() {
             self.about.remove(&old);
         }
@@ -187,13 +250,41 @@ impl Dialogue {
         if self.says.text() != shown.says {
             self.says.set_text(&shown.says);
         }
+        // Said before it is greyed: a button that is not to be pressed has not got the keyboard any more.
+        let on_a_button =
+            (!shown.works && self.stop.has_focus()) || (!shown.good && self.go.has_focus());
+        if self.go.label().as_deref() != Some(shown.go) {
+            self.go.set_label(shown.go);
+        }
         self.go.set_sensitive(shown.good);
         // The keyboard on a row that went, or on a button that is not to be pressed, would be nowhere.
-        if (had_it && self.keyboard_at().is_none()) || (!shown.works && self.stop.has_focus()) {
-            self.keyboard_to(self.drawn.borrow().iter().find_map(chosen));
+        if (had_it && self.keyboard_at().is_none()) || on_a_button {
+            self.keyboard_to(Some(shown.first));
         }
         self.stop.set_sensitive(shown.works);
         self.changing.set(false);
+    }
+
+    /// A page that is looked at has as much room as the window the dialogue stands over, and after it the
+    /// dialogue has its own size again.
+    fn make_room(&self, shown: &Shown) {
+        let looks = (shown.rows.iter()).any(|row| matches!(row.kind, Kind::Picture(_)));
+        match (looks, self.before_a_page.get()) {
+            (true, None) => {
+                let Some(under) = self.window.transient_for() else {
+                    return;
+                };
+                let (wide, tall) = (self.window.width(), self.window.height());
+                self.before_a_page.set(Some((wide, tall)));
+                self.window
+                    .set_default_size(under.width().max(wide), under.height().max(tall));
+            }
+            (false, Some((wide, tall))) => {
+                self.before_a_page.set(None);
+                self.window.set_default_size(wide, tall);
+            }
+            (true, Some(_)) | (false, None) => {}
+        }
     }
 
     /// The rows that stay are changed where they stand, those that came are put between them, and those that
@@ -207,15 +298,6 @@ impl Dialogue {
             }
             stays
         });
-        let mut firsts: Vec<(u8, gtk4::CheckButton)> = Vec::new();
-        for drawn in &before {
-            if let Kind::Choice { of, .. } = drawn.row.kind
-                && let Some(choice) = drawn.control.and_downcast_ref::<gtk4::CheckButton>()
-                && !firsts.iter().any(|(first, _)| *first == of)
-            {
-                firsts.push((of, choice.clone()));
-            }
-        }
         let mut before = before.into_iter().peekable();
         let mut now: Vec<Drawn> = Vec::with_capacity(rows.len());
         for row in rows {
@@ -225,7 +307,7 @@ impl Dialogue {
                 }
                 stays
             } else {
-                let came = self.drawn(row, &mut firsts);
+                let came = self.drawn(row);
                 self.rows
                     .insert_child_after(&came.whole, now.last().map(|last| &last.whole));
                 came
@@ -235,8 +317,8 @@ impl Dialogue {
         *self.drawn.borrow_mut() = now;
     }
 
-    /// Row `row`, which stands nowhere yet. `firsts` holds the first choice of each several.
-    fn drawn(&self, row: &Row, firsts: &mut Vec<(u8, gtk4::CheckButton)>) -> Drawn {
+    /// Row `row`, which stands nowhere yet.
+    fn drawn(&self, row: &Row) -> Drawn {
         let column = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
         let mut drawn = Drawn {
             row: row.clone(),
@@ -247,6 +329,7 @@ impl Dialogue {
             sentence: words(""),
             bar: None,
             arrow: None,
+            page: None,
         };
         drawn.title.set_hexpand(true);
         drawn.value.set_xalign(1.0);
@@ -259,8 +342,14 @@ impl Dialogue {
         }
         line.append(&drawn.title);
         line.append(&drawn.value);
-        if matches!(row.kind, Kind::Part { .. } | Kind::More(_)) {
-            let arrow = gtk4::Image::from_icon_name("pan-end-symbolic");
+        let arrow = match row.kind {
+            Kind::Part { .. } | Kind::More(_) => Some("pan-end-symbolic"),
+            Kind::Opens { back: true } => Some("go-previous-symbolic"),
+            Kind::Opens { back: false } => Some("go-next-symbolic"),
+            _ => None,
+        };
+        if let Some(arrow) = arrow {
+            let arrow = gtk4::Image::from_icon_name(arrow);
             line.append(&arrow);
             drawn.arrow = Some(arrow);
         }
@@ -273,49 +362,41 @@ impl Dialogue {
                 column.append(&bar);
                 drawn.bar = Some((bar, held));
             }
-            Kind::Part { .. } | Kind::More(_) => {
+            Kind::Part { .. } | Kind::More(_) | Kind::Opens { .. } => {
                 let button = gtk4::Button::new();
                 button.add_css_class("flat");
+                if matches!(row.kind, Kind::Opens { .. }) {
+                    button.add_css_class(LEADS);
+                }
                 button.set_child(Some(&column));
                 self.presses(row.id, &button);
-                drawn.whole = button.clone().upcast();
-                drawn.control = Some(button.upcast());
+                drawn.is_the_control(&button);
             }
             Kind::Choice { of, .. } => {
                 drawn.title.add_css_class("heading");
                 let choice = gtk4::CheckButton::new();
                 choice.set_child(Some(&column));
-                match firsts.iter().find(|(first, _)| first == of) {
-                    Some((_, first)) => choice.set_group(Some(first)),
-                    None => firsts.push((*of, choice.clone())),
-                }
+                choice.set_group(Some(&self.one_of(*of)));
                 self.toggles(row.id, &choice, true);
-                drawn.whole = choice.clone().upcast();
-                drawn.control = Some(choice.upcast());
+                drawn.is_the_control(&choice);
+            }
+            Kind::Barred => {
+                drawn.title.add_css_class("dim-label");
+                column.set_margin_start(16);
+                let barred = is_read(&column, gtk4::AccessibleRole::Radio);
+                barred.update_state(&[gtk4::accessible::State::Disabled(true)]);
+                drawn.is_the_control(&barred);
             }
             Kind::Tick(_) => {
                 drawn.title.add_css_class("heading");
                 let tick = gtk4::CheckButton::new();
                 tick.set_child(Some(&column));
                 self.toggles(row.id, &tick, false);
-                drawn.whole = tick.clone().upcast();
-                drawn.control = Some(tick.upcast());
+                drawn.is_the_control(&tick);
             }
             Kind::Line(typed) => {
-                let entry = gtk4::Entry::new();
-                entry.set_text(typed);
-                entry.set_input_purpose(gtk4::InputPurpose::Number);
-                entry.set_activates_default(true);
-                entry.set_width_chars(8);
-                entry.set_max_width_chars(8);
+                let entry = self.entry(row.id, typed);
                 line.append(&entry);
-                let (does, changing, id) =
-                    (Rc::clone(&self.does), Rc::clone(&self.changing), row.id);
-                entry.connect_changed(move |entry| {
-                    if !changing.get() {
-                        does(Did::Typed(id, entry.text().into()));
-                    }
-                });
                 column.set_margin_start(28);
                 drawn.control = Some(entry.upcast());
             }
@@ -324,13 +405,106 @@ impl Dialogue {
                 column.set_margin_start(10);
                 column.set_margin_end(34);
             }
+            Kind::Picture(_) => {
+                drawn.title.add_css_class("heading");
+                let (page, shows) = self.page(row.id, &column);
+                drawn.page = Some(shows);
+                drawn.is_the_control(&page);
+            }
             Kind::One => {
-                column.set_margin_start(30);
-                column.set_margin_end(34);
+                column.set_margin_start(20);
+                column.set_margin_end(24);
+                let one = is_read(&column, gtk4::AccessibleRole::Group);
+                drawn.is_the_control(&one);
             }
         }
         drawn.change(row);
         drawn
+    }
+
+    /// The line of the row `id`, in which `typed` stands.
+    fn entry(&self, id: Id, typed: &str) -> gtk4::Entry {
+        let entry = gtk4::Entry::new();
+        entry.set_text(typed);
+        entry.set_input_purpose(gtk4::InputPurpose::Number);
+        entry.set_activates_default(true);
+        entry.set_width_chars(8);
+        entry.set_max_width_chars(8);
+        let (does, changing) = (Rc::clone(&self.does), Rc::clone(&self.changing));
+        entry.connect_changed(move |entry| {
+            if !changing.get() {
+                does(Did::Typed(id, entry.text().into()));
+            }
+        });
+        entry
+    }
+
+    /// The row of a page, of which `words` say which drawing is in sight. The space bar and the pointer show the
+    /// other for as long as they are held, and a row that loses the keyboard meanwhile lets go.
+    fn page(&self, id: Id, words: &gtk4::Box) -> (gtk4::Box, PageTwice) {
+        let shows = gtk4::Picture::new();
+        shows.set_can_shrink(true);
+        shows.set_content_fit(gtk4::ContentFit::ScaleDown);
+        shows.set_halign(gtk4::Align::Start);
+        words.append(&shows);
+        let page = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Vertical)
+            .accessible_role(gtk4::AccessibleRole::Img)
+            .focusable(true)
+            .build();
+        page.append(words);
+        let down = Rc::new(Cell::new(false));
+        let holds = {
+            let (does, changing) = (Rc::clone(&self.does), Rc::clone(&self.changing));
+            Rc::new(move |is: bool| {
+                // A key that is held is told again and again, and a page that is taken out lets go of nothing.
+                if down.replace(is) != is && !changing.get() {
+                    does(Did::Held(id, is));
+                }
+            })
+        };
+        let keys = gtk4::EventControllerKey::new();
+        let (presses, lets_go) = (Rc::clone(&holds), Rc::clone(&holds));
+        keys.connect_key_pressed(move |_, key, _, _| {
+            if key != gtk4::gdk::Key::space {
+                return gtk4::glib::Propagation::Proceed;
+            }
+            presses(true);
+            gtk4::glib::Propagation::Stop
+        });
+        keys.connect_key_released(move |_, key, _, _| {
+            if key == gtk4::gdk::Key::space {
+                lets_go(false);
+            }
+        });
+        page.add_controller(keys);
+        let pointer = gtk4::GestureClick::new();
+        let (presses, lets_go, taken) = (Rc::clone(&holds), Rc::clone(&holds), Rc::clone(&holds));
+        let takes_the_keyboard = page.downgrade();
+        pointer.connect_pressed(move |_, _, _, _| {
+            if let Some(page) = takes_the_keyboard.upgrade() {
+                page.grab_focus();
+            }
+            presses(true);
+        });
+        pointer.connect_released(move |_, _, _, _| lets_go(false));
+        pointer.connect_cancel(move |_, _| taken(false));
+        shows.add_controller(pointer);
+        let keyboard = gtk4::EventControllerFocus::new();
+        keyboard.connect_leave(move |_| holds(false));
+        page.add_controller(keyboard);
+        (page, PageTwice { shows, made: None })
+    }
+
+    /// The choice never shown of the several `of`.
+    fn one_of(&self, of: u8) -> gtk4::CheckButton {
+        let mut several = self.several.borrow_mut();
+        if let Some((_, one)) = several.iter().find(|(number, _)| *number == of) {
+            return one.clone();
+        }
+        let one = gtk4::CheckButton::new();
+        several.push((of, one.clone()));
+        one
     }
 
     fn presses(&self, id: Id, button: &gtk4::Button) {
@@ -372,12 +546,13 @@ impl Dialogue {
     }
 }
 
-/// The row, where it is the way that is chosen.
-fn chosen(drawn: &Drawn) -> Option<Id> {
-    matches!(drawn.row.kind, Kind::Choice { on: true, of: 0 }).then_some(drawn.row.id)
-}
-
 impl Drawn {
+    /// All of the row is `control`, which the keyboard goes to.
+    fn is_the_control(&mut self, control: &impl IsA<gtk4::Widget>) {
+        self.whole = control.clone().upcast();
+        self.control = Some(control.clone().upcast());
+    }
+
     /// Whether it is what `row` is drawn as, whatever that says now.
     fn is_of(&self, row: &Row) -> bool {
         self.row.id == row.id
@@ -419,8 +594,18 @@ impl Drawn {
                     check.set_active(*on);
                 }
             }
+            Kind::Picture(picture) => {
+                if let Some(page) = &mut self.page {
+                    page.show(picture);
+                }
+            }
             // What is typed is the person's: it is not written over while they type.
-            Kind::Line(_) | Kind::Rest { .. } | Kind::One | Kind::Words => {}
+            Kind::Line(_)
+            | Kind::Rest { .. }
+            | Kind::One
+            | Kind::Words
+            | Kind::Opens { .. }
+            | Kind::Barred => {}
         }
         if let Some(control) = &self.control {
             let name = [row.title.as_str(), &row.value]
@@ -435,6 +620,17 @@ impl Drawn {
         }
         self.row = row.clone();
     }
+}
+
+/// `column` as a row that is there to be read: Tab reaches it, so that a keyboard scrolls to it and a screen
+/// reader says it, and its press does nothing.
+fn is_read(column: &gtk4::Box, role: gtk4::AccessibleRole) -> gtk4::Button {
+    let row = gtk4::Button::builder()
+        .accessible_role(role)
+        .child(column)
+        .build();
+    row.add_css_class("flat");
+    row
 }
 
 /// Words on as many lines as they need.
@@ -498,25 +694,33 @@ fn colour(to: &gtk4::cairo::Context, (red, green, blue): (u8, u8, u8)) {
     to.set_source_rgb(part(red), part(green), part(blue));
 }
 
-/// Enter and Escape: the one goes on where there is a file, the other puts the dialogue away.
-fn keys(window: &gtk4::Window, go: &gtk4::Button) {
-    // Before the widgets: a choice with the keyboard takes Enter for itself, where the space bar is what
-    // sets it and Enter goes on, as in the dialogues that are a list.
+/// Enter and Escape: the one goes on where there is a file, or to where a row leads; the other goes `back` from
+/// a page that is looked at, and puts the dialogue away where there is none.
+fn keys(
+    window: &gtk4::Window,
+    rows: &gtk4::Box,
+    go: &gtk4::Button,
+    back: impl Fn() -> bool + 'static,
+) {
+    // Before the widgets: a row with the keyboard takes Enter for itself, where the space bar is what sets or
+    // opens it and Enter goes on, as in the dialogues that are a list and in quorra's own window.
     let keys = gtk4::EventControllerKey::new();
     keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
-    let (dialogue, go) = (window.clone(), go.clone());
+    let (dialogue, rows, go) = (window.clone(), rows.clone(), go.clone());
     keys.connect_key_pressed(move |_, key, _, _| {
         let enter = matches!(key, gtk4::gdk::Key::Return | gtk4::gdk::Key::KP_Enter);
-        let on_a_check =
-            GtkWindowExt::focus(&dialogue).is_some_and(|at| at.is::<gtk4::CheckButton>());
-        if enter && on_a_check {
+        let on_a_row = GtkWindowExt::focus(&dialogue).is_some_and(|at| at.is_ancestor(&rows));
+        let leads = GtkWindowExt::focus(&dialogue).is_some_and(|at| at.has_css_class(LEADS));
+        if enter && on_a_row && !leads {
             if go.is_sensitive() {
                 go.emit_clicked();
             }
             return gtk4::glib::Propagation::Stop;
         }
         if key == gtk4::gdk::Key::Escape {
-            dialogue.close();
+            if !back() {
+                dialogue.close();
+            }
             return gtk4::glib::Propagation::Stop;
         }
         gtk4::glib::Propagation::Proceed

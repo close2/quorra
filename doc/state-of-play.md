@@ -526,6 +526,14 @@ three ways and *At most … MB*, each with the size of a file that is made alrea
 lost, and is never drawn unasked. `quorra-transform-worker` makes them one after another while the dialogue is up, and stops with it. `viewer_host::smaller`; in GTK, Qt and `quorra`, and through
 the C interface in the Windows window (ADR 11591). No window shows a page old and new beside each other.
 
+***Make an Archive Copy…* goes in three steps** (ADRs 11053, 11667): for what, what may be lost, and what will be lost, which is the archive itself, made in memory by
+`quorra-transform-worker` and saved as it is shown. A kind the document cannot reach is grey with the reason. Where the profile stops, the third step asks what to do, with
+what each answer costs, and an answer runs it again. A press on a loss opens its page as it will be, and the space bar held, or the pointer, shows it as it is now; the pages
+that look different are listed while one reads, and one that no loss announced is marked (ADRs 11693, 11695). The answers can be kept as a profile of the person's own, and
+*Copy as a command* gives the line that writes the same bytes (ADR 11697). On the command line `archive --show-changes` names the pages that differ (ADR 11694).
+`viewer_host::archiving::steps`, drawn in the rows of *Make Smaller…* in GTK, Qt and `quorra`; the C interface has
+it, and the Windows window still has the chooser of a target and a profile.
+
 ***Save a Copy with a Password…* locks a copy, and *without a Password…* unlocks one** (ADRs 11370 to 11375): the password is typed twice, one sentence follows
 every key and says how long somebody would guess, and under *More* a second password lets the first hold something back. The worker writes the copy whole at revision 6
 and opens it with the password and without one before the line says it is done. `pdf_transform::protect`, `pdf_transform::guessing`, `viewer_host::locked`; the verb is `protect`,
@@ -562,7 +570,7 @@ what was chosen, the Windows one opens it in place (ADRs 11442 to 11444), and th
 
 **That window has a tile for each errand that is done with one file** (ADR 11657): *Make Smaller…*, *Make an Archive Copy…* and *Black Out…*, one table in `viewer_host::errand`. A tile asks for its file, or takes one
 dropped on it, and shows the errand's own dialogue with no page drawn; *Black Out…* opens the document with the tool in the hand. `--errand smaller file.pdf` leads to the same place. **The line at the end of whatever writes a file** has *Open*, *Show in Folder*, *Send…* and *Next…*, of which
-only what this system can do is there (ADR 11658). In GTK, Qt, `quorra` and the Windows window, where *Send…* is Windows' own sheet (ADR 11685).
+only what this system can do is there (ADR 11658). An archive goes through its three steps there too and ends in the same line; a program started over workers refuses an errand in words (ADR 11701). In GTK, Qt, `quorra` and the Windows window, where *Send…* is Windows' own sheet (ADR 11685).
 
 ### What a person chose, kept for the next window
 
@@ -996,7 +1004,7 @@ list goes there and gives the keyboard to the page** (ADR 11250).
 (`viewer_host::Tab`, ADR 0564), which is what `viewer_host::keys` is for a key press — and a key
 press carries `viewer_host::Modifiers`, so **Control means something** rather than falling through
 to the unmodified row: the conventional bindings — copy, save, print, find, the next document, close
-and open, and Ctrl+Shift+A's archive chooser, which starts on the choice the window already holds (ADR 2001) — are held in one place, `viewer_host::keys`'s
+and open, and Ctrl+Shift+A's three steps of an archive copy, which begin on the choice the window already holds (ADR 11667) — are held in one place, `viewer_host::keys`'s
 `ctrl_meaning` (ADR 1985), and an unbound Control means
 nothing at all, threaded through GTK, the Qt bridge's own signature and winit alike (ADR 1192). A sidebar of
 seven tabs, drawn in `viewer-ui` with `pdf-font`'s compiled-in Helvetica and a `pdf-render` display
@@ -1272,7 +1280,7 @@ the compositor's first configure, so page one is asked for at the scale the wind
   toolkit windows commit it, the title and the status line, the keys, the pointer, the wheel and
   Control with the wheel (`quorra_window_zoom_wheel`, the fraction of a step carried by the
   library), each owed record copied into managed memory before the library frees it and answered on
-  a card — a password, a question, an archive target and profile, a script's dialogue, a print
+  a card — a password, a question, an archive's steps, a script's dialogue, a print
   preview — one at a time, a withdrawn or replaced one never answered, the open panel's rows read and
   only its realised thumbnails, and the shared restriction menu, by its command or, where a document
   hides the menu bar, by a button (ADR 2185); the menus, the row of tools, the bar of a task and the
@@ -1371,7 +1379,9 @@ withheld is named in the report and in the output's `xmpMM:History` (ADR 1187); 
 to repair is written from the repaired reading, a stream decoded only in part written as the bytes
 decoded under the loss `damaged-data-as-decoded`, and a repair inside a content stream, which crosses
 byte for byte, refused by name unless a photograph or the run rewrite writes it again (ADRs 3521,
-3522, 3543); and where a fact is
+3522, 3543); an attached PDF is
+converted by this same converter and stays an attached file where the profile says so (ADR 11651), and an `ICCBased` space that names no
+stream is written as the window draws it (ADR 11649); and where a fact is
 the operator's to state — which font program may be embedded, which of an ink's two definitions
 wins, what a stream outside the file holds, what an unnamed optional content configuration is
 called, what their own metadata field means (ADR 2082) — the operator states it and the report says whose
@@ -1436,9 +1446,8 @@ profiles under `doc/profiles/` answer them for a purpose each (RFC 0007, ADR 101
 bound on what may be lost, never an instruction to lose it, `at-least-a-scan` and `as-shown` among them,
 named with `--profile` (ADR 1942). **It is `quorra-transform archive`, a library verb, and Shift+A in
 `quorra`, `quorra-gtk` and `quorra-qt`**, the target and profile chosen with `--archive
-<target>:<profile>` or on the card or dialogue Shift+A puts up, which offers each profile with its own
-sentence and is kept for the window's life (ADR 1966), and Ctrl+Shift+A puts it up again (ADR
-1985): the core asks Table 22's bit 11 and grants the
+<target>:<profile>` or in the three steps Shift+A opens where nothing was, and Ctrl+Shift+A in any
+case (ADR 11667): the core asks Table 22's bit 11 and grants the
 file, every window converts it in `quorra-transform-worker` behind the broker's fences, one at a time
 and stopped by Shift+Escape (ADRs 4441, 4442) — under the password a protected document opened with
 (ADRs 1967, 4554), or on the command line under one of a list of passwords, `--password-list`, whose

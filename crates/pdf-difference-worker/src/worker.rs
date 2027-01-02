@@ -1,4 +1,4 @@
-//! The worker's half: lock this process up, take one document, and answer about it.
+//! The worker's half: lock this process up, take one document or two, and answer about them.
 
 use std::io::Write as _;
 use std::sync::mpsc::{RecvTimeoutError, channel};
@@ -8,11 +8,12 @@ use confined_transport::ceiling;
 use confined_transport::frame;
 use confined_transport::link::{Link, ReceivedDescriptor, Source as _};
 use pdf_difference::{Baselines, Budget, Survey};
+use pdf_model::Pages;
 use pdf_render::Interrupt;
 use pdf_sandbox::lockdown::{Confinement, Profile};
 use pdf_syntax::{Document, FileBytes, Limits};
 
-use crate::wire::{self, Held};
+use crate::wire::{self, Held, Opening};
 use crate::{IDENTITY, WORKER_PROGRAM};
 
 /// How long one answer may be worked on before it is given as far as it got.
@@ -52,7 +53,7 @@ pub fn serve() -> Result<(), std::io::Error> {
     ))?;
     out.flush()?;
     let mut input = Link::stdin(WORKER_PROGRAM);
-    let mut compared: Option<Compared> = None;
+    let mut compared = Opened::Nothing;
     while let Some(asked) = read(&mut input, most)? {
         let (kind, payload) = match answer(&mut compared, asked) {
             Ok(answer) => answer,
@@ -65,10 +66,14 @@ pub fn serve() -> Result<(), std::io::Error> {
     Ok(())
 }
 
-/// The document and the versions of it that somebody signed.
-struct Compared {
-    document: Document,
-    baselines: Baselines,
+/// What this process was given to compare.
+enum Opened {
+    /// Nothing yet.
+    Nothing,
+    /// One document, and the versions of it that somebody signed.
+    Signed(Box<(Document, Baselines)>),
+    /// Two documents, the earlier first.
+    Two(Box<(Document, Document)>),
 }
 
 /// One frame of the host's.
@@ -111,13 +116,14 @@ fn read(input: &mut Link, most: u64) -> Result<Option<Question>, std::io::Error>
 
 /// The answer to one question, as a frame's kind and payload, or the sentence that says why there is
 /// none.
-fn answer(compared: &mut Option<Compared>, asked: Question) -> Result<(u8, Vec<u8>), String> {
+fn answer(compared: &mut Opened, asked: Question) -> Result<(u8, Vec<u8>), String> {
     let payload = asked
         .payload
         .ok_or("the document is larger than there is room for here")?;
     match asked.kind {
         wire::FRAME_OPEN => {
-            let document = opened(&payload, asked.descriptors)?;
+            let opening = wire::decode_open(&payload).ok_or("a frame that holds no document")?;
+            let document = opened(&opening, asked.descriptors)?;
             // What is compared is held once from here on.
             drop(payload);
             let (baselines, survey) = in_time(|budget| {
@@ -125,31 +131,62 @@ fn answer(compared: &mut Option<Compared>, asked: Question) -> Result<(u8, Vec<u
                 let survey = Survey::of(&baselines);
                 (baselines, survey)
             })?;
-            *compared = Some(Compared {
-                document,
-                baselines,
-            });
+            *compared = Opened::Signed(Box::new((document, baselines)));
             Ok((wire::FRAME_SURVEY, pdf_difference::wire::survey(&survey)))
         }
         wire::FRAME_LOOK => {
             let page = wire::decode_look(&payload).ok_or("a question that names no page")?;
-            let Some(Compared {
-                document,
-                baselines,
-            }) = compared
-            else {
+            let Opened::Signed(signed) = compared else {
                 return Err("a page was asked for before any document".to_owned());
             };
+            let (document, baselines) = &**signed;
             let seen = in_time(|budget| baselines.look(document, page, budget))?;
             Ok((wire::FRAME_SEEN, pdf_difference::wire::seen(&seen)))
+        }
+        wire::FRAME_OPEN_TWO => {
+            let (was, is) =
+                wire::decode_two(&payload).ok_or("a frame that does not hold two documents")?;
+            let two = (opened(&was, asked.descriptors)?, opened(&is, Vec::new())?);
+            drop(payload);
+            let pages = (Pages::new(&two.0).len(), Pages::new(&two.1).len());
+            *compared = Opened::Two(Box::new(two));
+            Ok((wire::FRAME_PAGES, wire::encode_pages(pages)))
+        }
+        wire::FRAME_BESIDE => {
+            let found = of_both(compared, &payload, pdf_difference::beside)?;
+            Ok((wire::FRAME_FOUND, pdf_difference::wire::beside(&found)))
+        }
+        wire::FRAME_DRAW => {
+            let drawn = of_both(compared, &payload, pdf_difference::drawn)?;
+            let drawn = drawn.map_or_else(Vec::new, |drawn| pdf_difference::wire::drawn(&drawn));
+            Ok((wire::FRAME_DRAWN, drawn))
         }
         kind => Err(format!("a question of kind {kind}, which there is not")),
     }
 }
 
+/// One page of two documents, each with the page itself.
+type Side<'a> = (&'a Document, &'a pdf_model::Page);
+
+/// What `of` finds on the page `payload` names of both documents.
+fn of_both<T: Send>(
+    compared: &Opened,
+    payload: &[u8],
+    of: fn(Side<'_>, Side<'_>, &Budget) -> Option<T>,
+) -> Result<Option<T>, String> {
+    let page = wire::decode_look(payload).ok_or("a question that names no page")?;
+    let Opened::Two(two) = compared else {
+        return Err("a page was asked for before any document".to_owned());
+    };
+    let (was, is) = &**two;
+    in_time(|budget| {
+        let (then, now) = (Pages::new(was).get(page)?, Pages::new(is).get(page)?);
+        of((was, &then), (is, &now), budget)
+    })
+}
+
 /// Opens the document a frame holds or came beside.
-fn opened(payload: &[u8], descriptors: Vec<ReceivedDescriptor>) -> Result<Document, String> {
-    let opening = wire::decode_open(payload).ok_or("a frame that holds no document")?;
+fn opened(opening: &Opening<'_>, descriptors: Vec<ReceivedDescriptor>) -> Result<Document, String> {
     let bytes = match opening.document {
         Held::Bytes(bytes) => FileBytes::from(bytes.to_vec()),
         Held::OnDisk(length) => from_disk(descriptors, length)?,

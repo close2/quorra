@@ -12,6 +12,7 @@ use super::hands::Hands;
 use super::{Errand, WORD, without_it};
 use crate::list_dialogue::{ListAnswer, Typed};
 use crate::message_line::{ActDoes, Reply, about};
+use crate::remembered::{Files, Remember};
 use crate::smaller::{Choice, Did, Id};
 
 const HANDS: Hands = Hands {
@@ -92,7 +93,7 @@ fn the_end_is_one_line_and_what_can_be_done() {
 #[test]
 fn the_offers_stand_after_those_of_the_line() {
     let mut endings = Endings::with(HANDS);
-    let mut saying = about::smaller(&written(Made::Locked), "");
+    let mut saying = about::a_new_file(&written(Made::Locked), "");
     saying.acts[0] = Some(crate::message_line::Act::reply(
         "Copy as a Command",
         Reply::CopyTheCommand,
@@ -144,8 +145,8 @@ fn a_file_comes_to_the_errands_own_dialogue() {
     desk.begin(Errand::Smaller, &path);
     assert!(desk.can_stop() && desk.interval().is_some());
     until(&mut desk, |desk| !desk.can_stop());
-    assert!(matches!(desk.stage(), Stage::Smaller(_)), "{desk:?}");
-    desk.smaller_did(Did::Pressed(Id::Choice(Choice::Good)), || None);
+    assert!(matches!(desk.stage(), Stage::InRows(_)), "{desk:?}");
+    desk.did(Did::Pressed(Id::Choice(Choice::Good)), || None);
     let before = desk.number();
     desk.put_away();
     assert!(matches!(desk.stage(), Stage::Nothing));
@@ -153,10 +154,71 @@ fn a_file_comes_to_the_errands_own_dialogue() {
 
     desk.begin(Errand::Archive, &path);
     until(&mut desk, |desk| !desk.can_stop());
-    assert!(matches!(desk.stage(), Stage::Archive(_)), "{desk:?}");
+    let Stage::InRows(shown) = desk.stage() else {
+        panic!("no steps: {desk:?}");
+    };
+    assert_eq!(shown.title, crate::archiving::steps::TITLE);
+    assert!(
+        !desk.goes_on(|| None),
+        "the next step is no place for a file"
+    );
+    let Stage::InRows(after) = desk.stage() else {
+        panic!("no steps: {desk:?}");
+    };
+    assert_ne!(after.rows, shown.rows);
     desk.put_away();
     assert_eq!(desk.says(), "");
     assert_eq!(desk.offers(), []);
+}
+
+/// ADR 11701: an archive begun without a document is made in the three steps, and ends in the one line every
+/// written file has, with its losses after it and no errand that would undo it.
+#[test]
+fn an_archive_ends_in_the_line_of_every_written_file() {
+    crate::worker_programs::require(&crate::worker_programs::TRANSFORM);
+    let path = a_file(
+        "errand-archive",
+        &crate::archiving::tests::test_document_with(""),
+    );
+    let place = path.with_file_name("kept.pdf");
+    let mut desk = Desk::default();
+    desk.begin(Errand::Archive, &path);
+    until(&mut desk, |desk| !desk.can_stop());
+    assert!(!desk.goes_on(|| None) && !desk.goes_on(|| None));
+    until(
+        &mut desk,
+        |desk| matches!(desk.stage(), Stage::InRows(shown) if shown.good),
+    );
+    assert!(desk.goes_on(|| None), "the place is next");
+    let (title, _, name) = desk.asks_where().expect("a place");
+    assert_eq!(title, crate::archiving::steps::PLACE_TITLE);
+    assert_eq!(name, "letter.pdfa-2b.pdf");
+    desk.save(&place);
+    let written = desk.written().expect("written").clone();
+    assert_eq!((written.made, &written.path), (Made::Archive, &place));
+    assert_eq!(desk.says(), written.sentence());
+    assert!(desk.longer().ends_with("is as it was."), "{desk:?}");
+    assert!(matches!(desk.stage(), Stage::Nothing));
+    assert!(
+        desk.offers()
+            .iter()
+            .all(|act| act.does != ActDoes::Reply(Reply::NextErrand))
+    );
+}
+
+/// ADR 11701: where documents are read by workers no errand reads one in this process, and the line says what
+/// to do instead.
+#[test]
+fn over_workers_an_errand_is_refused_in_words() {
+    let path = a_file("errand-over-workers", PLAIN);
+    let mut start = crate::start::Start::of(Files::default(), Remember::Ask).over_workers(true);
+    for errand in Errand::ALL {
+        assert!(!start.takes_up(errand, path.clone()));
+        let desk = start.desk().expect("it says why");
+        assert!(desk.says().contains(errand.command()), "{desk:?}");
+        assert!(matches!(desk.stage(), Stage::Nothing) && !desk.can_stop());
+    }
+    assert_eq!(start.chosen(), []);
 }
 
 /// What is no file, and what is none of this format, is said and asks nothing.

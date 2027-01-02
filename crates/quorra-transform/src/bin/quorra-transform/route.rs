@@ -31,15 +31,32 @@ pub(super) fn route(given: Vec<String>) -> u8 {
     // for both routes, and both write through these sinks.
     let read = read_files(&mut here, &arguments);
     here.guard = guard(&arguments, &read);
+    here.changes = arguments
+        .switch("--show-changes")
+        .then(super::changes::Changes::default);
+    let code = in_its_process(&mut here, &arguments, given, read);
+    if let Some(changes) = here.changes.take() {
+        changes.show(&mut |line| here.say(&format!("{line}\n")));
+    }
+    code
+}
+
+/// The run in the process its arguments call for.
+fn in_its_process(
+    here: &mut Here,
+    arguments: &Arguments,
+    given: Vec<String>,
+    read: Vec<PathBuf>,
+) -> u8 {
     if arguments.switch("--in-process") {
         here.say(
             "note: --in-process: this run parses the document in this process, unconfined — \
              ISO 32000-2's bytes reach the interpreter and the decoders with this process's \
              filesystem and network (ADR 2140)\n",
         );
-        return program(&mut here, given);
+        return program(here, given);
     }
-    confined(&mut here, &arguments, &given, read)
+    confined(here, arguments, &given, read)
 }
 
 /// What this run's outputs may replace (A1413): its inputs only under `--replace-input`, and

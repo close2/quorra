@@ -213,7 +213,8 @@ fn words_of(copying: &Copying) -> Option<Vec<String>> {
         | Copying::Clean(_)
         | Copying::Unsigned
         | Copying::BlackedOut
-        | Copying::Smaller => None,
+        | Copying::Smaller
+        | Copying::Archive(_) => None,
     }
 }
 
@@ -250,6 +251,7 @@ fn command_line(copying: &Copying, password: bool) -> Vec<String> {
         Copying::BlackedOut => blacking_out(password),
         // Made in its own dialogue (`crate::smaller`); this is the way of it that loses nothing.
         Copying::Smaller => vec!["optimize".to_owned()],
+        Copying::Archive(_) => vec!["archive".to_owned()],
     };
     if password {
         arguments.push("--password-fd".to_owned());
@@ -363,7 +365,8 @@ fn made(
         | Copying::For(_)
         | Copying::Unlocked
         | Copying::Unsigned
-        | Copying::Smaller => Vec::new(),
+        | Copying::Smaller
+        | Copying::Archive(_) => Vec::new(),
     };
     let files = match copying {
         Copying::For(people) => certificates(people),
@@ -409,14 +412,10 @@ fn made(
     }
     let copy = served.output(OUTPUT);
     let lines = &served.said.lines;
-    let account = match copying {
-        Copying::BlackedOut => Account::read(lines.iter().map(String::as_str)),
-        Copying::Clean(_)
-        | Copying::Locked(_)
-        | Copying::For(_)
-        | Copying::Unlocked
-        | Copying::Unsigned
-        | Copying::Smaller => Account::default(),
+    let account = if matches!(copying, Copying::BlackedOut) {
+        Account::read(lines.iter().map(String::as_str))
+    } else {
+        Account::default()
     };
     let Some(bytes) = copy else {
         let why = match &served.ended {

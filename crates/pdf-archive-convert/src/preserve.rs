@@ -682,7 +682,13 @@ fn set_the_text(
         .max()
         .map_or(0, |last| last.saturating_add(1));
     let mut references: Vec<Vec<Reference>> = vec![Vec::new(); sources];
-    for page in lines.chunks(lines_to_a_page) {
+    // A form feed ends the page it is on, so it takes no blank line on a page already full and two
+    // in a row leave no empty page.
+    let pages = lines
+        .chunk_by(|_, next| !next.begins_a_page)
+        .filter(|page| page.iter().any(|line| !line.bytes.is_empty()))
+        .flat_map(|page| page.chunks(lines_to_a_page));
+    for page in pages {
         if composed.pages.len() >= MOST_PAGES {
             return Err(Because::NotBuiltYet(TOO_MANY_PAGES));
         }
@@ -1491,10 +1497,7 @@ fn the_size_of_the_page_a_reader_has_been_looking_at(
 /// - it has **a glyph and a positive advance for every character** the content holds — a font
 ///   without one would draw `.notdef`, which ISO 19005-2 section 6.2.11.8 forbids outright.
 fn a_face_the_document_carries(document: &Document, text: &str) -> Option<Face> {
-    let wanted: BTreeSet<char> = text
-        .chars()
-        .filter(|character| is_set(*character))
-        .collect();
+    let wanted: BTreeSet<char> = text.chars().filter_map(set_as).collect();
     for at in font_objects(document) {
         let Some(dict) = document.get(at).as_dict().cloned() else {
             continue;
@@ -1554,15 +1557,19 @@ fn a_face_the_document_carries(document: &Document, text: &str) -> Option<Face> 
     None
 }
 
-/// Whether a character of the content is one a face has to draw.
+/// The character a face draws for one of the content, or `None` where it draws none.
 ///
-/// Four are not, and each for a reason rather than for convenience. **A line feed and a carriage
+/// The face search and the layout both ask this, so a face is asked for what the page sets and for
+/// nothing else. A horizontal tab is set as a space: no text face has a glyph of its own for it.
+///
+/// Five are not drawn, and each for a reason rather than for convenience. **A line feed and a carriage
 /// return are the break between two lines** and are set as one: §7.2.3's Table 1 makes both of
 /// them white-space characters and says what a pair of them is: "\[t]he CARRIAGE RETURN (0Dh) and
 /// LINE FEED (0Ah) characters, also called newline characters, shall be treated as end-of-line
 /// (EOL) markers. The combination of a CARRIAGE RETURN followed immediately by a LINE FEED shall
 /// be treated as one EOL marker." So a packet a producer wrote with CRLF states one break rather
-/// than a break and a character. A byte-order mark is what ISO 16684-1 puts at the head of
+/// than a break and a character. **A form feed is the break between two pages** and is set as one
+/// (`doc/adr/11652`). A byte-order mark is what ISO 16684-1 puts at the head of
 /// an XMP packet to say how the packet is encoded — every packet this remedy is asked about starts
 /// with one — and it marks the bytes rather than saying anything in them; no text face has a glyph
 /// for it, and setting it would put a `.notdef` on the page, which ISO 19005-2 section 6.2.11.8
@@ -1573,8 +1580,12 @@ fn a_face_the_document_carries(document: &Document, text: &str) -> Option<Face> 
 /// never *sets* a carriage return — a face search that demanded a glyph for one would refuse a
 /// document over a character no page was going to carry, which is what it did to both of the
 /// corpus documents this remedy refused (`doc/adr/1163` section 8).
-fn is_set(character: char) -> bool {
-    !matches!(character, '\n' | '\r' | '\u{feff}' | '\u{fffe}')
+fn set_as(character: char) -> Option<char> {
+    match character {
+        '\n' | '\r' | '\u{c}' | '\u{feff}' | '\u{fffe}' => None,
+        '\t' => Some(' '),
+        other => Some(other),
+    }
 }
 
 /// Every font object the document's pages name, in object order.
@@ -1668,10 +1679,7 @@ fn a_face_this_program_ships(document: &Document, text: &str, spare: &mut Spare)
         Name::new(&b"BaseFont"[..]),
         Object::Name(Name::new(&b"Helvetica"[..])),
     );
-    let wanted: BTreeSet<char> = text
-        .chars()
-        .filter(|character| is_set(*character))
-        .collect();
+    let wanted: BTreeSet<char> = text.chars().filter_map(set_as).collect();
     let by_character = encoded_by_name(&wanted)?;
     asked.insert(Name::new(&b"Encoding"[..]), by_character.encoding.clone());
     let shipped = pdf_font::standard::shipped_face(document, &asked, "preserved").ok()?;
@@ -2181,8 +2189,8 @@ end
 
 /// The content, broken into lines that fit the measure.
 ///
-/// **Three documented choices** (`doc/adr/1025` section 4): the source's own line breaks are
-/// kept; a line longer than the measure is broken at the character that would overrun it, with
+/// **Four documented choices** (`doc/adr/1025` section 4, `doc/adr/11652`): the source's own line
+/// breaks are kept; what follows a form feed begins a page; a line longer than the measure is broken at the character that would overrun it, with
 /// nothing added to mark the break; and a horizontal tab is set as a space, because it is
 /// whitespace with no glyph of its own in any text face. Whitespace-only lines at the end of the
 /// content are dropped — an XMP packet carries kilobytes of them as the padding ISO 16684-1
@@ -2193,35 +2201,40 @@ fn wrapped(text: &str, face: &Face, measure: f32) -> Result<Vec<Line>, Because> 
     // treated as end-of-line (EOL) markers. The combination of a CARRIAGE RETURN followed
     // immediately by a LINE FEED shall be treated as one EOL marker."
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
-    let mut out: Vec<(usize, Vec<char>)> = Vec::new();
+    let mut out: Vec<(usize, bool, Vec<char>)> = Vec::new();
+    let mut begins_a_page = false;
     for (at, source) in text.split('\n').enumerate() {
-        let source = source.trim_end();
-        let mut line: Vec<char> = Vec::new();
-        let mut width = 0.0;
-        for character in source.chars().filter(|character| is_set(*character)) {
-            let character = if character == '\t' { ' ' } else { character };
-            let advance = face
-                .advance(character)
-                .ok_or(Because::NotBuiltYet(NO_FACE))?;
-            if width + advance > measure {
-                if line.is_empty() {
-                    return Err(Because::NotBuiltYet(NO_MEASURE));
+        for (piece, source) in source.split('\u{c}').enumerate() {
+            begins_a_page |= piece > 0;
+            let source = source.trim_end();
+            let mut line: Vec<char> = Vec::new();
+            let mut width = 0.0;
+            for character in source.chars().filter_map(set_as) {
+                let advance = face
+                    .advance(character)
+                    .ok_or(Because::NotBuiltYet(NO_FACE))?;
+                if width + advance > measure {
+                    if line.is_empty() {
+                        return Err(Because::NotBuiltYet(NO_MEASURE));
+                    }
+                    let first = std::mem::take(&mut begins_a_page);
+                    out.push((at, first, std::mem::take(&mut line)));
+                    width = 0.0;
                 }
-                out.push((at, std::mem::take(&mut line)));
-                width = 0.0;
+                width += advance;
+                line.push(character);
             }
-            width += advance;
-            line.push(character);
+            out.push((at, std::mem::take(&mut begins_a_page), line));
         }
-        out.push((at, line));
     }
-    while out.last().is_some_and(|(_, line)| line.is_empty()) {
+    while out.last().is_some_and(|(_, _, line)| line.is_empty()) {
         out.pop();
     }
     out.iter()
-        .map(|(source, line)| {
+        .map(|(source, begins_a_page, line)| {
             Ok(Line {
                 source: *source,
+                begins_a_page: *begins_a_page,
                 bytes: face.encode(line).ok_or(Because::NotBuiltYet(NO_FACE))?,
             })
         })
@@ -2236,6 +2249,8 @@ fn wrapped(text: &str, face: &Face, measure: f32) -> Result<Vec<Line>, Because> 
 struct Line {
     /// The producer's own line, counted from zero over the whole content.
     source: usize,
+    /// Whether the producer wrote a form feed before it.
+    begins_a_page: bool,
     /// The bytes a show operator takes, in the face the page is set in.
     bytes: Vec<u8>,
 }

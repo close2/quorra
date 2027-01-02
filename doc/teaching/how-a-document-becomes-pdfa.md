@@ -149,8 +149,10 @@ converter asks, so its answer can be written down in advance**, in a file. That 
    reads one or the other and refuses both at once. A window offers the operator's own profiles
    beside the shipped ones from a directory a host names (`archiving.rs::offer_profiles_from`):
    `crates/pdf-archive-convert/src/profiles.rs::operators_profiles` reads its `.toml` files when the
-   chooser opens, never at launch, under a bound on how many and how long, and offers only those
-   that read at all six targets and state a name no other profile states. An operator's file may
+   archive's steps open, never at launch, under a bound on how many and how long, and offers only those
+   that read at all six targets and state a name no other profile states. After them stand the person's
+   own, out of a folder beside their settings: each is a profile with the answers they gave in that
+   dialogue and asked to keep (`crates/viewer-host/src/archiving/own.rs`, ADR 11697). An operator's file may
    name a shipped profile as its `[profile] base` and state only the sites it answers
    differently: `crates/pdf-archive-convert/src/base.rs` merges the two files' tables before
    either is checked, a site the file names being wholly the file's, one level deep only. **The file is read by the caller**, never by
@@ -286,7 +288,7 @@ flowchart TD
 `crates/pdf-archive-convert/src/config/steps.rs`, `crates/pdf-archive-convert/src/base.rs`,
 `crates/pdf-archive-convert/src/lib.rs`, `crates/pdf-archive-convert/src/decision/fonts.rs`,
 `doc/profiles/at-least-a-scan.toml`, `doc/profiles/`, ADR 1942, ADR 1954, ADR 9016, ADR 9062, ADR 9134, ADR 9166,
-ADR 9167, ADR 9407, ADR 9431, ADR 9447, ADR 9471, ADR 9554, ADR 9817, ADR 9845, ADR 9846, ADR 9869, ADR 9870, ADR 9871, ADR 9921, ADR 10017 and ADR 11577, `crates/pdf-archive-convert/src/site_answers.rs`. Redraw it when a row carries out more than two steps per
+ADR 9167, ADR 9407, ADR 9431, ADR 9447, ADR 9471, ADR 9554, ADR 9817, ADR 9845, ADR 9846, ADR 9869, ADR 9870, ADR 9871, ADR 9921, ADR 10017, ADR 11577 and ADR 11697, `crates/pdf-archive-convert/src/site_answers.rs`, `crates/viewer-host/src/archiving/own.rs`. Redraw it when a row carries out more than two steps per
 object, when a profile can state a `default` other than `stop`, when a remedy word joins `Kind`,
 when a base may name a base, when a step may follow the picture anywhere but at the four
 forbidden-annotation rows, or when the library starts reading the file itself.
@@ -742,6 +744,10 @@ The remedies come in five shapes, and they differ by what happens to the documen
    A bookmark's title, a comment or a label is written without the bytes its encoding gives no character:
    zero bytes at its end at no loss, any other under `damaged-data-as-decoded`
    (`crates/pdf-archive-convert/src/base_standard/text_strings.rs`, ADR 11584).
+   An `ICCBased` space that names no stream is written as the device family its operands name, which is what the window
+   draws, where every use of it in the document agrees (`crates/pdf-archive-convert/src/icc.rs`, ADR 11649). And an attached
+   PDF the target does not admit is converted by this same converter, one level deep, and stays an attached file where the row
+   says `attached-pdf = "convert"` (`crates/pdf-archive-convert/src/attached_pdfs.rs`, ADR 11651).
    A PDF 2.0 source written at part 2 goes the other way: what PDF 1.7 can say is restated, a destination
    naming a structure element as its page's among it (`crates/pdf-archive-convert/src/structure_destinations.rs`,
    ADR 11583), an annotation's blend mode inside its appearance where that shows the same marks
@@ -783,7 +789,8 @@ The remedies come in five shapes, and they differ by what happens to the documen
    too, an entry a font (ADR 9903). Where the signature row's `preserve` names
    the page, each signature the conversion removes is an entry of its own after the others, naming
    no requirement since the loss is asked at every target: what holds it, its kind, the signer its
-   certificate names and the time its value states (ADR 11111), the reason the source gives, and what verifying it over the source found (ADR 9134),
+   certificate names and the time its value states (ADR 11111), who issued that certificate and what an
+   embedded timestamp states, each as not verified here (`crates/pdf-archive-convert/src/signatures/stated.rs`, ADR 11653), the reason the source gives, and what verifying it over the source found (ADR 9134),
    and, where the row's `attach-source` asks, the file that still carries it. That file is the
    source itself, filed whole by the attachment machinery `original = "attach"` uses
    (`crates/pdf-archive-convert/src/attach.rs`, ADR 1270): the bytes every signature was made over,
@@ -809,7 +816,10 @@ a form XObject from the annotation's own `/DA`, as Table 177 says the text is fo
 written by the construction itself because no `/DR` defines it — and **no pass over the source saw
 it**: stage 2's fonts read a constructed stream only for the fonts it names that are objects the
 document holds (ADR 6629, ADR 6686), and a dictionary only the inserted stream holds is one no
-rewrite of the document's objects reaches.
+rewrite of the document's objects reaches. A form is clipped to its `/BBox` (§8.10.2), and a line, a mark drawn by hand or a highlight may
+state marks past its annotation's `/Rect`; the box and the `/Rect` are then both written large enough to
+hold them, since §12.5.5 maps the one onto the other (`crates/pdf-model/src/appearance/reach.rs`, ADR
+11696).
 
 **A remedy whose permission asks for a record is carried out only where the file says so.** The
 packet that says so is composed in stage 2: `Prepared::of` calls
@@ -888,7 +898,8 @@ flowchart TD
 `crates/pdf-model/src/appearance.rs`, `crates/pdf-archive-convert/src/inline_filters.rs`,
 `crates/pdf-archive-convert/src/prepare/history_entries.rs`, `crates/pdf-archive-convert/src/xfdf.rs`, ADR 0927, ADR 1014, ADR
 1123, ADR 1285, ADR 2130, ADR 2306, ADR 2394, ADR 2516, ADR 2518, ADR 2562, ADR 2600, ADR 2747, ADR 3358, ADR 4065, ADR 6629,
-ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, ADR 7197, ADR 7229, ADR 7382, ADR 8453, ADR 8501, ADR 8621, ADR 8677, ADR 8701, ADR 8733, ADR 8773, ADR 8878, ADR 9102, ADR 9134, ADR 9166, ADR 9167, ADR 9278, ADR 9407, ADR 9431, ADR 9447, ADR 9601, ADR 9471, ADR 2820, ADR 9487, ADR 9551, ADR 9552, ADR 9592, ADR 9593, ADR 9594, ADR 9597, ADR 9773, ADR 9775, ADR 9777, ADR 9815, ADR 9816, ADR 9818, ADR 9855, ADR 9857, ADR 9858, ADR 9870, ADR 9871, ADR 9872, ADR 9901, ADR 9903 and ADR 11579, `crates/pdf-archive-convert/src/attach.rs`,
+ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, ADR 7197, ADR 7229, ADR 7382, ADR 8453, ADR 8501, ADR 8621, ADR 8677, ADR 8701, ADR 8733, ADR 8773, ADR 8878, ADR 9102, ADR 9134, ADR 9166, ADR 9167, ADR 9278, ADR 9407, ADR 9431, ADR 9447, ADR 9601, ADR 9471, ADR 2820, ADR 9487, ADR 9551, ADR 9552, ADR 9592, ADR 9593, ADR 9594, ADR 9597, ADR 9773, ADR 9775, ADR 9777, ADR 9815, ADR 9816, ADR 9818, ADR 9855, ADR 9857, ADR 9858, ADR 9870, ADR 9871, ADR 9872, ADR 9901, ADR 9903, ADR 11579, ADR 11649, ADR 11651, ADR 11653 and ADR 11696, `crates/pdf-model/src/appearance/reach.rs`, `crates/pdf-archive-convert/src/attach.rs`,
+`crates/pdf-archive-convert/src/attached_pdfs.rs`, `crates/pdf-archive-convert/src/icc.rs`, `crates/pdf-archive-convert/src/signatures/stated.rs`,
 `crates/pdf-archive-convert/src/content_edits.rs`, `crates/pdf-archive-convert/src/prepare/text_bytes.rs`,
 `crates/pdf-archive-convert/src/decision.rs`,
 `crates/pdf-archive-convert/src/halftones.rs`, `crates/pdf-archive-convert/src/unshown_programs.rs`,
@@ -1024,7 +1035,7 @@ whose output verdict was not taken.
 **Question answered:** what does a person, a program and a later reader of the archive each learn
 about what was done?
 
-Three readers, three forms, one source. `crates/pdf-archive-convert/src/report.rs::Conversion` is
+Four readers, four forms, one source. `crates/pdf-archive-convert/src/report.rs::Conversion` is
 what one conversion did — what conformed already, each requirement decided under its clause with
 its places and what changed, what was refused and why, what was lost with authorisation, every
 appearance constructed, every face substituted, and the output's own verdict — and it reaches the
@@ -1067,6 +1078,8 @@ caller through `crates/pdf-archive-convert/src/lib.rs::Converted`'s `conversion`
   The transfer functions carried in colours stand there whole (`carried_transfers`, ADR 11618), with where an XFA form's
   data went (`form_data`, ADR 11619) and, of a document that is a folder of files, what became of each (`collection`,
   ADR 11617).
+  Each signature removed is named with what its value stated of the certificate's issuer and the time,
+  under words saying nobody verified it here (`stated_and_not_verified` in the JSON, ADR 11653).
   A document written as pictures says so before its pages, with how many there are, what they carry, how many
   bookmarks and links lead on and how many were left out, which attached files were, and what stopped every other answer
   (`document_as_pictures`, ADRs 11577, 11590 and 11614); each text string written without a byte is named
@@ -1090,6 +1103,14 @@ caller through `crates/pdf-archive-convert/src/lib.rs::Converted`'s `conversion`
   `loss` the sentence the error stream prints after *accessibility:*, and where the claim was cut
   because the source did not meet its part, `unmet` with each finding and `tolerated` with what
   the PDF world tolerates of them, or `null` (`pdf-transform/src/lib.rs::shortfall_json`, ADR 7853).
+- **For a window's dialogue**, `crates/pdf-archive-convert/src/facts.rs::Fact` under `--report=facts`: one thing a
+  line with tabs between its words, and only what a person is asked about or told before anything is kept — what
+  was lost and on which pages, or what stands in the way, grouped by the answer that would let it pass. The
+  pages are found from the places the validator kept (`Decided::at`), and the window's own words are made from
+  these lines rather than cut out of the sentences above (ADR 11666, ADR 11667). Beside them each page of the
+  archive is drawn and held against the source's, and a page that looks different where no loss announced it is
+  marked as such; `--show-changes` says the same on the error stream once the file is written, and moves no exit status
+  (`crates/quorra-transform/src/bin/quorra-transform/changes.rs`, ADRs 11693 to 11695).
 - **For the archive's later reader**, the file itself: the `xmpMM:History` entries stage 2 composed
   and stage 3 inserted
   (`pdf-model/src/xmp.rs` writes them into the packet). The invoice's output carries three, each an
@@ -1127,6 +1148,7 @@ flowchart TD
     CONV["report.rs::Conversion<br/>decided, achieved, substituted, appearances, settled"]
     TEXT["Conversion::render: stderr, for a person"]
     JSON["Conversion::to_json: --report=json, for a program"]
+    FACTS["facts.rs::Fact: --report=facts, for a window's dialogue<br/>ADR 11666"]
     XMP["the file's xmpMM:History: one converted entry per recorded action<br/>pdf-model/src/xmp.rs"]
     REQ{"report.requested empty?"}
     EXEC["carry_out_the_requests: executor.rs::execute, results into the plan"]
@@ -1136,6 +1158,7 @@ flowchart TD
 
     CONV --> TEXT
     CONV --> JSON
+    CONV --> FACTS
     CONV --> REQ
     XMP -. "composed in stage 2, inserted in stage 3, read by any later reader" .- CONV
     REQ -->|"no"| EXEC --> AGAIN
@@ -1150,8 +1173,8 @@ flowchart TD
 `crates/pdf-model/src/xmp.rs`,
 `crates/quorra-transform/src/bin/quorra-transform.rs`, `crates/pdf-transform/src/executor.rs`,
 `crates/quorra-transform/src/bin/quorra-transform-worker.rs`, `crates/pdf-transform/src/lib.rs`
-(`Exit`, `Report::exit`, `Report::failure_to_json`, `Unopened`, `shortfall_json`), `crates/pdf-transform/src/mend.rs`, ADR 11065, `crates/pdf-archive-convert/src/profiles.rs`, ADR 0927, ADR 2140, ADR 6269, ADR 6653, ADR 7789, ADR 7853, ADR 9134, ADR 9167, ADR 9367, ADR 9391, ADR 9407, ADR 9431, ADR 9447, ADR 9471, ADR 9594, ADR 9595, ADR 9776, ADR 9813, ADR 9818, ADR 9870, ADR 10005, ADR 10224, ADR 10238, ADR 11577 and ADR 11579,
-`crates/pdf-archive-convert/src/report/records.rs`. Redraw it
+(`Exit`, `Report::exit`, `Report::failure_to_json`, `Unopened`, `shortfall_json`), `crates/pdf-transform/src/mend.rs`, ADR 11065, `crates/pdf-archive-convert/src/profiles.rs`, ADR 0927, ADR 2140, ADR 6269, ADR 6653, ADR 7789, ADR 7853, ADR 9134, ADR 9167, ADR 9367, ADR 9391, ADR 9407, ADR 9431, ADR 9447, ADR 9471, ADR 9594, ADR 9595, ADR 9776, ADR 9813, ADR 9818, ADR 9870, ADR 10005, ADR 10224, ADR 10238, ADR 11577, ADR 11579, ADR 11653, ADR 11666, ADR 11667, ADR 11693 and ADR 11694, `crates/quorra-transform/src/bin/quorra-transform/changes.rs`,
+`crates/pdf-archive-convert/src/report/records.rs`, `crates/pdf-archive-convert/src/facts.rs`. Redraw it
 when an exit status joins or leaves, when a
 field joins the report without joining both its forms, when the statement page
 (`Conversion.statement`) stops being named in the report, or when the tool loop leaves the caller.
@@ -1166,8 +1189,8 @@ signed source, whose signatures lose their values under the loss `signature-asse
 named with what verifying them found (`crates/pdf-archive-convert/src/signatures.rs`); a
 departure from the standard, which only `--config` with `--depart-from-the-standard` can make
 (`doc/profiles/factur-x.toml` is the one written); a stream whose data is outside the file, fetched
-by the caller under ADR 1199; the window's archive command (`crates/viewer-host/src/archiving.rs`,
-ADR 1966); and the validator's own reading of each requirement, which is `pdf-archive`'s tables
+by the caller under ADR 1199; the window's archive command and its three steps (`crates/viewer-host/src/archiving.rs`,
+`crates/viewer-host/src/archiving/steps.rs`, ADRs 1966 and 11667); and the validator's own reading of each requirement, which is `pdf-archive`'s tables
 under `crates/pdf-archive/src/table/`. `doc/pdfa-remedies.md` joins every problem the converter
 knows to every remedy for it (ADR 2514), `doc/pdf-a-conversion-limits.md` is the converter's
 specification of behaviour, and `doc/pdf-a-mitigations.md` argues each remedy; they are the next

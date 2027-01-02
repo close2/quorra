@@ -29,6 +29,8 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
+#[path = "archive/marks_past_their_rect.rs"]
+mod marks_past_their_rect;
 #[path = "../../../tools/conformance/test-support/scratch_dir.rs"]
 mod scratch_dir;
 use scratch_dir::ScratchDir;
@@ -8964,6 +8966,31 @@ fn a_duplicated_profile_used_in_a_group_of_another_space_stays_refused() {
         "graphics/no-icc-space-duplicating-the-output-intent-profile",
     );
     assert!(sentence.contains("different profile"), "{sentence}");
+    assert!(output.is_none());
+}
+
+#[test]
+fn a_duplicated_profile_used_beside_another_default_cmyk_stays_refused() {
+    // ISO 32000-2 §8.6.5.6 draws a DeviceCMYK colour in the DefaultCMYK of the resources in force,
+    // so the name would move the marks out of the profile the array named (ADR 11650). Whatever the
+    // default is: here one over the process inks with a black of its own.
+    let source = a_duplicated_profile(
+        true,
+        "/ColorSpace << /C0 [/ICCBased 6 0 R] /DefaultCMYK [/DeviceN [/Cyan /Magenta /Yellow \
+         /Black] /DeviceCMYK 8 0 R] >>",
+        "",
+        DUPLICATED_FILL,
+        &[
+            "<< /FunctionType 4 /Domain [0 1 0 1 0 1 0 1] /Range [0 1 0 1 0 1 0 1] \
+           /Length 9 >> stream\n{pop 0.9}\nendstream",
+        ],
+    );
+    let (report, output) = to_part_four(&source);
+    let sentence = not_built_sentence(
+        &report,
+        "graphics/no-icc-space-duplicating-the-output-intent-profile",
+    );
+    assert!(sentence.contains("DefaultCMYK"), "{sentence}");
     assert!(output.is_none());
 }
 
@@ -21811,6 +21838,8 @@ mod default_rgb_page_intent;
 #[path = "archive/defaults_of_lent_resources.rs"]
 mod defaults_of_lent_resources;
 
+#[path = "archive/attached_pdfs.rs"]
+mod attached_pdfs;
 #[path = "archive/attachments_as_pages.rs"]
 mod attachments_as_pages;
 #[path = "archive/cjk_pack.rs"]
@@ -21847,10 +21876,14 @@ mod lgc_pack;
 mod media_clips;
 #[path = "archive/parent_tree.rs"]
 mod parent_tree;
+#[path = "archive/shown.rs"]
+mod shown;
 #[path = "archive/state_fonts.rs"]
 mod state_fonts;
 #[path = "archive/unreferenced_resources.rs"]
 mod unreferenced_resources;
+#[path = "archive/what_a_signature_stated.rs"]
+mod what_a_signature_stated;
 
 #[path = "archive/content_stream_photographs.rs"]
 mod content_stream_photographs;
@@ -22338,6 +22371,8 @@ mod whole_population;
 #[path = "archive/packet_characters.rs"]
 mod packet_characters;
 
+#[path = "archive/spaces_without_a_stream.rs"]
+mod spaces_without_a_stream;
 #[path = "archive/spot_separations.rs"]
 mod spot_separations;
 

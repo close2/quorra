@@ -56,6 +56,7 @@ const fn label(asks: &Asks) -> &'static str {
         Asks::Copy(Some(Copying::Unsigned)) => "Save a copy without signatures as:",
         Asks::Copy(Some(Copying::BlackedOut)) => "Save the new file as:",
         Asks::Copy(Some(Copying::Smaller)) => "Save the smaller copy as:",
+        Asks::Copy(Some(Copying::Archive(_))) => "Save the archive copy as:",
     }
 }
 
@@ -146,18 +147,19 @@ impl App {
     /// The document in front saved as another file at `place`. This window has no dialogue that asks
     /// before a file is written over, so it writes over none.
     pub(crate) fn save_a_copy(&mut self, place: std::path::PathBuf, copying: Option<Copying>) {
+        let made_first = copying.as_ref().is_some_and(Copying::is_made_first);
         if place.symlink_metadata().is_ok() {
             self.said_of_a_save(Err(format!(
                 "{} is there already; nothing was written",
                 place.display()
             )));
-            if copying == Some(Copying::Smaller) {
+            if made_first {
                 self.show_the_smaller();
             }
             return;
         }
         // It is made already.
-        if copying == Some(Copying::Smaller) {
+        if made_first {
             self.save_the_smaller(&place);
             return;
         }

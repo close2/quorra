@@ -3836,10 +3836,6 @@ void MainWindow::applyUpdates()
         // received the key unwind first.
         QTimer::singleShot(0, this, [this] { runThePrintDialogue(); });
     }
-    if (update.archive_dialogue) {
-        // Queued for `update.password`'s reason below: the dialogue runs a nested event loop.
-        QTimer::singleShot(0, this, [this] { chooseAnArchive(); });
-    }
     if (update.question) {
         // Queued for `update.password`'s reason one line down: a modal dialogue runs a nested
         // event loop and starting one while the host is held is exactly the nesting `busy_`
@@ -4027,9 +4023,20 @@ void MainWindow::showTheSmaller()
         const QByteArray utf8 = typed.toUtf8();
         host.smaller_typed(id, rust::Str(utf8.constData(), static_cast<std::size_t>(utf8.size())));
     });
+    done.held = asks([](Host& host, std::uint32_t id, bool down) { host.smaller_held(id, down); });
+    done.back = [this] {
+        bool went = false;
+        {
+            Busy guard(busy_);
+            went = host_->smaller_goes_back();
+        }
+        applyUpdates();
+        return went;
+    };
+    done.drawing = [this](bool original) { return host_->smaller_drawing(original); };
     done.stopped = asks([](Host& host) { host.smaller_stopped(); });
     done.closed = asks([](Host& host) { host.smaller_closed(); });
-    done.on = asks([](Host& host) { host.smaller_goes(); });
+    done.on = asks([](Host& host) { host.smaller_goes_on(); });
     auto* dialog = new SmallerDialog(this, std::move(done), now);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setWindowModality(Qt::WindowModal);
@@ -5751,18 +5758,6 @@ void MainWindow::askAQuestion()
     } else {
         host_->answer_question(answered == QDialog::Accepted);
     }
-    applyUpdates();
-}
-
-void MainWindow::chooseAnArchive()
-{
-    if (busy_) {
-        return;
-    }
-    rust::Box<AnArchive> choosing = host_->an_archive();
-    const bool chosen = putUpAnArchive(*this, *choosing);
-    Busy guard(busy_);
-    host_->archive_answer(*choosing, chosen);
     applyUpdates();
 }
 

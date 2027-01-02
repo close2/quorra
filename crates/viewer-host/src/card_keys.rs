@@ -18,8 +18,6 @@ pub enum Card {
     Password,
     /// A question of the *ask* level, or a script's.
     Question,
-    /// The archive's list of targets.
-    Archive,
     /// The ticks of a clean copy, or a file's earlier states.
     List,
     /// The ways to make the document smaller.

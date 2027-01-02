@@ -45,7 +45,7 @@ use super::{Converted, Planned, convert, planned, target_word};
 const DOCUMENT: &str = "document.pdf";
 
 /// The one output's name, held in memory on this side.
-const OUTPUT: &str = "archive.pdf";
+pub(super) const OUTPUT: &str = "archive.pdf";
 
 /// The descriptor the worker is told the password is on; the broker answers it from the window.
 const PASSWORD_DESCRIPTOR: u32 = 3;
@@ -270,7 +270,7 @@ impl Converter {
             }
         };
         job.asked.profile.clone_from(&planned.name);
-        let arguments = command_line(&job.asked, &planned, job.password.is_some(), false);
+        let arguments = command_line(&job.asked, &planned, job.password.is_some(), None);
         let fences = fences(&job.asked, &planned, job.password.is_some());
         let canceller = Canceller::new();
         let sender = self.sender.clone();
@@ -351,7 +351,7 @@ impl Converter {
             }
         };
         asked.profile.clone_from(&planned.name);
-        let arguments = command_line(&asked, &planned, password.is_some(), true);
+        let arguments = command_line(&asked, &planned, password.is_some(), Some("json"));
         let fences = fences(&asked, &planned, password.is_some());
         // Nobody reads the lines as they come: they are in the result's own, so the receiving end
         // is dropped and each send to it is discarded (`Said::line`).
@@ -541,15 +541,18 @@ fn unconfined_question(missing: &str) -> crate::restriction::Question {
 }
 
 /// The command line that states the conversion `planned` is, as `quorra-transform` reads it.
-fn command_line(asked: &Archiving, planned: &Planned, password: bool, json: bool) -> Vec<String> {
+pub(super) fn command_line(
+    asked: &Archiving,
+    planned: &Planned,
+    password: bool,
+    report: Option<&str>,
+) -> Vec<String> {
     let mut arguments = vec![
         "archive".to_owned(),
         "--to".to_owned(),
         target_word(asked.target),
     ];
-    if json {
-        arguments.push("--report=json".to_owned());
-    }
+    arguments.extend(report.map(|report| format!("--report={report}")));
     let (flag, value) = planned.file.as_ref().map_or_else(
         || ("--profile", planned.name.clone()),
         |file| ("--config", file.display().to_string()),
@@ -566,7 +569,7 @@ fn command_line(asked: &Archiving, planned: &Planned, password: bool, json: bool
 
 /// What the worker may be given: the document by its fixed name, the operator's profile and its
 /// press, the password's descriptor, the one output, and the profile's tools.
-fn fences(asked: &Archiving, planned: &Planned, password: bool) -> Fences {
+pub(super) fn fences(asked: &Archiving, planned: &Planned, password: bool) -> Fences {
     let mut named = vec![PathBuf::from(DOCUMENT)];
     named.extend(planned.file.clone());
     named.extend(planned.press.clone());

@@ -4883,6 +4883,7 @@ dependencies = [
  "libc",
  "pdf-archive",
  "pdf-archive-convert",
+ "pdf-difference-worker",
  "pdf-font",
  "pdf-model",
  "pdf-render",
