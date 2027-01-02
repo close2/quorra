@@ -23,7 +23,7 @@ use viewer_core::{
 };
 
 use super::by_method::ByMethod;
-use super::courier::{self, Answered, Ask, Beginning, Inbox, Said};
+use super::courier::{self, Answered, Ask, Beginning, Coming, Inbox, Said};
 use super::held::{self, Held, Lately};
 use super::keeper::{Earlier, Keeper};
 use super::numbered::{Count, Questions};
@@ -112,8 +112,8 @@ pub(super) struct One {
     through: u64,
     /// How many times the viewer has been heard.
     heard: u64,
-    /// Whether a page of the screen was still being read when it was last heard.
-    reading: bool,
+    /// What of a page of the screen was still to come when it was last heard.
+    owed: Coming,
     /// Since when it has been waited for.
     waits_since: Option<Instant>,
     /// How far that page has got, which the courier's thread writes while it waits for the worker.
@@ -130,6 +130,12 @@ pub(super) struct One {
     lately: RefCell<Lately>,
     /// What was asked since the last command, answered or not.
     coming: RefCell<Vec<Question>>,
+    /// The number of the last command that may have given something on a page the keyboard focus.
+    focus_moved: u64,
+    /// Whether anything was heard to have it since.
+    has_the_focus: bool,
+    /// The number of the last command that may have changed the document.
+    changed: u64,
     /// The number of the last command that a page of a print may read otherwise after.
     paper_since: u64,
     /// What was asked of such pages since and is not answered.
@@ -141,6 +147,10 @@ pub(super) struct One {
     sizes: BTreeMap<usize, Reply>,
     /// The pages on the screen.
     pages: Pages,
+    /// The number of the last command heard of as the document's pages last came to be others.
+    pages_moved: u64,
+    /// The number of the order the last saved file has its pages in.
+    pub(super) pages_as_saved: Option<usize>,
     /// The document, once it is open.
     opened: Option<Opened>,
     /// Whether a file is on its way there.
@@ -199,7 +209,7 @@ impl One {
             sent: 0,
             through: 0,
             heard: 0,
-            reading: false,
+            owed: Coming::Nothing,
             waits_since: None,
             progress,
             reopening: false,
@@ -208,11 +218,16 @@ impl One {
             by_method: ByMethod::default(),
             lately: RefCell::default(),
             coming: RefCell::default(),
+            focus_moved: 0,
+            has_the_focus: false,
+            changed: 0,
             paper_since: 0,
             paper_coming: RefCell::default(),
             losses: BTreeMap::new(),
             sizes: BTreeMap::new(),
             pages: Pages::counted_by(shared.count.clone()),
+            pages_moved: 0,
+            pages_as_saved: None,
             opened: None,
             opening: false,
             password: None,
@@ -248,6 +263,13 @@ impl One {
         }
         self.sent = self.sent.saturating_add(1);
         self.waits_since.get_or_insert_with(Instant::now);
+        if !leaves_the_focus_alone(&command) {
+            self.focus_moved = self.sent;
+            self.has_the_focus = false;
+        }
+        if changes_the_document(&command) {
+            self.changed = self.sent;
+        }
         if !leaves_paper_alone(&command) {
             self.paper_since = self.sent;
             self.paper_coming.get_mut().clear();
@@ -271,7 +293,7 @@ impl One {
         };
         let questions = self.lately.get_mut().behind(&command, held);
         self.coming.get_mut().clone_from(&questions);
-        let methods = self.by_method.behind(&command);
+        let methods = self.by_method.behind(&command, self.document);
         self.ask_the_courier(Ask::Perform {
             command: Some(Box::new(command)),
             number: self.sent,
@@ -309,7 +331,8 @@ impl One {
     /// Whether what was sent has not all been heard of, or a page of the screen is still being read, or
     /// the worker is on its way.
     pub(super) const fn waits(&self) -> bool {
-        self.ended.is_none() && (self.through < self.sent || self.reading || self.reopening)
+        self.ended.is_none()
+            && (self.through < self.sent || !matches!(self.owed, Coming::Nothing) || self.reopening)
     }
 
     /// Since when the worker has been waited for, and how far the page is that it reads.
@@ -350,10 +373,11 @@ impl One {
             mut answers,
             by_method,
             through,
-            reading,
+            coming,
             reopening,
             replaced,
             file,
+            pages_as_saved,
             refusals,
             confinement,
             traffic,
@@ -363,6 +387,16 @@ impl One {
         self.traffic = traffic.unwrap_or(self.traffic);
         self.reopening = reopening;
         self.replaced |= replaced;
+        if replaced {
+            self.pages.counts_anew();
+        }
+        self.pages_as_saved = pages_as_saved.or(self.pages_as_saved);
+        if events
+            .iter()
+            .any(|event| matches!(event, Event::PagesRearranged { .. }))
+        {
+            self.pages_moved = self.through.max(through);
+        }
         for event in &events {
             self.note(event);
         }
@@ -375,15 +409,24 @@ impl One {
         if is_told || through > self.through {
             self.through = self.through.max(through);
             self.heard = self.heard.saturating_add(1);
-            let a_page_came = self.reading && !reading;
-            self.reading = reading;
+            let unread = coming == Coming::Page;
+            let a_page_came = self.owed == Coming::Page && !unread;
+            self.owed = coming;
             if self.is_answered() {
                 self.opening = false;
             }
+            let stood = self.page();
             self.know_the_page(&answers);
+            if self.page() != stood && self.waits_since.is_some() {
+                // Another page is waited for from its own turn.
+                self.waits_since = Some(Instant::now());
+            }
             events.extend(self.take_the_pages(&mut answers));
             self.take_the_paper(&mut answers);
-            let dropped = self.answers.take(answers, a_page_came, reading);
+            let dropped = self.answers.take(answers, a_page_came, unread);
+            let focus = self.answers.since(Query::Focus, self.focus_moved);
+            self.has_the_focus |=
+                focus.is_some_and(|reply| !matches!(held::lent(reply), Answer::None));
             self.coming
                 .get_mut()
                 .retain(|question| !dropped.contains(question));
@@ -399,7 +442,7 @@ impl One {
         }
         if ended.is_some() {
             self.ended = ended;
-            self.reading = false;
+            self.owed = Coming::Nothing;
         }
         if !self.waits() {
             self.waits_since = None;
@@ -601,7 +644,15 @@ impl One {
     /// [`Seat::ask`](crate::Seat::ask) of this document.
     pub(super) fn ask(&self, query: Query<'_>) -> Result<Answer<'_>, NotYet> {
         self.is_wanted(query);
-        if self.ended.is_some() || self.reopening || self.reading && held::is_of_the_page(query) {
+        if self.ended.is_some() || self.reopening {
+            return Err(NotYet);
+        }
+        if query == Query::Focus
+            && let Some(nothing) = self.nothing_to_have_the_focus()
+        {
+            return Ok(nothing);
+        }
+        if self.owed == Coming::Page && held::is_of_the_page(query) {
             return Err(NotYet);
         }
         let reply = if is_of_the_paper(query) {
@@ -611,6 +662,24 @@ impl One {
         }
         .ok_or(NotYet)?;
         Ok(self.lent(query, reply))
+    }
+
+    /// That nothing has the keyboard focus, where the worker said so and nothing that was sent since may
+    /// have given it to anything.
+    ///
+    /// Known of a page that is still being read, so that an arrow key leaves a page that takes long, which
+    /// it could not if it had first to be known whether a field on that page takes the key.
+    fn nothing_to_have_the_focus(&self) -> Option<Answer<'_>> {
+        if self.has_the_focus {
+            return None;
+        }
+        let reply = self.answers.since(Query::Focus, self.focus_moved)?;
+        Some(held::lent(reply))
+    }
+
+    /// [`Seat::changes_are_owed`](crate::Seat::changes_are_owed) of this document.
+    pub(super) const fn changes_are_owed(&self) -> bool {
+        self.ended.is_none() && self.through < self.changed
     }
 
     /// [`Seat::query`](crate::Seat::query) of this document: the last answer, which is of the state the
@@ -686,6 +755,17 @@ impl One {
         self.by_method.last(method)
     }
 
+    /// [`Seat::pages_put_in`](crate::Seat::pages_put_in) of this document.
+    pub(super) fn pages_put_in(&self) -> Option<usize> {
+        let method = Method::Standing(self.document);
+        self.wants_by_method(&method);
+        match self.by_method.since(&method, self.pages_moved)? {
+            // A viewer answers nought of a document it does not hold.
+            Made::Standing(standing) => self.opened().map(|_| standing.pages_put_in),
+            _ => None,
+        }
+    }
+
     /// Has `method` asked where no exchange under way brings it.
     fn wants_by_method(&self, method: &Method) {
         if self.ended.is_none() && self.by_method.is_wanted(method.clone(), self.heard) {
@@ -735,6 +815,16 @@ impl One {
         self.pages.in_sight()
     }
 
+    /// Those pages as they are held here.
+    pub(super) const fn pages_shown(&self) -> &Pages {
+        &self.pages
+    }
+
+    /// The same, to be told of.
+    pub(super) const fn pages_shown_mut(&mut self) -> &mut Pages {
+        &mut self.pages
+    }
+
     /// Whether the document is shown as it once was.
     pub(super) const fn looks_as_signed(&self) -> bool {
         self.as_it_was
@@ -774,6 +864,35 @@ impl One {
 /// Whether `query` is of a page as a print has it, which stays as it is while the person looks about.
 const fn is_of_the_paper(query: Query<'_>) -> bool {
     matches!(query, Query::PrintPage(_) | Query::PrintSize(_))
+}
+
+/// Whether whatever has the keyboard focus after `command` had it before: the command moves the view and
+/// nothing on a page. A script that a page runs as it is turned to may move the focus all the same, and is
+/// heard of with that page.
+fn leaves_the_focus_alone(command: &Command) -> bool {
+    matches!(
+        command.bare(),
+        Command::Presented
+            | Command::Resize { .. }
+            | Command::Scroll { .. }
+            | Command::Zoom { .. }
+            | Command::GoTo(_)
+            | Command::View(_)
+            | Command::Keys(_)
+    )
+}
+
+/// Whether `command` is an edit, or takes one back or does it again.
+fn changes_the_document(command: &Command) -> bool {
+    matches!(
+        command.bare(),
+        Command::Edit(_)
+            | Command::Undo
+            | Command::Redo
+            | Command::BackTo(_)
+            | Command::TakeOut(_)
+            | Command::CommitField { .. }
+    )
 }
 
 /// Whether a page of a print reads after `command` as it did before: it changes neither the document nor

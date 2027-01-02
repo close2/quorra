@@ -43,8 +43,7 @@ impl Host {
             Tab::Contents if self.state.outline_waits() => {
                 Panel::Rows(vec![panel::PanelRow::saying(panel::READING_THE_OUTLINE)])
             }
-            // The three panels whose whole content is one answer, in the confined window's words
-            // as well (ADR 5189).
+            // The three panels whose whole content is one answer (ADR 5189).
             Tab::Contents | Tab::Layers | Tab::Articles => {
                 Panel::Rows(panel::rows(tab, &self.state.viewer).unwrap_or_default())
             }
@@ -85,8 +84,7 @@ impl Host {
     }
 
     /// §7.11.4's embedded files, arranged as §12.3.5 says to where the document states a
-    /// collection, by `viewer_host::panel::files_panel`, which the confined window's panel reads
-    /// from its worker's answers (ADR 5301).
+    /// collection, by `viewer_host::panel::files_panel` (ADR 5301).
     fn file_rows(&self) -> Vec<panel::PanelRow> {
         let files = match self.state.viewer.query(Query::Attachments) {
             Answer::Attachments(files) => files,
@@ -442,7 +440,7 @@ impl Host {
     /// Opens the panel a document that has just come to the front asks for, or leaves the panels
     /// hidden where it asks for none.
     ///
-    /// The rule is `viewer_host::panel::Tab::at_opening`'s, the confined window's too (ADR 5317):
+    /// The rule is `viewer_host::panel::Tab::at_opening`'s (ADR 5317):
     /// Table 29's `/PageMode` where it names a panel, and otherwise §12.3.5's files panel wherever
     /// the collection's Table 153 `/View` is not `H`, which states that the view "shall be initially
     /// hidden". `UseNone`'s "\[n]either document outline nor thumbnail images visible" leaves the

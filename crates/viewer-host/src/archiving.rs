@@ -828,8 +828,15 @@ pub fn wrote(written: &Written, converted: &Converted) -> String {
     )
 }
 
-/// What is said after the reason where a worker is missing, in a window whose own process reads no document.
-pub const NOT_IN_THIS_PROCESS: &str = "This window reads no document in its own process, so it does not make the archive there either.";
+/// What is said where the worker that would convert is missing, in a window whose own process reads no
+/// document: the reason, and that the archive is not made there either.
+#[must_use]
+pub fn not_converted_here(question: &crate::restriction::Question) -> String {
+    format!(
+        "{} This window reads no document in its own process, so it does not make the archive there either.",
+        question.reasons
+    )
+}
 
 /// What kind of an archive `converted` is, for the line that says it is written.
 #[must_use]

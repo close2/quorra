@@ -29,12 +29,6 @@ pub const LIST_TIP: &str = "Lists every place, page by page, with the words arou
 pub const NOTHING_ASKED: &str =
     "Type a word in the find bar, and every place of it is listed here.";
 
-/// What it says in a window whose viewer runs confined, which has no reading of the words on its wire.
-pub const CONFINED: &str = "The list of finds is not available in a confined window.";
-
-/// Why the switches do nothing where the words of the pages are in another process.
-pub const CONFINED_SWITCHES: &str = "Not available in a confined window.";
-
 /// Page `page`, as a person calls it.
 pub(super) fn page(viewer: &dyn Answering, page: usize) -> String {
     match viewer.query(Query::PageLabel(page)) {

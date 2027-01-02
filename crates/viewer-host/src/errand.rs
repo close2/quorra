@@ -98,17 +98,6 @@ impl Errand {
     }
 }
 
-/// What is said of `errand` where documents are read by confined workers: an errand without a window reads its
-/// document in the process it is done in (ADR 11701).
-#[must_use]
-pub fn not_over_workers(errand: Errand) -> String {
-    format!(
-        "{} is not begun from here while this program reads documents in processes of their own. Open the file, \
-         and choose it in the menu there.",
-        errand.command()
-    )
-}
-
 /// `typed` without [`WORD`], the word after it and `file`: what a program was started with besides the
 /// errand, for whoever opens a file with it afterwards.
 #[must_use]

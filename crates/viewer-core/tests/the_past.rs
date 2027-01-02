@@ -908,6 +908,8 @@ fn reach(command: &Command) -> Reach {
         | Command::InHand { .. }
         | Command::Oversize(_)
         | Command::Beside(_)
+        | Command::OpensElsewhere(_)
+        | Command::ReachedBy { .. }
         | Command::InAnswerTo { .. }
         | Command::Scripts(_)
         | Command::SequenceBudget(_)

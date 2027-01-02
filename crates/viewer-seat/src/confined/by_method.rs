@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 
 use viewer_confined::{Answered, Method};
-use viewer_core::{Command, Holding};
+use viewer_core::{Command, DocumentId, Holding};
 
 /// How many times the viewer is heard before a thing the window no longer asks is no longer asked ahead.
 const ASKED_AHEAD_FOR: u64 = 2;
@@ -51,16 +51,23 @@ impl ByMethod {
 
     /// What goes down behind `command`, everything before it being of another state from then on. Where it
     /// brings the pointer somewhere, what is there is asked too: a press with the other button opens a menu
-    /// of it at once.
-    pub(super) fn behind(&mut self, command: &Command) -> Vec<Method> {
+    /// of it at once. And where it makes a file of `document`, how the pages stand in that file.
+    pub(super) fn behind(&mut self, command: &Command, document: DocumentId) -> Vec<Method> {
         let mut methods: Vec<Method> = self
             .lately
             .get_mut()
             .iter()
             .map(|(asked, _)| asked.clone())
             .collect();
-        if let Command::Pointer { at, .. } = command.bare() {
-            methods.push(Method::Under(Holding::At(*at)));
+        match command.bare() {
+            Command::Pointer { at, .. } => methods.push(Method::Under(Holding::At(*at))),
+            Command::Save | Command::SaveRevocation => {
+                let standing = Method::Standing(document);
+                if !methods.contains(&standing) {
+                    methods.push(standing);
+                }
+            }
+            _ => {}
         }
         self.coming.get_mut().clone_from(&methods);
         methods
@@ -101,6 +108,14 @@ impl ByMethod {
     /// The last answer to it, whatever has been sent since.
     pub(super) fn last(&self, method: &Method) -> Option<&Answered> {
         self.find(method)?.answer.as_ref()
+    }
+
+    /// The last answer to it, where that is of the state after command number `since` or a later one.
+    pub(super) fn since(&self, method: &Method, since: u64) -> Option<&Answered> {
+        self.find(method)
+            .filter(|made| made.through >= since)?
+            .answer
+            .as_ref()
     }
 
     fn find(&self, method: &Method) -> Option<&Made> {
@@ -149,7 +164,10 @@ mod tests {
         assert!(by_method.is_wanted(undo.clone(), 1));
         assert!(!by_method.is_wanted(undo.clone(), 1), "it is on its way");
         assert!(by_method.is_wanted(copies.clone(), 1));
-        assert_eq!(by_method.behind(&Command::Presented), vec![undo.clone()]);
+        assert_eq!(
+            by_method.behind(&Command::Presented, DocumentId(1)),
+            vec![undo.clone()]
+        );
         assert!(
             !by_method.is_wanted(undo.clone(), 1),
             "the command brings it"
@@ -176,7 +194,9 @@ mod tests {
         assert!(by_method.last(&undo).is_some());
         by_method.take(Vec::new(), 3);
         assert!(
-            by_method.behind(&Command::Presented).is_empty(),
+            by_method
+                .behind(&Command::Presented, DocumentId(1))
+                .is_empty(),
             "nobody has asked for a while"
         );
     }

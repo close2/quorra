@@ -122,6 +122,16 @@ pub const ESCAPE_ENDS_IT: &str = " — press Escape to stop reading it";
 /// person decides knowing that.
 pub const AND_LOSES: &str = "; what is not saved is lost then";
 
+/// What a window says where a worker has long been reading the document in front, whose changes are not
+/// saved where `loses`. Another page can be turned to meanwhile, and the key it offers ends the worker.
+#[must_use]
+pub fn still_reading(loses: bool) -> String {
+    format!(
+        "this is taking a long time to read, and you can turn to another page{ESCAPE_ENDS_IT}{}",
+        if loses { AND_LOSES } else { "" }
+    )
+}
+
 /// What a window says once the person has pressed the key [`still_drawing`] offered.
 ///
 /// **It names what the abort costs, which is the part a person cannot see.** The page keeps

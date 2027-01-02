@@ -305,6 +305,8 @@ impl Given {
             | Command::Close(_)
             | Command::Focus(_)
             | Command::Beside(_)
+            | Command::OpensElsewhere(_)
+            | Command::ReachedBy { .. }
             | Command::Present(_)
             | Command::Presented
             | Command::Tick { .. }

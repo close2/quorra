@@ -74,10 +74,14 @@ mod early_zoom_tests;
 mod late_answers_tests;
 pub(crate) mod lists;
 #[cfg(test)]
+mod moved_pages_tests;
+#[cfg(test)]
 mod note_box_tests;
 mod observation;
 #[cfg(test)]
 mod opening_panel_tests;
+#[cfg(test)]
+mod over_a_worker_tests;
 #[cfg(test)]
 mod print_losses_tests;
 #[cfg(test)]
@@ -90,18 +94,24 @@ mod signature_report_tests;
 mod turned_controls_tests;
 #[cfg(test)]
 mod undo_words_tests;
+#[cfg(test)]
+#[path = "../../viewer-confined/tests/support/worker_process.rs"]
+#[expect(
+    dead_code,
+    reason = "these tests have more than one worker, and ask for no one of them"
+)]
+mod worker_process;
 /// The check a test makes before it spawns another package's worker program (trap 10, ADR 4750).
 #[cfg(test)]
 use crate::worker_programs;
 pub use drawing::device_lane;
 pub use hearing::confined_side;
+mod comments;
 mod find;
 mod finds;
 mod forms;
 mod fresh_copy;
 mod hearing;
-pub(crate) use fresh_copy::fresh_copy_chooser;
-mod comments;
 mod input;
 pub(crate) mod media_window;
 mod message_line;
@@ -145,32 +155,10 @@ mod trusted_lists_shift_t;
 mod typing;
 #[cfg(test)]
 mod typing_tests;
-/// The language question's shared test support, which the confined window's tests read too.
-#[cfg(test)]
-pub(crate) use typing_tests::{typed_note, typing_question};
 mod window;
-
-pub(crate) use input::{SYSTEM, in_widget, key_pressed, modifiers};
-pub(crate) use notes::{NoteEditor, PlacedPopup, keys_held, note_place};
-pub(crate) use panels::{dim_the_empty, notebook_page};
-/// The registered application the confined window's tests open it on, as this window's do.
-#[cfg(test)]
-pub(crate) use test_application::registered as test_application_registered;
-pub(crate) use typing::typing_question;
-/// The check the confined window's tests make before they spawn `pdf-view-worker` (trap 10, ADR
-/// 4750), here because the shared check is compiled once per crate, as this module.
-#[cfg(test)]
-pub(crate) fn require_the_view_worker() {
-    worker_programs::require(&worker_programs::VIEW);
-}
-/// The scale a page is drawn at and the extent it is shown at, which the confined window reads as
-/// this one does (ADR 2250).
-pub(crate) use find::find_bar_without_a_list;
-pub(crate) use questions::{
-    beep, closes_on_escape, password_window, question_window, script_window,
-};
+pub(crate) use questions::closes_on_escape;
 use window::build_window;
-pub(crate) use window::{chrome_layer, logical, panel_notebook, surface_scale};
+pub(crate) use window::{logical, surface_scale};
 
 /// Queues `call` on GTK's main context from another thread — a decoding, playing or drawing
 /// thread's wake — so that it runs on the thread that turns the context, where the windows its
@@ -359,41 +347,6 @@ pub(crate) struct Chrome {
     scale: f64,
 }
 
-impl Chrome {
-    /// The shapes the confined window was last answered with, at `scale` (ADR 5069); it measures
-    /// nothing, so the rubber band stays empty.
-    pub(crate) fn mark(&mut self, marked: viewer_host::answering::Marked, scale: f64) {
-        self.selection = marked.selection;
-        self.matches = marked.matches;
-        self.highlights = marked.highlights;
-        self.focus = marked.focus;
-        self.scale = scale;
-    }
-
-    /// The annotation held, outlined where `viewer_host::Annotating` puts it, or nothing held.
-    pub(crate) const fn hold(&mut self, held: Option<[f32; 8]>) {
-        self.held = held;
-    }
-
-    /// The held annotation's outline, as drawn.
-    #[cfg(test)]
-    pub(crate) const fn held(&self) -> Option<[f32; 8]> {
-        self.held
-    }
-
-    /// The selection's shapes, as drawn.
-    #[cfg(test)]
-    pub(crate) fn selection(&self) -> &[[f32; 8]] {
-        &self.selection
-    }
-
-    /// The find bar's places, as drawn.
-    #[cfg(test)]
-    pub(crate) fn matches(&self) -> &[[f32; 8]] {
-        &self.matches
-    }
-}
-
 /// What one of [`Tab`](viewer_host::panel::Tab)'s panels turned out to hold.
 ///
 /// Two shapes rather than one, because §12.3.4's is genuinely not a tree: five of the panels are
@@ -546,6 +499,8 @@ pub struct Host {
     print_sheet: Option<viewer_host::printing::PrintingPage>,
     /// The page that a worker reads is looked at, for a bar to go up where that is long.
     looks_at_the_reading: bool,
+    /// Whether it looks for a worker that takes long ([`Self::look_for_a_long_read`]).
+    looks_for_a_long_read: bool,
     /// The timer of [`Self::look_for_answers`] runs.
     looks_for_answers: bool,
     /// The page of a print job that is drawn once the worker that reads the document has answered for it.
@@ -604,7 +559,7 @@ pub struct Host {
     /// popover's showing is then the display rather than a person asking for one (ADR 2791).
     list_granted: Option<pdf_model::view::QualifiedName>,
     /// §12.5.6.14's open popup windows, as the widgets placed for them.
-    popups: Vec<PlacedPopup>,
+    popups: Vec<gtk4::Overlay>,
     /// The answer those widgets were built from, so that a repaint that changes nothing rebuilds
     /// nothing. `viewer_core::PopupWindow` is `PartialEq`, which is what makes the comparison the
     /// whole test.
@@ -761,6 +716,7 @@ impl Host {
                 print_awaits: None,
                 menu_awaits: None,
                 looks_at_the_reading: false,
+                looks_for_a_long_read: false,
                 looks_for_answers: false,
                 print_uncounted: false,
                 press_print: None,
@@ -992,6 +948,10 @@ impl NativeWindow for Host {
 
     fn withdraw_script_question(&mut self, document: DocumentId) {
         Self::withdraw_script_question(self, document);
+    }
+
+    fn a_key_repeats(&self) -> bool {
+        pressed_at::repeats()
     }
 
     fn beep(&mut self, document: DocumentId, sound: pdf_model::view::Sound) {

@@ -424,8 +424,7 @@ button is down, `PointerAction::Dragged` from
 with `quorra_pointer`, and a host of a whole window, as the Windows host of
 `doc/rfc/0010-a-windows-native-host-in-dotnet-on-the-c-abi.md` is, with `quorra_window_pointer`; a button let go there elsewhere than the pointer was last heard of is a
 drag to that place first, so a quick one marks its words too (`crates/viewer-ffi/src/window/noting.rs`).
-GTK's former confined window (`crates/viewer-gtk/src/confined.rs`, ADR 11640) sends the drag as
-its ordinary window does; `quorra-confined`'s
+`quorra-confined`'s window
 (`crates/viewer-ui/src/bin/quorra-confined/input.rs::click`) sends a press and a release and no
 drag, and for a check box or a radio button the edit that turns it (ADR 10319). In GTK, Qt and the
 Windows window a finger's or a pen's press is sent once it moves or lifts, since one that rests asks for a menu, and the press that asks,
@@ -568,7 +567,7 @@ flowchart TD
 `crates/viewer-core/src/viewer/geometry.rs`, `crates/viewer-ui/src/bin/quorra/window.rs`,
 `crates/viewer-ui/src/bin/quorra/sidebar.rs`, `crates/viewer-ui/src/bin/quorra/overlays.rs`,
 `crates/viewer-gtk/src/host/input.rs`, `crates/viewer-gtk/src/host/window.rs`,
-`crates/viewer-gtk/src/confined.rs`, `crates/viewer-ui/src/bin/quorra-confined/input.rs`,
+`crates/viewer-ui/src/bin/quorra-confined/input.rs`,
 `crates/viewer-qt/src/host/input.rs`, `crates/viewer-qt/cpp/window.cpp`,
 `crates/viewer-core/src/open/interpretation.rs`, `crates/viewer-ffi/include/quorra.h`,
 `crates/viewer-core/src/accessibility.rs`, `crates/viewer-core/src/viewer/accessibility.rs`,
@@ -743,9 +742,7 @@ become an ask and the page's text on the boundary is a reading, not a copy
    whole text (`crates/viewer-ffi/src/abi/shared.rs::copy_out`, ADR 9030): the session keeps what
    the last granted `Command::Copy` released and answers nothing before one, after a refusal or
    while a question is unanswered
-   (ADR 2087). GTK's former confined window copies as its ordinary window does, with the same
-   `crates/viewer-host/src/copying.rs::copy_command` and the same `copied`
-   (`crates/viewer-gtk/src/confined.rs`, ADR 5069); `quorra-confined`'s reads `C` from the same
+   (ADR 2087). `quorra-confined`'s window reads `C` from the same
    table and has no clipboard to answer it with, so it says so rather than sending
    `Command::Copy` (`crates/viewer-ui/src/bin/quorra-confined/input.rs::window_act`, ADR 9326).
 
@@ -781,7 +778,7 @@ flowchart TD
 `crates/viewer-gtk/src/host.rs`, `crates/viewer-qt/src/host.rs`, `crates/viewer-qt/cpp/window.cpp`,
 `crates/viewer-ffi/src/events.rs`, `crates/viewer-ffi/src/session/editing.rs`,
 `crates/viewer-core/src/viewer/answers.rs`, `crates/viewer-core/src/open.rs`,
-`crates/viewer-gtk/src/confined.rs`, `crates/viewer-ui/src/bin/quorra-confined/events.rs`,
+`crates/viewer-ui/src/bin/quorra-confined/events.rs`,
 `crates/viewer-ui/src/bin/quorra-confined/input.rs`,
 `crates/viewer-ffi/include/quorra.h`, `crates/viewer-ffi/src/abi/shared.rs`,
 `hosts/windows/Quorra.Interop/Native.Commands.cs`, `CLAUDE.md`, ADR 0519, ADR 1144, ADR 1971,

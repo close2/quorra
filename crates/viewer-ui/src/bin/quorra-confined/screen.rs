@@ -331,6 +331,7 @@ impl Screen {
                 bytes: _,
                 again: _,
                 declined: _,
+                ink: _,
             } = framed;
             let before = kept
                 .iter_mut()
@@ -1071,6 +1072,7 @@ mod tests {
                 again: false,
                 origin,
                 declined: false,
+                ink: 0,
             }]
         };
         // The page's corner 1 000 pixels up and to the left of the window's.
@@ -1156,6 +1158,7 @@ mod tests {
                 again: false,
                 origin: (-1000.0, -1000.0),
                 declined: false,
+                ink: 0,
             }],
             &mut drawing,
         );
@@ -1192,6 +1195,7 @@ mod tests {
                 again: false,
                 origin: (5.0, 7.0),
                 declined: false,
+                ink: 0,
             }],
             &mut drawing,
         );
@@ -1219,6 +1223,7 @@ mod tests {
                     again: false,
                     origin: (-5.0, -5.0),
                     declined: false,
+                    ink: 0,
                 },
                 Framed {
                     page: 1,
@@ -1227,6 +1232,7 @@ mod tests {
                     again: false,
                     origin: (15.0, 15.0),
                     declined: false,
+                    ink: 0,
                 },
             ],
             &mut drawing,
@@ -1260,6 +1266,7 @@ mod tests {
                 again: false,
                 origin: (2.0, 2.0),
                 declined: false,
+                ink: 0,
             }],
             &mut drawing,
         );
@@ -1291,6 +1298,7 @@ mod tests {
                 again: false,
                 origin: (0.0, 0.0),
                 declined: false,
+                ink: 0,
             }],
             &mut drawing,
         );
@@ -1343,6 +1351,7 @@ mod tests {
                 again: false,
                 origin,
                 declined: false,
+                ink: 0,
             }]
         };
         screen.take(framed((0.0, 0.0)), &mut drawing);
@@ -1391,6 +1400,7 @@ mod tests {
                 again: false,
                 origin: (0.0, 0.0),
                 declined: false,
+                ink: 0,
             }],
             &mut drawing,
         );
@@ -1403,6 +1413,7 @@ mod tests {
                 again: false,
                 origin: (0.0, 0.0),
                 declined: false,
+                ink: 0,
             }],
             &mut drawing,
         );
@@ -1459,6 +1470,7 @@ mod tests {
                 again: false,
                 origin: (0.0, 0.0),
                 declined: false,
+                ink: 0,
             }]
         };
         screen.take(framed(refused), &mut drawing);
@@ -1520,6 +1532,7 @@ mod tests {
                 again: false,
                 origin: (0.0, 0.0),
                 declined: false,
+                ink: 0,
             }]
         };
         screen.take(framed(refused), &mut drawing);
@@ -1575,6 +1588,7 @@ mod tests {
                 again: false,
                 origin: (2.4, 3.6),
                 declined: false,
+                ink: 0,
             }],
             &mut drawing,
         );
@@ -1614,6 +1628,7 @@ mod tests {
                 again: false,
                 origin: (0.0, 0.0),
                 declined: false,
+                ink: 0,
             }]
         };
         screen.take(framed([1, 2, 3, 255]), &mut drawing);
@@ -1657,6 +1672,7 @@ mod tests {
                 again: false,
                 origin,
                 declined: false,
+                ink: 0,
             }]
         };
         screen.take(framed((0.0, 0.0)), &mut drawing);
@@ -1749,6 +1765,7 @@ mod tests {
             again: false,
             origin,
             declined: false,
+            ink: 0,
         }]
     }
 

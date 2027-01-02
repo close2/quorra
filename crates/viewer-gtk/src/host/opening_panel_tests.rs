@@ -1,5 +1,5 @@
-//! The panel the in-process window opens a document on (ADR 5333): `viewer_host::panel::Tab::at_opening`,
-//! the rule the confined window reads too (ADR 5317). Built on a display, under `Xvfb` in the gates.
+//! The panel the window opens a document on (ADR 5333): `viewer_host::panel::Tab::at_opening`'s
+//! rule (ADR 5317). Built on a display, under `Xvfb` in the gates.
 
 use crate::scratch_dir::ScratchFile;
 
@@ -222,7 +222,8 @@ fn said_of(host: &super::Host, tab: Tab) -> Option<String> {
 mod files_everywhere;
 
 /// Every file the document carries is listed once the list of files is in sight, and the document is not
-/// gone through before (ADR 11687).
+/// gone through before (ADR 11687). A document in a worker keeps the shorter list: nothing asks the worker to
+/// go through it (`NativeWindow::look_for_every_file`).
 #[gtk4::test]
 fn every_file_is_listed_once_the_list_of_files_is_in_sight() {
     let document = ScratchFile::holding(
@@ -237,9 +238,12 @@ fn every_file_is_listed_once_the_list_of_files_is_in_sight() {
     assert_eq!(listed(&host.borrow()), 1, "nobody saw the list");
     host.borrow_mut()
         .window_act(viewer_host::WindowAct::ShowPanel(Tab::Files));
-    turn_until(&host, "found every file", |host| {
-        listed(host) == files_everywhere::EVERY_NAME.len()
-    });
+    let all = if matches!(host.borrow().state.viewer, viewer_seat::Seat::Here(_)) {
+        files_everywhere::EVERY_NAME.len()
+    } else {
+        1
+    };
+    turn_until(&host, "found every file", |host| listed(host) == all);
 }
 
 /// How many files the document in front is said to carry.

@@ -1800,6 +1800,15 @@ pub(crate) struct InitialDocument {
 }
 
 impl Locked {
+    /// A file a document in another viewer named, which is opened next. That viewer has bounds of its
+    /// own, and they are the same for every document.
+    pub(crate) const fn of_a_link(link: RemoteGoTo) -> Self {
+        Self {
+            held: Held::Remote(link),
+            limits: pdf_syntax::Limits::DEFAULT,
+        }
+    }
+
     /// Whether the file becomes the document shown once it opens.
     ///
     /// Two of the three do: §12.6.4.3's and §12.6.4.7's jumps each show the file they name.

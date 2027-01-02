@@ -67,6 +67,7 @@ impl Host {
         self.state
             .trace
             .say(Topic::Events, format_args!("key {stated:?} arrives"));
+        viewer_host::PresentationPump::the_person_acted(self);
         // **A sound that sounds takes Escape**, before the table gives the key its other meanings:
         // the one key a person reaches for to silence a window (ADRs 3301, 3329).
         // A clip's pictures stop with it, and a silent clip's pictures take the key alone (ADR

@@ -6,7 +6,7 @@ use gtk4::glib;
 use gtk4::prelude::*;
 
 use super::POPUP_PADDING;
-use super::notes::{NoteText, label_size};
+use super::notes::label_size;
 
 /// Table 172's `/RC` as GTK draws it: one wrapped label per paragraph, each run a Pango `span`
 /// carrying what the note states about it (ADR 1642).
@@ -14,9 +14,8 @@ use super::notes::{NoteText, label_size};
 /// A label per paragraph because alignment is a label's, and chapter 27's `text-align` is a
 /// paragraph's. The base size is the label's own font's, which is the size §12.5.6.4 lets the
 /// processor choose; `viewer_host::popup` turns each run's relative and absolute sizes into points
-/// against it, and says under the note what was not drawn. The labels come back beside the box,
-/// each with the paragraph it sets.
-pub(super) fn rich_note(note: &pdf_model::popup::RichNote) -> (gtk4::Box, Vec<NoteText>) {
+/// against it, and says under the note what was not drawn.
+pub(super) fn rich_note(note: &pdf_model::popup::RichNote) -> gtk4::Box {
     let body = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
     body.set_vexpand(true);
     body.set_margin_start(POPUP_PADDING);
@@ -25,8 +24,7 @@ pub(super) fn rich_note(note: &pdf_model::popup::RichNote) -> (gtk4::Box, Vec<No
     let probe = gtk4::Label::new(None);
     let base = label_size(&probe);
     let context = probe.pango_context();
-    let mut texts = Vec::with_capacity(note.paragraphs.len());
-    for (number, paragraph) in note.paragraphs.iter().enumerate() {
+    for paragraph in &note.paragraphs {
         let advances = viewer_host::popup::advances(paragraph);
         let mut markup = String::new();
         // A list tag is one left-to-right label at the paragraph's start edge, outside its order:
@@ -42,10 +40,6 @@ pub(super) fn rich_note(note: &pdf_model::popup::RichNote) -> (gtk4::Box, Vec<No
         }
         let label = gtk4::Label::new(None);
         label.set_markup(&markup);
-        texts.push(NoteText {
-            label: label.clone(),
-            paragraph: Some(number),
-        });
         let right_to_left = viewer_host::popup::right_to_left(paragraph);
         let stops = viewer_host::popup::tab_stops(paragraph, base, 1.0, POPUP_TAB_ROOM);
         if !stops.is_empty() && !right_to_left {
@@ -103,7 +97,7 @@ pub(super) fn rich_note(note: &pdf_model::popup::RichNote) -> (gtk4::Box, Vec<No
         said.add_css_class("dim-label");
         body.append(&said);
     }
-    (body, texts)
+    body
 }
 
 /// How far, in points, a popup paragraph's default tab stops are placed: past any window a screen
@@ -491,40 +485,4 @@ fn pango_span(
     out.push_str(&glib::markup_escape_text(&text));
     out.push_str("</span>");
     out
-}
-
-/// One rich run's [`RunFace`] as a text buffer's tag, which the note's editor sets over the
-/// characters of `/Contents` the run is (ADR 1782): the span's attributes, property for property.
-pub(super) fn run_tag(face: &RunFace<'_>) -> gtk4::TextTag {
-    let tag = gtk4::TextTag::new(None);
-    tag.set_size(face.size);
-    tag.set_weight(if face.bold { 700 } else { 400 });
-    tag.set_style(if face.italic {
-        pango::Style::Italic
-    } else {
-        pango::Style::Normal
-    });
-    if let Some(name) = face.family {
-        tag.set_family(Some(name));
-    }
-    if let Some(colour) = face.colour {
-        tag.set_foreground_rgba(Some(&gtk4::gdk::RGBA::new(
-            colour.r, colour.g, colour.b, 1.0,
-        )));
-    }
-    match face.underlines {
-        0 => {}
-        1 => tag.set_underline(pango::Underline::Single),
-        _ => tag.set_underline(pango::Underline::Double),
-    }
-    if face.line_through {
-        tag.set_strikethrough(true);
-    }
-    if let Some(rise) = face.rise {
-        tag.set_rise(rise);
-    }
-    if let Some(spacing) = face.spacing {
-        tag.set_letter_spacing(spacing);
-    }
-    tag
 }

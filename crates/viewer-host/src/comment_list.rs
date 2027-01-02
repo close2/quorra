@@ -72,10 +72,6 @@ pub const PALE: &str = "Pale on the page";
 pub const PALE_TIP: &str = "Comments the search leaves out are drawn pale on the page. Nothing in the \
                             document changes.";
 
-/// What the list says in a window whose viewer runs confined, which has no reading of the comments on
-/// its wire.
-pub const CONFINED: &str = "The list of comments is not available in a confined window.";
-
 /// A row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RowId {

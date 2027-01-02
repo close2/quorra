@@ -23,8 +23,8 @@ impl Host {
     /// every repaint and none of them touches a widget: what comes back is written into the one
     /// piece of state the draw function reads, and the layer is asked to redraw itself.
     pub(super) fn refresh_chrome(&mut self) {
-        // The four questions are `viewer-host`'s, asked of whichever viewer the window has, so this
-        // window and the confined one draw the same shapes from the same answers (ADR 5069).
+        // The four questions are `viewer-host`'s, so every window draws the same shapes from the same
+        // answers (ADR 5069).
         let viewer_host::answering::Marked {
             selection,
             matches,
@@ -754,8 +754,7 @@ fn header(tools: &ToolWidgets, levels: &gtk4::Button, commands: &CommandMenus) -
     bar
 }
 
-/// The layer the chrome is drawn in, over the page, drawn from `state` — this window's and the
-/// confined window's alike (ADR 5069).
+/// The layer the chrome is drawn in, over the page, drawn from `state`.
 pub(crate) fn chrome_layer(state: &Rc<RefCell<Chrome>>) -> gtk4::DrawingArea {
     let chrome = gtk4::DrawingArea::new();
     // The chrome layer is over the page and over the controls, so it must not take a click that
@@ -1172,8 +1171,7 @@ impl ZoomProbe {
 }
 
 /// A notebook down the side with one empty page per panel of `tabs`, in that order and with
-/// [`Tab::label`]'s wording, and the slot each panel's widget goes in — the in-process window's
-/// six and the confined window's four (ADR 5189).
+/// [`Tab::label`]'s wording, and the slot each panel's widget goes in.
 pub(crate) fn panel_notebook(tabs: &[Tab]) -> (gtk4::Notebook, Vec<gtk4::Box>) {
     let notebook = gtk4::Notebook::new();
     // **Down the side rather than across the top**, and the screen is what decided it: seven labels

@@ -1123,3 +1123,75 @@ fn a_document_a_link_opens_waits_for_the_readers_answer_about_its_requirements()
         );
     }
 }
+
+/// A host that gives each document a viewer of its own offers the name as
+/// [`Command::OpensElsewhere`]: the viewer the link is in says which link took it and opens nothing,
+/// and the other one, told of the link, opens the file at the page the link names.
+///
+/// Table 203's `/D`, `[2 /Fit]`, is the third page of the file, which the source does not have. The
+/// named wrong answers: the file opened here as well, and the file opened there at its first page.
+#[test]
+fn a_document_another_viewer_opens_lands_where_the_link_says() {
+    const BESIDE: DocumentId = DocumentId(9);
+    let (mut viewer, _) =
+        asked("<< /Type /Action /S /GoToR /D [2 /Fit] /F (chapter2.pdf) /NewWindow true >>");
+    viewer
+        .handle(Command::OpensElsewhere(BESIDE))
+        .for_each(drop);
+    let supplied = || Command::Supply {
+        purpose: Purpose::RemoteDocument,
+        bytes: Some(plain(4)),
+    };
+    let events: Vec<Event> = viewer.handle(supplied()).collect();
+    assert!(
+        notes(&events)
+            .iter()
+            .any(|note| note.contains("opens beside the document it was reached from")),
+        "{events:?}"
+    );
+    let opens = |events: &[Event]| {
+        events
+            .iter()
+            .any(|event| matches!(event, Event::Opened { .. }))
+    };
+    assert!(!opens(&events), "{events:?}");
+    let Some((into, link)) = events.into_iter().find_map(|event| match event {
+        Event::ReachedElsewhere { into, link, .. } => Some((into, link)),
+        _ => None,
+    }) else {
+        panic!("the link is handed on");
+    };
+    assert_eq!(into, BESIDE);
+
+    let mut other = Viewer::new(400, 400, 1.0);
+    other
+        .handle(Command::ReachedBy { id: BESIDE, link })
+        .for_each(drop);
+    let events: Vec<Event> = other
+        .handle(Command::Open {
+            id: BESIDE,
+            bytes: plain(4).into(),
+            password: None,
+            fragment: None,
+        })
+        .collect();
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            Event::PageChanged {
+                document: BESIDE,
+                index: 2,
+                of: 4,
+                ..
+            }
+        )),
+        "{events:?}"
+    );
+
+    // The name is used once: with no other, the same link replaces.
+    viewer
+        .handle(Command::Activate(pdf_syntax::ObjectId::new(5, 0)))
+        .for_each(drop);
+    let events: Vec<Event> = viewer.handle(supplied()).collect();
+    assert!(opens(&events), "{events:?}");
+}

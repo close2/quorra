@@ -163,14 +163,26 @@ impl Seat {
         }
     }
 
-    /// A number that changes as the pages of `document` do ([`Viewer::pages_put_in`]).
+    /// A number that changes as the pages of `document` do ([`Viewer::pages_put_in`]): `None` where the
+    /// viewer has not said it since the pages last moved, so that nobody takes the order that was for the
+    /// one that is, and where the document is not open.
     #[must_use]
-    pub fn pages_put_in(&self, document: DocumentId) -> usize {
+    pub fn pages_put_in(&self, document: DocumentId) -> Option<usize> {
         match self {
-            Self::Here(viewer) => viewer.pages_put_in(document),
-            Self::Confined(across) => across
-                .standing(document)
-                .map_or(0, |standing| standing.pages_put_in),
+            Self::Here(viewer) => viewer
+                .page_of(document)
+                .map(|_| viewer.pages_put_in(document)),
+            Self::Confined(across) => across.pages_put_in(document),
+        }
+    }
+
+    /// [`Self::pages_put_in`] of the last file that was made of `document` to be saved: what a person did to
+    /// the pages since is not in that file, and may be heard of with it.
+    #[must_use]
+    pub fn pages_as_saved(&self, document: DocumentId) -> Option<usize> {
+        match self {
+            Self::Here(viewer) => Some(viewer.pages_put_in(document)),
+            Self::Confined(across) => across.pages_as_saved(document),
         }
     }
 

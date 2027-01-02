@@ -27,6 +27,16 @@ impl Across {
         self.standing(self.front?)
     }
 
+    /// [`Seat::pages_put_in`](crate::Seat::pages_put_in).
+    pub(crate) fn pages_put_in(&self, document: DocumentId) -> Option<usize> {
+        self.documents.get(&document)?.pages_put_in()
+    }
+
+    /// [`Seat::pages_as_saved`](crate::Seat::pages_as_saved).
+    pub(crate) fn pages_as_saved(&self, document: DocumentId) -> Option<usize> {
+        self.documents.get(&document)?.pages_as_saved
+    }
+
     /// What there is to tell about `document`.
     pub(crate) fn about(&self, document: DocumentId) -> Option<&About> {
         match self.of(document, &Method::About(document))? {

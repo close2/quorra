@@ -10,6 +10,7 @@ use viewer_core::{Event, Extraction, Found, Purpose};
 
 use super::edit::{operation_code, operation_of};
 use super::error::{ProtocolError, Uncarried};
+use super::links::{read_link, write_link};
 use super::published_policy::{read_published, write_published};
 use super::script_dialogues::{read_script_question, write_script_question};
 use super::wire::{Reader, Writer};
@@ -93,6 +94,8 @@ mod event_kind {
     pub(in crate::protocol) const HELD_IN_PLACE: u8 = 39;
     /// The pages are in another order, or are others. ADR 11675.
     pub(in crate::protocol) const PAGES_REARRANGED: u8 = 40;
+    /// A file a link names opens in another worker. ADR 11718.
+    pub(in crate::protocol) const REACHED_ELSEWHERE: u8 = 41;
 }
 
 /// Encodes one event.
@@ -387,6 +390,17 @@ pub(super) fn encode_event(event: &Event) -> Result<Vec<u8>, Uncarried> {
         }
         Event::PagesRearranged { document } => {
             writer.u8(k::PAGES_REARRANGED).document(*document);
+        }
+        Event::ReachedElsewhere {
+            document,
+            into,
+            link,
+        } => {
+            writer
+                .u8(k::REACHED_ELSEWHERE)
+                .document(*document)
+                .document(*into);
+            write_link(&mut writer, link)?;
         }
         Event::AttachmentsChanged { document } => {
             writer.u8(k::ATTACHMENTS_CHANGED).document(*document);
@@ -802,6 +816,11 @@ fn read_event(reader: &mut Reader<'_>) -> Result<Event, ProtocolError> {
         },
         k::PAGES_REARRANGED => Event::PagesRearranged {
             document: reader.document(what)?,
+        },
+        k::REACHED_ELSEWHERE => Event::ReachedElsewhere {
+            document: reader.document(what)?,
+            into: reader.document("the name a link's file opens under")?,
+            link: Box::new(read_link(reader)?),
         },
         k::ATTACHMENTS_CHANGED => Event::AttachmentsChanged {
             document: reader.document(what)?,

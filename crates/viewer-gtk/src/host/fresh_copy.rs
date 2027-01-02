@@ -94,10 +94,9 @@ impl Host {
     }
 }
 
-/// The chooser itself, over `parent`, for both GTK windows: `carried` is called for the copy under
+/// The chooser itself, over `parent`: `carried` is called for the copy under
 /// the document's own handler and `revision6` with the two passwords typed for the other, each
-/// after the dialogue has closed; "Cancel", Escape and the close button call neither. The confined
-/// window puts the same dialogue for the worker's offer (ADR 5414).
+/// after the dialogue has closed; "Cancel", Escape and the close button call neither.
 pub(crate) fn fresh_copy_chooser(
     parent: &gtk4::Window,
     question: &viewer_host::saving::FreshCopyQuestion,

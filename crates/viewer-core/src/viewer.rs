@@ -429,6 +429,8 @@ pub struct Viewer {
     /// loud. Taken rather than read when one is opened under it, so a host offers a name per tab.
     /// ADR 1263.
     beside: Option<DocumentId>,
+    /// The same, for a document another viewer opens ([`Command::OpensElsewhere`]).
+    elsewhere: Option<DocumentId>,
     /// A document read whose processing §12.11.6 put to the reader, until [`Command::Answer`].
     ///
     /// Beside the open documents rather than among them: one may be open under the same name, and a
@@ -615,6 +617,7 @@ impl Viewer {
             shows_video_here: false,
             media_windows: pdf_model::media::Screens::default(),
             beside: None,
+            elsewhere: None,
             arriving: BTreeMap::new(),
             questions: crate::questions::Questions::default(),
             locked: None,
@@ -1104,6 +1107,14 @@ impl Viewer {
             // touched, because what this carries is what the window *could* do rather than
             // something it has been asked to do (ADR 1263).
             Command::Beside(name) => self.beside = name,
+            Command::OpensElsewhere(name) => self.elsewhere = Some(name),
+            Command::ReachedBy { id, link } => {
+                self.locked = Some(Hold {
+                    asked: id,
+                    source: id,
+                    locked: Box::new(interact::Locked::of_a_link(*link)),
+                });
+            }
             Command::Answer { document, proceed }
                 if settled == crate::questions::Settled::OfTheOpenFile =>
             {

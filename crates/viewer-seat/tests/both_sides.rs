@@ -54,8 +54,8 @@ use std::path::Path;
 
 use pdf_model::restriction::Operation;
 use viewer_core::{
-    Archiving, Command, Event, Find, Holding, Matching, PlaceInTheFile, Printing, Query, Sheet,
-    StepPlace,
+    Archiving, Command, Edit, Event, Find, Holding, Matching, PageTarget, PageWork, PlaceInTheFile,
+    Printing, Query, Sheet, StepPlace, ViewTurn, WhichPages,
 };
 
 mod support;
@@ -217,10 +217,9 @@ impl Pair {
             );
             self.held.1 = self.held.1.saturating_add(1);
         }
-        self.across.hear_until(|window| {
-            let _asked = window.seat.undo_and_redo(support::DOCUMENT);
-            !window.seat.waits()
-        });
+        let _asked = self.across.seat.undo_and_redo(support::DOCUMENT);
+        self.across
+            .hear_until(|window| !window.seat.waits() && !window.seat.owes_an_answer());
         assert_eq!(
             self.here.seat.undo_and_redo(support::DOCUMENT),
             self.across.seat.undo_and_redo(support::DOCUMENT),
@@ -636,6 +635,110 @@ fn a_signed_document_is_the_same_on_both_sides() {
     let place = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../crates/viewer-core/tests/fixtures/signature_marks/one-signed-one-drawn.pdf");
     both_sides_agree(
+        "one-signed-one-drawn",
+        &std::fs::read(place).expect("committed"),
+    );
+}
+
+/// What is done to the pages, one thing after the other, with what takes it back and does it again.
+fn on_the_pages() -> Vec<Command> {
+    let pages = |which: &[usize], work| {
+        Command::Edit(Edit::Pages {
+            which: WhichPages::These(which.to_vec()),
+            work,
+        })
+    };
+    vec![
+        pages(&[0], PageWork::Duplicate),
+        pages(&[0], PageWork::Down),
+        Command::GoTo(PageTarget::Last),
+        pages(&[1], PageWork::Turn(ViewTurn::Quarter)),
+        Command::Edit(Edit::Pages {
+            which: WhichPages::InFront,
+            work: PageWork::Up,
+        }),
+        Command::Undo,
+        Command::Redo,
+        pages(&[0], PageWork::Delete),
+        pages(&[1], PageWork::Before(0)),
+        Command::Undo,
+        Command::GoTo(PageTarget::First),
+    ]
+}
+
+/// The file a save makes, which is a whole one: the document came as bytes.
+fn saved(window: &mut Window) -> Vec<u8> {
+    window.events.clear();
+    window.did(Command::Save);
+    let file = window.events.iter().find_map(|event| match event {
+        Event::Saved { bytes, .. } => Some(bytes.clone()),
+        _ => None,
+    });
+    file.expect("the edits are written")
+}
+
+/// The pages put in another order, turned, doubled and taken out are the same on both sides, with what the
+/// panels list of them and the file that is made; and that file opens with its pages so.
+fn the_pages_move_the_same(of: &str, bytes: &[u8]) {
+    pdf_font::substitute::no_machine_fonts();
+    let mut pair = Pair {
+        of: of.to_owned(),
+        here: Window::here(),
+        across: Window::confined(),
+        held: (0, 0),
+    };
+    for window in [&mut pair.here, &mut pair.across] {
+        window.open(bytes.to_vec());
+        window.settle();
+    }
+    pair.holds("the opening", &after_each());
+    pair.says_the_section();
+    for step in 0..on_the_pages().len() {
+        let command = || on_the_pages().into_iter().nth(step).expect("one of them");
+        pair.did(command);
+        let after = format!("{:?}", command());
+        pair.holds(&after, &once());
+        tells_the_same(&mut pair, &after);
+    }
+    finds_the_same(&mut pair);
+    prints_the_same(&mut pair);
+    reads_the_same(&mut pair);
+    let files = [saved(&mut pair.here), saved(&mut pair.across)];
+    let stands = pair.here.seat.pages_put_in(support::DOCUMENT);
+    assert_ne!(stands, Some(0), "{of}: the pages are not as they came");
+    for window in [&pair.here, &pair.across] {
+        assert_eq!(
+            window.seat.pages_as_saved(support::DOCUMENT),
+            stands,
+            "{of}"
+        );
+    }
+    let [here, across] = files.map(|file| {
+        let mut window = Window::here();
+        window.open(file);
+        window.settle();
+        let pages = window.seat.page_of(support::DOCUMENT);
+        (pages, pixels(&window))
+    });
+    assert!(
+        here == across,
+        "{of}: the files differ: {:?}, {:?}",
+        here.0,
+        across.0
+    );
+    assert_eq!(
+        here.0,
+        pair.here.seat.page_of(support::DOCUMENT),
+        "{of}: the file has the pages that were on the screen"
+    );
+}
+
+#[test]
+fn pages_that_are_moved_are_the_same_on_both_sides() {
+    the_pages_move_the_same("three_pages", &three_pages::three_pages(false));
+    let place = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../crates/viewer-core/tests/fixtures/signature_marks/one-signed-one-drawn.pdf");
+    the_pages_move_the_same(
         "one-signed-one-drawn",
         &std::fs::read(place).expect("committed"),
     );

@@ -563,6 +563,7 @@ fn a_page_is_in_one_frame_once() {
         again: false,
         origin: (0.0, 0.0),
         declined: false,
+        ink: 0,
     };
     let naming = |pages: &[u64]| {
         let mut held = HeldLists::default();
@@ -573,8 +574,8 @@ fn a_page_is_in_one_frame_once() {
         for page in pages {
             bytes.extend_from_slice(&page.to_be_bytes());
             bytes.push(PAYLOAD_PIXELS_AGAIN);
-            // The origin, and that nothing was declined.
-            bytes.extend_from_slice(&[0; 9]);
+            // The origin, that nothing was declined, and the ink.
+            bytes.extend_from_slice(&[0; 17]);
         }
         decode_answer_reusing(&bytes, &mut held)
     };

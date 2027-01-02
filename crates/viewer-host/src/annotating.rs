@@ -262,16 +262,6 @@ impl Annotating {
         }
     }
 
-    /// Whether a press at `at` would take the held annotation by its body or a corner, which needs
-    /// only where it is; a press anywhere else asks what is under it.
-    #[must_use]
-    pub fn grips(&self, viewer: &dyn Answering, at: (f32, f32)) -> bool {
-        let State::Arranging(Some(annotation)) = self.state else {
-            return false;
-        };
-        quad_of(viewer, annotation).is_some_and(|quad| grip_at(quad, at).is_some())
-    }
-
     /// The held annotation's outline, in device pixels of the viewport, for the window to draw
     /// with a square of side `2 × GRIP` at each corner: where it is, or while a drag lasts, where
     /// the drag would put it. `None` where nothing is held or it is on no page now placed.

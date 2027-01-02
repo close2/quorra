@@ -81,6 +81,10 @@ What follows is why each later addition passed the test.
 - **`Command::Report`** — the one message whose reason is principle 2 rather than a clause: what a
   document says about itself is asked for once the frame is on the screen, as
   `viewer_host::report::Due` holds for every host (ADR 1044).
+- **`Command::OpensElsewhere`, `Command::ReachedBy` and `Event::ReachedElsewhere`** — the same name where
+  each document has a viewer in a process of its own: the viewer of the link says where it leads and reads
+  nothing of the file, and the other opens it at the place the link names (ADR 11718). `viewer-seat` sends
+  and hears all three; a host sends `Command::Beside` whoever reads its documents.
 - **`Command::Archive` and `Event::Archiving`** — print's shape for a verb this crate cannot run:
   `pdf-transform` depends on this crate, so `viewer_host::archiving` runs the conversion for every
   host, and the confined window's wire refuses both as `Uncarried` (ADRs 1954, 1966, 1967).
@@ -188,7 +192,7 @@ What follows is why each later addition passed the test.
   for its end with `FRAME_READ_ON` when it has nothing else to say (ADR 10620).
 
 Each of these crosses the confined window's wire, whose greeting moves whenever the wire's shape
-does: it is `PDFVCF55`, the `MAGIC` in `crates/viewer-confined/src/protocol.rs`, and
+does: it is `PDFVCF56`, the `MAGIC` in `crates/viewer-confined/src/protocol.rs`, and
 `tools/conformance/tests/greetings.rs` holds this sentence to it. It last moved when
 places to be blacked out became an edit, and taking them back another (ADR 11410), and before that when
 a window without a toolkit's controls got a word that a check box without a look is to be shown (ADR 11363), and before that when

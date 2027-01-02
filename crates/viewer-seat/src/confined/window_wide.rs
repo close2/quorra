@@ -42,6 +42,7 @@ pub(super) const fn whom(command: &Command) -> For {
         | Command::OpensMediaWindows(_)
         | Command::Oversize(_)
         | Command::Beside(_)
+        | Command::OpensElsewhere(_)
         | Command::Scripts(_)
         | Command::SequenceBudget(_)
         | Command::MemoBudget(_)
@@ -49,6 +50,7 @@ pub(super) const fn whom(command: &Command) -> For {
         | Command::LayoutWhereUnstated(_)
         | Command::Delegate(_) => For::TheWindow,
         Command::Open { id, .. }
+        | Command::ReachedBy { id, .. }
         | Command::Close(id)
         | Command::Focus(id)
         | Command::OpenSignedRevision { id, .. }
@@ -117,7 +119,7 @@ pub(super) fn secret_again(secret: &Secret) -> Secret {
 }
 
 /// `command` once more, where it says something of the window that stands until it is said otherwise.
-/// Time that passes stands for nothing, and an offer of a name ([`Command::Beside`]) is not passed on.
+/// Time that passes stands for nothing, and an offer of a name ([`Command::Beside`]) is for the next answer alone.
 pub(super) fn again(command: &Command) -> Option<Command> {
     Some(match command {
         Command::Present(mode) => Command::Present(*mode),

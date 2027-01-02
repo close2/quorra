@@ -319,6 +319,10 @@ pub(crate) fn describe_command(command: &Command) -> String {
             || "beside: no name in reserve".to_owned(),
             |name| format!("beside {name:?}"),
         ),
+        Command::OpensElsewhere(name) => format!("beside {name:?}, in a viewer of its own"),
+        Command::ReachedBy { id, link } => {
+            format!("{id:?} is reached by a link to {}", link.file.name())
+        }
         Command::Print(printing) => describe_printing(*printing),
         Command::Archive(asked) => format!("archive to {} under {:?}", asked.target, asked.profile),
         // Every operation's level, because a policy where five are `Off` and one is `Ask` is not
@@ -634,6 +638,7 @@ pub(crate) fn describe_event(event: &Event) -> String {
             operation, notes, ..
         } => format!("warned about {}: {}", operation.as_str(), notes.join("; ")),
         Event::PagesRearranged { .. } => "the pages changed".to_owned(),
+        Event::ReachedElsewhere { into, .. } => format!("{into:?} opens in another viewer"),
         Event::AttachmentsChanged { .. } => "attachments changed".to_owned(),
         Event::LayersChanged { .. } => "layers changed".to_owned(),
         Event::HeldInPlace { .. } => "a change was not taken out by itself".to_owned(),

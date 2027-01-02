@@ -12,7 +12,7 @@ use super::print_losses_tests::written;
 use crate::scratch_dir::ScratchFile;
 
 /// A page of two words with a text field `name` that holds nothing, a link and a note.
-fn a_form(name: &str) -> ScratchFile {
+pub(super) fn a_form(name: &str) -> ScratchFile {
     let line = "BT /F 20 Tf 20 200 Td (two words) Tj ET";
     let contents = format!("<< /Length {} >>\nstream\n{line}\nendstream", line.len());
     ScratchFile::holding(
@@ -39,7 +39,7 @@ fn a_form(name: &str) -> ScratchFile {
 
 /// Whether the window has the size the display gave it and has heard all it asked: a point of the page is
 /// then where it was a moment ago.
-fn rests(host: &Host) -> bool {
+pub(super) fn rests(host: &Host) -> bool {
     let (viewer, page) = (&host.state.viewer, &host.ui.page_area);
     #[expect(clippy::cast_possible_truncation, reason = "a width inside a window")]
     let shown = (f64::from(host.state.viewport.0) / host.scale).round() as i32;

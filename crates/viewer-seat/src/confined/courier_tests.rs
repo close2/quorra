@@ -8,8 +8,8 @@ use viewer_confined::{Answered as ByMethod, ConfinedError, Method, Reply, Traffi
 use viewer_core::{Command, DocumentId, Event, PageTarget, PointerAction, Query};
 
 use super::{
-    Answered, Ask, Batch, Beginning, Courier, Inbox, Keeper, Over, PACE, Questions, Said, Standing,
-    Worker, gather,
+    Answered, Ask, Batch, Beginning, Coming, Courier, Inbox, Keeper, Over, PACE, Questions, Said,
+    Standing, Worker, gather,
 };
 
 /// A worker that says something each time it is asked to read on, for as many times as it is given, and
@@ -24,6 +24,10 @@ struct Talking {
 }
 
 impl Worker for Talking {
+    fn is_drawing(&self) -> bool {
+        false
+    }
+
     fn is_reading(&self) -> bool {
         self.read.get() < self.reads
     }
@@ -284,7 +288,7 @@ fn what_is_said_later_takes_the_place_of_what_was() {
             answered(Query::Focus, false, 1),
         ],
         through: 1,
-        reading: true,
+        coming: Coming::Page,
         ..Said::default()
     });
     inbox.put(Said {

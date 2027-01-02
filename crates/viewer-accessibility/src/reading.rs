@@ -506,6 +506,8 @@ pub fn republishes(command: &viewer_core::Command) -> bool {
         | Command::OpensMediaWindows(..)
         | Command::Oversize(..)
         | Command::Beside(..)
+        | Command::OpensElsewhere(..)
+        | Command::ReachedBy { .. }
         | Command::MemoBudget(..)
         | Command::SequenceBudget(..)
         | Command::Keys(..)

@@ -526,11 +526,8 @@ pub fn rows(tab: Tab, answering: &dyn Answering) -> Option<Vec<PanelRow>> {
         },
         Tab::Document => crate::about::rows_of(answering)
             .unwrap_or_else(|| property_rows(&Information::default(), None)),
-        // Only a window whose viewer runs confined asks this for these two: the others have
-        // `crate::comment_list` and `crate::find_list` over the viewer itself (ADRs 11378, 11481).
-        Tab::Comments => vec![PanelRow::saying(crate::comment_list::CONFINED)],
-        Tab::Finds => vec![PanelRow::saying(crate::find_list::CONFINED)],
-        Tab::Pages | Tab::Files => return None,
+        // `crate::comment_list` and `crate::find_list` make these two (ADRs 11378, 11481).
+        Tab::Comments | Tab::Finds | Tab::Pages | Tab::Files => return None,
     })
 }
 
@@ -566,11 +563,6 @@ pub const READING_THE_OUTLINE: &str = "Reading the outline.";
 /// Asked of rows a window has built, and never a reason to build them.
 #[must_use]
 pub fn why_empty(tab: Tab, rows: &[PanelRow]) -> Option<&'static str> {
-    for confined in [crate::comment_list::CONFINED, crate::find_list::CONFINED] {
-        if matches!(rows, [only] if only.label == confined) {
-            return Some(confined);
-        }
-    }
     let why = tab.nothing()?;
     matches!(rows, [only] if only.note && only.label == why).then_some(why)
 }

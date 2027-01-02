@@ -1,6 +1,7 @@
 //! The launch: the viewport's first size opens the document, the opening thread is joined, page one's read is shown on the status bar while it runs, and the preparation is taken back.
 
 use std::collections::VecDeque;
+use std::time::Duration;
 
 use gtk4::glib;
 use gtk4::prelude::*;
@@ -17,6 +18,9 @@ use super::{DOCUMENT, Host};
 const SIZING: Sizing = Sizing {
     first: FirstSize::Allocation,
 };
+
+/// How often a window looks at whether the worker it waits for takes long, which is said after a second.
+const LOOKS_FOR_A_LONG_READ: Duration = Duration::from_millis(250);
 
 impl Host {
     /// The viewport changed size, in logical pixels.
@@ -112,6 +116,7 @@ impl Host {
     /// A page one that a worker reads is looked at on every [`viewer_host::loading::TICK`] until it is
     /// there, as a document still opening is: its bar goes up once the wait is long.
     pub(super) fn look_at_the_reading(&mut self) {
+        self.look_for_a_long_read();
         if self.looks_at_the_reading || !self.state.first_page_is_read() {
             return;
         }
@@ -125,6 +130,29 @@ impl Host {
                 return glib::ControlFlow::Continue;
             };
             if host.mind_the_reading() {
+                glib::ControlFlow::Continue
+            } else {
+                glib::ControlFlow::Break
+            }
+        });
+    }
+
+    /// While a worker is waited for, a look now and then at whether it takes long.
+    fn look_for_a_long_read(&mut self) {
+        if self.looks_for_a_long_read || self.state.viewer.being_read().is_none() {
+            return;
+        }
+        self.looks_for_a_long_read = true;
+        let me = self.me.clone();
+        glib::timeout_add_local(LOOKS_FOR_A_LONG_READ, move || {
+            let Some(host) = me.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            let Ok(mut host) = host.try_borrow_mut() else {
+                return glib::ControlFlow::Continue;
+            };
+            host.looks_for_a_long_read = host.mind_a_long_read();
+            if host.looks_for_a_long_read {
                 glib::ControlFlow::Continue
             } else {
                 glib::ControlFlow::Break

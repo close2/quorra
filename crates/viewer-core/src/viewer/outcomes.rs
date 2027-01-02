@@ -1,6 +1,7 @@
 //! What an interaction asked of the host and what the host answered: files, passwords and the work
 //! held behind them.
 
+use pdf_model::action::{RemoteAct, RemoteGoTo};
 use pdf_syntax::{FileBytes, SyntaxError};
 
 use super::{Arriving, DocumentId, Hold, Route, Standing, Turn, Viewer};
@@ -73,12 +74,22 @@ impl Viewer {
             self.withdraw(&hold, events);
             return;
         }
+        let elsewhere = self.elsewhere.take();
         let Some(open) = self.documents.get_mut(&id) else {
             return;
         };
         let requested = match settled {
             Settled::Request(place) => open.awaited.take(purpose, place),
             Settled::AsItSays | Settled::OfTheOpenFile => None,
+        };
+        if let (Some(Requested::Document(link)), Some(bytes), Some(into)) =
+            (&requested, bytes, elsewhere)
+            && self.reached_elsewhere(id, link, bytes, into, events)
+        {
+            return;
+        }
+        let Some(open) = self.documents.get_mut(&id) else {
+            return;
         };
         let outcome = match (requested, bytes) {
             // §12.7.8's named page in a second file, whose references wait in the view state
@@ -759,6 +770,36 @@ impl Viewer {
         }
     }
 
+    /// Whether the file `link` names opens under `into` in another viewer, which is then said. The
+    /// place is chosen as for a name held here ([`Self::place_for`]); a file a launch names that is no
+    /// PDF opens nowhere and is this viewer's to speak of.
+    fn reached_elsewhere(
+        &self,
+        id: DocumentId,
+        link: &RemoteGoTo,
+        bytes: &[u8],
+        into: DocumentId,
+        events: &mut Vec<Event>,
+    ) -> bool {
+        let Place::Beside(said) = self.place_with(id, link.new_window, true) else {
+            return false;
+        };
+        if link.act == RemoteAct::Launch && !interact::states_a_pdf_header(bytes) {
+            return false;
+        }
+        events.push(Event::Reported {
+            document: id,
+            page: self.focused().map(|open| open.page_index),
+            notes: vec![said.to_owned()],
+        });
+        events.push(Event::ReachedElsewhere {
+            document: id,
+            into,
+            link: Box::new(link.clone()),
+        });
+        true
+    }
+
     /// Where a document an action in `id` reached opens, by the action's `/NewWindow` (Tables 203,
     /// 204 and 207) and what this program holds: a name in reserve, and edits not saved (ADR 9569).
     ///
@@ -772,8 +813,13 @@ impl Viewer {
     /// the one place left is the one the edits are in, so the link is declined and says how it is
     /// followed.
     fn place_for(&self, id: DocumentId, new_window: Option<bool>) -> Place {
+        self.place_with(id, new_window, self.beside.is_some())
+    }
+
+    /// [`Self::place_for`], where whether there is a name in reserve is `reserve`.
+    fn place_with(&self, id: DocumentId, new_window: Option<bool>, reserve: bool) -> Place {
         let unsaved = self.documents.get(&id).is_some_and(Open::dirty);
-        match (new_window, self.beside.is_some(), unsaved) {
+        match (new_window, reserve, unsaved) {
             (Some(true), true, _) => Place::Beside(
                 "this link asks for a new window: the destination opens beside the document it \
                  was reached from",

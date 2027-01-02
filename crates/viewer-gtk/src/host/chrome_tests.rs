@@ -97,12 +97,12 @@ fn a_page_is_typed_and_a_task_brings_its_bar() {
     assert!(!host.ui.tools.bar.is_visible());
 }
 
-/// **The free text editor's text view and the remove-a-file list are named by their prompts**
-/// for a screen reader, as the preferences dialogue's entries are (review 2473, W07). GTK hands a
+/// **The remove-a-file list is named by its prompt** for a screen reader, as the preferences
+/// dialogue's entries are (review 2473, W07). GTK hands a
 /// test no reader of a relation's target, so the relation is checked present with GTK's own test
 /// function.
 #[gtk4::test]
-fn the_annotation_dialogues_name_their_controls() {
+fn the_list_of_files_to_remove_is_named_by_its_prompt() {
     let parent = gtk4::Window::new();
     let opened = |parent: &gtk4::Window| {
         gtk4::Window::list_toplevels()
@@ -114,16 +114,6 @@ fn the_annotation_dialogues_name_their_controls() {
     let labelled = |control: &gtk4::Widget| {
         gtk4::test_accessible_has_relation(control, gtk4::AccessibleRelation::LabelledBy)
     };
-
-    super::annotating::free_text_editor(&parent, "what it says", |_| {});
-    let editor = opened(&parent);
-    let view = descendant::<gtk4::TextView>(editor.upcast_ref(), &|_| true)
-        .unwrap_or_else(|| panic!("the editor holds no text view"));
-    assert!(
-        labelled(view.upcast_ref()),
-        "the text view has no label relation"
-    );
-    editor.destroy();
 
     super::annotating::choose_a_file_to_remove(&parent, &["notes.txt".to_owned()], |_| {});
     let chooser = opened(&parent);

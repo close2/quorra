@@ -260,6 +260,12 @@ jobs:
       - run: xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" cargo test -p viewer-gtk --no-fail-fast
         env:
           WGPU_BACKEND: vulkan
+      # The window's own tests again, its documents read by workers: a difference between the two is a
+      # failed test (ADR 11723). The workspace's step above built the workers.
+      - run: xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" cargo test -p viewer-gtk --lib --no-fail-fast
+        env:
+          WGPU_BACKEND: vulkan
+          QUORRA_TESTS_CONFINED: 1
       - run: xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" cargo test -p viewer-ui --no-fail-fast
         env:
           WGPU_BACKEND: vulkan

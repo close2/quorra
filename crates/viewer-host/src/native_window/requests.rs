@@ -181,6 +181,12 @@ pub enum Asked {
         /// What it would leave behind, which has the question's title and its buttons.
         subject: crate::Subject,
     },
+    /// Whether a document that has put one question after another may go on, asked by the window before
+    /// the next ([`crate::question_queue::InARow`]).
+    InARow {
+        /// The document that asks.
+        document: DocumentId,
+    },
 }
 
 impl Asked {
@@ -208,13 +214,15 @@ impl Asked {
             Self::Reach { unreached, .. } => unreached.subject(),
             Self::Unconfined { .. } => crate::Subject::Unconfined,
             Self::Close { subject, .. } => *subject,
+            Self::InARow { .. } => crate::Subject::InARow,
         }
     }
 
     /// The file that asked, or `None` where what is asked about is not the file in a tab: a file
     /// §12.11.6 asks about before it is opened, which the viewer's number alone knows; and an act
     /// the window carries whole, whoever stands in a tab by then — the reader's own refresh of the
-    /// trusted lists, and a conversion already granted its bytes.
+    /// trusted lists, a conversion already granted its bytes, and the window's own question about all that a
+    /// document asks.
     #[must_use]
     pub const fn asker(&self) -> Option<Asker> {
         match self {
@@ -224,6 +232,7 @@ impl Asked {
             }
             | Self::TrustedLists { .. }
             | Self::Close { .. }
+            | Self::InARow { .. }
             | Self::Unconfined { .. } => None,
             Self::Restricted { asker, .. }
             | Self::Link { asker, .. }
@@ -418,6 +427,9 @@ pub(super) fn answer<W: NativeWindow + ?Sized>(window: &mut W, about: Asked, pro
             closing, document, ..
         } => {
             super::closing::answered(window, closing, document, proceed);
+        }
+        Asked::InARow { document } => {
+            crate::presentation_pump::may_go_on(window, document, proceed);
         }
         Asked::LaunchedDocument { name, path, .. } => {
             launched_answered(window, &name, &path, proceed);

@@ -717,6 +717,8 @@ pub fn chosen(system: System, window: &mut WindowState, entry: &Entry) -> Chosen
     if let Some(reason) = entry.dimmed(window) {
         return Decided::Say(reason.to_owned()).into();
     }
+    let front = window.documents.focused();
+    window.pump.the_person_acted(front);
     // What the open tab was brought over the page for is done.
     crate::ribbon::put_away(window);
     let mode = Mode::of(&window.presenting);

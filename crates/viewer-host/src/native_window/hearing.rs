@@ -86,6 +86,8 @@ pub struct ToHear {
     panels: Vec<Tab>,
     /// The documents whose worker is gone for good, which is said once.
     ended: BTreeSet<DocumentId>,
+    /// Whether the window has said that a worker takes long, and which key ends it.
+    warned: bool,
 }
 
 impl ToHear {
@@ -375,6 +377,42 @@ impl WindowState {
     }
 }
 
+/// Keeps a small picture of each page that came drawn, as of one this window drew
+/// ([`crate::stand_in::Retained`]), and says what came.
+fn keep_what_arrived(state: &mut WindowState) {
+    let behind: Vec<usize> = {
+        let viewer = &state.viewer;
+        let pages = viewer.pages_in_sight().into_iter();
+        pages.filter(|page| viewer.is_behind(*page)).collect()
+    };
+    for came in state.viewer.arrived() {
+        let page = came.page.saturating_add(1);
+        let (width, height) = (came.raster.width, came.raster.height);
+        if let Some(part) = came.part {
+            state.trace.say(
+                Topic::Frames,
+                format_args!(
+                    "page {page} crossed as the window shows it, {width}x{height} at {},{} of {}x{}",
+                    part.corner.0, part.corner.1, part.page.0, part.page.1
+                ),
+            );
+        } else {
+            state.trace.say(
+                Topic::Frames,
+                format_args!("page {page} rasterised {width}x{height} by its worker"),
+            );
+        }
+        // Another state of the document, whose ink is no word that the document has gone back to it
+        // (ADR 10181).
+        if !behind.contains(&came.page) && state.retained.arrived(&came) {
+            state.trace.say(
+                Topic::Frames,
+                format_args!("page {page} retained, {} held", state.retained.len()),
+            );
+        }
+    }
+}
+
 /// [`NativeWindow::hear_the_viewer`].
 pub(super) fn hear(window: &mut (impl NativeWindow + ?Sized), queue: &mut VecDeque<Command>) {
     if !window.state().viewer.answers_later() {
@@ -387,6 +425,7 @@ pub(super) fn hear(window: &mut (impl NativeWindow + ?Sized), queue: &mut VecDeq
             format_args!("{} event(s) heard", events.len()),
         );
     }
+    keep_what_arrived(window.state_mut());
     let settled = !window.state().viewer.waits();
     unsaved_changes::heard(window, settled, &mut events);
     for event in events {
@@ -434,6 +473,42 @@ pub(super) fn hear(window: &mut (impl NativeWindow + ?Sized), queue: &mut VecDeq
 /// What was recorded of `document`'s commands, until it is settled.
 pub(super) fn recorded_of(state: &mut WindowState) -> Vec<(DocumentId, OnItsWay)> {
     state.to_hear.recorded.drain(..).collect()
+}
+
+/// Tells the person about a worker that has been waited for [`WARN`] or longer, and takes the sentence back
+/// when it has answered: [`NativeWindow::mind_a_long_draw`] of a page that is read elsewhere. The wait for
+/// the first page has a bar of its own. Whether to look again.
+pub(super) fn mind_a_long_read(window: &mut (impl NativeWindow + ?Sized)) -> bool {
+    let state = window.state_mut();
+    let since = state.viewer.being_read().map(|(since, _)| since);
+    let is_long = state.presented && since.is_some_and(|since| since.elapsed() >= WARN);
+    if is_long != state.to_hear.warned {
+        state.to_hear.warned = is_long;
+        let document = state.documents.focused();
+        let loses = matches!(state.viewer.query(Query::Dirty), Answer::Dirty(true));
+        state
+            .messages
+            .withdraw(Some(document), crate::message_line::Subject::SlowPage);
+        if is_long {
+            window.raise(Some(document), about::slow_to_read(loses));
+            window.say(&crate::status::still_reading(loses));
+        }
+    }
+    since.is_some()
+}
+
+impl WindowState {
+    /// Whether the window has said that a worker takes long ([`mind_a_long_read`]).
+    pub(super) const fn has_warned_of_a_read(&self) -> bool {
+        self.to_hear.warned
+    }
+
+    /// Ends the worker the window has warned about.
+    pub(super) fn stop_the_long_read(&mut self) {
+        if std::mem::take(&mut self.to_hear.warned) {
+            self.viewer.stop();
+        }
+    }
 }
 
 /// A worker ended and another has the document open, with what was changed in it.

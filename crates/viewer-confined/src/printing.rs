@@ -1,6 +1,6 @@
-//! A print job's two questions to the worker, asked the one way both confined windows ask them.
+//! A print job's two questions to the worker, asked the one way every window over a worker asks them.
 //!
-//! The confined GTK window and the confined winit window each print a granted operation whose
+//! The ordinary window over workers and the confined winit window each print a granted operation whose
 //! pages are interpreted in the worker and drawn on the broker's side (ADRs 5261, 9054, 9110).
 //! What a job asks of the worker is the same in both: every chosen page's losses before anything
 //! is drawn — ADR 4337 point 5's hold, decided by `viewer_host::printing::hold_counted` — and then

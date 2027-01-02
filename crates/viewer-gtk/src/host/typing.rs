@@ -32,8 +32,7 @@ impl Host {
     }
 }
 
-/// The language question over `parent`, the in-process window's and the confined window's one
-/// dialogue (ADRs 5125, 5167): the question, an entry holding `question.offered`, the refusal
+/// The language question over `parent` (ADR 5125): the question, an entry holding `question.offered`, the refusal
 /// beside it where the last answer was not a tag, and two answers, each given to `answered`. Enter
 /// in the entry presses the first; Escape and the close button withdraw the question, which is
 /// `withdrawn`, and the held save is not made.

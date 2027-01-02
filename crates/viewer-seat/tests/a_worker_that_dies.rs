@@ -21,11 +21,14 @@ use std::sync::{Mutex, PoisonError};
 
 use pdf_model::view::{Entered, QualifiedName};
 use viewer_core::{
-    Answer, Command, DocumentId, Edit, Event, PageTarget, PointerAction, Printing, Query, Sheet,
+    Answer, Command, DocumentId, Edit, Event, PageTarget, PageWork, PointerAction, Printing, Query,
+    Sheet, ViewTurn, WhichPages,
 };
 
 #[path = "support/recorded.rs"]
 mod recorded;
+#[path = "../../../tools/conformance/test-support/scratch_dir.rs"]
+mod scratch_dir;
 mod support;
 #[path = "../../viewer-confined/tests/support/three_pages.rs"]
 #[expect(dead_code, reason = "none of its long documents is used here")]
@@ -235,6 +238,92 @@ fn the_edits_and_their_undoing_come_back() {
     assert_eq!(window.seat.page_of(DOCUMENT), Some((1, 3)));
     window.did(Command::Redo);
     assert_eq!(holds(&window).as_deref(), Some("three"));
+}
+
+/// A file that another program wrote to is opened as it is now, and what was typed into the one that stood
+/// there is named and not made in it; what is typed from then on is.
+#[test]
+fn a_file_another_program_wrote_to_is_not_given_the_edits() {
+    let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let file =
+        scratch_dir::ScratchFile::holding("viewer-seat", "written-to.pdf", three_pages(false));
+    let mut window = Window::confined();
+    window.open(pdf_syntax::FileBytes::on_disk(&file).expect("it is on the disk"));
+    window.did(Command::GoTo(PageTarget::Next));
+    window.did(typed("before"));
+    let holds = |window: &Window| {
+        window
+            .seat
+            .field_holds(&QualifiedName::root("name"))
+            .map(|value| value.text)
+    };
+    let unsaved =
+        |window: &Window| matches!(window.seat.ask(Query::Dirty), Ok(Answer::Dirty(true)));
+    assert_eq!(holds(&window).as_deref(), Some("before"));
+    assert!(unsaved(&window));
+    let mut other = three_pages(false);
+    other.extend_from_slice(b"% another program's\n");
+    std::fs::write(&file, other).expect("it is written");
+    window.events.clear();
+    kill(the_worker());
+    window.did(NOTHING);
+    assert_ne!(holds(&window).as_deref(), Some("before"));
+    assert!(!unsaved(&window));
+    let told = told(&window);
+    assert!(
+        told.iter().any(|note| note.contains("not made again")),
+        "{told:?}"
+    );
+    window.did(typed("after"));
+    assert_eq!(holds(&window).as_deref(), Some("after"));
+    assert!(unsaved(&window));
+}
+
+/// Pages that were turned, doubled, moved and taken out stand so after a death, under the number they had,
+/// and an undo goes on from there.
+#[test]
+fn the_order_of_the_pages_comes_back() {
+    let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
+    pdf_font::substitute::no_machine_fonts();
+    let (mut here, mut across) = (Window::here(), Window::confined());
+    for window in [&mut here, &mut across] {
+        window.open(three_pages(false));
+        window.settle();
+    }
+    let pages = |page, work| {
+        Command::Edit(Edit::Pages {
+            which: WhichPages::These(vec![page]),
+            work,
+        })
+    };
+    let steps = [
+        || PageWork::Duplicate,
+        || PageWork::Turn(ViewTurn::Quarter),
+        || PageWork::Down,
+        || PageWork::Delete,
+    ];
+    let stands = |window: &Window| window.seat.pages_put_in(DOCUMENT);
+    let both = |here: &mut Window, across: &mut Window, after: &str| {
+        holds(here, across, after);
+        across.hear_until(|window| stands(window).is_some());
+        assert_eq!(stands(here), stands(across), "{after}");
+        assert!(pixels(here) == pixels(across), "the picture {after}");
+    };
+    for (page, work) in steps.iter().enumerate() {
+        for window in [&mut here, &mut across] {
+            window.did(pages(page.min(1), work()));
+        }
+        kill(the_worker());
+        across.did(NOTHING);
+        both(&mut here, &mut across, &format!("after {:?}", work()));
+    }
+    for _ in steps {
+        for window in [&mut here, &mut across] {
+            window.did(Command::Undo);
+        }
+        both(&mut here, &mut across, "after an undo");
+    }
+    assert_eq!(stands(&here), Some(0), "the pages are as they came");
 }
 
 /// **The other document of the window hears nothing of it**: its worker is the same one, its page stands,

@@ -111,6 +111,8 @@ pub enum Subject {
     CloseWithMarks,
     /// A change that somebody who certified the document does not allow (ADR 11520).
     Certified,
+    /// A document that has put one question after another, and has one more (ADR 10445).
+    InARow,
 }
 
 impl Subject {
@@ -135,6 +137,7 @@ impl Subject {
             Self::Close => "Close without saving?",
             Self::CloseWithMarks => "Close with nothing removed yet?",
             Self::Certified => "Change a certified document?",
+            Self::InARow => crate::question_queue::IN_A_ROW_TITLE,
         }
     }
 

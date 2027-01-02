@@ -3927,6 +3927,21 @@ PY2
         return
     fi
     shot "$step-mid"
+    # A worker has read the page before it says where it stands, so what is left of it is its drawing, which
+    # may be over before the photograph is: what the window said is then judged for the photograph.
+    if [ -n "$CONFINED" ]; then
+        local stood landed
+        stood=$(tail -n "+$((mark + 1))" "$LOG" | grep -m1 -oE 'stands in at [0-9]+x[0-9]+' | grep -oE '[0-9x]+$')
+        wait_for 30 said_since "$mark" "page 1 rasterised $stood"
+        landed=$(tail -n "+$((mark + 1))" "$LOG" | grep -oE 'page 1 rasterised [0-9]+x[0-9]+' | tail -1 | grep -oE '[0-9]+x[0-9]+$')
+        if [ "$stood" = "$landed" ]; then
+            verdict "$step" works "the page stood in at $stood, the size its frame then had"
+        else
+            verdict "$step" wrong "the page stood in at $stood, and its frame is $landed"
+        fi
+        kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; APP=""
+        return
+    fi
     if said_since "$mark" "shown as it stands\\|rasterised"; then
         verdict "$step" wrong "the photograph was taken after a part-way picture or the frame had replaced the stand-in"
         kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; APP=""
@@ -4070,7 +4085,9 @@ PY2
     mark=$(lines)
     xdotool key Right
     # Page two's frame handed to the window, which is after its drawing thread's `rasterised`.
-    if ! wait_for 30 said_since "$mark" "page 2 rasterised" || ! wait_for 10 said_since "$mark" "RenderReady"; then
+    # A worker hands the frame over with its pixels, so there the one line says both.
+    if ! wait_for 30 said_since "$mark" "page 2 rasterised" \
+            || { [ -z "$CONFINED" ] && ! wait_for 10 said_since "$mark" "RenderReady"; }; then
         verdict "$step" wrong "page two never landed"
         kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; APP=""
         return
@@ -4238,7 +4255,7 @@ zoomed_window() {
         verdict "$step" "not offered" "this window draws a window-sized frame, not a page raster"
         return
     fi
-    if [ "$WINDOW" = quorra-confined ]; then
+    if [ "$WINDOW" = quorra-confined ] || [ -n "$CONFINED" ]; then
         landed='crossed as the window shows it, [0-9]*x[0-9]* at [0-9]*,[0-9]*'
         asked='crossed as the window shows it'
     fi
@@ -4272,7 +4289,7 @@ PY2
             # is sent when it is free (ADR 1827), so the frame after it is waited for.
             wait_for 60 zoom_framed "$mark"
         else
-            wait_for 30 said_since "$mark" "rasterised"
+            wait_for 30 said_since "$mark" "rasterised\\|crossed as the window shows it"
         fi
         said_since "$mark" "$landed" && break
         sleep 0.5
@@ -6262,9 +6279,14 @@ by_right_click() { # x y
     sleep 1.3
 }
 # in_front: the keyboard to the window that came up last, a dialogue where one is up, and its number in
-# `asked_in`.
+# `asked_in`. A tooltip comes up last too, where the pointer rests on a button, and is no dialogue: it
+# is a window the manager of windows is told to leave alone, which a dialogue is not.
 in_front() {
-    asked_in=$(xdotool search --onlyvisible --pid "$APP" 2>/dev/null | tail -1)
+    local window
+    asked_in=$(main_window)
+    for window in $(xdotool search --onlyvisible --pid "$APP" 2>/dev/null); do
+        xwininfo -id "$window" 2>/dev/null | grep -q "Override Redirect State: no" && asked_in=$window
+    done
     xdotool windowfocus --sync "$asked_in" 2>/dev/null; sleep 0.5
 }
 # begin: what follows is the errand, and what came before it was only the way to its start.

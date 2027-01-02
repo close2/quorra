@@ -44,7 +44,7 @@ use pdf_sandbox::lockdown::Confinement;
 use viewer_confined::{ConfinedError, Traffic};
 use viewer_core::{Answer, Command, DocumentId, Event, Query, Viewer};
 
-pub use confined::Across;
+pub use confined::{Across, Arrived, PagePart};
 
 /// The viewer has not answered this question yet, which says nothing of what the answer is.
 ///
@@ -211,6 +211,15 @@ impl Seat {
         match self {
             Self::Here(_) => {}
             Self::Confined(across) => across.lend_machine_faces(),
+        }
+    }
+
+    /// Whether [`Self::lend_machine_faces`] was called. Never of a viewer in this process, which has them.
+    #[must_use]
+    pub const fn lends_machine_faces(&self) -> bool {
+        match self {
+            Self::Here(_) => false,
+            Self::Confined(across) => across.lends_machine_faces(),
         }
     }
 

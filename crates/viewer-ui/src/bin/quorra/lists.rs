@@ -146,7 +146,7 @@ impl App {
             self.recent_chosen(listed, &answer);
         } else if let ListOf::Next(written) = &asks {
             if let Some(errand) = written.next_chosen(&answer)
-                && let Err(why) = hands::begin(errand, &written.path)
+                && let Err(why) = hands::begin(errand, &written.path, &[])
             {
                 self.raise(about::why_not(&why));
             }
