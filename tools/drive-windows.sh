@@ -6794,7 +6794,7 @@ made_smaller() {
     shot "$step-sizes"
     written=$(lines)
     press Return; sleep 1; shot "$step-place"; press Return
-    if ! wait_for 30 said_since "$written" "The smaller copy is written"; then
+    if ! wait_for 30 said_since "$written" "Written: drive-drawing.smaller.pdf, "; then
         shot "$step-saved"; verdict "$step-saved" wrong "no line that says it is written: $LOG"
     elif [ "$(stat -c %s "$copy" 2>/dev/null || echo 0)" -eq 0 ] || [ "$(stat -c %s "$copy")" -ge "$(stat -c %s "$from")" ]; then
         verdict "$step-saved" wrong "$(stat -c %s "$from") bytes became $(stat -c %s "$copy" 2>/dev/null || echo none)"

@@ -243,3 +243,18 @@ fn a_note_clicked_before_it_is_known_has_its_box() {
         host.state.showing.noting.is_open()
     });
 }
+
+/// *Make Smaller…* asks whether the document may be changed and then for its bytes: the dialogue is there with
+/// the bytes, though the viewer says nothing of the document while it is saved.
+#[gtk4::test]
+fn the_dialogue_of_a_smaller_copy_comes_with_the_bytes() {
+    let _later = Later::from_now_on();
+    let document = a_form("smaller");
+    let host = a_window_on(&document);
+    turn_until(&host, "came to rest", rests);
+    host.borrow_mut()
+        .window_act(viewer_host::WindowAct::MakeSmaller);
+    turn_until(&host, "opened the dialogue", |host| {
+        host.state.smaller.is_some()
+    });
+}

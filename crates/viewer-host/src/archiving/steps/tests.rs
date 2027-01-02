@@ -318,8 +318,11 @@ fn a_copied_line_writes_the_same_file() {
     *own::FOLDER_OF_A_TEST
         .write()
         .expect("no test panics with it") = Some(directory.clone());
+    // An operator's folder is the whole process's, so another test's profiles may be offered beside these.
     let own_profiles = || {
-        let own = offered().into_iter().filter(|one| one.from.is_some());
+        let own = offered()
+            .into_iter()
+            .filter(|one| (one.from.as_ref()).is_some_and(|from| from.starts_with(&*directory)));
         own.map(|one| one.name).collect::<Vec<_>>()
     };
     let path = directory.join("it's a letter.pdf");

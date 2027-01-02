@@ -398,6 +398,9 @@ pub struct WindowState {
     pub errand: Option<crate::errand::Errand>,
     /// The dialogue of *Make Smaller…*, or the three steps of an archive copy, while it is open.
     pub smaller: Option<crate::smaller::InRows>,
+    /// What the dialogue of *Make Smaller…* says of the document it was asked for, until a save brings the
+    /// bytes: a viewer in a worker has nothing to say of it while that save is under way.
+    pub smaller_told: Option<crate::locked::Told>,
     /// The document the three steps were asked for, until the grant brings its bytes.
     pub archive_steps_for: Option<DocumentId>,
     /// What the person chose in the three steps, and answered for the file they were opened over.
@@ -831,6 +834,7 @@ impl WindowState {
             endings: crate::errand::ending::Endings::default(),
             errand: None,
             smaller: None,
+            smaller_told: None,
             archive_steps_for: None,
             archive_kept: None,
             shelf: None,
