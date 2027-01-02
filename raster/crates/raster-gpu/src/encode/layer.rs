@@ -63,8 +63,8 @@ pub(crate) struct ChildOp {
     pub group_alpha: Option<usize>,
     /// Whether this layer's alpha **is** §11.6.4.2's group shape, which is what lets the
     /// composite meet it with the clip by §8.5.4's intersection rather than by a product
-    /// (ADR 0074). Proved from the group's own commands by [`every_opacity_is_one`], never
-    /// asserted by a caller.
+    /// (ADR 0074). Proved from the group's own commands by [`every_opacity_is_one`], or
+    /// stated by a caller that sees more of the document (the caller's ADR 11744).
     pub alpha_is_shape: bool,
 }
 
@@ -290,7 +290,7 @@ impl Encoder<'_> {
             // clip meeting for a nested group that the colour walk does, so the two
             // walks' alphas cannot part at a clip edge.
             alpha_is_shape: (spec.isolated || spec.blend != BlendMode::Normal)
-                && every_opacity_is_one(commands),
+                && (spec.alpha_is_shape || every_opacity_is_one(commands)),
         }))
     }
 

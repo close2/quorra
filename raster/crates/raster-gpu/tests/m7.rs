@@ -683,6 +683,7 @@ fn image_inside_a_group_takes_the_group_alpha() {
                 clip: None,
                 knockout: false,
                 mask: None,
+                alpha_is_shape: false,
                 isolated: true,
                 compose: Compose::SrcOver,
             },

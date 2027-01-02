@@ -282,6 +282,7 @@ fn group(isolated: bool, alpha: f32, blend: BlendMode) -> GroupSpec {
         clip: None,
         knockout: false,
         mask: None,
+        alpha_is_shape: false,
         isolated,
         compose: Compose::SrcOver,
     }

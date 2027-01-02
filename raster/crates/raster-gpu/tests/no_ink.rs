@@ -158,6 +158,7 @@ fn spec(context: Context) -> GroupSpec {
         clip: None,
         knockout: context == Context::Knockout,
         mask: None,
+        alpha_is_shape: false,
         isolated: context != Context::NonIsolated,
         compose: Compose::SrcOver,
     }

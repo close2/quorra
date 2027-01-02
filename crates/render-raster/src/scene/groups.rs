@@ -91,6 +91,7 @@ impl Encoder<'_> {
             knockout: true,
             mask,
             compose: super::compose(blend),
+            alpha_is_shape: false,
             isolated: true,
         };
         let (outer, outer_element) = (self.knockouts, self.element_of_knockout);
@@ -125,7 +126,7 @@ impl Encoder<'_> {
         // §8.5.4's third sentence gives a group's *result* a shape of its own — "the shape of
         // a transparency group (defined as the union of the shapes of its constituent objects)"
         // — and nothing here bounds that union without walking the elements, so a group keeps
-        // its clip whatever it contains. `doc/QUORRA_FEEDBACK.md` section 36 is that seam.
+        // its clip whatever it contains.
         let Admitted::Chain(clip) = self.clip_chain(builder, parts.clip, None)? else {
             return Ok(()); // the clip admits nothing: the group draws nothing
         };
@@ -174,6 +175,7 @@ impl Encoder<'_> {
             // `SceneError::NonIsolatedGroupUnsupported`. A copy of the condition
             // here would be a second reading of §11.4.4 free to drift from the
             // one that decides the picture.
+            alpha_is_shape: parts.alpha_is_shape,
             isolated: parts.isolated,
         };
         let mut walked = Ok(());
@@ -258,8 +260,7 @@ impl Encoder<'_> {
             blend,
             isolated,
             knockout,
-            // Unread here for the reason `Encoder::commands` gives.
-            alpha_is_shape: _,
+            alpha_is_shape,
             blending,
         } = half
         {
@@ -274,6 +275,7 @@ impl Encoder<'_> {
                     mask: *mask,
                     isolated: *isolated,
                     knockout: *knockout,
+                    alpha_is_shape: *alpha_is_shape,
                     blending: blending.as_deref(),
                 },
                 compose,
@@ -291,6 +293,8 @@ impl Encoder<'_> {
                 mask: None,
                 isolated: true,
                 knockout: false,
+                // Nothing is stated of the one element, and with no clip nothing asks.
+                alpha_is_shape: false,
                 blending: None,
             },
             compose,

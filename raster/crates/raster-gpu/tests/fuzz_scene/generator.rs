@@ -526,6 +526,7 @@ fn op_group(
         // A quarter of the groups ask for §11.4.4's backdrop, including inside
         // knockout groups and under blend modes the builder must refuse — the refusal
         // is as much of the boundary as the acceptance is.
+        alpha_is_shape: false,
         isolated: !generator.rng.one_in(4),
         compose: generator.rng.compose(),
     };
@@ -603,6 +604,7 @@ fn nest_chain(builder: &mut SceneBuilder, depth: usize, remaining: u32, element_
         clip: None,
         knockout: false,
         mask: None,
+        alpha_is_shape: false,
         isolated: true,
         compose: Compose::SrcOver,
     };

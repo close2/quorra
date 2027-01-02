@@ -336,7 +336,7 @@ fn clip_at(p: vec2f) -> f32 {
 // §10.7.4 states the meeting as a set operation: "Subsequent painting operations shall
 // affect a region that is the intersection of the set of pixels defined by the clipping
 // region with the set of pixels for the region to be painted." Where `alpha_is_shape`
-// holds — the encoder proved this raster's alpha to be the group's shape — that
+// holds — this raster's alpha is known to be the group's shape — that
 // intersection is `min` per pixel,
 // and `S ∩ C = S` wherever `S ⊆ C` — a clip that contains the group takes nothing from
 // it, including from its own anti-aliased boundary.

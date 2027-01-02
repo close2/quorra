@@ -233,6 +233,7 @@ fn each_missing_lane_is_named() {
                 clip: None,
                 knockout: false,
                 mask: None,
+                alpha_is_shape: false,
                 isolated: true,
                 compose: Compose::SrcOver,
             },

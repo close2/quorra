@@ -409,6 +409,7 @@ fn group(clip: ClipId) -> GroupSpec {
         knockout: false,
         mask: None,
         compose: Compose::SrcOver,
+        alpha_is_shape: false,
         isolated: true,
     }
 }
