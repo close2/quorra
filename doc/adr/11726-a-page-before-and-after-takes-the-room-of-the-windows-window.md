@@ -16,6 +16,13 @@ scroll lets go of it.
 
 **Escape is asked of the library first.** Where it went back from a page the dialogue does not hear of the key; elsewhere the dialogue closes as Windows closes it, and with it ends whatever was still worked out.
 
+**A page has an edge.** Its white is the white of a dialogue in the light look, and nobody saw where it ended.
+
+**Where three buttons side by side would break a word in two, *Stop* is there only while there is something to stop.** That is the narrowest window with the text at 200 %. Elsewhere it stays, greyed, so that no
+button moves under a pointer.
+
+**A written file is shown in its folder with the shell's own `SHOpenFolderAndSelectItems`.** The launcher of the Windows Runtime opened the folder and chose nothing in it.
+
 ## Cost
 
 A page higher than the window is scrolled, as in the other windows, so that of a tall page one part at a time is compared.
