@@ -15,9 +15,6 @@ using Microsoft.UI.Xaml;
 using Quorra.Interop;
 using Windows.ApplicationModel.DataTransfer;
 using StorageFile = Windows.Storage.StorageFile;
-using StorageFolder = Windows.Storage.StorageFolder;
-using FolderLauncherOptions = Windows.System.FolderLauncherOptions;
-using Launcher = Windows.System.Launcher;
 
 namespace Quorra.App;
 
@@ -204,15 +201,8 @@ public sealed partial class MainWindow
     {
         try
         {
-            StorageFile file = await StorageFile.GetFileFromPathAsync(path);
-            StorageFolder folder = await StorageFolder.GetFolderFromPathAsync(Path.GetDirectoryName(path));
-            var marks = new FolderLauncherOptions();
-            marks.ItemsToSelect.Add(file);
-            if (await Launcher.LaunchFolderAsync(folder, marks))
-            {
-                return;
-            }
-            Library.Keep($"{folder.Path}: Windows did not open it");
+            await ItsFolder.Show(path);
+            return;
         }
         catch (Exception failed)
         {

@@ -283,8 +283,13 @@ internal sealed class SmallerDialogue
     // The room before the words of such a box, which words without a box keep too.
     private const double Indent = FrameRoom + 28;
 
-    // What stands beside a page: the room of the scroll bar and of the keyboard's frame.
-    private const double BesideThePage = 16 + (2 * FrameRoom);
+    // Three buttons side by side: what stands in and between them that is no word, and three times the widest
+    // word one of them says, at the size of text that Windows comes with.
+    private const double RoomOfButtons = (2 * 8) + (3 * 24);
+    private const double WordOfButtons = 3 * 52;
+
+    // What stands beside a page: its edge, and the room of the scroll bar and of the keyboard's frame.
+    private const double BesideThePage = 2 + 16 + (2 * FrameRoom);
 
     private readonly XamlRoot root;
     private readonly Func<string, Style> look;
@@ -402,10 +407,6 @@ internal sealed class SmallerDialogue
                 FrameworkElementAutomationPeer.CreatePeerForElement(says)
                     ?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
             }
-            if (card.PrimaryButtonText != shown.Go)
-            {
-                card.PrimaryButtonText = shown.Go;
-            }
             // The keyboard on a row that went, or on a button that is not to be pressed, would be nowhere.
             string? on = (FocusManager.GetFocusedElement(root) as Button)?.Name;
             bool onGreyed = (!shown.Works && on == "SecondaryButton") || (!shown.Good && on == "PrimaryButton");
@@ -421,10 +422,26 @@ internal sealed class SmallerDialogue
             }
             card.IsPrimaryButtonEnabled = shown.Good;
             card.IsSecondaryButtonEnabled = shown.Works;
+            PutTheButtons();
         }
         finally
         {
             filling = false;
+        }
+    }
+
+    // Where three buttons side by side would break a word of theirs in two, Stop is there only while there is
+    // something to stop.
+    private void PutTheButtons()
+    {
+        string stop = latest.Works || body.Width >= RoomOfButtons + (WordOfButtons * textScale()) ? latest.Stop : string.Empty;
+        if (card.SecondaryButtonText != stop)
+        {
+            card.SecondaryButtonText = stop;
+        }
+        if (card.PrimaryButtonText != latest.Go)
+        {
+            card.PrimaryButtonText = latest.Go;
         }
     }
 
@@ -481,6 +498,7 @@ internal sealed class SmallerDialogue
         body.Width = wide;
         body.Height = Math.Clamp(root.Size.Height - Above * Math.Sqrt(text), 140, tallest);
         GiveRoom(wide + Around);
+        PutTheButtons();
         beside = wide >= ValuesBeside * text;
         foreach (Drawn one in drawn)
         {
@@ -802,15 +820,21 @@ internal sealed class SmallerDialogue
         private readonly Image picture = new()
         {
             Stretch = Stretch.Uniform,
-            HorizontalAlignment = HorizontalAlignment.Left,
-            Margin = new Thickness(0, 8, 0, 0),
         };
+        private readonly Border edge;
         private IReadOnlyList<(uint Wide, uint Colour)> slices = Array.Empty<(uint, uint)>();
 
         internal Drawn(SmallerRow row, Func<string, Style> look)
         {
             Row = row;
             sentence = new TextBlock { Style = look("SettingSentence") };
+            edge = new Border
+            {
+                Style = look("PageEdge"),
+                Child = picture,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Margin = new Thickness(0, 8, 0, 0),
+            };
             if (row.Kind is Native.QUORRA_SMALLER_KIND_BAR or Native.QUORRA_SMALLER_KIND_CHOICE
                 or Native.QUORRA_SMALLER_KIND_TICK or Native.QUORRA_SMALLER_KIND_PICTURE)
             {
@@ -825,7 +849,7 @@ internal sealed class SmallerDialogue
             {
                 arrow.Glyph = row.On ? "\uE76B" : "\uE76C";
             }
-            picture.Visibility = row.Kind == Native.QUORRA_SMALLER_KIND_PICTURE ? Visibility.Visible : Visibility.Collapsed;
+            edge.Visibility = row.Kind == Native.QUORRA_SMALLER_KIND_PICTURE ? Visibility.Visible : Visibility.Collapsed;
             bar.Visibility = row.Kind == Native.QUORRA_SMALLER_KIND_BAR ? Visibility.Visible : Visibility.Collapsed;
             // Words without a control begin and end where those of the rows about them do.
             Face.Margin = row.Kind switch
@@ -849,7 +873,7 @@ internal sealed class SmallerDialogue
             Lay(arrow, 0, 3);
             Lay(sentence, 2, 0, 4);
             Lay(bar, 3, 0, 4);
-            Lay(picture, 4, 0, 4);
+            Lay(edge, 4, 0, 4);
             // Pictures: the rows say the same in words.
             foreach (FrameworkElement shown in new FrameworkElement[] { swatch, bar, arrow, picture })
             {

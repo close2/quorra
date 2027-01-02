@@ -24,6 +24,11 @@
                 <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
                 <Setter Property="TextWrapping" Value="Wrap" />
             </Style>
+            <!-- Where a page ends that is shown in a dialogue, whose ground can be as white as it is (Smaller.cs). -->
+            <Style x:Key="PageEdge" TargetType="Border">
+                <Setter Property="BorderBrush" Value="{ThemeResource ControlStrongStrokeColorDefaultBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+            </Style>
             <!-- One of the last files in a window without a document (StartPage.cs). -->
             <Style x:Key="StartFile" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
                 <Setter Property="Background" Value="Transparent" />

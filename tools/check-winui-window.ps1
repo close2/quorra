@@ -2052,7 +2052,7 @@ function Show-People([string]$look, [switch]$Whole) {
 # *Make Smaller…* (ADRs 11587 and 11591), on a page of words and one of many strokes, which is what makes the file
 # large. The strokes are another place for a block of a thousand each time, so that the file is soon written here
 # and takes its time to be worked through there.
-function New-Drawing([string]$path, [int]$blocks) {
+function New-Drawing([string]$path, [int]$blocks, [int]$pages = 2) {
   $words = 'BT /F0 24 Tf 60 240 Td (harbour lights over the water) Tj ET'
   $random = [Random]::new(1)
   $at = { param($most) ($random.NextDouble() * $most).ToString('f5', [Globalization.CultureInfo]::InvariantCulture) }
@@ -2062,19 +2062,25 @@ function New-Drawing([string]$path, [int]$blocks) {
   for ($one = 0; $one -lt $blocks; $one++) {
     $null = $strokes.Append("q 1 0 0 1 $($one % 40) $([Math]::Floor($one / 40)) cm`n").Append($block).Append("Q`n")
   }
-  Write-Objects $path @(
+  # Each page after the first shows the same strokes.
+  $drawn = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 700 300] /Contents 6 0 R /Resources << >> >>'
+  $more = @(for ($one = 2; $one -lt $pages; $one++) { $one + 6 })
+  Write-Objects $path (@(
     '<< /Type /Catalog /Pages 2 0 R >>'
-    '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>'
+    "<< /Type /Pages /Kids [$((@(3, 4) + $more | ForEach-Object { "$_ 0 R" }) -join ' ')] /Count $pages >>"
     '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 700 300] /Contents 5 0 R /Resources << /Font << /F0 7 0 R >> >> >>'
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 700 300] /Contents 6 0 R /Resources << >> >>'
+    $drawn
     "<< /Length $($words.Length) >>`nstream`n$words`nendstream"
     "<< /Length $($strokes.Length) >>`nstream`n$strokes`nendstream"
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>')
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>') + @($more | ForEach-Object { $drawn }))
 }
 $drawing = Join-Path ([IO.Path]::GetTempPath()) 'quorra-drawing.pdf'
 $drawings = Join-Path ([IO.Path]::GetTempPath()) 'quorra-many-drawings.pdf'
 New-Drawing $drawing 10
 New-Drawing $drawings 200
+# An archive of this is some seconds in the making, which that of one page of strokes is not.
+$long = Join-Path ([IO.Path]::GetTempPath()) 'quorra-pages-of-drawings.pdf'
+New-Drawing $long 200 40
 # The programs that work something out for a window of this check, of which one that is closed leaves none.
 function Get-Workers { @(Get-Process quorra-transform-worker, pdf-difference-worker -ErrorAction SilentlyContinue) }
 function Wait-Workers([bool]$there, [int]$seconds = 20) {
@@ -2413,11 +2419,12 @@ function Show-Archive([string]$look, [switch]$Whole) {
           Start-Sleep -Seconds 1
           foreach ($folder in @($folders.Windows())) {
             $names = @(try { $folder.Document.SelectedItems() | ForEach-Object Path } catch { })
-            if ($names -contains $copy) { $chosen = $folder }
+            # The place for passing files can be told in short names, and the folder answers in whole ones.
+            if (($names | Split-Path -Leaf) -contains (Split-Path -Leaf $copy)) { $chosen = $folder }
           }
         }
         Shoot "$look-archive-folder"
-        Verdict ($null -ne $chosen) 'Show in Folder shows it chosen in its folder' "$(@($folders.Windows()).Count) folder(s) open"
+        Verdict ($null -ne $chosen) 'Show in Folder shows it chosen in its folder' "$(@($folders.Windows()).Count) folder(s) open; chosen: $($names -join ', ')"
         if ($chosen) { $chosen.Quit() }
       }
       Step 'the new file is sent' {
@@ -2475,7 +2482,7 @@ function Show-Archive([string]$look, [switch]$Whole) {
     if (-not $one.HasExited) { Stop-Process -Id $id -Force }
   }
 
-  $one = Start-Window "`"$drawings`""
+  $one = Start-Window "`"$long`""
   $id = $one.Id
   try {
     Step 'the work on an archive is stopped' {
@@ -2488,14 +2495,20 @@ function Show-Archive([string]$look, [switch]$Whole) {
       $null = Get-Way $id 'No loss at all*'
       Type-Keys '{ENTER}'
       $worked = Wait-Workers $true
-      Press (& $button 'SecondaryButton')
+      Press (Wait-For $id { $_.Kind -eq 'Button' -and $_.Element.Current.AutomationId -eq 'SecondaryButton' -and $_.Element.Current.IsEnabled })
       $says = Get-Says $id '*Press a step to go on.'
       $rests = Wait-Workers $false 10
       Verdict ($worked -and $null -ne $says -and $rests) 'Stop ends it, and says how to go on' "worked: $worked; '$($says.Name)'; $((Get-Workers).Count) still at it; the keyboard at $(Get-Focus)"
       Shoot "$look-archive-stopped"
     }
     Step 'the steps are closed while an archive is made' {
-      Press (Get-Button $id '2. What may be lost?*')
+      $back = Get-Button $id '2. What may be lost?*' 2
+      if ($null -eq $back) {
+        # The step before this one closed them where it failed.
+        Run-Command $id 'make an archive copy'
+        $back = Get-Button $id '2. What may be lost?*'
+      }
+      Press $back
       $null = Get-Way $id 'No loss at all*'
       Start-Sleep -Milliseconds 500
       Press (& $button 'PrimaryButton')
