@@ -39,7 +39,7 @@ impl Window {
     /// *Black Out…* and its like, but for the removal, whose words are a list ([`Self::list_of`]).
     pub(super) fn black_out(&mut self, act: viewer_host::blackout::Act) {
         self.put_the_bar_away();
-        let _ = viewer_host::blackout::in_a_window::act(self, act);
+        viewer_host::blackout::in_a_window::act(self, act);
         // What was held is let go of, and its outline goes with it.
         self.repaint();
     }

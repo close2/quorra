@@ -14,7 +14,9 @@
 
 use std::collections::BTreeSet;
 
-use pdf_difference_worker::{Announced, AskedOfTwo, Beside, Bounds, Drawn, LookedAt, One, Two};
+use pdf_difference_worker::{
+    Announced, AskedOfTwo, Beside, Bounds, Drawn, Expected, LookedAt, One, Two,
+};
 
 use crate::archiving::Wake;
 use crate::smaller::{Did, Id, Kind, Picture, Row as Shows};
@@ -107,6 +109,8 @@ pub struct BeforeAndAfter {
     stopped: bool,
     /// The row the person was on before they looked at a page.
     came_from: Option<Id>,
+    /// Whether what was marked is to be gone, and nothing else ([`Expected::BlackedOut`]).
+    blacked_out: bool,
 }
 
 impl BeforeAndAfter {
@@ -115,6 +119,7 @@ impl BeforeAndAfter {
     /// another thread.
     #[must_use]
     pub fn of(was: One, is: One, announced: Announced, wake: Wake) -> Self {
+        let blacked_out = announced.everywhere == Expected::BlackedOut;
         let asked = AskedOfTwo {
             was,
             is,
@@ -134,6 +139,7 @@ impl BeforeAndAfter {
             drawings: 0,
             stopped: false,
             came_from: None,
+            blacked_out,
         }
     }
 
@@ -283,9 +289,10 @@ impl BeforeAndAfter {
             rows.push(row(
                 Row::Unannounced,
                 Kind::Opens { back: false },
-                match unannounced.len() {
-                    1 => "Of one of them nothing above says so".to_owned(),
-                    many => format!("Of {many} of them nothing above says so"),
+                match (unannounced.len(), self.blacked_out) {
+                    (1, false) => "Of one of them nothing above says so".to_owned(),
+                    (many, false) => format!("Of {many} of them nothing above says so"),
+                    (many, true) => format!("On {} something else changed too", pages(many)),
                 },
                 "That is a fault of this program and not of your document. Look at the page before you \
                  keep the copy.",
@@ -303,7 +310,12 @@ impl BeforeAndAfter {
                 shows.value = how(beside);
             }
             if unannounced.binary_search(page).is_ok() {
-                "Nothing above says so.".clone_into(&mut shows.sentence);
+                let words = if self.blacked_out {
+                    "Something changed outside the boxes."
+                } else {
+                    "Nothing above says so."
+                };
+                words.clone_into(&mut shows.sentence);
             }
             rows.push(shows);
         }

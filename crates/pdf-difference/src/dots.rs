@@ -34,6 +34,10 @@ const SIDE_IN_COLOUR: usize = 2 * SIDE;
 /// and loses its fine detail, which goes up and down within the square and cancels.
 const STEPS: i32 = 32;
 
+/// The same of a dot that is not to have changed at all (ADR 11741): of one drawn again from the same letters
+/// and lines, a place written out with fewer digits moves the cover by no more than a step or two.
+const STEPS_OF_NO_CHANGE: i32 = 4;
+
 /// How far a dot may be from the paper around it and still be paper.
 const PAPER: i32 = STEPS;
 
@@ -201,6 +205,8 @@ pub(crate) struct Squares {
     light: usize,
     /// `None` where a difference in colour alone is none.
     colour: Option<usize>,
+    /// How far a mean has to move.
+    steps: i32,
 }
 
 impl Squares {
@@ -208,6 +214,14 @@ impl Squares {
     const SMALL: Self = Self {
         light: SIDE,
         colour: Some(SIDE_IN_COLOUR),
+        steps: STEPS,
+    };
+
+    /// None: each dot by itself, for what is not to have changed at all.
+    pub(crate) const EVERY_DOT: Self = Self {
+        light: 1,
+        colour: Some(1),
+        steps: STEPS_OF_NO_CHANGE,
     };
 
     /// Those in which a picture with fewer dots looks the same; `grey` where it lost its colour too.
@@ -215,12 +229,25 @@ impl Squares {
         Self {
             light: SIDE_OF_A_LETTER,
             colour: (!grey).then_some(SIDE_OF_A_LETTER),
+            steps: STEPS,
         }
     }
 
     fn largest(self) -> usize {
         self.light.max(self.colour.unwrap_or_default())
     }
+}
+
+/// What a page that was blacked out may have lost, in its own space.
+#[derive(Debug, Default)]
+pub(crate) struct Gone {
+    /// Where nothing may be left.
+    pub(crate) whole: Vec<Rect>,
+    /// The drawings a box cuts. What is left of one is written as the area it covers, so a line that was
+    /// drawn to whole dots (ISO 32000-2 §10.7.5) ends within one.
+    pub(crate) redrawn: Vec<Rect>,
+    /// What the letters paint that no box touches. They stand where they stood, on a drawing that was cut too.
+    pub(crate) stay: Vec<Rect>,
 }
 
 /// Two drawings of one part of a page.
@@ -371,6 +398,74 @@ impl Compared {
             .map(|(at, (&own, &also))| own && (also || in_or(at)))
             .collect();
         self.areas_of(&marked)
+    }
+
+    /// The places whose dots differ though `gone` does not say they would. Each of its areas reaches one dot
+    /// further than it says: an edge that falls within a dot colours all of it, and the next one where the
+    /// sum is rounded.
+    pub(crate) fn areas_outside(&self, gone: &Gone) -> Vec<Rect> {
+        let mut marked = self.differs.clone();
+        let mut letters = vec![false; marked.len()];
+        for area in &gone.stay {
+            self.fill(&mut letters, *area, true, 0.0);
+        }
+        let mut redrawn = vec![false; marked.len()];
+        for area in &gone.redrawn {
+            self.fill(&mut redrawn, *area, true, 1.0);
+        }
+        for (at, dot) in marked.iter_mut().enumerate().filter(|(_, dot)| **dot) {
+            *dot = redrawn.get(at) != Some(&true)
+                || letters.get(at) == Some(&true)
+                || !self.is_an_edge_that_moved(at);
+        }
+        for area in &gone.whole {
+            self.fill(&mut marked, *area, false, 1.0);
+        }
+        self.areas_of(&marked)
+    }
+
+    /// Gives the dots of `area`, and of `further` dots around it, the value `to`.
+    fn fill(&self, dots: &mut [bool], area: Rect, to: bool, further: f32) {
+        let within = |length: f32, most: usize| {
+            whole(length.max(0.0))
+                .and_then(|dots| usize::try_from(dots).ok())
+                .map_or(most, |dots| dots.min(most))
+        };
+        let height = f32_of(self.grid.height);
+        let inside = Dots {
+            left: within((area.min.x * DOTS).floor() - further, self.width),
+            top: within(height - (area.max.y * DOTS).ceil() - further, self.height),
+            right: within((area.max.x * DOTS).ceil() + further, self.width),
+            below: within(height - (area.min.y * DOTS).floor() + further, self.height),
+        };
+        for at in self.dots_in(inside) {
+            if let Some(dot) = dots.get_mut(at) {
+                *dot = to;
+            }
+        }
+    }
+
+    /// Whether the dot at `at` is in both drawings as light as it could be if an edge there had moved by less
+    /// than a dot: no lighter and no darker than what stands around it in the other one. Of a line that is
+    /// gone nothing stands around it, and it is none.
+    fn is_an_edge_that_moved(&self, at: usize) -> bool {
+        let Some((column, row)) = self.place_of(at) else {
+            return false;
+        };
+        [(&self.was, &self.is), (&self.is, &self.was)]
+            .iter()
+            .all(|(own, other)| {
+                let Some(own) = own.get(at).copied().map(i32::from) else {
+                    return false;
+                };
+                let around = || {
+                    (self.around(column, row))
+                        .filter_map(|at| other.get(at).copied().map(i32::from))
+                };
+                let (least, most) = (around().min(), around().max());
+                least.is_some_and(|least| own >= least.saturating_sub(STEPS))
+                    && most.is_some_and(|most| own <= most.saturating_add(STEPS))
+            })
     }
 
     fn areas_of(&self, marked: &[bool]) -> Vec<Rect> {
@@ -670,7 +765,7 @@ fn is_ink(light: Option<&u8>, paper: i32) -> bool {
     light.is_some_and(|&light| i32::from(light).saturating_sub(paper).abs() >= PAPER)
 }
 
-fn f32_of(dots: u32) -> f32 {
+pub(crate) fn f32_of(dots: u32) -> f32 {
     usize::try_from(dots).map_or(f32::MAX, to_f32)
 }
 
@@ -761,8 +856,8 @@ fn lightness(dot: [u8; 4]) -> u8 {
     u8::try_from(light.saturating_add(through)).unwrap_or(u8::MAX)
 }
 
-/// Which dots of two drawings `width` wide differ: those that moved by [`STEPS`] or more in a square
-/// whose mean moved by as much, in the same part and the same way.
+/// Which dots of two drawings `width` wide differ: those that moved by [`Squares::steps`] or more in a
+/// square whose mean moved by as much, in the same part and the same way.
 fn differing(was: &[u8], is: &[u8], width: usize, squares: Squares) -> Vec<bool> {
     let (was, is) = (was.as_chunks::<4>().0, is.as_chunks::<4>().0);
     let mut differs = vec![false; was.len()];
@@ -789,7 +884,11 @@ fn differing(was: &[u8], is: &[u8], width: usize, squares: Squares) -> Vec<bool>
                 ]
             }));
         }
-        let Squares { light, colour } = squares;
+        let Squares {
+            light,
+            colour,
+            steps,
+        } = squares;
         let sides = [Some(light), colour, colour, Some(light)];
         for (part, side) in (0_usize..).zip(sides) {
             let Some(side) = side else {
@@ -800,7 +899,7 @@ fn differing(was: &[u8], is: &[u8], width: usize, squares: Squares) -> Vec<bool>
                 below.checked_sub(side),
                 held.get(most.saturating_sub(side)..),
             ) {
-                mark_squares((part, side), rows, first, width, &mut differs);
+                mark_squares((part, side, steps), rows, first, width, &mut differs);
             }
         }
     }
@@ -809,7 +908,7 @@ fn differing(was: &[u8], is: &[u8], width: usize, squares: Squares) -> Vec<bool>
 
 /// Marks what moved in the squares of `side` rows from `first` on, whose differences are `held`.
 fn mark_squares(
-    (part, side): (usize, usize),
+    (part, side, steps): (usize, usize, i32),
     held: &[Vec<[i32; 4]>],
     first: usize,
     width: usize,
@@ -827,7 +926,7 @@ fn mark_squares(
     let column = |at: usize| held.iter().map(|row| moved(row, at)).sum::<i32>();
     let enough = i32::try_from(side.saturating_mul(side))
         .unwrap_or(i32::MAX)
-        .saturating_mul(STEPS);
+        .saturating_mul(steps);
     let mut sum = 0_i32;
     for at in 0..width {
         sum = sum.saturating_add(column(at));
@@ -839,7 +938,7 @@ fn mark_squares(
                 let start = first.saturating_add(down).saturating_mul(width);
                 for across in from..=at {
                     let moved = moved(row, across);
-                    if moved.abs() >= STEPS
+                    if moved.abs() >= steps
                         && moved.signum() == sum.signum()
                         && let Some(dot) = differs.get_mut(start.saturating_add(across))
                     {

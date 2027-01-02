@@ -1,4 +1,5 @@
-//! The dialogues a window draws from rows: *Make Smaller…* and the three steps of *Make an Archive Copy…*.
+//! The dialogues a window draws from rows: *Make Smaller…*, *Take Out What Is Marked…* and the three steps of
+//! *Make an Archive Copy…*.
 //! A window holds the one that is up, and asks it the same few things whichever it is (ADR 11667).
 
 use std::path::Path;
@@ -9,6 +10,7 @@ use viewer_core::DocumentId;
 use super::{Did, Making, Shown};
 use crate::archiving::Wake;
 use crate::archiving::steps::Steps;
+use crate::blackout;
 use crate::clean::Copying;
 use crate::errand::ending::Written;
 use crate::message_line::Saying;
@@ -18,6 +20,8 @@ use crate::message_line::Saying;
 pub enum InRows {
     /// *Make Smaller…*.
     Smaller(Box<Making>),
+    /// *Take Out What Is Marked…*.
+    BlackOut(Box<blackout::Making>),
     /// The three steps.
     Archive(Box<Steps>),
 }
@@ -28,6 +32,7 @@ impl InRows {
     pub const fn document(&self) -> DocumentId {
         match self {
             Self::Smaller(making) => making.document(),
+            Self::BlackOut(making) => making.document(),
             Self::Archive(steps) => steps.document(),
         }
     }
@@ -37,6 +42,7 @@ impl InRows {
     pub fn shown(&self) -> Shown {
         match self {
             Self::Smaller(making) => making.shown(),
+            Self::BlackOut(making) => making.shown(),
             Self::Archive(steps) => steps.shown(),
         }
     }
@@ -45,6 +51,7 @@ impl InRows {
     pub fn did(&mut self, did: Did) {
         match self {
             Self::Smaller(making) => making.did(did),
+            Self::BlackOut(making) => making.did(&did),
             Self::Archive(steps) => steps.did(&did),
         }
     }
@@ -53,7 +60,7 @@ impl InRows {
     /// asked for yet.
     pub fn goes_on(&mut self) -> bool {
         match self {
-            Self::Smaller(_) => false,
+            Self::Smaller(_) | Self::BlackOut(_) => false,
             Self::Archive(steps) => steps.goes_on(),
         }
     }
@@ -63,6 +70,7 @@ impl InRows {
     pub fn goes_back(&mut self) -> bool {
         match self {
             Self::Smaller(making) => making.goes_back(),
+            Self::BlackOut(making) => making.goes_back(),
             Self::Archive(steps) => steps.goes_back(),
         }
     }
@@ -70,7 +78,7 @@ impl InRows {
     /// What the window is to put on the clipboard now, where a person asked for it.
     pub fn for_the_clipboard(&mut self) -> Option<String> {
         match self {
-            Self::Smaller(_) => None,
+            Self::Smaller(_) | Self::BlackOut(_) => None,
             Self::Archive(steps) => steps.for_the_clipboard(),
         }
     }
@@ -79,6 +87,7 @@ impl InRows {
     pub fn look(&mut self, wake: impl FnOnce() -> Wake) -> bool {
         match self {
             Self::Smaller(making) => making.look(wake),
+            Self::BlackOut(making) => making.look(wake),
             Self::Archive(steps) => steps.look(wake),
         }
     }
@@ -88,6 +97,7 @@ impl InRows {
     pub fn interval(&self) -> Option<Duration> {
         match self {
             Self::Smaller(making) => making.interval(),
+            Self::BlackOut(making) => making.interval(),
             Self::Archive(steps) => steps.interval(),
         }
     }
@@ -97,6 +107,7 @@ impl InRows {
     pub fn is_ready(&self) -> bool {
         match self {
             Self::Smaller(making) => making.is_ready(),
+            Self::BlackOut(making) => making.is_ready(),
             Self::Archive(steps) => steps.is_ready(),
         }
     }
@@ -106,6 +117,7 @@ impl InRows {
     pub const fn copying(&self) -> Copying {
         match self {
             Self::Smaller(_) => Copying::Smaller,
+            Self::BlackOut(_) => Copying::BlackedOut,
             Self::Archive(steps) => Copying::Archive(steps.target()),
         }
     }
@@ -115,6 +127,7 @@ impl InRows {
     pub fn saved(&self, place: &Path) -> (Saying, Option<Written>) {
         match self {
             Self::Smaller(making) => making.saved(place),
+            Self::BlackOut(making) => making.saved(place),
             Self::Archive(steps) => steps.saved(place),
         }
     }

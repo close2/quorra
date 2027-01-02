@@ -5,8 +5,8 @@
 //! cargo run -p pdf-difference-worker --example pages_beside -- was.pdf is.pdf fewer-dots
 //! ```
 //!
-//! The third word is what was announced: `nothing`, `fewer-dots`, `grey` or `drawn`, the last being a page that
-//! is a picture now. The worker is found beside this program, or by `PDF_DIFFERENCE_WORKER`.
+//! The third word is what was announced: `nothing`, `fewer-dots`, `grey`, `drawn`, which is a page that
+//! is a picture now, or `blacked-out`, where the earlier document has the marks. The worker is found beside this program, or by `PDF_DIFFERENCE_WORKER`.
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -18,7 +18,7 @@ use pdf_syntax::FileBytes;
 fn main() -> ExitCode {
     let given: Vec<String> = std::env::args().skip(1).collect();
     let [was, is, announced] = &given[..] else {
-        eprintln!("was.pdf is.pdf nothing|fewer-dots|grey|drawn");
+        eprintln!("was.pdf is.pdf nothing|fewer-dots|grey|drawn|blacked-out");
         return ExitCode::from(2);
     };
     match compared(was, is, announced) {
@@ -37,6 +37,7 @@ fn expected(word: &str) -> Result<Expected, String> {
         "nothing" => Expected::Nothing,
         "fewer-dots" => fewer(false, false),
         "grey" => fewer(false, true),
+        "blacked-out" => Expected::BlackedOut,
         "drawn" => fewer(true, false),
         other => return Err(format!("{other} is nothing that is announced")),
     })

@@ -1564,10 +1564,8 @@ impl Window {
             // §12.5.6.6's rectangle, drawn by the same gesture; the editor is owed (ADR 8430).
             WindowAct::FreeText => self.toggle_free_text(),
             WindowAct::DeleteHeld => self.delete_held(),
-            // The list alone, or what is said before the removal, is the caller's to put up; it asks
-            // for it with [`Self::list_of`].
-            WindowAct::Remembered(viewer_host::remembered::Wants::List)
-            | WindowAct::BlackOut(viewer_host::blackout::Act::TakeOut) => {
+            // The list alone is the caller's to put up; it asks for it with [`Self::list_of`].
+            WindowAct::Remembered(viewer_host::remembered::Wants::List) => {
                 return ActKind::of(act);
             }
             WindowAct::BlackOut(act) => self.black_out(act),

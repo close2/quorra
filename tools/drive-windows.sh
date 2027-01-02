@@ -6304,7 +6304,7 @@ errands() {
                     panel="18 18"; listed="112 50"
                     rows=("180 216" "75 252" "180 336" "75 346" "180 430" "75 440")
                     mark_them="1056 88"; to_the_line="F6 F6"
-                    take_out="1148 88"; where="487 540"
+                    take_out="1148 88"; where="466 837"
                     go_to_page=ctrl+shift+n ;;
         quorra-gtk) field="45 874"; size="1308 874"; width="1301 583"; find="974 27"
                     command="1012 873"; undo="240 873"; mark="371 873"; box="329 873"; line=144
@@ -6462,7 +6462,15 @@ errands() {
     by_click $command; by_typing "every place"
     sleep 4 # the line with the number has no counterpart in the log
     by_click $mark_them; sleep 1; shot errand-black-out-marked
-    by_click $take_out; sleep 1; in_front; shot errand-black-out-asked
+    by_click $take_out
+    # The file is made and its pages are compared before its place is asked for (ADR 11741).
+    wait_for 60 named "" "look different" || verdict black-out-looked-at wrong "no page is said to look different"
+    if named "" "something else changed"; then
+        verdict black-out-looked-at wrong "something outside the boxes is said to have changed"
+    fi
+    # The list grows with the pages compared, and the button under it moves with the list.
+    for _ in $(seq 60); do named "" "compared so far" || break; sleep 1; done
+    sleep 1; in_front; shot errand-black-out-asked
     by_the_button where 'Choose Where…'
     by_enter
     done_in black-out-mouse 8 "$gone"
@@ -6473,7 +6481,9 @@ errands() {
     sleep 4 # the line with the number has no counterpart in the log
     for at in $to_the_line; do by_chord $at; done
     by_chord space
-    by_chord alt+q; in_front; by_typing "take out"; by_enter; by_enter
+    by_chord alt+q; in_front; by_typing "take out"
+    wait_for 60 named "" "look different"; sleep 1
+    by_enter; by_enter
     done_in black-out-key 12 "$gone"
     rm -f "$FIXTURES/drive-errands.blacked-out.pdf"
 

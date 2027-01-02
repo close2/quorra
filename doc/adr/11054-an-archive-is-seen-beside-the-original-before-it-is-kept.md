@@ -1,6 +1,6 @@
 # 11054 — An archive is seen beside the original before it is kept
 
-Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3462. Carried out by ADRs 11693 to 11695, the Windows window excepted.
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3462. Carried out by ADRs 11693 to 11695, the Windows window excepted, and point 5 by ADRs 11739 and 11741.
 Clauses: ISO 19005-2 section 6.2. Keys in square brackets are rows of `doc/products/tools-sources.md`.
 
 ## Context

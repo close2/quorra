@@ -1463,8 +1463,10 @@ part 4 only where 2b refuses and says which part it wrote (ADRs 2498, 2499).
 **A window marks what is to be taken out**: words, a frame drawn round a place, or every place a word stands
 at, in black, white or grey, with a red frame that turns to its fill under the pointer. While marks stand a
 line says that nothing is removed yet, and a save and a close ask. *Take Them Out…* on that line writes a new
-file without what is marked, in the locked worker, after a dialogue that says what goes and what stays; the
-new file is opened and searched for the words that went before the line says so. The same
+file without what is marked, in the locked worker, while a dialogue says what goes and what stays; the
+new file is opened and searched for the words that went, and every page is held against the earlier one dot by dot:
+the pages that look different can be looked at as they are and as they will be, and a page on which
+anything else changed is marked. Only then is its place asked for (ADR 11741). The same
 letters drawn twice on one spot, for a bold look or a shadow, are one word to the mark. Every window has it,
 the Windows window through the C interface's lists (ADRs 11410 to 11413, 11449 to 11452, 11495, 11496).
 
@@ -1475,8 +1477,8 @@ the placed quad's own advance and held to the interpreter's code count; an image
 masks and inline images cleared on their own grids, a codec's image re-encoded Flate with its
 dictionary carried and a JPEG 2000 image written back as the decoder's own integers (ADRs 1333,
 1371); a painted path cut to the region's complement and a Bézier split at its roots so that the
-survivor is still a curve, and a stroke cut as the outline it marks and painted in its stroking
-colour (ADR 1324); a form entered under its `/Matrix`, an object another page also draws copied
+survivor is still a curve, and a stroke cut as a line where that marks the same area (ADR 11742) and else as the outline it
+marks, painted in its stroking colour (ADR 1324); what follows a removed letter kept in place under both spacings (ADR 11740); a form entered under its `/Matrix`, an object another page also draws copied
 rather than replaced, an outline that clips cut as a fill is and a rectangle that clips kept (ADR 11181), the operators that
 placed what was taken gone where nothing left rests on them (ADR 11182), and Type 3, composite and vertical
 codes, `sh`, soft-mask groups and shadings each cut by their own clause's geometry (ADRs 1351, 1352,

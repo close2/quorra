@@ -56,7 +56,8 @@ impl App {
         self.put_up_in_rows(InRows::Smaller(Box::new(making)));
     }
 
-    fn put_up_in_rows(&mut self, up: InRows) {
+    /// The card of rows with `up` in it.
+    pub(crate) fn put_up_in_rows(&mut self, up: InRows) {
         self.close_the_find_bar();
         self.close_filing();
         self.cards.put_up();
@@ -258,7 +259,15 @@ impl App {
         let Some(making) = &self.smaller else {
             return;
         };
-        let (document, (saying, written)) = (making.document(), making.saved(place));
+        let (document, copying) = (making.document(), making.copying());
+        let (saying, written) = making.saved(place);
+        viewer_host::clean::withdraw_the_answered(
+            &mut self.messages,
+            document,
+            &copying,
+            &saying,
+            written.is_some(),
+        );
         viewer_host::tell!(
             "note: {} {}",
             crate::said(&saying.sentence),

@@ -329,6 +329,7 @@ variants_cross! {
         0 => Nothing,
         1 => Anything,
         2 => FewerDots { everything, grey },
+        3 => BlackedOut,
     }
     Modification {
         0 => None,
@@ -433,7 +434,12 @@ mod tests {
             everything: false,
             grey: true,
         };
-        for one in [Expected::Nothing, Expected::Anything, fewer] {
+        for one in [
+            Expected::Nothing,
+            Expected::Anything,
+            Expected::BlackedOut,
+            fewer,
+        ] {
             assert_eq!(read_expected(&expected(&one)), Ok(one));
         }
         let two = Drawn {

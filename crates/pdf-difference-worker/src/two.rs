@@ -80,7 +80,8 @@ impl LookedAt {
     /// Whether the page is known to look different.
     #[must_use]
     pub fn is_different(&self) -> bool {
-        matches!(self, Self::Drawn(beside) if !beside.places.is_empty() || beside.reshaped)
+        matches!(self, Self::Drawn(beside)
+            if !beside.places.is_empty() || !beside.unexpected.is_empty() || beside.reshaped)
     }
 }
 

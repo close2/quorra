@@ -61,6 +61,7 @@ pub use launch::{FirstSize, Joining, Launch, Refusals, Sizing};
 pub use placing::{Extents, NOT_CENTRED, NOT_CENTRED_TITLE, Placement};
 pub use remembering::OnTheDesktop;
 pub use requests::{Asked, prints, takes_the_front};
+pub(crate) use smaller::ask_what_to_take_out;
 
 /// The identity a native window gives the one document it opens with.
 pub const DOCUMENT: DocumentId = DocumentId(1);
@@ -1340,7 +1341,6 @@ pub trait NativeWindow {
             ListOf::LockedCopy(told) => told.asked(),
             ListOf::UnlockedCopy(told) => told.asked_without(),
             ListOf::ForPeople(choosing) => choosing.asked(),
-            ListOf::TakeOut(taking) => taking.asked(),
             ListOf::Recent(listed) => crate::remembered::asked(listed),
             ListOf::Next(written) => written.next_asked(),
             ListOf::EarlierStates => {
@@ -5292,7 +5292,7 @@ pub trait NativeWindow {
     fn begin_the_errand(&mut self) {
         if self.state_mut().errand.take() == Some(crate::errand::Errand::BlackOut) {
             // The tool is in the hand, and nothing is marked yet that could be asked about.
-            let _asks_nothing = crate::blackout::in_a_window::act(self, crate::blackout::Act::Mark);
+            crate::blackout::in_a_window::act(self, crate::blackout::Act::Mark);
             self.apply_the_chrome();
         }
     }

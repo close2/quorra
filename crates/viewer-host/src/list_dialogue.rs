@@ -189,8 +189,6 @@ pub enum ListOf {
     UnlockedCopy(crate::locked::Told),
     /// Whom a copy is for, one step of it ([`crate::for_people::Choosing::answered`]).
     ForPeople(Box<crate::for_people::Choosing>),
-    /// That what is marked is taken out into a new file ([`crate::blackout::TakingOut`]).
-    TakeOut(crate::blackout::TakingOut),
     /// Which state is to be opened ([`crate::earlier_states::answered`]).
     EarlierStates,
     /// Which of the last documents is to be opened, or forgotten ([`crate::remembered::asked`]).
@@ -208,7 +206,6 @@ impl ListOf {
             Self::CleanCopy(choosing) => Some(Copying::Clean(choosing.answered(answer))),
             Self::LockedCopy(_) => crate::locked::chosen(answer).map(Copying::Locked),
             Self::UnlockedCopy(_) => Some(Copying::Unlocked),
-            Self::TakeOut(_) => Some(Copying::BlackedOut),
             Self::ForPeople(_) | Self::EarlierStates | Self::Recent(_) | Self::Next(_) => None,
         }
     }

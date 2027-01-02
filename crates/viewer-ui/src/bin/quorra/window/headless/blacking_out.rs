@@ -50,7 +50,10 @@ fn what_is_marked_goes_into_a_new_file_without_it() {
     app.first_page_seen();
 
     app.black_out_act(Act::TakeOut);
-    assert!(!app.list_card.shown(), "nothing is marked");
+    assert!(
+        app.copy_to.is_none() && app.smaller.is_none(),
+        "nothing is marked"
+    );
     assert!(line(&app, Subject::NotYet).is_some());
 
     let places = app
@@ -74,26 +77,36 @@ fn what_is_marked_goes_into_a_new_file_without_it() {
     ] {
         let _silence = viewer_seat::unheard::for_the_next(1, unknown);
         app.black_out_act(Act::TakeOut);
-        assert!(!app.list_card.shown());
+        assert!(app.smaller.is_none());
         let said = line(&app, Subject::NotYet).map(|(said, _)| said);
         assert_eq!(said.as_deref(), Some(NOT_ANSWERED_YET));
     }
     app.black_out_act(Act::TakeOut);
-    assert!(app.list_card.shown());
-    app.list_key(&Key::Named(NamedKey::Escape));
-    assert!(!app.list_card.shown() && app.list_asks.is_none());
+    assert!(app.smaller_card.shown());
+    app.smaller_key(&Key::Named(NamedKey::Escape));
+    assert!(!app.smaller_card.shown() && app.smaller.is_none());
 
     app.black_out_act(Act::TakeOut);
-    app.list_key(&Key::Named(NamedKey::Enter));
-    let place = directory.join("letter.blacked-out.pdf");
-    assert_eq!(app.filing.line.needle, place.to_string_lossy());
-    app.save_a_copy(place.clone(), Some(Copying::BlackedOut));
     let begun = std::time::Instant::now();
-    while app.cleaner.is_running() {
+    while app
+        .smaller
+        .as_ref()
+        .is_some_and(|up| up.interval().is_some())
+    {
         assert!(begun.elapsed() < std::time::Duration::from_mins(1));
         std::thread::sleep(std::time::Duration::from_millis(5));
-        app.look_for_the_made_copy();
+        let _ = app.look_at_the_smaller();
     }
+    let up = app.smaller.as_ref().expect("the card");
+    let rows = up.shown().rows;
+    assert_eq!(rows[0].title, "1 of 1 page looks different", "{rows:?}");
+    assert!(rows.iter().all(|row| row.sentence.is_empty()), "{rows:?}");
+    let place = directory.join("letter.blacked-out.pdf");
+    let copying = up.copying();
+    app.smaller_card.close();
+    app.ask_for_a_copy(Some(copying));
+    assert_eq!(app.filing.line.needle, place.to_string_lossy());
+    app.save_a_copy(place.clone(), Some(Copying::BlackedOut));
     let (sentence, replies) = line(&app, Subject::CleanCopy).expect("a line");
     assert_eq!(
         sentence,

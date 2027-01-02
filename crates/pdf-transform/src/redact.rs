@@ -3722,7 +3722,7 @@ impl<'a> Walk<'a> {
                     self.graphics.certain_clip_to(None);
                 }
                 match keyword {
-                    b"\"" => self.show_quote(operands)?,
+                    b"\"" => self.show_quote(operands, keyword_start)?,
                     b"TJ" => self.show_array(operands, keyword_start)?,
                     _ => self.show_one(operands, keyword, keyword_start)?,
                 }

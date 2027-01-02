@@ -515,11 +515,10 @@ extern "C" {
 #define QUORRA_ACT_LOCKED_COPY        45u /* the lines for a copy's password put up, by the same call */
 #define QUORRA_ACT_UNLOCKED_COPY      46u /* what a copy without one means put up, by the same call */
 #define QUORRA_ACT_OPEN_RECENT        47u /* the list of the last files put up, by the same call */
-#define QUORRA_ACT_TAKE_OUT           48u /* what goes with the marks and what stays put up, by the same call */
 #define QUORRA_ACT_COPY_FOR_PEOPLE    49u /* whom a copy is for put up, step by step, by the same call */
 #define QUORRA_ACT_MAKE_SMALLER       50u /* the dialogue of *Make Smaller* put up: quorra_window_smaller_open */
-#define QUORRA_ACT_NEXT_ERRAND        51u /* what is next with the file that was written put up: quorra_window_list_read */
-#define QUORRA_ACT_COUNT 52u
+#define QUORRA_ACT_NEXT_ERRAND        48u /* what is next with the file that was written put up: quorra_window_list_read */
+#define QUORRA_ACT_COUNT 51u
 
 /* What quorra_menu_text reads of a row of the menus (ADR 11172). */
 #define QUORRA_MENU_HEADING     0u
@@ -3504,11 +3503,10 @@ int32_t quorra_window_menu_choose(quorra_window *window, size_t index, uint32_t 
 int32_t quorra_window_press_held(quorra_window *window, uint32_t key, bool shift, bool command,
                                  bool alt, uint32_t *act, float *by, bool *taken);
 /* THE DIALOGUES THAT ARE A LIST. For QUORRA_ACT_CLEAN_COPY, QUORRA_ACT_EARLIER_STATES,
- * QUORRA_ACT_LOCKED_COPY, QUORRA_ACT_UNLOCKED_COPY, QUORRA_ACT_COPY_FOR_PEOPLE, QUORRA_ACT_OPEN_RECENT and
- * QUORRA_ACT_TAKE_OUT, for
+ * QUORRA_ACT_LOCKED_COPY, QUORRA_ACT_UNLOCKED_COPY, QUORRA_ACT_COPY_FOR_PEOPLE and QUORRA_ACT_OPEN_RECENT, for
  * QUORRA_OWED_PREFERENCES, which reads QUORRA_ACT_PREFERENCES, and for QUORRA_ACT_RESTRICTIONS a caller puts
  * up a dialogue with these words and these rows and decides nothing itself (ADRs 11330, 11332, 11346, 11389
- * 11419, 11420, 11442, 11495 and 11549). The first seven have one answer, quorra_window_list_answer; one of them may
+ * 11419, 11420, 11442 and 11549). The first six have one answer, quorra_window_list_answer; one of them may
  * have words and no row, and the caller gives the keyboard to the words. The rows of the other two, the
  * settings and what the document in front may do until it closes, hold as they are changed, one at a time,
  * by quorra_window_list_give. quorra_window_list_read reads the list: QUORRA_WRONG_KIND for another act,

@@ -5,13 +5,13 @@
 
 use std::time::Instant;
 
-use viewer_core::{Command, Edit};
+use viewer_core::{Command, DocumentId, Edit};
 use viewer_host::annotating::{FRAME_BY_KEY, Keyed};
 use viewer_host::answering::NOT_ANSWERED_YET;
-use viewer_host::blackout::{self, Act, BlackOut, Here, TakingOut, every_place};
-use viewer_host::clean::CopyTo;
-use viewer_host::list_dialogue::ListOf;
+use viewer_host::blackout::{self, Act, BlackOut, Here, Making, TakingOut, every_place};
+use viewer_host::clean::{CopyTo, Copying};
 use viewer_host::message_line::about;
+use viewer_host::smaller::InRows;
 use viewer_host::unsaved::Closing;
 use viewer_host::{Key, Modifiers, tell};
 
@@ -116,22 +116,58 @@ impl App {
         self.redraw();
     }
 
-    /// *Take Out What Is Marked…*: the dialogue, from every page's marks. Where nothing is marked, or the
-    /// document is not to be changed, that is said.
+    /// *Take Out What Is Marked…*: the document's bytes, with the marks in them as a save would write them, become
+    /// the card ([`Self::begin_to_take_out`]).
     fn ask_what_to_take_out(&mut self) {
-        let Some(told) = self.told_of_a_copy() else {
+        if self.what_to_take_out().is_none() {
+            return;
+        }
+        self.copy_to = Some(CopyTo {
+            document: self.documents.focused(),
+            place: std::path::PathBuf::new(),
+            copying: Some(Copying::BlackedOut),
+        });
+        self.dispatch(Command::Save);
+    }
+
+    /// What is marked, on every page. Where nothing is, or the document is not to be changed, that is said.
+    fn what_to_take_out(&mut self) -> Option<TakingOut> {
+        let told = self.told_of_a_copy()?;
+        let Ok(marked) = self.viewer.marked_pages(self.documents.focused()) else {
+            self.raise(about::why_not(NOT_ANSWERED_YET));
+            return None;
+        };
+        let taking = TakingOut::of(marked, told, &self.path);
+        if taking.is_none() {
+            self.raise(about::why_not(blackout::NOTHING_MARKED));
+        }
+        taking
+    }
+
+    /// The card, over `bytes` of `document`, which a save would have written.
+    pub(crate) fn begin_to_take_out(
+        &mut self,
+        document: DocumentId,
+        bytes: Result<pdf_syntax::FileBytes, String>,
+    ) {
+        if self.documents.focused() != document {
+            tell!("note: {}", viewer_host::asker::ASKER_GONE);
+            return;
+        }
+        let bytes = match bytes {
+            Ok(bytes) => bytes,
+            Err(why) => {
+                tell!("note: {}", crate::said(&why));
+                self.raise(about::no_copy(&Copying::BlackedOut, &why));
+                return;
+            }
+        };
+        let Some(taking) = self.what_to_take_out() else {
             return;
         };
-        let Ok(marked) = self.viewer.marked_pages(self.documents.focused()) else {
-            return self.raise(about::why_not(NOT_ANSWERED_YET));
-        };
-        match TakingOut::of(marked, told, &self.path) {
-            Some(taking) => {
-                let asked = taking.asked();
-                self.put_up_the_list(ListOf::TakeOut(taking), asked);
-            }
-            None => self.raise(about::why_not(blackout::NOTHING_MARKED)),
-        }
+        let password = self.kept.lend(document);
+        let making = Making::of(document, taking, bytes, password);
+        self.put_up_in_rows(InRows::BlackOut(Box::new(making)));
     }
 
     /// The word *Black Out Every Place…* would look for.

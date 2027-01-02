@@ -9,7 +9,7 @@
 //! The bytes that go to the worker are those a save would write, so the copy holds what the person
 //! changed. The document stays unsaved, since nothing was written of it.
 
-mod runner;
+pub(crate) mod runner;
 
 use std::path::{Path, PathBuf};
 
@@ -64,7 +64,7 @@ impl Copying {
     /// Whether the file is there when its place is asked for, made in the dialogue that is open.
     #[must_use]
     pub const fn is_made_first(&self) -> bool {
-        matches!(self, Self::Smaller | Self::Archive(_))
+        matches!(self, Self::Smaller | Self::BlackedOut | Self::Archive(_))
     }
 
     /// What the dialogue for the place is called.
@@ -292,27 +292,53 @@ pub fn withdraw_the_answered(
     }
 }
 
+/// What is said where a copy came to no file; `None` where it came to one.
+pub(crate) fn not_made(finished: &Finished) -> Option<Saying> {
+    let copying = &finished.copying;
+    match &finished.made {
+        Err(_) if !finished.account.kept.is_empty() => {
+            Some(crate::message_line::taken_out::not_done(&finished.account))
+        }
+        Err(why) => Some(about::no_copy(copying, why)),
+        Ok(None) => Some(about::copy_stopped(copying)),
+        Ok(Some(_)) => None,
+    }
+}
+
 /// Writes a finished copy at the place the person chose, and answers what is said of it, and the file where
 /// it is written.
 #[must_use]
 pub fn landed(finished: &Finished) -> (Saying, Option<Written>) {
+    let bytes: &[u8] = match &finished.made {
+        Ok(Some(made)) => &made.bytes,
+        Ok(None) | Err(_) => &[],
+    };
+    landed_at(finished, &finished.place, bytes.len(), |place| {
+        crate::saving::copied(place, bytes)
+    })
+}
+
+/// As [`landed`], of a copy of `length` bytes that `write` writes at `place`.
+pub(crate) fn landed_at(
+    finished: &Finished,
+    place: &Path,
+    length: usize,
+    write: impl FnOnce(&Path) -> Result<String, String>,
+) -> (Saying, Option<Written>) {
     let copying = &finished.copying;
-    let made = match &finished.made {
-        Err(_) if !finished.account.kept.is_empty() => {
-            let saying = crate::message_line::taken_out::not_done(&finished.account);
-            return (saying, None);
-        }
-        Err(why) => return (about::no_copy(copying, why), None),
-        Ok(None) => return (about::copy_stopped(copying), None),
-        Ok(Some(made)) => made,
+    let made = match (&finished.made, not_made(finished)) {
+        (Ok(Some(made)), None) => made,
+        (_, Some(saying)) => return (saying, None),
+        // `not_made` says nothing of a file that is there, and of every other end something.
+        (_, None) => return (about::copy_stopped(copying), None),
     };
     let written = Written {
-        path: finished.place.clone(),
-        bytes: made.bytes.len(),
+        path: place.to_owned(),
+        bytes: length,
         before: Some(made.before),
         made: crate::errand::ending::Made::by(copying),
     };
-    match crate::saving::copied(&finished.place, &made.bytes) {
+    match write(place) {
         Ok(_) => {
             let mut saying = about::copy_made(copying, &written, made, &finished.account);
             if let Copying::For(people) = copying

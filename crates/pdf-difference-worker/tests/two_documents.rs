@@ -23,6 +23,12 @@ const LONG: Duration = Duration::from_mins(3);
 
 /// A document whose pages are 200 by 100 points, each with the drawing given for it.
 fn document(pages: &[&str]) -> Vec<u8> {
+    document_with(pages, "")
+}
+
+/// As [`document`], with `entries` in the dictionary of every page. The object after the last page's
+/// drawing is a black square as a form `XObject`, for an annotation to look like.
+fn document_with(pages: &[&str], entries: &str) -> Vec<u8> {
     let kids: Vec<String> = (0..pages.len())
         .map(|at| format!("{} 0 R", 3 + 2 * at))
         .collect();
@@ -36,7 +42,7 @@ fn document(pages: &[&str]) -> Vec<u8> {
     ];
     for (at, drawing) in pages.iter().enumerate() {
         objects.push(format!(
-            "<< /Type /Page /Parent 2 0 R /Contents {} 0 R >>",
+            "<< /Type /Page /Parent 2 0 R /Contents {} 0 R {entries} >>",
             4 + 2 * at
         ));
         objects.push(format!(
@@ -44,6 +50,10 @@ fn document(pages: &[&str]) -> Vec<u8> {
             drawing.len()
         ));
     }
+    objects.push(
+        "<< /Type /XObject /Subtype /Form /BBox [0 0 40 20] /Length 18 >>\nstream\n0 g 0 0 40 20 re f\nendstream"
+            .to_owned(),
+    );
     let mut out = b"%PDF-1.7\n".to_vec();
     let mut table = format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1);
     for (number, object) in (1..).zip(&objects) {
@@ -265,4 +275,56 @@ fn what_is_stopped_can_still_be_looked_at() {
     two.0.draw(399);
     until(&mut two, |two| two.drawn().is_some());
     assert!(two.0.drawn().unwrap().1.is_some());
+}
+
+/// ISO 32000-2 §12.5.6.23 removes what a mark's box covers, and ADR 11741 takes the rest at its word: a letter
+/// the box cuts goes whole, with the signature no new file can hold, and every other dot stays. The change on
+/// the last page is a tenth of the way from black to white over two points, which the rule for two versions
+/// (ADR 11397) calls none.
+#[test]
+fn of_a_page_that_was_blacked_out_nothing_else_may_be_different() {
+    const FONT: &str =
+        "/Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >>";
+    const LETTERS: &str = "BT /F1 20 Tf 20 30 Td (AB) Tj ET 0 g 120 30 40 10 re f";
+    let marks = format!(
+        "{FONT} /Annots [<< /Type /Annot /Subtype /Redact /Rect [10 25 28 50] >> \
+             << /Type /Annot /Subtype /Widget /FT /Sig /F 4 /Rect [100 70 140 90] \
+             /V << /Type /Sig >> /AP << /N 11 0 R >> >>]"
+    );
+    let was = document_with(&[LETTERS; 4], &marks);
+    let is = document_with(
+        &[
+            // A is gone with its right half, which stood outside the box; B stands.
+            "BT /F1 20 Tf 20 30 Td [-667 (B)] TJ ET 0 g 120 30 40 10 re f 0 g 10 25 18 25 re f",
+            // B is gone too.
+            "0 g 120 30 40 10 re f 10 25 18 25 re f",
+            // B stands half a point further.
+            "BT /F1 20 Tf 20 30 Td [-692 (B)] TJ ET 0 g 120 30 40 10 re f 0 g 10 25 18 25 re f",
+            "BT /F1 20 Tf 20 30 Td [-667 (B)] TJ ET 0 g 120 30 40 10 re f 0.1 g 130 32 2 2 re f \
+             0 g 10 25 18 25 re f",
+        ],
+        FONT,
+    );
+    let mut two = started(AskedOfTwo {
+        announced: Announced {
+            everywhere: Expected::BlackedOut,
+            on: [].into(),
+        },
+        ..asked(was, is)
+    });
+    until(&mut two, Two::is_over);
+    let found = |page: usize| match two.0.found().get(&page) {
+        Some(LookedAt::Drawn(beside)) => beside.clone(),
+        other => panic!("page {page}: {other:?}"),
+    };
+    assert_eq!(found(0).unexpected, Vec::new());
+    assert_ne!(found(0).places, []);
+    for (page, x) in [(1, 34.0), (2, 34.0), (3, 130.0)] {
+        let first = found(page).unexpected.first().copied();
+        assert!(
+            first.is_some_and(|place| (place.min.x - x).abs() < 3.0),
+            "page {page}: {:?}",
+            found(page)
+        );
+    }
 }
