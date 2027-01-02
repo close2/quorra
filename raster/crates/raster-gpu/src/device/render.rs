@@ -555,7 +555,7 @@ impl Device {
                 )?;
                 Some((copy, started.elapsed()))
             }
-            Bound::Borrowed(_) | Bound::Acquired(_) => None,
+            Bound::Borrowed(_) | Bound::Acquired { .. } => None,
         };
 
         Ok(Submission::Submitted(Box::new(Submitted {

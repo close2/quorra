@@ -27,7 +27,12 @@ pub(super) enum Bound<'a> {
     /// The caller's texture (`Target::Texture`).
     Borrowed(&'a wgpu::Texture),
     /// The acquired swapchain texture (`Target::Surface`).
-    Acquired(wgpu::SurfaceTexture),
+    Acquired {
+        /// The texture, whose own format may be one that encodes.
+        frame: wgpu::SurfaceTexture,
+        /// The format it is drawn through (`SurfaceState::format`).
+        drawn: wgpu::TextureFormat,
+    },
 }
 
 impl Bound<'_> {
@@ -35,7 +40,16 @@ impl Bound<'_> {
         match self {
             Bound::Owned(t) => t,
             Bound::Borrowed(t) => t,
-            Bound::Acquired(s) => &s.texture,
+            Bound::Acquired { frame, .. } => &frame.texture,
+        }
+    }
+
+    /// The format a pass draws to it in.
+    pub(super) fn format(&self) -> wgpu::TextureFormat {
+        match self {
+            Bound::Owned(t) => t.format(),
+            Bound::Borrowed(t) => t.format(),
+            Bound::Acquired { drawn, .. } => *drawn,
         }
     }
 }
@@ -71,7 +85,7 @@ impl Device {
     /// bounds the damage of a post-acquire failure at one lost frame: the next
     /// frame reconfigures, which replaces the swapchain.
     pub(super) fn abandon_frame(&mut self, bound: Bound<'_>, error: RenderError) -> RenderError {
-        if matches!(bound, Bound::Acquired(_)) {
+        if matches!(bound, Bound::Acquired { .. }) {
             drop(bound);
             if let Ok(surface) = self.surface.held_mut() {
                 surface.invalidate();
@@ -117,11 +131,10 @@ impl Device {
                 // frame that drew nowhere rather than saying so is principle 6's third
                 // state (ADR 0056).
                 let state = self.surface.held_mut()?;
-                Ok(Bound::Acquired(state.acquire(
-                    &self.gpu,
-                    viewport.width,
-                    viewport.height,
-                )?))
+                Ok(Bound::Acquired {
+                    frame: state.acquire(&self.gpu, viewport.width, viewport.height)?,
+                    drawn: state.format(),
+                })
             }
         }
     }

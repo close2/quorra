@@ -45,11 +45,15 @@ pub enum DeviceError {
         /// wgpu's reason.
         source: wgpu::CreateSurfaceError,
     },
-    /// The chosen adapter cannot present to the given surface at all.
-    #[error("adapter '{adapter}' offers no format for this surface")]
+    /// The chosen adapter cannot present a frame's bytes to the given surface as they are.
+    #[error(
+        "adapter '{adapter}' offers no format for this surface that shows a frame as it is drawn (offered: {offered:?})"
+    )]
     SurfaceUnsupported {
         /// The adapter that cannot present.
         adapter: String,
+        /// What it offers, empty when it cannot present to this surface at all.
+        offered: Vec<wgpu::TextureFormat>,
     },
     /// An upload would push resident resources past the stated budget
     /// (`Options::max_resource_bytes`). Nothing was stored.
