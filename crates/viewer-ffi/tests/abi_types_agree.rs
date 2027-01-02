@@ -24,7 +24,8 @@ use viewer_ffi::abi::{
     PdfvRichTabs, PdfvViewing,
 };
 use viewer_ffi::{
-    RibbonState, SignaturesLine, WindowChrome, WindowExtents, WindowPlacement, WindowTools,
+    AccessibleElement, RibbonState, SignaturesLine, WindowChrome, WindowExtents, WindowPlacement,
+    WindowTools,
 };
 
 /// Each `typedef` the header declares and the Rust type behind it: the opaque handles first, then
@@ -44,6 +45,8 @@ const TYPEDEFS: &[(&str, &str)] = &[
     ("quorra_note_box", "NoteBox"),
     ("quorra_signature_strip", "Signatures"),
     ("quorra_signature_strip_line", "SignaturesLine"),
+    ("quorra_accessible", "Accessible"),
+    ("quorra_accessible_element", "AccessibleElement"),
     ("quorra_comments", "Comments"),
     ("quorra_comment", "Comment"),
     ("quorra_finds", "Finds"),
@@ -215,6 +218,27 @@ fn placement_layouts() -> Vec<abi_agreement::Layout> {
             "quorra_signature_strip_line",
             SignaturesLine,
             [points, width, dash, colour, closed]
+        ),
+        layout!(
+            "quorra_accessible_element",
+            AccessibleElement,
+            [
+                id,
+                parent,
+                kind,
+                flags,
+                level,
+                number,
+                generation,
+                bounds,
+                text_from,
+                text_to,
+                table,
+                row,
+                column,
+                row_span,
+                column_span
+            ]
         ),
     ]
 }

@@ -348,6 +348,18 @@ fn every_carried_command_round_trips() {
             fill: pdf_model::view::MarkFill::Grey,
         }),
         Command::Edit(Edit::DiscardRedactions),
+        Command::Edit(Edit::Pages {
+            which: viewer_core::WhichPages::InFront,
+            work: viewer_core::PageWork::Turn(viewer_core::ViewTurn::ThreeQuarters),
+        }),
+        Command::Edit(Edit::Pages {
+            which: viewer_core::WhichPages::These(vec![0, 7, 1000]),
+            work: viewer_core::PageWork::Before(12),
+        }),
+        Command::Edit(Edit::Pages {
+            which: viewer_core::WhichPages::These(Vec::new()),
+            work: viewer_core::PageWork::Duplicate,
+        }),
         Command::Select(Selection::Between {
             from: (1.5, 2.0),
             to: (30.0, 4.0),

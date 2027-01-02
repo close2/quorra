@@ -221,7 +221,7 @@ the chain ends (§7.3.10, ADR 10362), and a node met again beneath itself stands
 answered by the page its chain of references leads to (`page.rs::index_in`, ADR 10399). What a walk stepped over on its way is noted beside the document, so the next lookup
 does not read those siblings again (`crates/pdf-model/src/page/passed.rs`, ADR 9985). Where the tree cannot be walked and a scan of the file found page objects, `Pages::get`
 answers with the *n*-th recovered page instead, in ascending object number — a documented choice,
-because a file whose tree is gone has stated no order. A page an import added to what a person has open (§12.7.8.3.3) is in no tree: it stands after the tree's own pages (`Pages::with_added`), and whoever asks the open document for its pages gets both (ADR 10227). A `/CropBox` a node states that encloses no area (`[0 0 0 0]`, as damaged files write it) is read as absent where the node states it, so the ancestor's box applies, or the media box where none does (`stated_crop_box`, ADR 7861). A `Page` carries the inherited values already applied, and its `/Contents` — one
+because a file whose tree is gone has stated no order. A page an import added to what a person has open (§12.7.8.3.3) is in no tree: it stands after the tree's own pages (`Pages::with_added`), and whoever asks the open document for its pages gets both (ADR 10227). Where a person put the pages in another order, took some out or turned one, `Pages` answers through that order, and *page n* is the one that stands there now (`crates/pdf-model/src/page_order.rs`, ADR 11675). A `/CropBox` a node states that encloses no area (`[0 0 0 0]`, as damaged files write it) is read as absent where the node states it, so the ancestor's box applies, or the media box where none does (`stated_crop_box`, ADR 7861). A `Page` carries the inherited values already applied, and its `/Contents` — one
 stream or an array of them, §7.7.3.3's Table 31 — is what stage 3 reads. The interpreter never
 assembles those parts into one buffer: `crates/pdf-model/src/content/reader.rs::ContentReader`
 (`for_page`) decodes them a window at a time and chains one part into the next.
@@ -255,7 +255,7 @@ flowchart LR
     PAGE --> CONT
 ```
 
-**Maintenance note.** Depends on: `crates/pdf-model/src/page.rs`, `crates/pdf-model/src/page/passed.rs`,
+**Maintenance note.** Depends on: `crates/pdf-model/src/page.rs`, `crates/pdf-model/src/page_order.rs`, `crates/pdf-model/src/page/passed.rs`,
 `crates/pdf-model/src/content.rs`,
 `crates/pdf-model/src/content/reader.rs`, `crates/pdf-render/src/backend.rs`, ADR 1496, ADR 0890,
 ADR 1543 and ADR 9985. Redraw it when the tree walk stops being lazy, when an attribute is

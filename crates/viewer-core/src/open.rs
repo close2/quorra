@@ -29,6 +29,7 @@ mod fragments;
 mod interpretation;
 pub(crate) mod kept;
 mod magnification;
+pub(crate) mod page_order;
 mod pages;
 mod past;
 
@@ -192,6 +193,11 @@ pub(crate) struct Open {
     pub(crate) articles: OnceLock<pdf_model::article::Articles>,
     /// How many pages, counting §12.7.8.3.3's imported template pages after the document's own.
     pub(crate) page_count: usize,
+    /// What the file says by page as a person's order of the pages has it, where there is one
+    /// (ADR 11675).
+    pub(crate) in_order: Option<Box<page_order::InOrder>>,
+    /// That the pages changed, until a window is told.
+    pub(crate) rearranged: Option<page_order::Rearranged>,
     /// Which page is showing, zero-based.
     ///
     /// **Under an arrangement that shows more than one page it is the *current* page**, which is
@@ -1076,6 +1082,13 @@ pub(crate) enum Done {
         /// What is done to each.
         deed: crate::command::CommentDeed,
     },
+    /// Something done to pages, each named by what it is wherever it stands (ADR 11675).
+    Pages {
+        /// Which.
+        pages: Vec<pdf_model::page_order::PageSource>,
+        /// What.
+        deed: pdf_model::page_order::PageDeed,
+    },
     /// §12.7.8.3.4's annotations of an import the reader's level let through, each replacing the
     /// page's annotation of the same Table 166 `/NM` (ADR 8357).
     ///
@@ -1163,6 +1176,7 @@ impl Done {
             | Self::Move { .. }
             | Self::Resize { .. }
             | Self::Comments { .. }
+            | Self::Pages { .. }
             | Self::Import { .. }
             | Self::Acted
             | Self::TakeOut { .. } => None,
@@ -1192,6 +1206,7 @@ impl Done {
             | Self::Move { .. }
             | Self::Resize { .. }
             | Self::Comments { .. }
+            | Self::Pages { .. }
             | Self::Import { .. }
             | Self::Acted
             | Self::TakeOut { .. } => None,
@@ -1830,6 +1845,8 @@ impl Open {
             pointed: None,
             on_screen: Vec::new(),
             files_of: None,
+            in_order: None,
+            rearranged: None,
             layers_at: None,
             shown_for: 0.0,
             node: None,

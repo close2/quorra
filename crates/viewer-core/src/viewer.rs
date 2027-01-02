@@ -1418,13 +1418,14 @@ impl Viewer {
             .then(|| open.opened.bytes().clone())
     }
 
-    /// How many pages were put into `document` since it opened: while that is another number than when a
-    /// file was compared, the places found in it are of other pages than the window has.
+    /// A number that is another one once pages were put into `document`, taken out or moved: while it is
+    /// another than when a file was compared, the places found in it are of other pages than the window
+    /// has. Nought as the document opens.
     #[must_use]
     pub fn pages_put_in(&self, document: DocumentId) -> usize {
         self.documents
             .get(&document)
-            .map_or(0, |open| open.view.appended_pages().len())
+            .map_or(0, |open| open.view.pages_stand_as())
     }
 
     /// Whether somebody signed `document` in a way that a later version can be compared with: once its

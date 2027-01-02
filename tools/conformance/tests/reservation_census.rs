@@ -79,6 +79,16 @@ const ARITHMETIC: [&str; 9] = [
 /// with the same size are two entries.
 const READ: &[(&str, &str, &str)] = &[
     (
+        "pdf-model/src/page.rs",
+        "self.count.saturating_add(self.added.len())",
+        "bounded: eight bytes of a page, the pages being those the tree's walk found inside its own budget and those a person added, each held already",
+    ),
+    (
+        "pdf-model/src/page_tree_edit/arrange.rs",
+        "was",
+        "bounded: the length of the node's list of children, which was held in memory until this line",
+    ),
+    (
         "pdf-model/src/xfa/bmp.rs",
         "reserved",
         "bounded: four bytes a pixel, the pixels refused past the caller's max_pixels in info() and the rows checked inside the data just above (bmp.rs:186)",

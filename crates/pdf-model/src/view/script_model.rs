@@ -1757,7 +1757,12 @@ impl ViewState {
                 state.info.push(InfoEntry { key, text, moment });
             }
         }
-        state.pages = page_states(document, &self.pages_of(document));
+        state.pages = {
+            let stated = crate::page_label::PageLabels::read(document);
+            // not a repair: with the pages as the file has them, so are its labels.
+            let labels = self.labels_in_order(&stated).unwrap_or(stated);
+            page_states(&self.pages_of(document), &labels)
+        };
         for (index, page) in state.pages.iter_mut().enumerate() {
             page.words = self.words_of(index);
         }
@@ -1821,8 +1826,10 @@ impl ViewState {
 /// A page the tree lists and [`crate::page::Pages::get`] cannot build is told as the empty page
 /// with no label, so that the realm's page numbers stay the document's; such a page is already
 /// reported by everything that draws it.
-fn page_states(document: &Document, pages: &crate::page::Pages<'_>) -> Vec<PageState> {
-    let labels = crate::page_label::PageLabels::read(document);
+fn page_states(
+    pages: &crate::page::Pages<'_>,
+    labels: &crate::page_label::PageLabels,
+) -> Vec<PageState> {
     (0..pages.len().min(MAX_PAGES))
         .map(|index| {
             let label = labels.label(index);

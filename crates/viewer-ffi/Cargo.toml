@@ -36,6 +36,9 @@ pdf-syntax.workspace = true
 # written a third time. ADR 0246 decision 3: a native host on this boundary is mostly not
 # toolkit code, and a C host is a native host.
 viewer-host.workspace = true
+# What an assistive technology is told of the pages, which a caller's window hands to its platform
+# (ADR 11634). Its tree alone: nothing here starts its AT-SPI bridge.
+viewer-accessibility.workspace = true
 # How a command becomes bytes, for the list of what a person has not saved, which is the form it has on
 # its way to a confined worker (ADRs 11291, 11321).
 viewer-confined.workspace = true

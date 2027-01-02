@@ -85,6 +85,7 @@ pub mod output_intent;
 pub mod own_threads;
 pub mod page;
 pub mod page_label;
+pub mod page_order;
 pub mod page_tree_edit;
 pub mod pdfua;
 pub mod popup;

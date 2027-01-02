@@ -1372,10 +1372,7 @@ fn a_clip_s_pictures_measured_against_its_sound() {
             handed.push((frame.at, Instant::now()));
         }
         for seen in video.seen() {
-            let over = matches!(
-                seen,
-                Seen::Ended(_) | Seen::Stopped(_) | Seen::Refused(_) | Seen::HandOn(_)
-            );
+            let over = matches!(seen, Seen::Ended(_) | Seen::Stopped(_) | Seen::Refused(_));
             said.push(seen.sentence().to_owned());
             if over {
                 break 'shown;

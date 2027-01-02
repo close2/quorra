@@ -2148,6 +2148,7 @@ impl ConfinedWindow {
             } => self.extracted(asked, &name, bytes, fragment),
             Event::AttachmentsChanged { .. } => self.a_panel_moved(viewer_host::Tab::Files),
             Event::LayersChanged { .. } => self.a_panel_moved(viewer_host::Tab::Layers),
+            Event::PagesRearranged { .. } => self.the_pages_moved(),
             granted @ Event::Printing { .. } => self.print_granted(&granted),
             other => self.media_or_unserved(other),
         }
@@ -2672,6 +2673,7 @@ fn unserved(event: &Event) -> &'static str {
         | Event::Archiving { .. }
         | Event::ListOpens { .. }
         | Event::AttachmentsChanged { .. }
+        | Event::PagesRearranged { .. }
         | Event::LayersChanged { .. }
         | Event::PassedNoEdit { .. }
         | Event::HeldInPlace { .. }

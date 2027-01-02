@@ -11,6 +11,7 @@ use pdf_syntax::{Document, ObjectId, Supplement};
 
 use super::{AppendedPage, ServedTemplate, ViewState};
 use crate::page::AddedPage;
+use crate::page_order::PageOrder;
 
 /// The pages added, as an undo compares and restores them.
 #[derive(Debug, Clone, Default)]
@@ -41,6 +42,11 @@ pub(super) struct Pages {
     /// The objects the pages of a second file brought: the pages, their annotations, their fields
     /// and this document's form with those fields in it (ADR 10082).
     pub(super) supplement: Option<Arc<Supplement>>,
+    /// The order a person gave the pages, the file's and the added ones alike; `None` while they stand
+    /// as the file and the imports put them (ADR 11675).
+    pub(super) order: Option<Arc<PageOrder>>,
+    /// How many pages the file has, where there is an order: what the added ones are numbered on from.
+    pub(super) own: usize,
 }
 
 /// By what they hold, a supplement first by its address: the question is asked after every command
@@ -48,7 +54,8 @@ pub(super) struct Pages {
 /// nothing of what a page is, and are not compared.
 impl PartialEq for Pages {
     fn eq(&self, other: &Self) -> bool {
-        self.appended == other.appended
+        self.order == other.order
+            && self.appended == other.appended
             && self.served == other.served
             && match (&self.supplement, &other.supplement) {
                 (Some(mine), Some(its)) => Arc::ptr_eq(mine, its) || mine == its,
@@ -92,7 +99,7 @@ impl Pages {
                 page: page.clone(),
                 id: *id,
             });
-        crate::page::Pages::with_added(document, added.collect())
+        crate::page::Pages::with_added(document, added.collect(), self.order.clone())
     }
 
     /// The object appended page `offset` is written as.
@@ -123,10 +130,24 @@ impl AddedPages {
         id: Option<ObjectId>,
         numbered: u32,
     ) {
+        let offset = self.held.appended.len();
         self.held.appended.push(page);
         self.held.served.push(served);
         self.held.ids.push(id);
         self.held.numbered = numbered;
+        if let Some(order) = &mut self.held.order {
+            let order = Arc::make_mut(order);
+            order.push(offset, self.held.own.saturating_add(offset));
+        }
+        self.moved = true;
+    }
+
+    /// Stands the pages in `order`, over the `own` ones the file has.
+    pub(super) fn stand_in(&mut self, order: PageOrder, own: usize) {
+        // Pages put back where they were are in the order of the file, and there is nothing to write.
+        let as_it_was = order == PageOrder::of(own, self.held.appended.len());
+        self.held.order = (!as_it_was).then(|| Arc::new(order));
+        self.held.own = if as_it_was { 0 } else { own };
         self.moved = true;
     }
 
@@ -160,6 +181,9 @@ impl ViewState {
     /// Puts `pages` in place of the pages added, and forgets what a script was last told of where
     /// each page is. The numbers held for them are taken again, and free where there are none.
     pub(super) fn put_pages(&mut self, pages: &Pages) {
+        if self.pages.order != pages.order {
+            self.scripting.forget_order();
+        }
         self.pages.put(pages);
         self.release_numbers_if_nothing_is_held();
         self.allocated = self.allocated.max(self.pages.numbered);

@@ -21,6 +21,7 @@ use crate::attachment::filing::Entry;
 use crate::inheritance::Ancestors;
 
 mod found_pages;
+mod page_order;
 mod shipped_faces;
 pub(super) mod template_widgets;
 mod unheld;
@@ -260,15 +261,32 @@ impl ViewState {
         Ok(written)
     }
 
+    /// How many of the pages added to the document are still open.
+    fn added_pages_open(&self) -> usize {
+        let added = 0..self.pages.appended.len();
+        match &self.pages.order {
+            Some(order) => added
+                .filter(|offset| order.holds(crate::page_order::PageSource::Added(*offset)))
+                .count(),
+            None => added.len(),
+        }
+    }
+
     /// The objects a copy is to hold whether an edit replaces them or not: every page shown, every
-    /// annotation added and every file attached.
+    /// annotation added to one of them and every file attached.
     fn held_by_a_copy(&self, document: &Document) -> Vec<ObjectId> {
         let pages = self.pages_of(document).every();
+        let gone = self.pages_taken_out(document);
         pages
             .into_iter()
             .flatten()
             .filter_map(|page| page.id)
-            .chain(self.added.iter().map(|added| added.id))
+            .chain(
+                self.added
+                    .iter()
+                    .filter(|added| !gone.contains(&added.page))
+                    .map(|added| added.id),
+            )
             .chain(self.filed.iter().map(|filed| filed.specification))
             .collect()
     }
@@ -406,6 +424,8 @@ impl ViewState {
         // Last of the annotation writers, so that a move translates whatever a retyping wrote and
         // nothing written above survives for an object this frees.
         let structure_unsearched = self.write_rearrangements(document, &mut update, &mut freed);
+        // After every writer that changes a page, and before what asks which objects are still named.
+        let ordered = self.write_page_order(document, &mut update, &mut freed);
         // After every writer that takes something out, so that a file only a deleted annotation
         // still named goes with it.
         let still_reached = let_go_of(document, &update, (&unfiled, &left), &mut freed);
@@ -421,8 +441,12 @@ impl ViewState {
             .write_information(document, &mut update)
             .map_err(SaveError::Information)?;
         if !update.is_empty()
-            && let Some((id, catalog)) =
-                withdrawn_usage_rights(document, &update, &self.operations(document))
+            && let Some((id, catalog)) = withdrawn_usage_rights(
+                document,
+                &update,
+                &self.operations(document),
+                self.pages.order.is_some(),
+            )
         {
             update.put(id, Object::Dictionary(catalog));
         }
@@ -431,7 +455,12 @@ impl ViewState {
         let file = write(&update.replacements, &freed, &additions)?;
         // A tree that leads to no page has no place for one more, and a copy, which states a tree
         // over the pages found (ADR 10326), has.
-        let unplaced = self.pages.appended.len().saturating_sub(pages_written);
+        let unplaced = self.added_pages_open().saturating_sub(pages_written);
+        if !ordered {
+            return Err(SaveError::Unplaced {
+                pages: self.pages_of(document).len(),
+            });
+        }
         if unplaced > 0
             && crate::page::Pages::new(document)
                 .found_by_scanning()
@@ -453,7 +482,7 @@ impl ViewState {
             unappeared,
             unconstructed,
             still_reached,
-            unwritten_pages: self.pages.appended.len().saturating_sub(pages_written),
+            unwritten_pages: unplaced,
             appended_without,
             xfa_unkept,
             xfa_invalid,
@@ -1234,20 +1263,27 @@ impl ViewState {
             return (0, left_out);
         }
         let pages = crate::page::Pages::new(document);
-        let Some(TreeEnd {
-            last,
-            anchor,
-            chain,
-            parent,
-        }) = TreeEnd::of(document, &pages)
-        else {
-            return (0, left_out);
+        // Pages in an order of a person's are put where it has them by [`Self::write_page_order`], once
+        // they are written.
+        let order = self.pages.order.as_deref();
+        let end = match order {
+            Some(_) => None,
+            None => match TreeEnd::of(document, &pages) {
+                Some(end) => Some(end),
+                None => return (0, left_out),
+            },
         };
         let mut placed = Vec::with_capacity(self.pages.appended.len());
         let mut entries = Vec::with_capacity(self.pages.appended.len());
         let mut form = template_widgets::Carried::of(document);
         for (offset, appended) in self.pages.appended.iter().enumerate() {
-            let index = pages.len().saturating_add(offset);
+            let stands = crate::page_order::PageSource::Added(offset);
+            let index = match order.map(|order| order.place_of(stands)) {
+                // Taken out again.
+                Some(None) => continue,
+                Some(Some(index)) => index,
+                None => pages.len().saturating_add(offset),
+            };
             let number = index.saturating_add(1);
             let mut dict = match appended {
                 // A page of a second file is an object of this document already, with its
@@ -1279,12 +1315,15 @@ impl ViewState {
             // §7.7.3.4's four, as the window showed them ([`ViewState::pages_of`]): what the
             // page takes from the node it stood under, and the defaults it was left with where the
             // node it joins states something else.
-            let inherits = crate::page_tree_edit::inheritance(document, &dict);
-            for (key, value) in inherits.taken {
-                dict.insert(Name::new(key.as_bytes()), value);
+            if let Some(parent) = end.as_ref().map(|end| end.parent) {
+                let inherits = crate::page_tree_edit::inheritance(document, &dict);
+                for (key, value) in inherits.taken {
+                    dict.insert(Name::new(key.as_bytes()), value);
+                }
+                let unstated = &inherits.unstated;
+                crate::page_tree_edit::state_defaults(document, parent, unstated, &mut dict);
+                dict.insert(Name::new(&b"Parent"[..]), Object::Reference(parent));
             }
-            crate::page_tree_edit::state_defaults(document, parent, &inherits.unstated, &mut dict);
-            dict.insert(Name::new(&b"Parent"[..]), Object::Reference(parent));
             let id = match appended {
                 super::AppendedPage::Named(id) if self.is_supplied(*id) => {
                     placed.push(*id);
@@ -1301,19 +1340,9 @@ impl ViewState {
             placed.push(id);
             entries.push((id, index, offset, dict));
         }
-        let splice = crate::page_tree_edit::Splice {
-            anchor,
-            index: last,
-            before: false,
-            placed: &placed,
-        };
-        let mut nodes = BTreeMap::new();
-        if crate::page_tree_edit::splice_into_tree(document, &chain, splice, &mut nodes).is_err() {
+        if end.is_some_and(|end| !end.takes(document, &placed, update)) {
             left_out.clear();
             return (0, left_out);
-        }
-        for (id, node) in nodes {
-            update.put(id, node);
         }
         if !placed.is_empty() {
             // Each is written without `/StructParents`, and no element of this document's tree
@@ -2743,11 +2772,14 @@ fn withdrawn_usage_rights(
     document: &Document,
     update: &Update,
     operations: &[Operation],
+    reordered: bool,
 ) -> Option<(ObjectId, Dictionary)> {
     use pdf_signature::signature::Right;
 
     let rights = pdf_signature::signature::permissions(document).usage_rights?;
-    if rights.grants(Right::FillInForm)
+    // Table 258 has a right for no change of the pages' order, so one is in excess of any (ADR 11675).
+    if !reordered
+        && rights.grants(Right::FillInForm)
         && rights.grants(Right::FullSave)
         && operations
             .iter()
@@ -2913,6 +2945,26 @@ impl TreeEnd {
             chain,
             parent,
         })
+    }
+
+    /// Puts the pages `placed` into the tree behind the last one; answers whether it takes them.
+    fn takes(&self, document: &Document, placed: &[ObjectId], update: &mut Update) -> bool {
+        let splice = crate::page_tree_edit::Splice {
+            anchor: self.anchor,
+            index: self.last,
+            before: false,
+            placed,
+        };
+        let mut nodes = BTreeMap::new();
+        let taken =
+            crate::page_tree_edit::splice_into_tree(document, &self.chain, splice, &mut nodes);
+        if taken.is_err() {
+            return false;
+        }
+        for (id, node) in nodes {
+            update.put(id, node);
+        }
+        true
     }
 }
 

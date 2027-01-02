@@ -100,6 +100,7 @@ mod notes;
 mod open;
 mod page_index;
 mod page_pixels;
+mod page_work;
 mod past;
 mod place_in_the_file;
 mod presentation;
@@ -146,7 +147,10 @@ pub use located::Located;
 pub use notes::is_a_repair;
 pub use open::{Preparation, PreparationStop, Prepared, ZOOM_STEP};
 pub use page_pixels::{PagePixels, PixelSerial};
-pub use past::{Deed, HeldBy, MOST_CHARACTERS, ManyDone, Moment, PageName, PastEntry, Step, Thing};
+pub use page_work::{PageWork, WhichPages};
+pub use past::{
+    Deed, HeldBy, MOST_CHARACTERS, ManyDone, Moment, PageName, PagesDone, PastEntry, Step, Thing,
+};
 /// What [`Edit::SetField`] puts into a field: §12.7.5.3's characters, §12.7.5.4's chosen options,
 /// or nothing.
 ///

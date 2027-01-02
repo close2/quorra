@@ -1150,9 +1150,13 @@ pub fn ctrl_meaning(system: System, key: Key, held: Modifiers, mode: Mode) -> Op
         // archive chooser's row adds it to Shift + A; Control alone with `r` has no row
         // (ADR 4216).
         Key::R if held.shift => Meaning::Window(WindowAct::SaveRevocation),
-        // The document's details; with Shift the key is unbound until pages can be deleted, which
-        // is what other editors have on it (ADR 10756).
-        Key::D if !held.shift => Meaning::Window(WindowAct::ShowPanel(crate::Tab::Document)),
+        // With Shift the page in front goes, as in other editors (ADR 10756).
+        Key::D if held.shift => Meaning::Send(Command::Edit(Edit::Pages {
+            which: viewer_core::WhichPages::InFront,
+            work: viewer_core::PageWork::Delete,
+        })),
+        // The document's details.
+        Key::D => Meaning::Window(WindowAct::ShowPanel(crate::Tab::Document)),
         // §7.11.4's removal of an attached file, on the key that removes the held annotation. It
         // puts up a list to choose from, a window of its own (ADR 8887).
         Key::Delete => Meaning::Window(WindowAct::Files(Files::Detach)),
@@ -1773,7 +1777,7 @@ mod tests {
             assert_ne!(meant, "None", "{known:?} means nothing");
             assert_eq!(meant, read(ours.0, ours.1), "{known:?} is not {ours:?}");
         }
-        assert_eq!(read(Key::D, Modifiers::CTRL_SHIFT), "None");
+        assert!(read(Key::D, Modifiers::CTRL_SHIFT).contains("work: Delete"));
     }
 
     /// Alt has four rows and every other press with it is somebody else's: a menu's letter, a

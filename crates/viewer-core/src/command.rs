@@ -1723,6 +1723,16 @@ pub enum Edit {
         /// What is done to each.
         deed: CommentDeed,
     },
+    /// Deletes, turns, duplicates or moves pages of the document, as one step to undo (ADR 11675).
+    ///
+    /// The file's pages stay in memory as they are, and what is open has another order of them;
+    /// [`crate::Event::PagesRearranged`] says that it has.
+    Pages {
+        /// Which pages.
+        which: crate::WhichPages,
+        /// What is done to them.
+        work: crate::PageWork,
+    },
     /// Marks places for removal, ISO 32000-2 §12.5.6.23's first step: a redaction annotation for each,
     /// and nothing taken out of the page (ADR 11410). One step to undo, however many there are, and at
     /// most [`crate::MOST_PLACES_AT_ONCE`]. A place marked so already is not marked again.

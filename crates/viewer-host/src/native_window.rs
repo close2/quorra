@@ -2223,6 +2223,13 @@ pub trait NativeWindow {
             Event::LayersChanged { document } => {
                 self.panel_moved(document, crate::panel::Tab::Layers);
             }
+            // Each list names pages by where they stood.
+            Event::PagesRearranged { document } => {
+                let state = self.state_mut();
+                if state.documents.focused() == document {
+                    state.panels.owe_every();
+                }
+            }
         }
     }
 

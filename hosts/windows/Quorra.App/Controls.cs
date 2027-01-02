@@ -12,6 +12,7 @@ using System.Globalization;
 using System.Linq;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Data;
@@ -99,6 +100,13 @@ internal sealed class PageControls
         return false;
     }
 
+    /// <summary>The control over the annotation <paramref name="number"/>, null where the page draws it.</summary>
+    internal Control? Over(uint number, uint generation)
+    {
+        int index = fields.FindIndex(field => field.Number == number && field.Generation == generation);
+        return index >= 0 && elements[index] is FrameworkElement element ? TypedInto(element) : null;
+    }
+
     /// <summary>How many widgets the controls stand for, a push-button's among them.</summary>
     internal int Count => fields.Count;
 
@@ -167,6 +175,8 @@ internal sealed class PageControls
             // interactive PDF processor identifies the field in a user-interface".
             ToolTipService.SetToolTip(now, wanted[index].Shown);
             AutomationProperties.SetName(TypedInto(now), wanted[index].Shown);
+            // The page tells of the field in its place among the words, and its content is not read twice.
+            AutomationProperties.SetAccessibilityView(TypedInto(now), AccessibilityView.Control);
             layer.Children.Insert(control, now);
             control++;
         }

@@ -60,7 +60,7 @@ extern "C" {
  * This is what stands in for the Rust rule that a new message fails to compile in every consumer.
  * It cannot fail a build, so it fails a startup instead, once, naming the number that moved.
  */
-#define QUORRA_EVENT_KIND_COUNT 39u
+#define QUORRA_EVENT_KIND_COUNT 40u
 
 /* What an entry point returns. `QUORRA_OK` is zero; everything else is a refusal.
  *
@@ -212,6 +212,11 @@ extern "C" {
  * edit of the person's was crossed. A caller that keeps the person's edits to make them again in
  * another viewer leaves that undo out (ADR 10167). */
 #define QUORRA_EVENT_PASSED_NO_EDIT 38u
+
+/* The pages are in another order, or are others: one was deleted, moved, turned or duplicated, or that
+ * was undone. What was read of a page by its number is of another page now, so the outline and the
+ * list of pages are read again. The page in front follows in a PAGE_CHANGED (ADR 11675). */
+#define QUORRA_EVENT_PAGES_REARRANGED 39u
 
 /* §12.5.5's three situations, of which a press is two. What `quorra_pointer` takes. */
 #define QUORRA_POINTER_MOVED     0u
@@ -2723,6 +2728,9 @@ typedef struct quorra_commands quorra_commands;
 typedef struct quorra_note_box quorra_note_box;
 /* The strip that says who signed, quorra_window_signature_strip_read's, freed with quorra_signature_strip_free. */
 typedef struct quorra_signature_strip quorra_signature_strip;
+/* What an assistive technology is told of the pages, quorra_window_accessible_read's, freed with
+ * quorra_accessible_free. */
+typedef struct quorra_accessible quorra_accessible;
 /* The list of every comment, quorra_window_comments_read's, freed with quorra_comments_free, and one row
  * of it, quorra_window_comment_read's, freed with quorra_comment_free. */
 typedef struct quorra_comments quorra_comments;
@@ -3882,6 +3890,106 @@ int32_t quorra_signature_strip_line_read(const quorra_signature_strip *read, uin
                                     quorra_signature_strip_line *drawn, float *points, size_t cap);
 /* The plate at `index` of what was read was pressed: its card comes, and its place into sight. */
 int32_t quorra_window_signature_strip_press(quorra_window *window, const quorra_signature_strip *read, size_t index);
+
+/* ------------------------------------------------------------------------------------------------
+ * What an assistive technology is told of the pages (ADRs 11633, 11634), for a caller that hands it to its
+ * platform itself: the same elements, called the same and in the same order, as every other window of this
+ * program publishes. Nothing is made until it is read, so a caller reads only where somebody asks it. What
+ * was read is still so while quorra_window_accessible_stands says it is, which costs next to nothing to ask
+ * after each call; then it is read again. An untagged page says that it is one, and has its text. Where there
+ * is no element, its number is SIZE_MAX.
+ */
+#define QUORRA_ACCESSIBLE_KIND_GROUP         0u /* things that belong together, and what no other kind fits */
+#define QUORRA_ACCESSIBLE_KIND_PAGE          1u /* a page, which has a text */
+#define QUORRA_ACCESSIBLE_KIND_STATUS        2u /* what could not be drawn or read on the page before it */
+#define QUORRA_ACCESSIBLE_KIND_REGION        3u /* a section with a title */
+#define QUORRA_ACCESSIBLE_KIND_HEADING       4u /* `level` is its depth, 0 for a title */
+#define QUORRA_ACCESSIBLE_KIND_PARAGRAPH     5u
+#define QUORRA_ACCESSIBLE_KIND_WORDS         6u /* words in something else, or a sentence about the page */
+#define QUORRA_ACCESSIBLE_KIND_LINK          7u
+#define QUORRA_ACCESSIBLE_KIND_PICTURE       8u
+#define QUORRA_ACCESSIBLE_KIND_FORMULA       9u
+#define QUORRA_ACCESSIBLE_KIND_LIST          10u
+#define QUORRA_ACCESSIBLE_KIND_LIST_ITEM     11u
+#define QUORRA_ACCESSIBLE_KIND_TABLE         12u
+#define QUORRA_ACCESSIBLE_KIND_ROW           13u
+#define QUORRA_ACCESSIBLE_KIND_CELL          14u
+#define QUORRA_ACCESSIBLE_KIND_ROW_HEADER    15u
+#define QUORRA_ACCESSIBLE_KIND_COLUMN_HEADER 16u
+#define QUORRA_ACCESSIBLE_KIND_BUTTON        17u
+#define QUORRA_ACCESSIBLE_KIND_CHECK_BOX     18u
+#define QUORRA_ACCESSIBLE_KIND_RADIO_BUTTON  19u
+#define QUORRA_ACCESSIBLE_KIND_TEXT_FIELD    20u /* of one line or of many */
+#define QUORRA_ACCESSIBLE_KIND_PASSWORD      21u
+#define QUORRA_ACCESSIBLE_KIND_LIST_BOX      22u /* a list to choose in */
+#define QUORRA_ACCESSIBLE_KIND_COMBO_BOX     23u /* a menu to choose in */
+#define QUORRA_ACCESSIBLE_KIND_CHOICE        24u /* an entry of either */
+#define QUORRA_ACCESSIBLE_KIND_COUNT         25u
+#define QUORRA_ACCESSIBLE_IS_PLACED          1u /* `bounds` holds its place */
+#define QUORRA_ACCESSIBLE_IS_PRESSES         2u /* a press on it does something */
+#define QUORRA_ACCESSIBLE_IS_TICKS           4u /* it is a box that is ticked or not */
+#define QUORRA_ACCESSIBLE_IS_TICKED          8u /* it is ticked */
+#define QUORRA_ACCESSIBLE_IS_NEITHER         16u /* it is neither */
+#define QUORRA_ACCESSIBLE_IS_READ_ONLY       32u /* a person cannot change it */
+#define QUORRA_ACCESSIBLE_IS_REQUIRED        64u /* the form asks for it */
+#define QUORRA_ACCESSIBLE_IS_MANY            128u /* more than one of its entries may be chosen */
+#define QUORRA_ACCESSIBLE_IS_CHOICE          256u /* it can be chosen */
+#define QUORRA_ACCESSIBLE_IS_CHOSEN          512u /* it is chosen */
+#define QUORRA_ACCESSIBLE_IS_REPEATED        1024u /* its words are in the name of an element it stands in */
+#define QUORRA_ACCESSIBLE_IS_ANNOTATION      2048u /* it is the annotation `number` and `generation` name */
+#define QUORRA_ACCESSIBLE_NAME               0u /* what it is called */
+#define QUORRA_ACCESSIBLE_VALUE              1u /* what a field holds */
+#define QUORRA_ACCESSIBLE_DESCRIPTION        2u /* what is said about it beside its name; empty for most */
+#define QUORRA_ACCESSIBLE_LANGUAGE           3u /* the language of its words, a BCP 47 tag */
+#define QUORRA_ACCESSIBLE_ADDRESS            4u /* the address a link leads to */
+#define QUORRA_ACCESSIBLE_TEXT               5u /* the whole text of the page it is on */
+#define QUORRA_ACCESSIBLE_BY_WORD            0u
+#define QUORRA_ACCESSIBLE_BY_LINE            1u
+#define QUORRA_ACCESSIBLE_BY_PARAGRAPH       2u
+#define QUORRA_ACCESSIBLE_ACT_PRESS          0u /* what a press on it does */
+#define QUORRA_ACCESSIBLE_ACT_SHOW           1u /* it is scrolled into view, and no further */
+/* One element. Places are in device pixels of the viewport. */
+typedef struct quorra_accessible_element {
+    uint64_t id;     /* the same from one reading to the next for the same element of a page */
+    size_t   parent; /* the element it stands in, which is before it, or SIZE_MAX */
+    uint32_t kind;   /* a QUORRA_ACCESSIBLE_KIND_* */
+    uint32_t flags;  /* the QUORRA_ACCESSIBLE_IS_* that hold */
+    uint32_t level;
+    uint32_t number;
+    uint32_t generation;
+    float    bounds[4]; /* left, top, right, bottom */
+    size_t   text_from; /* its characters in its page's text: the first */
+    size_t   text_to;   /* and the one after the last */
+    size_t   table;     /* the table it is a cell of, or SIZE_MAX */
+    size_t   row;       /* from 0, as `column` is */
+    size_t   column;
+    size_t   row_span;
+    size_t   column_span;
+} quorra_accessible_element;
+/* Everything there is to tell now, freed with quorra_accessible_free. */
+int32_t quorra_window_accessible_read(const quorra_window *window, quorra_accessible **read);
+void quorra_accessible_free(quorra_accessible *read);
+/* Whether that is still what there is to tell. */
+int32_t quorra_window_accessible_stands(const quorra_window *window, const quorra_accessible *read, bool *stands);
+/* How many elements, each after the one it stands in, in the order a person meets them; and the one the
+ * page's own keyboard focus is on, or SIZE_MAX. Either may be NULL. */
+int32_t quorra_accessible_count(const quorra_accessible *read, size_t *count, size_t *focus);
+int32_t quorra_accessible_element_read(const quorra_accessible *read, size_t index,
+                                       quorra_accessible_element *element);
+/* `part` is one of the six texts. Two-call idiom; QUORRA_NO_ANSWER where the element has no such text. */
+int32_t quorra_accessible_text(const quorra_accessible *read, size_t index, uint32_t part, char *out, size_t cap,
+                               size_t *needed);
+/* The characters of the text of the page the element is on: how many bytes of it each is, and its place, four
+ * floats as `bounds` is. `cap` and `needed` are in characters. What the page drew as one is one character. */
+int32_t quorra_accessible_characters(const quorra_accessible *read, size_t index, uint32_t *bytes, float *places,
+                                     size_t cap, size_t *needed);
+/* The characters that each word, line or paragraph of it begins at, `unit` a QUORRA_ACCESSIBLE_BY_*. */
+int32_t quorra_accessible_starts(const quorra_accessible *read, size_t index, uint32_t unit, size_t *starts,
+                                 size_t cap, size_t *needed);
+/* Does a QUORRA_ACCESSIBLE_ACT_* with the element, wherever the page has moved since it was read.
+ * QUORRA_NO_ANSWER where it does no such thing, or is not in the window any more. */
+int32_t quorra_window_accessible_act(quorra_window *window, const quorra_accessible *read, size_t index,
+                                     uint32_t act);
 
 /* The small bar that comes beside words once they are marked, with commands of the menus. It takes no
  * keyboard and is no more than a second way: any key, a scroll or the pointer gone away ends it. */

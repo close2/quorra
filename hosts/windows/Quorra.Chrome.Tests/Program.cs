@@ -183,6 +183,51 @@ Holds(WaitingFields.Turns(on: false, waits: true, asked: null), "another button 
 Holds(WaitingFields.Turns(on: false, waits: false, asked: true), "a click that was not taken is made again");
 Console.WriteLine("Waiting fields: values and clicks passed.");
 
+// ADR 11635: two paragraphs, the first of two lines, as Microsoft's text units move through them. The é is two
+// bytes and the ﬁ is one thing the page drew, so a character is neither a byte nor a UTF-16 unit; the clef takes
+// two of those.
+{
+    const string said = "Café ﬁn\n𝄞 so.\nEnd";
+    string[] drawn = ["C", "a", "f", "é", " ", "ﬁ", "n", "\n", "𝄞", " ", "s", "o", ".", "\n", "E", "n", "d"];
+    var bytes = Array.ConvertAll(drawn, one => (uint)System.Text.Encoding.UTF8.GetByteCount(one));
+    var places = new float[drawn.Length * 4];
+    for (int at = 0, line = 0, across = 0; at < drawn.Length; at++)
+    {
+        bool divides = drawn[at] == "\n";
+        float[] place = [across, line * 20, across + (divides ? 0 : 10), (line * 20) + 10];
+        place.CopyTo(places, at * 4);
+        across = divides ? 0 : across + 10;
+        line += divides ? 1 : 0;
+    }
+    var page = new TextSpans(said, bytes, places, [0, 5, 8, 10, 14], [0, 8, 14], [0, 14]);
+    Holds(page.Count == 17 && page.Read(page.Whole) == said, "the whole text");
+    Holds(page.Read(page.Enclose(new Span(6, 6), SpanUnit.Word)) == "ﬁn\n", "the word a place is in");
+    Holds(page.Read(page.Enclose(new Span(10, 12), SpanUnit.Line)) == "𝄞 so.\n", "the line a place is in");
+    Holds(page.Read(page.Enclose(new Span(10, 12), SpanUnit.Paragraph)) == "Café ﬁn\n𝄞 so.\n", "the paragraph");
+    Holds(page.Enclose(new Span(17, 17), SpanUnit.Character) == new Span(16, 17), "the end is in the last character");
+    Holds(page.Move(new Span(0, 4), SpanUnit.Word, 2) == (new Span(8, 10), 2), "two words on");
+    Holds(page.Move(new Span(0, 4), SpanUnit.Word, 9) == (new Span(14, 17), 4), "no further than the last word");
+    Holds(page.Move(new Span(15, 17), SpanUnit.Line, -9) == (new Span(0, 8), -2), "no further than the first line");
+    Holds(page.Move(new Span(3, 3), SpanUnit.Line, 1) == (new Span(8, 8), 1), "a place goes to the next line");
+    Holds(page.Move(new Span(0, 17), SpanUnit.Whole, 1) == (new Span(0, 17), 0), "there is one page");
+    Holds(page.MoveEnd(3, SpanUnit.Word, -1) == (0, -1), "back to the edge of its word");
+    Holds(page.MoveEnd(5, SpanUnit.Word, -1) == (0, -1), "from an edge to the one before");
+    Holds(page.MoveEnd(14, SpanUnit.Paragraph, 1) == (17, 1), "over the last paragraph to the end");
+    Holds(page.MoveEnd(17, SpanUnit.Paragraph, 1) == (17, 0), "the end goes no further");
+    Holds(page.MoveEnd(17, SpanUnit.Character, -2) == (15, -2), "two letters back from the end");
+    Holds(page.Find(page.Whole, "SO.", false, true) == new Span(10, 13), "found whatever its capitals");
+    Holds(page.Find(page.Whole, "SO.", false, false) is null, "not found with other capitals");
+    Holds(page.Find(page.Whole, "n", true, false) == new Span(15, 16), "the last one, sought backward");
+    Holds(page.Read(new Span(8, 13), 1).Length == 0, "no half of a character");
+    Holds(page.Boxes(new Span(5, 11)) is [{ Left: 50, Top: 0, Right: 70 }, { Left: 0, Top: 20, Right: 30 }], "a box for each line");
+    Holds(page.Nearest(25, 24) == new Span(10, 10), "the letter under a point");
+    var nothing = new TextSpans(string.Empty, [], [], [], [], []);
+    Holds(nothing.Enclose(new Span(0, 0), SpanUnit.Line) == new Span(0, 0)
+        && nothing.Move(new Span(0, 0), SpanUnit.Word, 1) == (new Span(0, 0), 0)
+        && nothing.Boxes(nothing.Whole).Count == 0, "a page without words");
+    Console.WriteLine("Text of a page: units, moves, finds and places passed.");
+}
+
 if (OperatingSystem.IsWindows())
 {
     Same("de-AT", KeyboardLanguage.Named(KeyboardLanguage.LanguageOf(unchecked((nint)0x0C070C07))));

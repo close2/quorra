@@ -527,6 +527,8 @@ impl Viewer {
             Standing::Proceed | Standing::Warn(_) => {
                 if let Some((widget, at)) = turned {
                     self.operate(id, widget, Some(done), at, events);
+                } else if matches!(done, crate::open::Done::Pages { .. }) {
+                    self.commit_pages(id, done, events);
                 } else if commit(id, open, done, events) {
                     open.value_given = Some(open.act());
                 }
@@ -611,6 +613,20 @@ impl Viewer {
         self.answer_about_the_open_file(document, proceed, events);
     }
 
+    /// Makes the edit a person was asked about and said yes to.
+    fn edit_granted(
+        &mut self,
+        document: DocumentId,
+        done: crate::open::Done,
+        events: &mut Vec<Event>,
+    ) {
+        if matches!(done, crate::open::Done::Pages { .. }) {
+            self.commit_pages(document, done, events);
+        } else if let Some(open) = self.documents.get_mut(&document) {
+            commit(document, open, done, events);
+        }
+    }
+
     /// [`Self::answer`] for a question about the file that is open, whatever other file waits under
     /// its name to be processed (ADR 9837).
     pub(super) fn answer_about_the_open_file(
@@ -659,9 +675,7 @@ impl Viewer {
             return;
         }
         match held {
-            Held::Edit(done) => {
-                commit(document, open, done, events);
-            }
+            Held::Edit(done) => self.edit_granted(document, done, events),
             Held::Turn { done, widget, rest } => {
                 self.turn_granted(document, (done, widget, rest), events);
             }
@@ -1676,6 +1690,8 @@ fn operation_of(edit: &crate::command::Edit) -> pdf_model::restriction::Operatio
         | crate::command::Edit::SetInformation { .. }
         | crate::command::Edit::TakeOutMetadata { .. }
         | crate::command::Edit::Detach { .. } => pdf_model::restriction::Operation::Modify,
+        // Table 22's bit 11: "[a]ssemble the document (insert, rotate, or delete pages …)".
+        crate::command::Edit::Pages { .. } => pdf_model::restriction::Operation::Assemble,
     }
 }
 
@@ -1726,6 +1742,7 @@ fn changes_nothing(open: &Open, edit: &crate::command::Edit) -> Option<String> {
                 annotation.number, annotation.generation
             )
         }
+        crate::command::Edit::Pages { which, work } => open.page_work_refused(which, *work)?,
         // Table 172's reply needs a markup annotation on a page, and §12.5.6.3's state a user to
         // set it for (ADR 8069).
         crate::command::Edit::Comments { annotations, deed } => none_of(open, annotations, *deed)?,
@@ -1872,6 +1889,7 @@ fn field_of(edit: &crate::command::Edit) -> Option<&pdf_model::view::QualifiedNa
         | crate::command::Edit::Attach { .. }
         | crate::command::Edit::SetInformation { .. }
         | crate::command::Edit::TakeOutMetadata { .. }
+        | crate::command::Edit::Pages { .. }
         | crate::command::Edit::Detach { .. } => None,
     }
 }
@@ -1966,6 +1984,7 @@ fn annotation_of(edit: &crate::command::Edit) -> Option<ObjectId> {
         | crate::command::Edit::Attach { .. }
         | crate::command::Edit::SetInformation { .. }
         | crate::command::Edit::TakeOutMetadata { .. }
+        | crate::command::Edit::Pages { .. }
         | crate::command::Edit::Detach { .. } => None,
     }
 }

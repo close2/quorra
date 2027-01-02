@@ -71,6 +71,19 @@ pub enum ManyDone {
     Deleted,
 }
 
+/// What was done to pages of the document ([`Deed::Pages`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PagesDone {
+    /// Taken out.
+    Deleted,
+    /// Turned.
+    Turned,
+    /// Given a second one each.
+    Duplicated,
+    /// Put in another place.
+    Moved,
+}
+
 /// One thing done.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Deed {
@@ -154,6 +167,13 @@ pub enum Deed {
         count: usize,
         /// What.
         done: ManyDone,
+    },
+    /// Something done to pages of the document.
+    Pages {
+        /// To how many.
+        count: usize,
+        /// What.
+        done: PagesDone,
     },
     /// Places were marked for removal, and nothing was removed.
     MarkedOut {
@@ -245,8 +265,8 @@ pub struct PastEntry {
     pub made: u64,
     /// What was done, and where.
     pub step: Step,
-    /// Whether its page is not in the document any more: one that came with form data, which was taken
-    /// back.
+    /// Whether its page is not in the document any more: one that was deleted, or that came with form
+    /// data which was taken back.
     pub page_gone: bool,
     /// Whether it is undone, and waits to be done again.
     pub taken_back: bool,

@@ -435,3 +435,42 @@ fn a_palindrome_alternates_its_direction_pass_by_pass() {
     };
     assert!(ended.starts_with("the clip: ended after"), "{ended}");
 }
+
+/// What the judgement of a clip reads of its file is what the worker then refuses (ADR 11636): a sequence of
+/// frames is this program's, one of MBAFF and one of fields (Rec. ITU-T H.264 7.3.2.1.1 and 7.3.3) are not, and
+/// neither is another coding, which the sample entry names (ISO/IEC 14496-12, 8.5.2).
+#[test]
+fn a_film_the_worker_does_not_decode_is_known_before_it_is_played() {
+    let coded = |film: &[u8]| pdf_model::media::container::undecoded("video/mp4", film);
+    let film = |coding| {
+        let (sets, units, _) = pcm_stream::stream(2, 32, 32, coding);
+        pcm_stream::mp4(&sets, &units, 32, 32)
+    };
+    let mut frames = film(pcm_stream::Coding::Progressive);
+    assert_eq!(coded(&frames), None);
+    let fields = coded(&film(pcm_stream::Coding::Fields)).expect("fields");
+    assert!(fields.contains("coded as fields"), "{fields}");
+    let mixed = coded(&film(pcm_stream::Coding::Mbaff)).expect("MBAFF");
+    assert!(mixed.contains("fields among their blocks"), "{mixed}");
+    // The last of them is the sample entry; the first is a brand of the file.
+    let at = frames.windows(4).rposition(|four| four == b"avc1").unwrap();
+    frames[at..at + 4].copy_from_slice(b"hvc1");
+    let other = coded(&frames).expect("another coding");
+    assert!(other.contains("pictures coded as hvc1"), "{other}");
+}
+
+/// A sequence that allows fields over pictures that are all frames is frames: each slice says so.
+#[test]
+fn a_film_that_only_allows_fields_is_shown_here() {
+    let sets = [
+        pcm_stream::sequence(2, 2, pcm_stream::Coding::Fields, 1),
+        pcm_stream::picture_set(),
+    ];
+    // `first_mb_in_slice` 0, `slice_type` 7, picture set 0, `frame_num` 0 in four bits, `field_pic_flag` 0.
+    let slice = [&[0, 0, 0, 3][..], &[0x65, 0b1000_1000, 0b1000_0010]].concat();
+    let film = pcm_stream::mp4(&sets, &[slice], 32, 32);
+    assert_eq!(
+        pdf_model::media::container::undecoded("video/mp4", &film),
+        None
+    );
+}

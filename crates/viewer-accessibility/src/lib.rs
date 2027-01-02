@@ -28,6 +28,12 @@
 //! copies of six queries. It names no toolkit and no adapter, so it is the same plain data [`role`]
 //! and [`tree`] are. ADR 0623 argues why a native host drives this crate directly rather than
 //! publishing through ATK or `QAccessible`.
+//!
+//! # And a form for a host that has no adapter
+//!
+//! [`told`] is the same tree as a flat list of elements, for a window on a platform whose adapter this
+//! program does not use: the `WinUI` window reads it through the C interface and hands it to UI
+//! Automation itself (ADR 11633).
 
 #![forbid(unsafe_code)]
 
@@ -36,10 +42,12 @@ mod bridge;
 pub mod control_name;
 pub mod reading;
 pub mod role;
+pub mod told;
 pub mod tree;
 
 pub use asked::{Asked, Part};
 pub use bridge::{Act, Bridge, Requested};
 pub use control_name::{NAME_BYTES, control_name};
 pub use reading::{Reading, Showing, corners, republishes};
+pub use told::Told;
 pub use tree::{DocumentView, PageNotes, PageView};

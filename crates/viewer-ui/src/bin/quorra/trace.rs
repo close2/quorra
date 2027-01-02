@@ -633,6 +633,7 @@ pub(crate) fn describe_event(event: &Event) -> String {
         Event::Warned {
             operation, notes, ..
         } => format!("warned about {}: {}", operation.as_str(), notes.join("; ")),
+        Event::PagesRearranged { .. } => "the pages changed".to_owned(),
         Event::AttachmentsChanged { .. } => "attachments changed".to_owned(),
         Event::LayersChanged { .. } => "layers changed".to_owned(),
         Event::HeldInPlace { .. } => "a change was not taken out by itself".to_owned(),

@@ -109,11 +109,13 @@ Ranked by what a reader meets; none of it is a clause this tree has not read.
 - **§12.7.5.5's signature field has no role in either vocabulary.** It keeps a group, with the loss
   named in its description. §14.8.5.6's `PrintField` (`Tree::print_field`) is read by nobody, and no
   corpus element states one.
-- **macOS and Windows have no bridge**, and `Bridge::shortfall` says so in the program's first
-  lines in all three windows. A C host reads the whole answer, `quorra_structure_unreached`'s
-  annotations included; the Windows application does not read it yet and does not say so (review
-  2325's Y02). AccessKit has adapters for both, and nothing in this environment can
+- **On macOS and Windows the three Rust windows have no bridge**, and `Bridge::shortfall` says so in
+  the program's first lines. AccessKit has adapters for both, and nothing in this environment can
   test one. `doc/todo/35` is the same shape one interface over.
+- **The Windows application answers UI Automation itself** (ADRs 11633 to 11635): a peer for each
+  element of `viewer_accessibility::told`, read over the C interface. Open there: words cannot be
+  marked through the Text pattern, and a text range finds no attribute. It is tried by
+  `tools/check-winui-window.ps1` and has been heard by nobody with a screen reader.
 
 ## Decided rather than owed
 

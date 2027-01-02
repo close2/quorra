@@ -171,12 +171,12 @@ impl Host {
             Event::HeldInPlace { by, .. } => {
                 viewer_host::say!("{}", viewer_host::past::held(by, &[]));
             }
-            // Seven arms with nothing to do, and each for its own reason, kept in one place so
+            // Eight arms with nothing to do, and each for its own reason, kept in one place so
             // that a message added to the boundary still breaks this build: a `Closed` follows
             // this window's own `Close` and nothing else; a `Transition` never fires because this
             // window sends no `Command::Tick` and starts no presentation; a `Searched` answers a
             // `Find` this window never sends; an `AttachmentsChanged` and a `LayersChanged` name
-            // lists this window shows no panel for (ADR 0713); and a `Poster` is raised only for a
+            // lists this window shows no panel for (ADR 0713), and so does a `PagesRearranged`; and a `Poster` is raised only for a
             // window that says it shows video, which this one does not (ADR 3609); and a
             // `PassedNoEdit` is the kept edits', which have read it by now (ADR 10167).
             Event::Closed(_)
@@ -184,6 +184,7 @@ impl Host {
             | Event::Transition { .. }
             | Event::Searched { .. }
             | Event::AttachmentsChanged { .. }
+            | Event::PagesRearranged { .. }
             | Event::LayersChanged { .. }
             | Event::PassedNoEdit { .. } => {}
             Event::PageChanged {

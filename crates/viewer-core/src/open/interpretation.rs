@@ -92,7 +92,7 @@ impl Open {
     }
 
     /// [`Self::stale`] where what changed may reach the content of every page.
-    fn every_page_is_stale(&mut self) {
+    pub(super) fn every_page_is_stale(&mut self) {
         self.ink = self.ink.saturating_add(1);
         for on_screen in &mut self.on_screen {
             if on_screen.behind.is_none() {
